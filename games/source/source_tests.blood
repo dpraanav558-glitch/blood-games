@@ -39,12 +39,66 @@ test "every square of every layout can be reached" {
     assert lost == 0
 }
 
+/// Everything that makes a floor hard, in one number. A key or a second source is not in it: they make a floor longer, and
+/// bring their own oil.
+priv fn weight(p: Plan) -> i32 {
+    p.rooms * 4 + p.blots * 10 + p.fast + p.sees + p.big + p.beetles + p.moths + p.burn + p.special
+}
+
+test "every floor is harder than the one before" {
+    for level in 1i32..100 { assert weight(plan(level + 1)) > weight(plan(level)) }
+    assert weight(plan(101)) == weight(plan(100)) && weight(plan(100)) > weight(plan(1)) * 2
+}
+
+test "what is new is there, and alone" (seed: u64) {
+    let g: Game = Game.default()
+    for new in 1i32..13 {
+        g_new(mut g, seed.to_u32(), (new * 8 + 1).to_u32() * 256)
+        let found: i32 = 0
+        for r in g.rooms {
+            let has_it: bool = match new {
+                BEETLES => r.beetles == 1
+                MOTHS => r.moths == 1
+                LOCK => r.lock != 0
+                TWO_SOURCES => r.is_source == 1 && g.sources == 2
+                _ => r.special == new
+            }
+            if has_it && (r.blots == 0 || new == LOCK || new == TWO_SOURCES) { found += 1 }
+        }
+        // A floor may have no room at the side for a second source.
+        assert found > 0 || new == TWO_SOURCES
+    }
+}
+
+test "the key never lies behind its own door" (seed: u64) {
+    let g: Game = Game.default()
+    let locks: i32 = 0
+    for level in 25i32..101 {
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        if g.plan.has_lock == 1 {
+            locks += 1
+            // Walk as far as the lock lets one.
+            let is_open: [bool; 9] = [false; 9]
+            is_open[g.here.to_u64()] = true
+            for _ in 0..9 {
+                for i in 0i32..9 {
+                    for bit in 0u32..4 {
+                        let way: u32 = 1 << bit
+                        let room: Room = g.rooms[i.to_u64()]
+                        if is_open[i.to_u64()] && room.doors & way != 0 && room.lock != way { is_open[beside(i, way).to_u64()] = true }
+                    }
+                }
+            }
+            assert is_open[g.key_room.to_u64()] && g.rooms[g.key_room.to_u64()].has_key == 1
+        }
+    }
+    assert locks > 20
+}
+
 test "the thread of every room leads to the source" (seed: u64) {
     let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for floor in 1i32..16 {
-        g.floor = floor
-        make_floor(mut g)
+    for floor in 1i32..101 {
+        g_new(mut g, seed.to_u32(), floor.to_u32() * 256)
         let rooms: i32 = 0
         let sources: i32 = 0
         let cans: i32 = 0
@@ -62,17 +116,19 @@ test "the thread of every room leads to the source" (seed: u64) {
                         assert g.rooms[at.to_u64()].doors & back(thread) != 0
                     }
                 }
-                assert g.rooms[at.to_u64()].thing == LID
-                if room.thread == 0 { sources += 1 }
+                assert at == g.wanted && g.rooms[at.to_u64()].thing == LID
+                if room.is_source == 1 { sources += 1 }
                 if room.thing == OIL { cans += 1 }
                 assert room.has_page == 1
+                // One comes from the first room, and must not land behind the gate.
+                assert room.gate == 0 || door_to(g.rooms, i, g.here) != room.gate
                 assert square(room, room.page % 12, room.page / 12) == '.'
                 assert square(room, room.thing_at % 12, room.thing_at / 12) == '.'
                 assert room.page != room.thing_at
             }
         }
-        assert sources == 1 && cans > 0
-        assert rooms == kit.min(floor + 3, 8)
+        assert sources == g.sources && cans > 0
+        assert rooms == g.plan.rooms
         // The first room is a safe one.
         assert g.rooms[g.here.to_u64()].blots == 0 && g.rooms[g.here.to_u64()].thread != 0
     }
@@ -89,10 +145,10 @@ test "the robot finds the source of the first floor" (seed: u64) {
     let g: Game = Game.default()
     g_new(mut g, seed.to_u32(), 0)
     let steps: i32 = 0
-    while g.floor == 1 && steps < 5400 {
+    while g.level() == 1 && steps < 5400 {
         let press: u32 = g_robot(g)
         g_step(mut g, press & 255, 0, 0)
         steps += 1
     }
-    assert g.floor == 2 && g.head.score > 200
+    assert g.level() == 2 && g.head.score > 200
 }

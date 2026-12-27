@@ -2,7 +2,12 @@
 //
 //   node arcade/tools/play.mjs NAME            all checks, and a sheet of pictures in arcade/out
 //   node arcade/tools/play.mjs NAME --quick    fewer games, for while one works on it
-//   node arcade/tools/play.mjs NAME --at 7:900 one big picture of the robot's game with seed 7 after 900 steps
+//   node arcade/tools/play.mjs NAME --levels   only the hundred levels: whether the robot can win each of them.
+//                                              --levels 9-16 plays these, and --levels 9-16 --quick tries each one once
+//   node arcade/tools/play.mjs NAME --music    only the music, with its first notes as text
+//   node arcade/tools/play.mjs NAME --news     a sheet with a moment of the levels 1, 9, 17 ... 97, where something is new
+//   node arcade/tools/play.mjs NAME --at 7:900 one big picture of the robot's game with seed 7 after 900 steps.
+//                                              --at 7:900:33 begins with level 33
 //   node arcade/tools/play.mjs NAME --every 60 a sheet with a picture every 60 steps instead of spread over the game
 //   node arcade/tools/play.mjs NAME --moments 3,5,9
 //                                              a sheet of the moments just after these sounds (see kit/head.blood)
@@ -13,6 +18,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { COLOURS, facts, HERE, HIGH, Play, png, sheet, WIDE } from "./file.mjs";
+import { listen } from "./listen.mjs";
 
 const [name, ...rest] = process.argv.slice(2);
 const flag = (word) => rest.includes(word);
@@ -65,8 +71,8 @@ if (flag("--cover")) {
 }
 
 if (value("--at")) {
-  const [seed, steps] = value("--at").split(":").map(Number);
-  const play = new Play(name, seed);
+  const [seed, steps, level = 1] = value("--at").split(":").map(Number);
+  const play = new Play(name, seed, { level });
   while (play.steps < steps) play.step(...play.robot());
   const file = new URL(`${name}-${seed}-${steps}.png`, out);
   writeFileSync(file, png(play.image(), WIDE, HIGH, 5));
@@ -74,13 +80,69 @@ if (value("--at")) {
   process.exit(0);
 }
 
+if (flag("--news")) {
+  const steps = Number(value("--news")) || 420;
+  const images = Array.from({ length: 13 }, (_, i) => {
+    const play = new Play(name, 7, { level: i * 8 + 1 });
+    while (play.steps < steps && !play.head().over) play.step(...play.robot());
+    return play.image();
+  });
+  const file = new URL(`${name}-news.png`, out);
+  writeFileSync(file, sheet(images, 4));
+  console.log(`${fileURLToPath(file)}: the levels 1, 9, 17 and so on, after ${steps} steps. --news 60 shows their cards`);
+  process.exit(0);
+}
+
+/** How the bench says goodbye. */
+function goodbye() {
+  for (const one of faults) console.log(`FAULT ${one}`);
+  console.log(faults.size ? `${faults.size} faults` : "no faults");
+  process.exit(faults.size ? 1 : 0);
+}
+
+const LEVELS = 100;
+/** Whether the robot gets through each level when it begins there. Prints a line for every eight of them. */
+function levels(from, to, tries) {
+  const list = [];
+  for (let level = from; level <= to; level++) {
+    const one = { level, lost: 0, steps: 0, won: false };
+    for (let seed = 1; seed <= tries && !one.won; seed++) {
+      const play = new Play(name, seed * 7919 + level, { level });
+      if (play.head().level !== level) fault(`level ${level}: the game begins with level ${play.head().level}`);
+      while (play.steps < 4 * MINUTE && !play.head().over && play.head().level === level) play.step(...play.robot());
+      one.won = play.head().level === level + 1;
+      if (one.won) one.steps = play.steps;
+      else one.lost += 1;
+    }
+    if (!one.won) fault(`level ${level}: the robot did not win it in ${tries} tries`);
+    list.push(one);
+  }
+  for (let i = 0; i < list.length; i += 8) {
+    const part = list.slice(i, i + 8);
+    const lost = part.reduce((sum, one) => sum + one.lost, 0);
+    const times = part.map((one) => (one.won ? seconds(one.steps) : "-")).join(", ");
+    console.log(`levels ${part[0].level} to ${part.at(-1).level}: ${lost} tries lost, won after ${times}`);
+  }
+}
+
+if (flag("--levels")) {
+  const [from = 1, to = LEVELS] = (value("--levels")?.match(/^\d+-\d+$/)?.[0] ?? "1-100").split("-").map(Number);
+  levels(from, to, isQuick ? 1 : 5);
+  goodbye();
+}
+if (flag("--music")) {
+  listen(name, fault, true);
+  goodbye();
+}
+
 // The file itself.
 const about = facts(name);
-const WANTED = ["g_new", "g_paint", "g_robot", "g_size", "g_step"];
+const WANTED = ["g_music", "g_new", "g_paint", "g_robot", "g_size", "g_step"];
+const LIMIT = 90_000;
 const own = about.exports.filter((one) => one.startsWith("g_"));
 if (about.imports.length) fault(`it asks the page for ${about.imports.join(", ")}`);
 if (own.sort().join() !== WANTED.join()) fault(`it offers ${own.join(", ")} instead of ${WANTED.join(", ")}`);
-if (about.bytes > 40_000) fault(`the file has ${about.bytes} bytes, and 40,000 is the limit`);
+if (about.bytes > LIMIT) fault(`the file has ${about.bytes} bytes, and ${LIMIT} is the limit`);
 console.log(`${name}: ${about.bytes} bytes, ${about.packed} packed, and ${new Play(name, 1).size} bytes of memory`);
 
 // The players. Each one gets the game and says which buttons are down, and where the pointer is.
@@ -202,8 +264,17 @@ for (const who of ["robot", "storm"]) {
   }
   if (Buffer.compare(a.image(), b.image())) fault(`${who}: the picture shows what lay in the memory before`);
 }
-// The calm version works too.
+// The calm version works too, and so do the levels far in.
 game("robot", 3, isQuick ? 900 : 3600, { calm: 1 });
+for (const level of isQuick ? [50, 101] : [20, 40, 60, 80, 100, 101, 250]) {
+  for (const who of ["robot", "storm", "finger", "nobody"]) game(who, level, isQuick ? 900 : 3600, { level });
+}
+if (own.includes("g_music")) listen(name, fault, false);
+if (isQuick) {
+  console.log("The levels were not played. For that there is --levels");
+} else {
+  levels(1, LEVELS, 5);
+}
 
 // How long it takes. A slow phone needs about six times as long, and has 16 ms for both together.
 {
@@ -239,6 +310,4 @@ if (!faults.size || flag("--sheet")) {
   writeFileSync(file, sheet(images, 4));
   console.log(`pictures: ${fileURLToPath(file)}`);
 }
-for (const one of faults) console.log(`FAULT ${one}`);
-console.log(faults.size ? `${faults.size} faults` : "no faults");
-process.exit(faults.size ? 1 : 0);
+goodbye();

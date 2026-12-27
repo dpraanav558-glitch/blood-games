@@ -2,25 +2,37 @@
 //
 // Every floor is a handful of rooms. In each room lies a page that was copied from another one, and a red thread leads
 // from it to the door on the way to that one. At the end of the thread lies the source, and then the stairs open. The
-// lamp burns down on the way, and ink blots live in the dark.
+// lamp burns down on the way, and ink blots live in the dark. There are a hundred floors, and every eighth one has
+// something new.
 //
 // Places are in 1/256 of a dot. A room is 12 by 8 squares of 16 dots, below a line with the hearts and the lamp. Doors
 // and directions use the bits of the four arrow buttons.
+//
+// The rules are here. source_floor.blood makes the floors, source_foes.blood moves the creatures.
 
 namespace source
 
 const TOP: i32 = 16
 const SQUARE: i32 = 16
 const HEARTS: i32 = 4
-/// How many steps a full lamp burns, and how much a can of oil gives back.
+/// How many steps a full lamp burns on the first floors, and how much a can of oil gives back.
 const FULL: i32 = 4500
 const CAN: i32 = 1800
 /// Below this the lamp turns red.
 const LOW: i32 = 700
+/// What a false copy costs.
+const FALSE_COSTS: i32 = 700
 /// Steps that the picture takes to slide into the next room.
 const SLIDE: i32 = 12
 /// Steps between the last heart and the end of the game.
 const DARK: i32 = 70
+/// Steps that one has to lean against a shelf on wheels before it rolls.
+const LEAN: i32 = 12
+/// Steps from the first shadow of the stamp until it comes down, and until it is up again.
+const FALLS: i32 = 54
+const LIFTS: i32 = 74
+/// How long the scene after the last floor is.
+const SCENE: i32 = 600
 
 // What lies in a room besides the page.
 const NOTHING: i32 = 0
@@ -34,49 +46,11 @@ const FLOOR: i32 = 1
 const COPY_FOUND: i32 = 2
 const SOURCE_FOUND: i32 = 3
 const ALL_READ: i32 = 4
-
-// The creatures.
-const BLOT: i32 = 1
-const BEETLE: i32 = 2
-/// Flies over the shelves to the light, and drinks the oil.
-const MOTH: i32 = 3
-
-@derive(Copy, Default)
-@repr(C)
-pub struct Room {
-    /// 0 when this place of the floor is empty.
-    is_there: i32
-    /// Which layout it has. 16 and 32 turn it around.
-    layout: i32
-    doors: u32
-    /// The door that leads to the source. 0 in the room of the source itself.
-    thread: u32
-    /// The square of the page, and whether it still lies there.
-    page: i32
-    has_page: i32
-    thing: i32
-    thing_at: i32
-    blots: i32
-    beetles: i32
-    moths: i32
-    is_seen: i32
-}
-
-@derive(Copy, Default)
-@repr(C)
-pub struct Foe {
-    kind: i32
-    x: i32
-    y: i32
-    vx: i32
-    vy: i32
-    /// Steps until it thinks again, or until a beetle has wound itself up.
-    wait: i32
-    /// How often it still has to be hit.
-    strong: i32
-    /// Steps that it was hit ago.
-    dazed: i32
-}
+const HALF_FOUND: i32 = 5
+const LOCKED: i32 = 6
+const KEY_FOUND: i32 = 7
+const FALSE_FOUND: i32 = 8
+const WRONG_WAY: i32 = 9
 
 @derive(Default)
 @repr(C)
@@ -84,22 +58,43 @@ pub struct Game {
     head: kit.Head
     sparks: kit.Sparks
     points: kit.Floating
-    floor: i32
+    plan: Plan
     /// The room, as a place from 0 to 8 on a floor of 3 by 3.
     here: i32
     before: i32
     rooms: [Room; 9] = [no_room(); 9]
-    /// Four blots, a beetle and a moth.
+    /// The room with the page that is wanted now, and how many sources nobody has read yet.
+    wanted: i32
+    sources: i32
+    key_room: i32
+    has_key: i32
+    /// Four blots, a beetle, and a moth or a machine.
     foes: [Foe; 6] = [no_foe(); 6]
+    /// The squares that a bookworm lies on, from its head to its tail, and how far it is on the way to the next one.
+    worm: [i32; 8] = [0; 8]
+    worm_long: i32
+    worm_step: i32
     x: i32
     y: i32
     face: u32
     steps: i32
     swing: i32
+    /// The way in which one slides over wet ink. 0 on dry ground.
+    slip: u32
+    /// Steps that one leans against a shelf, and how far a rolling one still has to go.
+    push: i32
+    roll: i32
+    roll_way: u32
+    /// The stamp: where it comes down, and how many steps ago its shadow began.
+    stamp_x: i32
+    stamp_y: i32
+    stamp: i32
     /// Steps that nothing can hurt.
     safe: i32
     hearts: i32
     oil: i32
+    /// Hundredths of a drop that have burnt already.
+    burnt: i32
     chai: i32
     /// Steps until the creatures of a room wake up.
     quiet: i32
@@ -116,214 +111,42 @@ pub struct Game {
     shaking: i32
     /// Counts up after the last heart.
     dying: i32
+    /// Counts up in the scene after the last floor.
+    scene: i32
 }
 
-fn no_room() -> Room { Room.default() }
+fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
 
-fn no_foe() -> Foe { Foe.default() }
-
-// ---- The archive ----
-
-/// Eight layouts of 10 by 6 squares. The middle of each side stays free for its door.
-const LAYOUTS: [[u8; 10]; 48] = [
-    b"..........", b".SS....SS.", b"..........", b"..........", b".SS....SS.", b"..........",
-    b"..........", b"SSS....SSS", b"..........", b"..........", b"SSS....SSS", b"..........",
-    b".S.S..S.S.", b".S.S..S.S.", b"..........", b"..........", b".S.S..S.S.", b".S.S..S.S.",
-    b"..........", b"..........", b"...SSSS...", b"...SSSS...", b"..........", b"..........",
-    b"......S...", b"..SS..S...", b"..S.......", b".......S..", b"...S..SS..", b"...S......",
-    b"S........S", b"S..S..S..S", b"..........", b"..........", b"S..S..S..S", b"S........S",
-    b"SS......SS", b"S........S", b"...S..S...", b"...S..S...", b"S........S", b"SS......SS",
-    b"..........", b".SSSS..SS.", b"..........", b"..........", b".SS..SSSS.", b"..........",
-]
-
-/// What stands on a square: '.' is free, 'S' is a shelf and '#' is a wall.
-fn square(room: Room, cx: i32, cy: i32) -> u8 {
-    let is_side: bool = cx < 1 || cx > 10
-    let is_end: bool = cy < 1 || cy > 6
-    if is_side && is_end { return '#' }
-    if is_side {
-        let door: u32 = if cx < 1 { kit.LEFT } else { kit.RIGHT }
-        return if room.doors & door != 0 && (cy == 3 || cy == 4) { '.' } else { '#' }
-    }
-    if is_end {
-        let door: u32 = if cy < 1 { kit.UP } else { kit.DOWN }
-        return if room.doors & door != 0 && (cx == 5 || cx == 6) { '.' } else { '#' }
-    }
-    let col: i32 = if room.layout & 16 != 0 { 10 - cx } else { cx - 1 }
-    let row: i32 = if room.layout & 32 != 0 { 6 - cy } else { cy - 1 }
-    LAYOUTS[((room.layout & 15) * 6 + row).to_u64()][col.to_u64()]
-}
-
-fn across(way: u32) -> i32 { if way == kit.RIGHT { 1 } else { if way == kit.LEFT { -1 } else { 0 } } }
-
-fn along(way: u32) -> i32 { if way == kit.DOWN { 1 } else { if way == kit.UP { -1 } else { 0 } } }
-
-fn back(way: u32) -> u32 { if way == kit.LEFT || way == kit.UP { way << 1 } else { way >> 1 } }
-
-/// The place next to a place on the floor. -1 when there is none.
-fn beside(place: i32, way: u32) -> i32 {
-    let col: i32 = place % 3 + across(way)
-    let row: i32 = place / 3 + along(way)
-    if col < 0 || col > 2 || row < 0 || row > 2 { -1 } else { row * 3 + col }
-}
-
-/// How many doors lie between one room and each of the others.
-fn doors_from(rooms: [Room; 9], first: i32) -> [i32; 9] {
-    let far: [i32; 9] = [99; 9]
-    far[first.to_u64()] = 0
-    for _ in 0..8 {
-        for i in 0i32..9 {
-            for bit in 0u32..4 {
-                let way: u32 = 1 << bit
-                if rooms[i.to_u64()].doors & way != 0 {
-                    let next: u64 = beside(i, way).to_u64()
-                    far[next] = kit.min(far[next], far[i.to_u64()] + 1)
-                }
-            }
-        }
-    }
-    far
-}
-
-/// A free square of a room that is at least `least` squares away from another one. Squares count 12 to a row.
-fn free_square(mut head: kit.Head, room: Room, from: i32, least: i32) -> i32 {
-    for turn in 0i32..200 {
-        let cx: i32 = head.between(1, 10)
-        let cy: i32 = head.between(1, 6)
-        let away: i32 = kit.abs(cx - from % 12) + kit.abs(cy - from / 12)
-        // After many tries any free square will do.
-        if square(room, cx, cy) == '.' && (away >= least || turn > 150) { return cy * 12 + cx }
-    }
-    3 * 12 + 1
-}
-
-fn make_floor(mut g: Game) {
-    for r in mut g.rooms { r = no_room() }
-    let first: i32 = g.head.below(9)
-    g.rooms[first.to_u64()].is_there = 1
-    let missing: i32 = kit.min(2 + g.floor, 7)
-    while missing > 0 {
-        let from: i32 = g.head.below(9)
-        let way: u32 = 1 << g.head.below(4).to_u32()
-        let to: i32 = beside(from, way)
-        if to >= 0 && g.rooms[from.to_u64()].is_there == 1 && g.rooms[to.to_u64()].is_there == 0 {
-            g.rooms[to.to_u64()].is_there = 1
-            g.rooms[from.to_u64()].doors |= way
-            g.rooms[to.to_u64()].doors |= back(way)
-            missing -= 1
-        }
-    }
-
-    // The source lies as far away as possible, and every thread leads to it.
-    let far: [i32; 9] = doors_from(g.rooms, first)
-    let last: i32 = first
-    for i in 0i32..9 {
-        if g.rooms[i.to_u64()].is_there == 1 && far[i.to_u64()] > far[last.to_u64()] { last = i }
-    }
-    let left: [i32; 9] = doors_from(g.rooms, last)
-    for i in 0i32..9 {
-        let room: Room = g.rooms[i.to_u64()]
-        if room.is_there == 1 {
-            for bit in 0u32..4 {
-                let way: u32 = 1 << bit
-                if room.doors & way != 0 && left[beside(i, way).to_u64()] < left[i.to_u64()] { room.thread = way }
-            }
-            // The first room is an easy one, so that nobody starts inside of a shelf.
-            room.layout = (if i == first { g.head.below(2) } else { g.head.below(8) }) + g.head.below(4) * 16
-            room.has_page = 1
-            room.page = if i == first { 3 * 12 + 8 } else { free_square(mut g.head, room, 3 * 12 + 5, 3) }
-            if i == last {
-                room.thing = LID
-            } else {
-                if i != first && g.head.chance(1, 3) { room.thing = CHAI }
-            }
-            room.thing_at = free_square(mut g.head, room, room.page, 4)
-            if i != first {
-                room.blots = 1 + g.head.below(kit.min(g.floor / 2 + 1, 4))
-                if g.floor > 2 && g.head.chance(1, 2) { room.beetles = 1 }
-                if g.floor > 3 && g.head.chance(1, 2) { room.moths = 1 }
-            }
-            g.rooms[i.to_u64()] = room
-        }
-    }
-    // One can of oil on every floor, and two when it gets long.
-    let cans: i32 = if g.floor > 2 { 2 } else { 1 }
-    for _ in 0..60 {
-        let i: u64 = g.head.below(9).to_u64()
-        let is_taken: bool = g.rooms[i].thing == LID || g.rooms[i].thing == OIL
-        if cans > 0 && g.rooms[i].is_there == 1 && i != first.to_u64() && !is_taken {
-            g.rooms[i].thing = OIL
-            cans -= 1
-        }
-    }
-
-    g.claim = g.head.between(1, 9) * 10 + g.head.between(1, 9)
-    g.truth = if g.head.chance(1, 2) { g.claim } else { g.claim % 10 * 10 + g.claim / 10 }
-    // The first time, the story stays until the first page is read.
-    tell(mut g, FLOOR, if g.floor == 1 { 900 } else { 150 })
-    g.x = 96 * 256
-    g.y = (TOP + 64) * 256
-    g.face = kit.RIGHT
-    g.here = first
-    g.before = first
-    g.slide = 0
-    wake(mut g)
-}
+/// The room that one is in.
+fn Game.room(g: Game) -> Room { g.rooms[g.here.to_u64()] }
 
 fn tell(mut g: Game, words: i32, steps: i32) {
     g.words = words
     g.words_left = steps
-    let place: i32 = if words == SOURCE_FOUND { g.rooms[g.here.to_u64()].thing_at / 12 } else { ((g.y >> 8) - TOP) / SQUARE }
+    let place: i32 = if words == SOURCE_FOUND { g.room().thing_at / 12 } else { ((g.y >> 8) - TOP) / SQUARE }
     g.words_on_top = if place > 4 && words != FLOOR { 1 } else { 0 }
 }
 
-/// Puts the creatures of the room into their places, away from the player.
-fn wake(mut g: Game) {
-    let at: u64 = g.here.to_u64()
-    g.rooms[at].is_seen = 1
-    let room: Room = g.rooms[at]
-    let mine: i32 = ((g.y >> 8) - TOP) / SQUARE * 12 + (g.x >> 8) / SQUARE
-    for i in 0i32..6 {
-        let foe: Foe = no_foe()
-        if i < room.blots {
-            foe.kind = BLOT
-            foe.strong = if g.floor > 1 && g.head.chance(1, 3) { 2 } else { 1 }
-        }
-        if i == 4 && room.beetles > 0 {
-            foe.kind = BEETLE
-            foe.vx = if g.head.chance(1, 2) { 200 } else { -200 }
-        }
-        if i == 5 && room.moths > 0 { foe.kind = MOTH }
-        if foe.kind > 0 {
-            let place: i32 = free_square(mut g.head, room, mine, 5)
-            foe.x = (place % 12 * SQUARE + 8) * 256
-            foe.y = (place / 12 * SQUARE + 8 + TOP) * 256
-        }
-        g.foes[i.to_u64()] = foe
-    }
-    g.quiet = 40
-}
-
-// ---- The rules ----
-
 @export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
 
-@export("g_new") pub fn g_new(mut g: Game, seed: u32, calm: u32) {
-    g.head.start(seed, calm)
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
     g.sparks.start(10)
     g.points.start()
-    g.floor = 1
-    g.head.mark = 1
+    g.head.mark = g.head.level
     g.steps = 0
     g.swing = 0
     g.safe = 0
     g.hearts = HEARTS
     g.oil = FULL
+    g.burnt = 0
     g.chai = 0
     g.slide_way = kit.RIGHT
     g.glow = 0
     g.shaking = 0
     g.dying = 0
+    g.scene = 0
+    g.key_room = 0
     make_floor(mut g)
 }
 
@@ -331,6 +154,14 @@ fn wake(mut g: Game) {
     g.head.step(buttons, x, y)
     g.sparks.step()
     g.points.step()
+    g.head.tempo = if g.oil < LOW && g.scene == 0 { 125 } else { 100 }
+    if g.scene > 0 {
+        g.scene += 1
+        let is_skipped: bool = g.scene > 90 && (g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH))
+        if g.scene == 60 { g.head.say(kit.FANFARE, 72) }
+        if is_skipped || g.scene > SCENE { g.scene = 0 }
+        return
+    }
     if g.dying > 0 {
         g.dying = kit.min(g.dying + 1, DARK)
         if g.dying == DARK { g.head.over = 1 }
@@ -344,6 +175,7 @@ fn play(mut g: Game) {
     g.safe = kit.max(g.safe - 1, 0)
     g.chai = kit.max(g.chai - 1, 0)
     g.quiet = kit.max(g.quiet - 1, 0)
+    g.roll = kit.max(g.roll - 1, 0)
     g.words_left = kit.max(g.words_left - 1, 0)
     // The words make room for the player.
     let row: i32 = ((g.y >> 8) - TOP) / SQUARE
@@ -351,25 +183,38 @@ fn play(mut g: Game) {
     if row < 2 { g.words_on_top = 0 }
     g.glow = kit.max(g.glow - 1, 0)
     g.shaking = kit.max(g.shaking - 1, 0)
-    // The deeper, the faster the lamp burns.
-    g.oil = kit.max(g.oil - 1 - g.floor / 5, 0)
-    // The end of the oil can be heard.
-    if g.oil > 0 && g.oil < LOW && g.head.time % 60 == 0 { g.head.say(kit.TICK, 60) }
+    burn(mut g)
 
     if walk(mut g) { return }
     // Who plays with one finger does not have to press for it.
     let is_wanted: bool = g.head.is_pressed(kit.FIRE)
     if g.head.is_held(kit.TOUCH) {
-        for f in g.foes { if f.kind > 0 && f.dazed == 0 && f.wait < 60 && reaches(g, f) { is_wanted = true } }
+        for f in g.foes { if f.kind > 0 && f.dazed == 0 && f.wait < 60 && reaches(g, f.x >> 8, f.y >> 8) { is_wanted = true } }
+        if is_at_wall(g) || tail_in_reach(g) { is_wanted = true }
     }
     if is_wanted && g.swing == 0 {
         g.swing = 18
         g.head.say(kit.SWISH, 60)
     }
+    if g.swing == 12 && is_at_wall(g) { mend(mut g) }
     pick_up(mut g)
     for i in 0..6 {
         if g.foes[i].kind > 0 { foe_step(mut g, i) }
     }
+    let room: Room = g.room()
+    if room.special == WORM && room.is_done == 0 && g.quiet == 0 { worm_step(mut g) }
+    if room.special == STAMP && g.quiet == 0 { stamp_step(mut g) }
+}
+
+/// The lamp burns, three times as fast in a draught.
+fn burn(mut g: Game) {
+    let room: Room = g.room()
+    let is_windy: bool = room.special == DRAUGHT && room.is_done == 0
+    g.burnt += if is_windy { g.plan.burn * 3 } else { g.plan.burn }
+    g.oil = kit.max(g.oil - g.burnt / 100, 0)
+    g.burnt %= 100
+    // The end of the oil can be heard.
+    if g.oil > 0 && g.oil < LOW && g.head.time % 60 == 0 { g.head.say(kit.TICK, 60) }
 }
 
 /// Whether somebody with a foot of 8 by 6 dots can stand at a place.
@@ -380,6 +225,11 @@ fn can_stand(room: Room, x: i32, y: i32) -> bool {
     let foot: i32 = ((y >> 8) - TOP + 2) >> 4
     square(room, left, top) == '.' && square(room, right, top) == '.' && square(room, left, foot) == '.'
         && square(room, right, foot) == '.'
+}
+
+/// The square that a place in 1/256 of a dot lies on.
+fn square_of(x: i32, y: i32) -> i32 {
+    kit.clamp((y >> 12) - 1, 0, 7) * 12 + kit.clamp(x >> 12, 0, 11)
 }
 
 /// Moves the player. True when that leads into another room.
@@ -393,27 +243,40 @@ fn walk(mut g: Game) -> bool {
         if kit.abs(to_x) > 3 { dx = kit.sign(to_x) }
         if kit.abs(to_y) > 3 { dy = kit.sign(to_y) }
     }
+    let room: Room = g.room()
+    let fast: i32 = if g.chai > 0 { 420 } else { 300 }
+    if is_wet(room, square_of(g.x, g.y)) {
+        // On wet ink one goes on the way one came, until something stops one.
+        if g.slip != 0 && !can_stand(room, g.x + across(g.slip) * fast, g.y + along(g.slip) * fast) { g.slip = 0 }
+        if g.slip == 0 && (dx != 0 || dy != 0) { g.slip = if dx != 0 { side_way(dx) } else { end_way(dy) } }
+        if g.slip != 0 {
+            dx = across(g.slip)
+            dy = along(g.slip)
+            fast = fast * 5 / 4
+        }
+    } else {
+        g.slip = 0
+    }
     if dx == 0 && dy == 0 {
         g.steps = 0
+        g.push = 0
         return false
     }
     g.steps += 1
-    let side: u32 = if dx > 0 { kit.RIGHT } else { kit.LEFT }
-    let end: u32 = if dy > 0 { kit.DOWN } else { kit.UP }
     // Going both ways at once keeps the face that fits already. Nobody turns around in the middle of a swing, so one can
     // step back and still hit.
     if g.swing < 6 {
-        if dy == 0 || (dx != 0 && g.face != end) { g.face = side } else { g.face = end }
+        if dy == 0 || (dx != 0 && g.face != end_way(dy)) { g.face = side_way(dx) } else { g.face = end_way(dy) }
     }
 
-    let fast: i32 = if g.chai > 0 { 420 } else { 300 }
     if dx != 0 && dy != 0 { fast = fast * 181 / 256 }
     if g.swing > 6 { fast /= 2 }
-    let room: Room = g.rooms[g.here.to_u64()]
+    let is_stopped: bool = false
     if dx != 0 {
         if can_stand(room, g.x + dx * fast, g.y) {
             g.x += dx * fast
         } else {
+            is_stopped = true
             // Slides around a corner that is only just in the way.
             if dy == 0 {
                 if can_stand(room, g.x + dx * fast, g.y - 6 * 256) && can_stand(room, g.x, g.y - fast) { g.y -= fast }
@@ -425,12 +288,14 @@ fn walk(mut g: Game) -> bool {
         if can_stand(room, g.x, g.y + dy * fast) {
             g.y += dy * fast
         } else {
+            is_stopped = true
             if dx == 0 {
                 if can_stand(room, g.x - 6 * 256, g.y + dy * fast) && can_stand(room, g.x - fast, g.y) { g.x -= fast }
                 if can_stand(room, g.x + 6 * 256, g.y + dy * fast) && can_stand(room, g.x + fast, g.y) { g.x += fast }
             }
         }
     }
+    if is_stopped { lean(mut g) } else { g.push = 0 }
 
     let x: i32 = g.x >> 8
     let y: i32 = (g.y >> 8) - TOP
@@ -439,6 +304,59 @@ fn walk(mut g: Game) -> bool {
     if y < 5 { return leave(mut g, kit.UP) }
     if y > 122 { return leave(mut g, kit.DOWN) }
     false
+}
+
+fn side_way(dx: i32) -> u32 { if dx > 0 { kit.RIGHT } else { kit.LEFT } }
+
+fn end_way(dy: i32) -> u32 { if dy > 0 { kit.DOWN } else { kit.UP } }
+
+/// Somebody walks against something: a locked door opens with the key, and a shelf on wheels begins to roll.
+fn lean(mut g: Game) {
+    let at: u64 = g.here.to_u64()
+    let ahead: i32 = square_of(g.x + across(g.face) * 11 * 256, g.y + along(g.face) * 11 * 256)
+    let what: u8 = square(g.room(), ahead % 12, ahead / 12)
+    if what == 'L' {
+        if g.has_key == 1 {
+            g.has_key = 0
+            let door: u32 = g.rooms[at].lock
+            g.rooms[at].lock = 0
+            g.rooms[beside(g.here, door).to_u64()].lock = 0
+            win(mut g, 50)
+            g.head.say(kit.GOOD, 67)
+            g.sparks.burst(mut g.head, g.x >> 8, (g.y >> 8) - 6, 10, 260, 'y')
+        } else {
+            if g.words_left == 0 { tell(mut g, LOCKED, 120) }
+        }
+    }
+    if what != 'W' {
+        g.push = 0
+        return
+    }
+    g.push += 1
+    if g.push < LEAN { return }
+    g.push = 0
+    let way: i32 = across(g.face) + along(g.face) * 12
+    let room: Room = g.room()
+    let to: i32 = room.special_at + way
+    let is_taken: bool = (room.has_page == 1 && to == room.page) || (room.has_key == 1 && to == room.key_at)
+        || (room.thing != NOTHING && to == room.thing_at)
+    if !is_free(room, to) || to % 12 < 1 || to % 12 > 10 || to < 12 || to > 83 || is_taken { return }
+    g.rooms[at].special_at = to
+    g.roll = 8
+    g.roll_way = g.face
+    g.head.say(kit.KNOCK, 48)
+    // Whoever sits there is pressed flat.
+    for i in 0..4 {
+        if g.foes[i].kind == BLOT && square_of(g.foes[i].x, g.foes[i].y) == to { win_foe(mut g, i, 30) }
+    }
+    if to == room.plate {
+        g.rooms[at].is_done = 1
+        g.rooms[at].gate = 0
+        win(mut g, 80)
+        g.head.say(kit.GOOD, 64)
+    } else {
+        if kit.abs(way) == 12 { tell(mut g, WRONG_WAY, 170) }
+    }
 }
 
 fn leave(mut g: Game, way: u32) -> bool {
@@ -469,51 +387,55 @@ fn win(mut g: Game, points: i32) {
     g.points.show(g.x >> 8, (g.y >> 8) - 22, points, 'z')
 }
 
+/// Whether one stands below the window or the lamp on the wall and looks at it.
+fn is_at_wall(g: Game) -> bool {
+    let room: Room = g.room()
+    let is_there: bool = (room.special == DRAUGHT || room.special == DARK_ROOM) && room.is_done == 0
+    is_there && g.face == kit.UP && kit.abs((g.x >> 8) - room.special_at * SQUARE - 8) < 14 && (g.y >> 8) < TOP + 34
+}
+
+/// The shutter closes, or the lamp on the wall burns.
+fn mend(mut g: Game) {
+    g.rooms[g.here.to_u64()].is_done = 1
+    win(mut g, 40)
+    g.head.say(kit.GOOD, 60)
+    g.sparks.burst(mut g.head, g.room().special_at * SQUARE + 8, TOP + 10, 10, 260, 'z')
+}
+
+/// The number on a false copy.
+fn false_number(g: Game) -> i32 {
+    let turned: i32 = g.claim % 10 * 10 + g.claim / 10
+    if turned != g.claim { turned } else { if g.claim > 88 { g.claim - 9 } else { g.claim + 9 } }
+}
+
 fn pick_up(mut g: Game) {
     let at: u64 = g.here.to_u64()
     let room: Room = g.rooms[at]
     let x: i32 = g.x >> 8
     let y: i32 = g.y >> 8
     if room.has_page == 1 && away(g, room.page) < 12 {
-        g.rooms[at].has_page = 0
-        let pages: i32 = 0
-        for r in g.rooms { pages += r.has_page }
-        if room.thread != 0 {
-            win(mut g, 50)
-            g.head.say(kit.PICK, 72)
-            g.sparks.burst(mut g.head, x, y - 6, 8, 220, 'w')
-            if g.floor == 1 && g.words == FLOOR { tell(mut g, COPY_FOUND, 240) }
-        } else {
-            win(mut g, 150 + 100 * g.floor)
-            g.head.say(kit.FANFARE, 60)
-            g.rooms[at].thing = STAIRS
-            tell(mut g, SOURCE_FOUND, 200)
-            g.glow = 120
-            // In so much light the blots dry up.
-            for f in mut g.foes { if f.kind == BLOT { f.strong = 0 } }
-            for i in 0..4 {
-                if g.foes[i].kind == BLOT { splash(mut g, i) }
-            }
-        }
-        if pages == 0 {
-            // Somebody who reads everything is worth more.
-            win(mut g, 100 * g.floor)
-            g.head.say(kit.GOOD, 64)
-            if room.thread != 0 { tell(mut g, ALL_READ, 150) }
-        }
+        read_page(mut g)
+        room = g.rooms[at]
+    }
+    if room.special == FALSE_COPY && room.is_done == 0 && away(g, room.special_at) < 11 {
+        // The ink of a false copy was not dry.
+        g.rooms[at].is_done = 1
+        g.oil = kit.max(g.oil - FALSE_COSTS, 0)
+        g.head.say(kit.BAD, 67)
+        g.sparks.burst(mut g.head, x, y - 6, 14, 380, 'i')
+        tell(mut g, FALSE_FOUND, 170)
+    }
+    if room.has_key == 1 && away(g, room.key_at) < 11 {
+        g.rooms[at].has_key = 0
+        g.has_key = 1
+        win(mut g, 30)
+        g.head.say(kit.PICK, 76)
+        g.sparks.burst(mut g.head, x, y - 6, 8, 240, 'y')
+        tell(mut g, KEY_FOUND, 130)
     }
     if room.thing == NOTHING || room.thing == LID || away(g, room.thing_at) > 10 { return }
     if room.thing == STAIRS {
-        // What is left in the lamp counts.
-        win(mut g, g.oil / 60 * 2)
-        g.head.say(kit.GOOD, 60)
-        g.floor += 1
-        g.head.mark = g.floor.to_u32()
-        g.hearts = kit.min(g.hearts + 1, HEARTS)
-        g.oil = kit.min(g.oil + 600, FULL)
-        g.glow = 0
-        g.swing = 0
-        make_floor(mut g)
+        go_down(mut g)
         return
     }
     g.rooms[at].thing = NOTHING
@@ -529,215 +451,90 @@ fn pick_up(mut g: Game) {
     }
 }
 
-// ---- The creatures ----
-
-/// Whether the blotter would hit it: it covers a box in front of the player.
-fn reaches(g: Game, f: Foe) -> bool {
-    let dx: i32 = (f.x >> 8) - (g.x >> 8) - across(g.face) * 13
-    let dy: i32 = (f.y >> 8) - (g.y >> 8) - along(g.face) * 13
-    kit.abs(dx) < 14 && kit.abs(dy) < 14
-}
-
-/// A blot is gone.
-fn splash(mut g: Game, i: u64) {
-    let f: Foe = g.foes[i]
-    g.sparks.burst(mut g.head, f.x >> 8, f.y >> 8, 14, 420, if f.kind == MOTH { 'A' } else { 'i' })
-    g.foes[i].kind = 0
-}
-
-fn foe_step(mut g: Game, i: u64) {
-    let f: Foe = g.foes[i]
-    let room: Room = g.rooms[g.here.to_u64()]
-    f.dazed = kit.max(f.dazed - 1, 0)
-    let dx: i32 = (g.x - f.x) >> 8
-    let dy: i32 = (g.y - f.y) >> 8
-    let far: i32 = kit.length(dx, dy)
-
-    if g.swing > 5 && g.swing < 17 && f.dazed == 0 && reaches(g, f) {
-        f.dazed = 26
-        if f.kind == BEETLE {
-            f.wait = 150
-            g.head.say(kit.TICK, 60)
-        } else {
-            f.strong -= 1
-            f.vx = across(g.face) * 420
-            f.vy = along(g.face) * 420
-            g.head.say(kit.KNOCK, 60)
-            if f.strong < 1 {
-                g.head.score += 20
-                g.points.show(f.x >> 8, (f.y >> 8) - 12, 20, 's')
-                g.foes[i] = f
-                splash(mut g, i)
-                return
-            }
+fn read_page(mut g: Game) {
+    let at: u64 = g.here.to_u64()
+    let is_source: bool = g.rooms[at].is_source == 1
+    g.rooms[at].has_page = 0
+    // Next to the true page the false one can be seen through.
+    if g.rooms[at].special == FALSE_COPY { g.rooms[at].is_done = 1 }
+    let pages: i32 = 0
+    for r in g.rooms { pages += r.has_page }
+    if is_source {
+        g.sources -= 1
+        g.glow = 120
+        // In so much light the blots dry up.
+        for i in 0..4 {
+            if g.foes[i].kind == BLOT { splash(mut g, i) }
         }
     }
-
-    if f.kind == BEETLE {
-        // Straight on, and to the right at every wall. A stopped one winds itself up again.
-        if f.wait > 0 {
-            f.wait -= 1
-        } else {
-            if g.quiet == 0 {
-                if can_stand(room, f.x + f.vx * 4, f.y + f.vy * 4) {
-                    f.x += f.vx
-                    f.y += f.vy
-                } else {
-                    let turned: i32 = -f.vy
-                    f.vy = f.vx
-                    f.vx = turned
-                }
-            }
-        }
-    }
-    if f.kind == MOTH && g.quiet == 0 {
-        // Not straight, but to the light.
-        let angle: i32 = kit.direction(dx, dy) + kit.sin(g.head.time.to_i32() * 5) / 5
-        let fast: i32 = kit.min(110 + g.floor * 6, 200)
-        f.x += kit.cos(angle) * fast / 256
-        f.y += kit.sin(angle) * fast / 256
-        if far < 7 {
-            g.oil = kit.max(g.oil - 500, 0)
-            g.head.say(kit.THUD, 72)
-            g.foes[i] = f
-            splash(mut g, i)
-            return
-        }
-    }
-    if f.kind == BLOT {
-        if f.dazed == 0 && g.quiet == 0 {
-            // Without oil the whole room is theirs.
-            let is_dark: bool = g.oil == 0
-            let sees: i32 = if is_dark { 200 } else { kit.min(38 + g.floor * 6, 80) }
-            let fast: i32 = kit.min(84 + g.floor * 13, 270) + (if is_dark { 50 } else { 0 })
-            f.wait -= 1
-            if f.wait <= 0 {
-                f.wait = g.head.between(18, 44)
-                let angle: i32 = if far < sees { kit.direction(dx, dy) + g.head.between(-14, 14) } else { g.head.below(256) }
-                let speed: i32 = if far < sees { fast } else { 70 }
-                f.vx = kit.cos(angle) * speed / 256
-                f.vy = kit.sin(angle) * speed / 256
-            }
-        }
-        if g.quiet == 0 {
-            if can_stand(room, f.x + f.vx, f.y) { f.x += f.vx } else { f.vx = -f.vx / 2 }
-            if can_stand(room, f.x, f.y + f.vy) { f.y += f.vy } else { f.vy = -f.vy / 2 }
-            // Not out through a door.
-            f.x = kit.clamp(f.x, 22 * 256, 170 * 256)
-            f.y = kit.clamp(f.y, (TOP + 20) * 256, (TOP + 108) * 256)
-            if f.dazed > 0 {
-                f.vx = f.vx * 7 / 8
-                f.vy = f.vy * 7 / 8
-            }
-        }
-    }
-    g.foes[i] = f
-
-    let is_awake: bool = f.dazed == 0 && g.quiet == 0 && (f.kind == BLOT || (f.kind == BEETLE && f.wait == 0))
-    if is_awake && g.safe == 0 && kit.abs(dx) < 10 && kit.abs(dy) < 9 {
-        g.hearts -= 1
-        g.safe = 90
-        g.shaking = 10
-        g.head.say(kit.BAD, 60)
-        g.sparks.burst(mut g.head, g.x >> 8, (g.y >> 8) - 6, 12, 380, 'r')
-        if f.kind == BLOT {
-            g.foes[i].vx = -f.vx * 2
-            g.foes[i].vy = -f.vy * 2
-            g.foes[i].dazed = 30
-        }
-        if g.hearts == 0 { g.dying = 1 }
-    }
-}
-
-// ---- What a careful player would do ----
-
-@export("g_robot") pub fn g_robot(g: Game) -> u32 {
-    if g.slide > 0 || g.dying > 0 { return 0 }
-    let room: Room = g.rooms[g.here.to_u64()]
-    let x: i32 = g.x >> 8
-    let y: i32 = (g.y >> 8) - TOP
-
-    // The nearest creature that is awake.
-    let near: i32 = 34
-    let dx: i32 = 0
-    let dy: i32 = 0
-    for f in g.foes {
-        let far: i32 = kit.length((f.x >> 8) - x, (f.y >> 8) - TOP - y)
-        let is_awake: bool = f.kind == BLOT || f.kind == MOTH || (f.kind == BEETLE && f.wait < 40)
-        if is_awake && far < near {
-            near = far
-            dx = (f.x >> 8) - x
-            dy = (f.y >> 8) - TOP - y
-        }
-    }
-    if near < 34 {
-        let is_flat: bool = kit.abs(dx) > kit.abs(dy)
-        let side: u32 = if dx > 0 { kit.RIGHT } else { kit.LEFT }
-        let end: u32 = if dy > 0 { kit.DOWN } else { kit.UP }
-        let way: u32 = if is_flat { side } else { end }
-        let aside: i32 = if is_flat { kit.abs(dy) } else { kit.abs(dx) }
-        // Not straight ahead: a step to the side brings it there. While the blotter swings, back off.
-        if g.swing > 0 { return back(way) }
-        if aside > 11 && near > 16 { return if is_flat { end } else { side } }
-        if way != g.face { return way }
-        if near < 26 { return if g.head.held & kit.FIRE == 0 { kit.FIRE } else { 0 } }
-        return 0
-    }
-
-    // Where to: the page, then what is useful, then the stairs or the door at the end of the thread.
-    let goal: i32 = 0
-    if room.has_page == 1 {
-        goal = room.page
+    if is_source && g.sources == 0 {
+        win(mut g, 150 + 100 * g.level())
+        g.head.say(kit.FANFARE, 60)
+        g.rooms[at].thing = STAIRS
+        aim(mut g, g.here)
+        tell(mut g, SOURCE_FOUND, 200)
     } else {
-        if room.thread == 0 || room.thing == CHAI || (room.thing == OIL && g.oil < FULL - CAN / 2) {
-            goal = room.thing_at
-        } else {
-            goal = 3 * 12 + 5 + across(room.thread) * 6 + along(room.thread) * 4 * 12
-            if room.thread == kit.LEFT { goal += 1 }
-            if room.thread == kit.UP { goal += 12 }
-        }
-    }
-
-    // How many squares each square is from there.
-    let far: [i32; 96] = [99; 96]
-    far[goal.to_u64()] = 0
-    let is_new: bool = true
-    while is_new {
-        is_new = false
-        for at in 0i32..96 {
-            let cx: i32 = at % 12
-            let cy: i32 = at / 12
-            if square(room, cx, cy) == '.' {
-                let least: i32 = far[at.to_u64()]
-                if cx > 0 { least = kit.min(least, far[(at - 1).to_u64()] + 1) }
-                if cx < 11 { least = kit.min(least, far[(at + 1).to_u64()] + 1) }
-                if cy > 0 { least = kit.min(least, far[(at - 12).to_u64()] + 1) }
-                if cy < 7 { least = kit.min(least, far[(at + 12).to_u64()] + 1) }
-                if least < far[at.to_u64()] {
-                    far[at.to_u64()] = least
-                    is_new = true
-                }
+        win(mut g, if is_source { 100 + 50 * g.level() } else { 50 })
+        g.head.say(if is_source { kit.GOOD } else { kit.PICK }, 72)
+        g.sparks.burst(mut g.head, g.x >> 8, (g.y >> 8) - 6, 8, 220, 'w')
+        if is_source {
+            for i in 0i32..9 {
+                if g.rooms[i.to_u64()].is_source == 1 && g.rooms[i.to_u64()].has_page == 1 { aim(mut g, i) }
             }
+            tell(mut g, HALF_FOUND, 200)
         }
+        if g.level() == 1 && g.words == FLOOR { tell(mut g, COPY_FOUND, 240) }
     }
-    let cx: i32 = kit.clamp(x >> 4, 0, 11)
-    let cy: i32 = kit.clamp(y >> 4, 0, 7)
-    let at: i32 = cy * 12 + cx
-    let best: i32 = at
-    if cx > 0 && far[(at - 1).to_u64()] < far[best.to_u64()] { best = at - 1 }
-    if cx < 11 && far[(at + 1).to_u64()] < far[best.to_u64()] { best = at + 1 }
-    if cy > 0 && far[(at - 12).to_u64()] < far[best.to_u64()] { best = at - 12 }
-    if cy < 7 && far[(at + 12).to_u64()] < far[best.to_u64()] { best = at + 12 }
-    if best == at && room.has_page == 0 && room.thread != 0 && far[at.to_u64()] == 0 && goal != room.thing_at {
-        return room.thread
+    if pages == 0 {
+        // Somebody who reads everything is worth more.
+        win(mut g, 100 * g.level())
+        g.head.say(kit.GOOD, 64)
+        if !is_source { tell(mut g, ALL_READ, 150) }
     }
-
-    let to_x: i32 = best % 12 * SQUARE + 8
-    let to_y: i32 = best / 12 * SQUARE + 8
-    let buttons: u32 = 0
-    if to_x > x + 1 { buttons |= kit.RIGHT }
-    if to_x < x - 1 { buttons |= kit.LEFT }
-    if to_y > y + 1 { buttons |= kit.DOWN }
-    if to_y < y - 1 { buttons |= kit.UP }
-    buttons
 }
+
+fn go_down(mut g: Game) {
+    // What is left in the lamp counts.
+    win(mut g, g.oil / 60 * 2)
+    g.head.say(kit.GOOD, 60)
+    if g.level() == kit.LEVELS { g.scene = 1 }
+    g.head.level = kit.min(g.level() + 1, 9999).to_u32()
+    g.head.mark = g.head.level
+    g.hearts = kit.min(g.hearts + 1, HEARTS)
+    g.oil = kit.min(g.oil + 1200, FULL)
+    g.glow = 0
+    g.swing = 0
+    make_floor(mut g)
+}
+
+/// A heart is lost.
+fn hurt(mut g: Game) {
+    g.hearts -= 1
+    g.safe = 90
+    g.shaking = 10
+    g.head.say(kit.BAD, 60)
+    g.sparks.burst(mut g.head, g.x >> 8, (g.y >> 8) - 6, 12, 380, 'r')
+    if g.hearts == 0 { g.dying = 1 }
+}
+
+/// The big stamp: its shadow stays where one just was, and then it comes down.
+fn stamp_step(mut g: Game) {
+    g.stamp += 1
+    if g.stamp == 1 {
+        g.stamp_x = g.x >> 8
+        g.stamp_y = g.y >> 8
+    }
+    if g.stamp == FALLS {
+        g.head.say(kit.THUD, 48)
+        g.shaking = 5
+        for i in 0..4 {
+            let f: Foe = g.foes[i]
+            if f.kind == BLOT && is_stamped(g, f.x >> 8, f.y >> 8) { win_foe(mut g, i, 30) }
+        }
+        if g.safe == 0 && is_stamped(g, g.x >> 8, g.y >> 8) { hurt(mut g) }
+    }
+    // The deeper, the shorter the pause.
+    if g.stamp > LIFTS + kit.ramp(g.level(), 60, 24) { g.stamp = 0 }
+}
+
+fn is_stamped(g: Game, x: i32, y: i32) -> bool { kit.abs(x - g.stamp_x) < 17 && kit.abs(y - g.stamp_y) < 13 }

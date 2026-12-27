@@ -11,7 +11,7 @@ export const HERE = new URL("..", import.meta.url);
 export const COLOURS = JSON.parse(readFileSync(new URL("colours.json", HERE), "utf8"));
 
 /** The words at the front of the memory of a game, in the order of kit/head.blood. */
-const HEAD = ["score", "mark", "over", "sound", "time", "seed", "calm", "held", "pressed", "x", "y"];
+const HEAD = ["score", "mark", "over", "sound", "time", "seed", "calm", "held", "pressed", "x", "y", "level", "tempo"];
 const GUARD = 64;
 const modules = new Map();
 
@@ -34,9 +34,9 @@ export function facts(name) {
   };
 }
 
-/** One game that is being played. `dirt` is what lies in its memory before it begins. */
+/** One game that is being played, from `level` on. `dirt` is what lies in its memory before it begins. */
 export class Play {
-  constructor(name, seed, { calm = 0, dirt = 0 } = {}) {
+  constructor(name, seed, { calm = 0, dirt = 0, level = 1 } = {}) {
     const instance = new WebAssembly.Instance(load(name).module, {});
     this.game = instance.exports;
     this.game.__wasm_call_ctors?.();
@@ -48,7 +48,7 @@ export class Play {
     this.bytes().fill(0xa5, this.state + this.size, this.state + this.size + GUARD);
     this.bytes().fill(dirt, this.picture, this.picture + WIDE * HIGH);
     this.bytes().fill(0xa5, this.picture + WIDE * HIGH, this.picture + WIDE * HIGH + GUARD);
-    this.game.g_new(this.state, seed >>> 0, calm);
+    this.game.g_new(this.state, seed >>> 0, calm + level * 256);
     this.steps = 0;
   }
 
@@ -69,6 +69,12 @@ export class Play {
   robot() {
     const answer = this.game.g_robot(this.state) >>> 0;
     return [answer & 255, (answer >>> 8) & 255, (answer >>> 16) & 255];
+  }
+
+  /** What the four voices do at a sixteenth: tune, second voice, bass and drum. */
+  music(beat) {
+    const answer = this.game.g_music(this.state, beat) >>> 0;
+    return [answer & 255, (answer >>> 8) & 255, (answer >>> 16) & 255, answer >>> 24];
   }
 
   head() {

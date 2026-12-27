@@ -1,0 +1,301 @@
+// The creatures of the archive.
+
+namespace source
+
+const BLOT: i32 = 1
+const BEETLE: i32 = 2
+/// Flies over the shelves to the light, and drinks the oil.
+const MOTH: i32 = 3
+/// Stands still and copies blots.
+const COPIER: i32 = 4
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Foe {
+    kind: i32
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    /// Steps until it thinks again, until a beetle has wound itself up, or until a machine makes the next copy.
+    wait: i32
+    /// How often it still has to be hit.
+    strong: i32
+    /// Steps that it was hit ago.
+    dazed: i32
+}
+
+fn no_foe() -> Foe { Foe.default() }
+
+/// Puts the creatures of the room into their places, away from the player.
+fn wake(mut g: Game) {
+    let at: u64 = g.here.to_u64()
+    g.rooms[at].is_seen = 1
+    // A shelf that stands wrong rolls back.
+    if g.rooms[at].special == WHEELS && g.rooms[at].is_done == 0 { g.rooms[at].special_at = g.rooms[at].start }
+    let room: Room = g.rooms[at]
+    let mine: i32 = square_of(g.x, g.y)
+    for i in 0i32..6 {
+        let foe: Foe = no_foe()
+        if i < room.blots {
+            foe.kind = BLOT
+            foe.strong = if g.head.chance(g.plan.big, 100) { 2 } else { 1 }
+        }
+        if i == 4 && room.beetles > 0 {
+            foe.kind = BEETLE
+            foe.vx = if g.head.chance(1, 2) { 200 } else { -200 }
+        }
+        if i == 5 && room.moths > 0 { foe.kind = MOTH }
+        if i == 5 && room.special == MACHINE && room.is_done == 0 {
+            foe.kind = COPIER
+            foe.strong = 3
+            foe.wait = 150
+        }
+        if foe.kind > 0 {
+            let place: i32 = if foe.kind == COPIER { room.special_at } else { free_square(mut g.head, room, mine, 5) }
+            foe.x = (place % 12 * SQUARE + 8) * 256
+            foe.y = (place / 12 * SQUARE + 8 + TOP) * 256
+        }
+        g.foes[i.to_u64()] = foe
+    }
+    let nest: i32 = if room.special == WORM { free_square(mut g.head, room, mine, 6) } else { 0 }
+    for w in mut g.worm { w = nest }
+    g.worm_long = kit.ramp(g.level(), 3, 7)
+    g.worm_step = 0
+    g.stamp = 0
+    g.stamp_x = 0
+    g.stamp_y = 0
+    g.push = 0
+    g.roll = 0
+    g.roll_way = kit.RIGHT
+    g.quiet = 40
+}
+
+/// Whether the blotter hits something at a place: it covers a box in front of the player.
+fn reaches(g: Game, x: i32, y: i32) -> bool {
+    let dx: i32 = x - (g.x >> 8) - across(g.face) * 13
+    let dy: i32 = y - (g.y >> 8) - along(g.face) * 13
+    kit.abs(dx) < 14 && kit.abs(dy) < 14
+}
+
+fn is_swinging(g: Game) -> bool { g.swing > 5 && g.swing < 17 }
+
+/// A creature is gone.
+fn splash(mut g: Game, i: u64) {
+    let f: Foe = g.foes[i]
+    let c: u8 = match f.kind {
+        MOTH => 'A'
+        COPIER => 'g'
+        _ => 'i'
+    }
+    g.sparks.burst(mut g.head, f.x >> 8, f.y >> 8, 14, 420, c)
+    g.foes[i].kind = 0
+}
+
+/// The same, for points.
+fn win_foe(mut g: Game, i: u64, points: i32) {
+    let f: Foe = g.foes[i]
+    g.head.score += points.to_u32()
+    g.points.show(f.x >> 8, (f.y >> 8) - 12, points, 's')
+    splash(mut g, i)
+}
+
+fn foe_step(mut g: Game, i: u64) {
+    let f: Foe = g.foes[i]
+    f.dazed = kit.max(f.dazed - 1, 0)
+    let is_hit: bool = is_swinging(g) && f.dazed == 0 && reaches(g, f.x >> 8, f.y >> 8)
+    if is_hit {
+        f.dazed = 26
+        if f.kind == BEETLE {
+            f.wait = 150
+            g.head.say(kit.TICK, 60)
+        } else {
+            f.strong -= 1
+            f.vx = across(g.face) * 420
+            f.vy = along(g.face) * 420
+            g.head.say(kit.KNOCK, 60)
+        }
+    }
+    g.foes[i] = f
+    if is_hit && f.kind != BEETLE && f.strong < 1 {
+        if f.kind == COPIER { g.rooms[g.here.to_u64()].is_done = 1 }
+        win_foe(mut g, i, if f.kind == COPIER { 100 } else { 20 })
+        return
+    }
+    if g.quiet > 0 { return }
+    match f.kind {
+        BEETLE => beetle_step(mut g, i)
+        MOTH => moth_step(mut g, i)
+        COPIER => copier_step(mut g, i)
+        _ => blot_step(mut g, i)
+    }
+    f = g.foes[i]
+    let is_awake: bool = f.dazed == 0 && (f.kind == BLOT || (f.kind == BEETLE && f.wait == 0))
+    if is_awake && g.safe == 0 && kit.abs(g.x - f.x) < 10 * 256 && kit.abs(g.y - f.y) < 9 * 256 {
+        if f.kind == BLOT {
+            g.foes[i].vx = -f.vx * 2
+            g.foes[i].vy = -f.vy * 2
+            g.foes[i].dazed = 30
+        }
+        hurt(mut g)
+    }
+}
+
+/// Straight on, and to the right at every wall. A stopped one winds itself up again.
+fn beetle_step(mut g: Game, i: u64) {
+    let f: Foe = g.foes[i]
+    if f.wait > 0 {
+        f.wait -= 1
+    } else {
+        if can_stand(g.room(), f.x + f.vx * 4, f.y + f.vy * 4) {
+            f.x += f.vx
+            f.y += f.vy
+        } else {
+            let turned: i32 = -f.vy
+            f.vy = f.vx
+            f.vx = turned
+        }
+    }
+    g.foes[i] = f
+}
+
+/// To the light, but not straight.
+fn moth_step(mut g: Game, i: u64) {
+    let f: Foe = g.foes[i]
+    let dx: i32 = (g.x - f.x) >> 8
+    let dy: i32 = (g.y - f.y) >> 8
+    let angle: i32 = kit.direction(dx, dy) + kit.sin(g.head.time.to_i32() * 5) / 5
+    let fast: i32 = kit.ramp(g.level(), 100, 200)
+    f.x += kit.cos(angle) * fast / 256
+    f.y += kit.sin(angle) * fast / 256
+    g.foes[i] = f
+    if kit.length(dx, dy) < 7 {
+        g.oil = kit.max(g.oil - 500, 0)
+        g.head.say(kit.THUD, 72)
+        splash(mut g, i)
+    }
+}
+
+/// Makes a new blot now and then, as long as there is room for one.
+fn copier_step(mut g: Game, i: u64) {
+    g.foes[i].wait -= 1
+    if g.foes[i].wait > 0 { return }
+    g.foes[i].wait = 230
+    for slot in 0..4 {
+        if g.foes[slot].kind == 0 {
+            let copy: Foe = no_foe()
+            copy.kind = BLOT
+            copy.strong = 1
+            copy.x = g.foes[i].x
+            copy.y = g.foes[i].y
+            copy.dazed = 24
+            g.foes[slot] = copy
+            g.head.say(kit.TICK, 48)
+            return
+        }
+    }
+}
+
+fn blot_step(mut g: Game, i: u64) {
+    let f: Foe = g.foes[i]
+    let room: Room = g.room()
+    let dx: i32 = (g.x - f.x) >> 8
+    let dy: i32 = (g.y - f.y) >> 8
+    if f.dazed == 0 {
+        // Without oil the whole room is theirs.
+        let is_dark: bool = g.oil == 0
+        let sees: i32 = if is_dark { 200 } else { g.plan.sees }
+        let fast: i32 = g.plan.fast + (if is_dark { 40 } else { 0 })
+        f.wait -= 1
+        if f.wait <= 0 {
+            f.wait = g.head.between(18, 44)
+            let is_near: bool = kit.length(dx, dy) < sees
+            let angle: i32 = if is_near { kit.direction(dx, dy) + g.head.between(-14, 14) } else { g.head.below(256) }
+            let speed: i32 = if is_near { fast } else { 70 }
+            f.vx = kit.cos(angle) * speed / 256
+            f.vy = kit.sin(angle) * speed / 256
+        }
+    }
+    if can_stand(room, f.x + f.vx, f.y) { f.x += f.vx } else { f.vx = -f.vx / 2 }
+    if can_stand(room, f.x, f.y + f.vy) { f.y += f.vy } else { f.vy = -f.vy / 2 }
+    // Not out through a door.
+    f.x = kit.clamp(f.x, 22 * 256, 170 * 256)
+    f.y = kit.clamp(f.y, (TOP + 20) * 256, (TOP + 108) * 256)
+    if f.dazed > 0 {
+        f.vx = f.vx * 7 / 8
+        f.vy = f.vy * 7 / 8
+    }
+    g.foes[i] = f
+}
+
+// ---- The bookworm ----
+
+/// Steps that it takes from one square to the next.
+fn worm_pace(g: Game) -> i32 { kit.ramp(g.level(), 24, 13) }
+
+/// Where a part of the worm is, in dots. 0 is its head, `worm_long - 1` its tail.
+fn worm_part(g: Game, part: i32) -> (i32, i32) {
+    let to: i32 = g.worm[part.to_u64()]
+    let from: i32 = g.worm[(part + 1).to_u64()]
+    let pace: i32 = worm_pace(g)
+    let x: i32 = (from % 12 * (pace - g.worm_step) + to % 12 * g.worm_step) * SQUARE / pace + 8
+    let y: i32 = (from / 12 * (pace - g.worm_step) + to / 12 * g.worm_step) * SQUARE / pace + 8 + TOP
+    (x, y)
+}
+
+fn tail_in_reach(g: Game) -> bool {
+    let room: Room = g.room()
+    if room.special != WORM || room.is_done == 1 { return false }
+    let tail: (i32, i32) = worm_part(g, g.worm_long - 1)
+    reaches(g, tail.0, tail.1)
+}
+
+fn worm_step(mut g: Game) {
+    g.worm_step += 1
+    if g.worm_step >= worm_pace(g) {
+        g.worm_step = 0
+        let next: i32 = worm_way(mut g)
+        for i in 0i32..7 { g.worm[(7 - i).to_u64()] = g.worm[(6 - i).to_u64()] }
+        g.worm[0] = next
+    }
+    if g.swing == 11 && tail_in_reach(g) {
+        let tail: (i32, i32) = worm_part(g, g.worm_long - 1)
+        g.worm_long -= 1
+        g.head.say(kit.KNOCK, 67)
+        g.sparks.burst(mut g.head, tail.0, tail.1, 10, 340, 'p')
+        g.head.score += 20
+        g.points.show(tail.0, tail.1 - 12, 20, 's')
+        if g.worm_long < 2 {
+            g.rooms[g.here.to_u64()].is_done = 1
+            win(mut g, 100)
+            g.head.say(kit.GOOD, 62)
+            return
+        }
+    }
+    if g.safe > 0 { return }
+    for i in 0i32..g.worm_long {
+        let one: (i32, i32) = worm_part(g, i)
+        if g.safe == 0 && kit.abs(one.0 - (g.x >> 8)) < 9 && kit.abs(one.1 - (g.y >> 8)) < 9 { hurt(mut g) }
+    }
+}
+
+/// Where its head goes next: mostly straight on, never back, unless there is no other way.
+fn worm_way(mut g: Game) -> i32 {
+    let room: Room = g.room()
+    let at: i32 = g.worm[0]
+    let was: i32 = g.worm[1]
+    let on: i32 = at + at - was
+    if on != at && can_crawl(room, on) && g.head.chance(3, 4) { return on }
+    let first: i32 = g.head.below(4)
+    for i in 0i32..4 {
+        let way: u32 = 1 << ((first + i) & 3).to_u32()
+        let to: i32 = at + across(way) + along(way) * 12
+        if to != was && can_crawl(room, to) { return to }
+    }
+    if can_crawl(room, was) { was } else { at }
+}
+
+fn can_crawl(room: Room, at: i32) -> bool {
+    let is_inside: bool = at > 11 && at < 84 && at % 12 > 0 && at % 12 < 11
+    is_inside && is_free(room, at)
+}
