@@ -1,0 +1,329 @@
+// How a firefly flies, what is in its way, and what a careful player would do about it.
+//
+// Everything that moves by itself is where the clock of the house says. So the robot can look ahead, and the picture and
+// the rules always mean the same place.
+
+namespace windows
+
+// What a firefly met in a step, besides the number of a place.
+const NOTHING: i32 = -1
+const EDGE: i32 = -2
+const THE_MOTH: i32 = -3
+const THE_CAT: i32 = -4
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Fly {
+    is_there: i32
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    /// The side of the thing that it touched last.
+    side: i32
+    /// Steps in which the moth and the cat let it alone, after they have pushed it away.
+    free: i32
+}
+
+fn no_fly() -> Fly { Fly.default() }
+
+fn fly_off(x: i32, y: i32, angle: i32, fast: i32) -> Fly {
+    Fly { is_there: 1, x, y, vx: kit.cos(angle) * fast / 256, vy: kit.sin(angle) * fast / 256, side: BELOW, free: 0 }
+}
+
+// ---- What moves ----
+
+/// How far the lift is from its middle, in dots.
+fn lift_at(h: House, clock: i32) -> i32 { if h.lift < 0 { 0 } else { kit.sin(clock / 2) * 11 / 256 } }
+
+/// The middle of a sail's window. A windmill needs 13 seconds to turn around.
+const HUB_X: i32 = 96
+const HUB_Y: i32 = 50
+
+fn sail_at(which: i32, clock: i32) -> (i32, i32) {
+    let angle: i32 = clock / 3 + which * 64 + 32
+    (HUB_X + kit.cos(angle) * 23 / 256, HUB_Y + kit.sin(angle) * 23 / 256)
+}
+
+/// The moth goes around the house.
+fn moth_at(clock: i32) -> (i32, i32) {
+    let angle: i32 = clock * 2 / 5 + 150
+    (96 + kit.cos(angle) * 74 / 256, 58 + kit.sin(angle) * 34 / 256)
+}
+
+/// The cat goes to and fro on its ledge.
+const LEDGE_Y: i32 = 108
+
+fn cat_at(clock: i32) -> i32 {
+    let part: i32 = clock % 576
+    24 + (if part < 288 { part } else { 576 - part }) / 2
+}
+
+fn cat_way(clock: i32) -> i32 { if clock % 576 < 288 { 1 } else { -1 } }
+
+/// The wind comes every nine seconds. First the leaves show it, then it blows.
+const GUST: i32 = 540
+
+fn wind_way(h: House, clock: i32) -> i32 { if kit.hash(h.level * 31 + clock / GUST) & 1 == 0 { -1 } else { 1 } }
+
+/// Steps since the first leaves of a gust. It blows from 70 on. Below 0 there is none.
+fn gust_at(h: House, clock: i32) -> i32 { if h.plan.wind == 1 { clock % GUST - 360 } else { -1 } }
+
+/// The middle of a window as it is now, in dots.
+fn window_at(h: House, place: i32, clock: i32) -> (i32, i32) {
+    if place > 65 { return sail_at(place - 66, clock) }
+    (middle_x(place), middle_y(place) + (if place % 11 == h.lift { lift_at(h, clock) } else { 0 }))
+}
+
+// ---- What a firefly touches ----
+
+/// The place whose window covers a dot, or NOTHING. There is a gap of two dots between two windows.
+fn place_at(h: House, dark: [i32], lift: i32, x: i32, y: i32) -> i32 {
+    let dx: i32 = x - HOUSE_X
+    if dx < 0 || dx >= 11 * WIDE_PLACE { return NOTHING }
+    let dy: i32 = y - HOUSE_Y - (if dx / WIDE_PLACE == h.lift { lift } else { 0 })
+    if dy < 0 || dy >= 6 * HIGH_PLACE { return NOTHING }
+    let col: i32 = dx % WIDE_PLACE
+    let row: i32 = dy % HIGH_PLACE
+    if col < 1 || col > 14 || row < 1 || row > 10 { return NOTHING }
+    let place: i32 = dy / HIGH_PLACE * 11 + dx / WIDE_PLACE
+    if dark[place.to_u64()] > 0 { place } else { NOTHING }
+}
+
+/// What a firefly of 5 by 5 dots touches. What is straight ahead comes before what is at its corners.
+fn touched(h: House, dark: [i32], clock: i32, x: i32, y: i32) -> i32 {
+    if y > HOUSE_Y + 6 * HIGH_PLACE + 2 { return NOTHING }
+    if h.plan.mill == 1 {
+        for i in 0i32..4 {
+            if dark[(66 + i).to_u64()] > 0 {
+                let at: (i32, i32) = sail_at(i, clock)
+                if kit.abs(x - at.0) < 9 && kit.abs(y - at.1) < 7 { return 66 + i }
+            }
+        }
+    }
+    let lift: i32 = lift_at(h, clock)
+    // A window is bigger than a firefly, so without a corner on it nothing is touched. Most of the time that is so.
+    if place_at(h, dark, lift, x - 2, y - 2) < 0 && place_at(h, dark, lift, x + 2, y - 2) < 0
+        && place_at(h, dark, lift, x - 2, y + 2) < 0 && place_at(h, dark, lift, x + 2, y + 2) < 0 { return NOTHING }
+    for i in 0i32..9 {
+        // Of a square of 3 by 3 first the four sides, 1, 3, 5 and 7, and then the rest.
+        let at: i32 = (i * 2 + 1) % 9
+        let place: i32 = place_at(h, dark, lift, x + (at % 3 - 1) * 2, y + (at / 3 - 1) * 2)
+        if place >= 0 { return place }
+    }
+    NOTHING
+}
+
+/// Moves a firefly by one step, and turns it around where it meets something. Tells what it met.
+fn glide(h: House, dark: [i32], clock: i32, mut f: Fly) -> i32 {
+    f.free = kit.max(f.free - 1, 0)
+    if gust_at(h, clock) > 70 { blow(h, clock, mut f) }
+    // A window that moves can come over a firefly. Then it is touched, and the firefly flies on.
+    let around: i32 = touched(h, dark, clock, f.x >> 8, f.y >> 8)
+    for _ in 0..3 {
+        let x: i32 = f.x + f.vx / 3
+        if x < 3 * 256 || x > (kit.WIDE - 3) * 256 {
+            f.vx = if x < 3 * 256 { kit.abs(f.vx) } else { -kit.abs(f.vx) }
+            return EDGE
+        }
+        let beside: i32 = if around < 0 { touched(h, dark, clock, x >> 8, f.y >> 8) } else { NOTHING }
+        if beside >= 0 {
+            f.side = if f.vx > 0 { FROM_LEFT } else { FROM_RIGHT }
+            f.vx = -f.vx
+            return beside
+        }
+        f.x = x
+        let y: i32 = f.y + f.vy / 3
+        // Where the second leaf hangs, the top is open.
+        if y < (TOP + 3) * 256 && h.plan.second == 0 {
+            f.vy = kit.abs(f.vy)
+            return EDGE
+        }
+        let ahead: i32 = if around < 0 { touched(h, dark, clock, f.x >> 8, y >> 8) } else { NOTHING }
+        if ahead >= 0 {
+            f.side = if f.vy < 0 { BELOW } else { ABOVE }
+            f.vy = -f.vy
+            return ahead
+        }
+        f.y = y
+    }
+    if around >= 0 {
+        f.side = INSIDE
+        return around
+    }
+    meet(h, clock, mut f)
+}
+
+/// The moth and the cat push a firefly away.
+fn meet(h: House, clock: i32, mut f: Fly) -> i32 {
+    if f.free > 0 { return NOTHING }
+    let x: i32 = f.x >> 8
+    let y: i32 = f.y >> 8
+    if h.plan.moth == 1 {
+        let at: (i32, i32) = moth_at(clock)
+        if kit.abs(x - at.0) < 11 && kit.abs(y - at.1) < 8 {
+            f.vy = if y < at.1 { -kit.abs(f.vy) } else { kit.abs(f.vy) }
+            if kit.abs(x - at.0) > 7 { f.vx = if x < at.0 { -kit.abs(f.vx) } else { kit.abs(f.vx) } }
+            f.free = 20
+            return THE_MOTH
+        }
+    }
+    if h.plan.cat == 1 && kit.abs(x - cat_at(clock)) < 11 && kit.abs(y - LEDGE_Y + 6) < 8 {
+        f.vy = -f.vy
+        f.free = 20
+        return THE_CAT
+    }
+    NOTHING
+}
+
+/// The wind bends the way of a firefly, but it stays as fast as before and never gets flat.
+fn blow(h: House, clock: i32, mut f: Fly) {
+    let fast: i32 = h.plan.fast
+    f.vx = kit.clamp(f.vx + wind_way(h, clock) * 4, -fast * 220 / 256, fast * 220 / 256)
+    let rest: i32 = kit.root(kit.max(fast * fast - f.vx * f.vx, 0))
+    f.vy = if f.vy < 0 { -rest } else { rest }
+}
+
+/// Lights what a firefly has touched, or loosens it. Tells whether it is lit now.
+fn knock(h: House, mut dark: [i32], place: i32, side: i32) -> bool {
+    let at: u64 = place.to_u64()
+    let kind: u8 = h.kinds[at]
+    if is_blind(kind) && side != INSIDE && side != side_of(kind) { return false }
+    dark[at] -= 1
+    dark[at] == 0
+}
+
+/// How many windows are dark.
+fn dark_windows(dark: [i32]) -> i32 {
+    let count: i32 = 0
+    for d in dark { if d > 0 { count += 1 } }
+    count
+}
+
+// ---- The leaves ----
+
+/// Whether a firefly comes down on the height of the leaf.
+fn is_landing(f: Fly) -> bool { f.vy > 0 && f.y >= LAND_Y * 256 && f.y < (LAND_Y + 7) * 256 }
+
+/// Whether it comes up to the second leaf.
+fn is_at_top(h: House, f: Fly) -> bool { h.plan.second == 1 && f.vy < 0 && f.y <= HIGH_LAND_Y * 256 && f.y > (HIGH_LAND_Y - 8) * 256 }
+
+/// The second leaf is a bit bigger than the first one.
+fn high_half(h: House) -> i32 { h.plan.half + 8 }
+
+/// How much a firefly turns to a dark window when it leaves the leaf, so that nobody has to wait for the last ones: a
+/// little when only three are dark, and more and more after landings without a window.
+fn help(dark: [i32], misses: i32) -> i32 {
+    (if dark_windows(dark) > 3 { 0 } else { 14 }) + kit.clamp(misses - 1, 0, 9) * 8
+}
+
+/// The way up from the leaf, `off` dots from its middle: up to 60 degrees to each side, and `turn` towards a dark window.
+fn way_up(g: Game, dark: [i32], clock: i32, x: i32, off: i32, half: i32, turn: i32) -> i32 {
+    let angle: i32 = 192 + kit.clamp(off * 43 / half, -43, 43)
+    if turn == 0 { return angle }
+    kit.clamp(kit.toward(angle, aim(g.house, dark, clock, x, g.hot), turn), 149, 235)
+}
+
+/// The way down from the second leaf.
+fn way_down(off: i32, half: i32) -> i32 { 64 - kit.clamp(off * 43 / half, -43, 43) }
+
+/// The direction from the leaf to the nearest dark window. `hot` is the one that has to be lit soon, or -1.
+fn aim(h: House, dark: [i32], clock: i32, x: i32, hot: i32) -> i32 {
+    let near: i32 = 9999
+    let best: i32 = 192
+    for i in 0i32..70 {
+        if dark[i.to_u64()] > 0 {
+            let at: (i32, i32) = window_at(h, i, clock)
+            let to_x: i32 = at.0
+            let to_y: i32 = at.1
+            // To the other sides of a blind it goes over the top of the picture or its sides, as if in a mirror.
+            match h.kinds[i.to_u64()] {
+                '2' => { to_x = if at.0 > x + 30 { at.0 - 7 } else { 6 - at.0 + 7 } }
+                '3' => { to_x = if at.0 < x - 30 { at.0 + 7 } else { 2 * (kit.WIDE - 3) - at.0 - 7 } }
+                '4' => { to_y = 2 * (TOP + 3) - at.1 + 6 }
+                _ => {}
+            }
+            let far: i32 = if i == hot { 0 } else { kit.length(to_x - x, to_y - LAND_Y) }
+            if far < near {
+                near = far
+                best = kit.direction(to_x - x, to_y - LAND_Y)
+            }
+        }
+    }
+    best
+}
+
+// ---- What a careful player would do ----
+
+/// Lets a firefly fly on until it comes to one of the leaves, and lights what it touches. Tells how many steps that takes.
+fn foresee(h: House, mut dark: [i32], from: i32, mut f: Fly) -> i32 {
+    for step in 0i32..400 {
+        if is_landing(f) || is_at_top(h, f) { return step }
+        let met: i32 = glide(h, dark, from + step, mut f)
+        if met >= 0 { knock(h, mut dark, met, f.side) }
+    }
+    400
+}
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+    if g.scene > 0 || g.card > 0 || g.shine > 0 || g.dying > 0 { return 0 }
+    if g.sitting > 0 { return if g.sitting > 45 && g.head.held & kit.FIRE == 0 { kit.FIRE } else { 0 } }
+    // Looking ahead takes a while, so it looks only in every second step.
+    if g.head.time & 1 == 1 { return g.head.held & (kit.LEFT | kit.RIGHT) }
+    // The firefly that comes to a leaf first.
+    let soonest: i32 = 999
+    let lands: Fly = no_fly()
+    let dark: [i32; 72] = g.dark
+    for f in g.flies {
+        if f.is_there == 1 && f.y < (LAND_Y + 7) * 256 && f.y > (HIGH_LAND_Y - 8) * 256 {
+            let after: [i32; 72] = g.dark
+            let down: Fly = f
+            let steps: i32 = foresee(g.house, mut after, g.clock, mut down)
+            if steps < soonest {
+                soonest = steps
+                lands = down
+                dark = after
+            }
+        }
+    }
+    if soonest == 999 { return 0 }
+    let x: i32 = lands.x >> 8
+    let best: i32 = if soonest < 70 { best_part(g, dark, g.clock + soonest, lands) } else { 0 }
+    let way: i32 = x - best - (g.leaf >> 8)
+    // Short presses with a look in between, as a hand does it, except when the way is long.
+    let is_pressing: bool = (g.head.time.to_i32() & 31) * 5 / 2 < kit.abs(way) || kit.abs(way) > 50 || soonest < 36
+    if kit.abs(way) < 4 || !is_pressing { return 0 }
+    if way > 0 { kit.RIGHT } else { kit.LEFT }
+}
+
+/// The part of the leaf from which a firefly would light the most, in dots from the middle. The middle is the safest.
+fn best_part(g: Game, dark: [i32; 72], clock: i32, lands: Fly) -> i32 {
+    let half: i32 = half_leaf(g)
+    let before: i32 = left_to_hit(dark)
+    let best: i32 = 0
+    let most: i32 = -1
+    for i in 0i32..7 {
+        let off: i32 = (if i & 1 == 1 { -1 } else { 1 }) * ((i + 1) / 2) * half / 4
+        let after: [i32; 72] = dark
+        let next: Fly = no_fly()
+        if lands.vy > 0 {
+            let angle: i32 = way_up(g, after, clock, lands.x >> 8, off, half, help(after, g.misses))
+            next = fly_off(lands.x, LAND_Y * 256, angle, g.house.plan.fast)
+        } else {
+            next = fly_off(lands.x, HIGH_LAND_Y * 256, way_down(off, high_half(g.house)), g.house.plan.fast)
+        }
+        foresee(g.house, mut after, clock, mut next)
+        let gain: i32 = before - left_to_hit(after)
+        if gain > most {
+            most = gain
+            best = off
+        }
+    }
+    best
+}
+
+fn left_to_hit(dark: [i32]) -> i32 {
+    let sum: i32 = 0
+    for d in dark { sum += d }
+    sum
+}

@@ -1,0 +1,532 @@
+// Window by Window: the power is out in the whole street, and a firefly lights it again, house by house.
+//
+// It bounces between a leaf and the house. A dark window that it touches lights up, and from then on it flies through
+// that one, so the way into the house opens while one lights it. When every window is lit, the next house comes. There
+// are a hundred of them, and in every eighth one something is new.
+//
+// Places are in 1/256 of a dot. A house is 11 by 6 places of 16 by 12 dots, and most of them hold a window. The rules are
+// here. windows_house.blood makes the houses, and windows_flight.blood lets the fireflies fly.
+
+namespace windows
+
+/// The line at the top ends here.
+const TOP: i32 = 13
+const HOUSE_X: i32 = 8
+const HOUSE_Y: i32 = 20
+const WIDE_PLACE: i32 = 16
+const HIGH_PLACE: i32 = 12
+/// The top of the leaf, and where the middle of a firefly is when it sits there. Then the same for the second leaf.
+const LEAF_Y: i32 = 132
+const LAND_Y: i32 = LEAF_Y - 4
+const HIGH_LAND_Y: i32 = TOP + 9
+/// The washing line below the leaf.
+const LINE_Y: i32 = 140
+const LIVES: i32 = 3
+/// Steps that a firefly sits on the leaf before it leaves by itself.
+const SIT: i32 = 180
+/// Steps in which the washing line holds, so that nobody loses anything while he looks around.
+const KIND: u32 = 900
+/// Steps that a card stays, and one that shows something new.
+const CARD: i32 = 70
+const NEWS: i32 = 150
+/// Steps that a lit house stays, and when the extra points begin to run.
+const SHINE: i32 = 150
+const COUNTS: i32 = 40
+/// Steps between the last firefly and the end of the game.
+const DARK: i32 = 75
+/// Steps until a sleeper pulls the blanket up again, and how long a wire waits for its other window.
+const DOZE: i32 = 600
+const GLOWS: i32 = 300
+/// Steps that a wet leaf stays short.
+const SHORT: i32 = 180
+/// Steps from one drop to the next, and how long one hangs before it falls.
+const DRIP: i32 = 260
+const HANGS: i32 = 70
+/// Points for a firefly more.
+const EXTRA: u32 = 5000
+/// How long the scene after the last house is.
+const SCENE: i32 = 560
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    house: House
+    /// Steps that the house has been played. Everything in it moves by this clock.
+    clock: i32
+    /// How often each place still has to be hit until it is lit and lets a firefly through.
+    dark: [i32; 72] = [0; 72]
+    /// Steps that a window goes on flashing, and until somebody in it falls asleep again.
+    flash: [i32; 72] = [0; 72]
+    doze: [i32; 72] = [0; 72]
+    flies: [Fly; 4] = [no_fly(); 4]
+    /// The last eight places of each firefly, for its trail.
+    trails: [i32; 32] = [0; 32]
+    leaf: i32
+    leaf_speed: i32
+    /// Steps that the leaf goes on bending after a landing, the second leaf, and that the cat holds its paw up.
+    bend: i32
+    high_bend: i32
+    paw: i32
+    /// Steps that the leaf stays short after a drop.
+    short: i32
+    /// 1 when the leaf goes to the pointer, 0 when the keys lead it.
+    is_led: i32
+    /// Steps that a firefly has been sitting on the leaf. 0 when none sits there.
+    sitting: i32
+    /// Where on the leaf it began to walk: a part of a whole turn of 256.
+    seat_from: i32
+    lives: i32
+    has_extra: i32
+    /// Steps that the sign for the extra firefly stays.
+    thanks: i32
+    /// Windows since the leaf was touched.
+    chain: i32
+    /// Steps since something was touched, and landings on the leaf since the last window.
+    lonely: i32
+    misses: i32
+    /// 1 when the washing line hangs below the leaf. It catches one firefly in each house.
+    line: i32
+    swing: i32
+    /// The window at the other end of a wire that glows, or -1, and how many steps it still glows.
+    hot: i32
+    glows: i32
+    /// 1 when the star of this house has been caught.
+    has_star: i32
+    card: i32
+    /// Counts up after the last window of a house, and the extra points that still have to be added.
+    shine: i32
+    extra: i32
+    all_extra: i32
+    /// Counts up after the last firefly, and in the scene after the last house.
+    dying: i32
+    scene: i32
+}
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(6)
+    g.points.start()
+    g.leaf = kit.WIDE / 2 * 256
+    g.leaf_speed = 0
+    g.bend = 0
+    g.high_bend = 0
+    g.paw = 0
+    g.is_led = 0
+    g.lives = LIVES
+    g.has_extra = 0
+    g.thanks = 0
+    g.swing = 0
+    g.extra = 0
+    g.all_extra = 0
+    g.dying = 0
+    g.scene = 0
+    start_house(mut g)
+}
+
+fn start_house(mut g: Game) {
+    make_house(mut g, g.head.level.to_i32())
+    for f in mut g.flies { f = no_fly() }
+    for t in mut g.trails { t = 0 }
+    g.clock = 0
+    g.short = 0
+    g.line = 1
+    g.misses = 0
+    g.lonely = 0
+    g.hot = -1
+    g.glows = 0
+    g.has_star = 0
+    g.shine = 0
+    g.card = if kit.is_new(g.house.level) { NEWS } else { CARD }
+    sit_down(mut g)
+}
+
+/// Half of the leaf as it is now.
+fn half_leaf(g: Game) -> i32 { if g.short > 0 { g.house.plan.half * 6 / 10 } else { g.house.plan.half } }
+
+fn is_wanted(g: Game) -> bool { g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.UP) || g.head.is_pressed(kit.TOUCH) }
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    let old_x: i32 = g.head.x
+    g.head.step(buttons, x, y)
+    if g.head.over == 1 { return }
+    g.sparks.step()
+    g.points.step()
+    g.bend = kit.max(g.bend - 1, 0)
+    g.high_bend = kit.max(g.high_bend - 1, 0)
+    g.paw = kit.max(g.paw - 1, 0)
+    g.swing = kit.max(g.swing - 1, 0)
+    g.thanks = kit.max(g.thanks - 1, 0)
+    for f in mut g.flash { f = kit.max(f - 1, 0) }
+    g.head.tempo = if g.lives == 1 && g.shine == 0 && g.scene == 0 { 116 } else { 100 }
+    if g.scene > 0 {
+        g.scene += 1
+        if g.scene > SCENE || (g.scene > 90 && is_wanted(g)) {
+            g.scene = 0
+            start_house(mut g)
+        }
+        return
+    }
+    if g.dying > 0 {
+        g.dying += 1
+        if g.dying == DARK { g.head.over = 1 }
+        return
+    }
+    move_leaf(mut g, old_x)
+    if g.card > 0 {
+        g.card = if is_wanted(g) { 0 } else { g.card - 1 }
+        return
+    }
+    leave_trail(mut g)
+    g.clock += 1
+    if g.shine > 0 {
+        celebrate(mut g)
+        return
+    }
+    g.short = kit.max(g.short - 1, 0)
+    watch_windows(mut g)
+    if g.house.plan.drops == 1 { drip(mut g) }
+    if g.house.plan.wind == 1 && gust_at(g.house, g.clock) == 70 { g.head.say(kit.SWISH, 50) }
+    if g.sitting > 0 { wait_for_it(mut g) }
+    for i in 0..4 {
+        if g.flies[i].is_there == 1 && g.shine == 0 { fly_step(mut g, i) }
+    }
+}
+
+/// The leaf goes to the pointer as soon as that moves, and listens to the keys again when one of them goes down.
+fn move_leaf(mut g: Game, old_x: i32) {
+    let across: i32 = g.head.across()
+    if g.head.is_held(kit.NEAR) && (g.head.x != old_x || g.head.is_held(kit.TOUCH)) { g.is_led = 1 }
+    if across != 0 { g.is_led = 0 }
+    if g.is_led == 1 {
+        g.leaf = kit.toward(g.leaf, g.head.x * 256, 6 * 256)
+        g.leaf_speed = 0
+    } else {
+        // It starts softly, so that a short press is a small step.
+        if across == 0 || across != kit.sign(g.leaf_speed) { g.leaf_speed = across * 240 }
+        g.leaf_speed = kit.toward(g.leaf_speed, across * 760, 75)
+        g.leaf += g.leaf_speed
+    }
+    g.leaf = kit.clamp(g.leaf, 14 * 256, (kit.WIDE - 14) * 256)
+}
+
+/// A firefly sits on the leaf and walks to and fro on it, and where it starts from decides where it goes.
+fn sit_down(mut g: Game) {
+    g.sitting = 1
+    g.seat_from = g.head.below(256)
+    g.chain = 0
+}
+
+fn seat(g: Game) -> i32 { kit.sin(g.seat_from + g.sitting * 2) / 28 }
+
+fn wait_for_it(mut g: Game) {
+    g.sitting += 1
+    if g.sitting < SIT && !is_wanted(g) { return }
+    let off: i32 = seat(g)
+    let x: i32 = g.leaf + off * 256
+    let angle: i32 = way_up(g, g.dark, g.clock, x >> 8, off, g.house.plan.half, help(g.dark, g.misses))
+    g.flies[0] = fly_off(x, LAND_Y * 256, angle, g.house.plan.fast)
+    for i in 0..8 { g.trails[i] = 0 }
+    g.sitting = 0
+    g.lonely = 0
+    g.bend = 10
+    g.head.say(kit.SWISH, 67)
+}
+
+fn leave_trail(mut g: Game) {
+    if g.head.time & 1 == 1 { return }
+    for i in 0..4 {
+        let f: Fly = g.flies[i]
+        for k in 1..8 { g.trails[i * 8 + 8 - k] = g.trails[i * 8 + 7 - k] }
+        g.trails[i * 8] = if f.is_there == 1 { kit.max(f.y >> 8, 0) * kit.WIDE + (f.x >> 8) } else { 0 }
+    }
+}
+
+/// Whether some firefly is inside of a window. As long as it is, the window does not close.
+fn is_taken(g: Game, place: i32) -> bool {
+    let at: (i32, i32) = window_at(g.house, place, g.clock)
+    for f in g.flies {
+        if f.is_there == 1 && kit.abs((f.x >> 8) - at.0) < 13 && kit.abs((f.y >> 8) - at.1) < 11 { return true }
+    }
+    false
+}
+
+/// Sleepers go back to sleep once, and a wire does not glow for ever.
+fn watch_windows(mut g: Game) {
+    for i in 0i32..66 {
+        let at: u64 = i.to_u64()
+        if g.doze[at] > 0 && (g.doze[at] > 1 || !is_taken(g, i)) {
+            g.doze[at] -= 1
+            if g.doze[at] == 0 {
+                // The next time it stays awake.
+                g.house.kinds[at] = 'w'
+                go_dark(mut g, i)
+            }
+        }
+    }
+    if g.hot >= 0 {
+        g.glows = kit.max(g.glows - 1, 0)
+        let first: i32 = if g.hot == g.house.wire { g.house.wire_end } else { g.house.wire }
+        if g.glows == 0 && !is_taken(g, first) {
+            g.hot = -1
+            go_dark(mut g, first)
+        }
+    }
+}
+
+fn go_dark(mut g: Game, place: i32) {
+    g.dark[place.to_u64()] = 1
+    g.head.say(kit.TICK, 50)
+}
+
+/// Where the drop of this moment is. It hangs on the gutter and grows, and then it falls.
+fn drop_at(h: House, clock: i32) -> (i32, i32) {
+    let col: i32 = (kit.hash(h.level * 17 + clock / DRIP) % 11).to_i32()
+    let from: i32 = TOP + 5
+    for row in 0i32..6 {
+        if h.letters[((5 - row) * 11 + col).to_u64()] != '.' { from = HOUSE_Y + (5 - row) * HIGH_PLACE }
+    }
+    (middle_x(col), from + kit.max(clock % DRIP - HANGS, 0) * 6 / 5)
+}
+
+fn drip(mut g: Game) {
+    let at: (i32, i32) = drop_at(g.house, g.clock)
+    let is_there: bool = g.clock % DRIP > HANGS && at.1 >= LEAF_Y - 3 && at.1 < LEAF_Y - 1
+    if is_there && kit.abs(at.0 - (g.leaf >> 8)) <= half_leaf(g) + 2 && g.short < SHORT - 10 {
+        g.short = SHORT
+        g.head.say(kit.THUD, 60)
+        g.sparks.burst(mut g.head, at.0, LEAF_Y - 2, 10, 260, 'W')
+    }
+}
+
+/// Where the star of this house is, while it crosses the picture. Below 0 it is not there.
+fn star_at(h: House, clock: i32) -> (i32, i32) {
+    let part: i32 = clock - 420
+    if part < 0 || part > 280 { return (-20, -20) }
+    let x: i32 = part * 3 / 4 - 8
+    (if h.level & 1 == 1 { x } else { kit.WIDE - x }, 114 + kit.sin(part * 3) * 4 / 256)
+}
+
+fn fly_step(mut g: Game, i: u64) {
+    let f: Fly = g.flies[i]
+    let met: i32 = glide(g.house, g.dark, g.clock, mut f)
+    let x: i32 = f.x >> 8
+    g.lonely += 1
+    if met == EDGE {
+        g.head.say(kit.KNOCK, 72)
+        // Between a blind and the top a firefly could go to and fro for ever.
+        if g.lonely > 400 {
+            g.lonely = 0
+            f = fly_off(f.x, f.y, 24 + g.head.below(80), g.house.plan.fast)
+        }
+    }
+    if met == THE_MOTH { g.head.say(kit.BOUNCE, 64) }
+    if met == THE_CAT {
+        g.paw = 18
+        g.head.say(kit.BOUNCE, 60)
+    }
+    let off: i32 = (f.x - g.leaf) / 256
+    let half: i32 = half_leaf(g)
+    if is_landing(f) && kit.abs(off) <= half + 3 {
+        g.misses += 1
+        if g.misses == 11 { loosen_blinds(mut g) }
+        let angle: i32 = way_up(g, g.dark, g.clock, x, off, half, help(g.dark, g.misses))
+        f = fly_off(f.x, LAND_Y * 256, angle, g.house.plan.fast)
+        g.bend = 12
+        land(mut g, x, LEAF_Y - 2)
+    }
+    if is_at_top(g.house, f) {
+        let high: i32 = high_half(g.house)
+        if kit.abs(off) <= high + 3 {
+            f = fly_off(f.x, HIGH_LAND_Y * 256, way_down(off, high), g.house.plan.fast)
+            g.high_bend = 12
+            land(mut g, x, HIGH_LAND_Y - 3)
+        } else {
+            // At first the top is closed, too.
+            if g.head.time < KIND { f.vy = kit.abs(f.vy) }
+        }
+    }
+    if g.line == 1 && f.vy > 0 && f.y >= (LINE_Y - 2) * 256 {
+        f.vy = -f.vy
+        g.swing = 24
+        g.head.say(kit.BOUNCE, 48)
+        if g.head.time > KIND {
+            g.line = 0
+            g.sparks.burst(mut g.head, x, LINE_Y - 1, 12, 260, 'W')
+        }
+    }
+    g.flies[i] = f
+    let star: (i32, i32) = star_at(g.house, g.clock)
+    if g.has_star == 0 && kit.abs(x - star.0) < 10 && kit.abs((f.y >> 8) - star.1) < 10 {
+        g.has_star = 1
+        earn(mut g, 200)
+        g.points.show(star.0, star.1 - 8, 200, 'W')
+        g.head.say(kit.GOOD, 79)
+        g.sparks.burst(mut g.head, star.0, star.1, 14, 320, 'Y')
+    }
+    if met >= 0 { hit(mut g, met, f.side) }
+    if f.y > (kit.HIGH + 5) * 256 || f.y < (TOP - 4) * 256 {
+        g.flies[i].is_there = 0
+        g.sparks.burst(mut g.head, x, kit.clamp(f.y >> 8, TOP + 3, kit.HIGH - 4), 10, 300, 'Y')
+        lose(mut g)
+    }
+}
+
+/// A firefly is on a leaf again.
+fn land(mut g: Game, x: i32, y: i32) {
+    g.chain = 0
+    g.lonely = 0
+    g.head.say(kit.BOUNCE, 55)
+    g.sparks.burst(mut g.head, x, y, 4, 150, 'G')
+}
+
+/// Who has tried for long gets a present: the blinds come loose and open from every side.
+fn loosen_blinds(mut g: Game) {
+    for i in 0i32..66 {
+        let at: u64 = i.to_u64()
+        if is_blind(g.house.kinds[at]) && g.dark[at] > 0 {
+            g.house.kinds[at] = 'w'
+            g.flash[at] = 14
+            g.head.say(kit.TICK, 72)
+        }
+    }
+}
+
+fn earn(mut g: Game, points: i32) {
+    g.head.score += points.to_u32()
+    if g.has_extra == 0 && g.head.score >= EXTRA {
+        g.has_extra = 1
+        g.lives += 1
+        g.thanks = 110
+        g.head.say(kit.FANFARE, 76)
+    }
+}
+
+/// A firefly touched something dark.
+fn hit(mut g: Game, place: i32, side: i32) {
+    let at: (i32, i32) = window_at(g.house, place, g.clock)
+    if knock(g.house, mut g.dark, place, side) {
+        g.lonely = 0
+        g.misses = 0
+        light(mut g, place)
+        if g.house.kinds[place.to_u64()] == 'f' { light_row(mut g, place / 11) }
+        if dark_windows(g.dark) == 0 { finish(mut g) }
+    } else {
+        g.flash[place.to_u64()] = 14
+        if g.dark[place.to_u64()] > 0 && is_blind(g.house.kinds[place.to_u64()]) {
+            g.head.say(kit.TICK, 60)
+        } else {
+            g.lonely = 0
+            g.misses = 0
+            g.head.say(kit.THUD, 72)
+            g.sparks.burst(mut g.head, at.0, at.1, 6, 220, 'W')
+        }
+    }
+}
+
+/// The fuse box works again, and lights everything beside it.
+fn light_row(mut g: Game, row: i32) {
+    g.head.say(kit.FANFARE, 67)
+    for col in 0i32..11 {
+        let place: i32 = row * 11 + col
+        if g.dark[place.to_u64()] > 0 {
+            g.dark[place.to_u64()] = 0
+            light(mut g, place)
+        }
+    }
+}
+
+/// A window is lit.
+fn light(mut g: Game, place: i32) {
+    let at: (i32, i32) = window_at(g.house, place, g.clock)
+    g.flash[place.to_u64()] = 14
+    g.chain = kit.min(g.chain + 1, 8)
+    earn(mut g, g.chain * 10)
+    // It needs room to float up below the line at the top.
+    g.points.show(at.0, kit.max(at.1 - 8, TOP + 24), g.chain * 10, if g.chain > 3 { 'Y' } else { 'W' })
+    // The steps of a scale that always sounds friendly.
+    let scale: [u8; 9] = [60, 60, 62, 64, 67, 69, 72, 74, 76]
+    g.head.say(kit.NOTE, scale[g.chain.to_u64()].to_i32())
+    g.sparks.burst(mut g.head, at.0, at.1, 7, 260, 'Y')
+    match g.house.kinds[place.to_u64()] {
+        'j' => free_another(mut g, at.0, at.1)
+        'z' => { g.doze[place.to_u64()] = DOZE }
+        'x' => {
+            if g.hot < 0 {
+                g.hot = if place == g.house.wire { g.house.wire_end } else { g.house.wire }
+                g.glows = GLOWS
+            } else {
+                if place == g.hot { g.hot = -1 }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The firefly from a jar flies out of the window, down to the leaf.
+fn free_another(mut g: Game, x: i32, y: i32) {
+    for i in 0..4 {
+        if g.flies[i].is_there == 0 {
+            g.flies[i] = fly_off(x * 256, y * 256, if g.head.chance(1, 2) { 46 } else { 82 }, g.house.plan.fast)
+            for k in 0..8 { g.trails[i * 8 + k] = 0 }
+            g.head.say(kit.PICK, 79)
+            return
+        }
+    }
+}
+
+fn lose(mut g: Game) {
+    for f in g.flies { if f.is_there == 1 { return } }
+    g.lives -= 1
+    g.head.say(kit.BAD, 60)
+    if g.lives == 0 { g.dying = 1 } else { sit_down(mut g) }
+}
+
+/// The last window is lit.
+fn finish(mut g: Game) {
+    g.shine = 1
+    g.head.mark += 1
+    g.hot = -1
+    for d in mut g.doze { d = 0 }
+    earn(mut g, 100 * g.house.level)
+    g.points.show(96, 98, 100 * g.house.level, 'W')
+    // Ten points for every second that is left of three for each window, and fifty for every firefly.
+    g.all_extra = kit.clamp(g.house.plan.windows * 3 - g.clock / 60, 0, 40) * 10 + g.lives * 50
+    g.extra = g.all_extra
+    g.head.level += 1
+    g.head.say(kit.FANFARE, 60)
+}
+
+/// The house is lit, and everybody dances. Nobody can lose a firefly now, and the extra points run up.
+fn celebrate(mut g: Game) {
+    g.shine += 1
+    let nothing: [i32; 72] = [0; 72]
+    for i in 0..4 {
+        let f: Fly = g.flies[i]
+        if f.is_there == 1 {
+            glide(g.house, nothing, g.clock, mut f)
+            if f.y > 88 * 256 { f.vy = -kit.abs(f.vy) }
+            if f.y < (TOP + 5) * 256 { f.vy = kit.abs(f.vy) }
+            g.flies[i] = f
+        }
+    }
+    let is_skipped: bool = g.shine > COUNTS && is_wanted(g)
+    if g.shine > COUNTS && g.extra > 0 {
+        let part: i32 = if is_skipped { g.extra } else { 10 }
+        g.extra -= part
+        earn(mut g, part)
+        if g.shine % 4 == 0 { g.head.say(kit.TICK, 72) }
+    }
+    if g.shine >= SHINE || is_skipped {
+        if g.house.level == kit.LEVELS {
+            g.scene = 1
+            g.head.say(kit.FANFARE, 72)
+        } else {
+            start_house(mut g)
+        }
+    }
+}

@@ -1,0 +1,930 @@
+// What Window by Window looks like: a printed poster for the night. Big flat shapes with clean edges, one strong colour
+// for each house, and dark windows that are holes into the colour of the sky.
+
+namespace windows
+
+/// The inks of a poster. Black, white, yellow and the green of the leaf are the same on every one.
+@derive(Copy, Default)
+@repr(C)
+pub struct Inks {
+    sky: u8
+    front: u8
+    shade: u8
+    /// For what is special in this house.
+    extra: u8
+}
+
+fn inks(level: i32) -> Inks {
+    let part: i32 = part_of(level)
+    let skies: [u8; 4] = b"nQUi"
+    let sky: u8 = skies[(part & 3).to_u64()]
+    let fronts: [u8; 8] = b"EIJHbvVe"
+    let front: u8 = fronts[((level - 1 + part * 3) & 7).to_u64()]
+    // Too close to the sky to stand out from it.
+    if (sky == 'Q' && front == 'V') || (sky == 'U' && (front == 'I' || front == 'v')) || (sky == 'i' && (front == 'b' || front == 'V')) {
+        front = 'r'
+    }
+    let pair: [u8; 2] = match front {
+        'E' => b"FC"
+        'I' => b"UP"
+        'J' => b"VN"
+        'H' => b"tC"
+        'b' => b"iO"
+        'v' => b"fP"
+        'V' => b"QO"
+        'e' => b"gM"
+        _ => b"mN"
+    }
+    Inks { sky, front, shade: pair[0], extra: pair[1] }
+}
+
+/// Which of the 13 places it is: the eighths of the way, and after the last house all of them in turn.
+fn part_of(level: i32) -> i32 { if level > kit.LEVELS { level / 4 % 13 } else { kit.chapter(level) } }
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    if g.scene > 0 {
+        paint_feast(g, mut pic, time)
+        return
+    }
+    let c: Inks = inks(g.house.level)
+    paint_land(mut pic, part_of(g.house.level), c, moon_side(g.house))
+    paint_path(g, mut pic, c)
+    for place in 0i32..66 { paint_front(g, mut pic, place, c) }
+    if g.house.lift >= 0 { paint_shaft(g, mut pic, c) }
+    if g.house.plan.mill == 1 { paint_sails(g, mut pic, c) }
+    for place in 0i32..70 { if is_window(g.house.kinds[place.to_u64()]) { paint_window(g, mut pic, place, c, time) } }
+    if g.house.wire >= 0 { paint_wire(g, mut pic) }
+    paint_things(g, mut pic, c, time)
+    if g.line == 1 { paint_line(g, mut pic, c) }
+    paint_leaves(g, mut pic)
+    if g.sitting > 0 { paint_seat(g, mut pic, time) }
+    for i in 0..4 { if g.flies[i].is_there == 1 { paint_fly(g, mut pic, i, time) } }
+    g.sparks.paint(mut pic)
+    g.points.paint(mut pic)
+    paint_signs(g, mut pic, c, time)
+    paint_top(g, mut pic, time)
+}
+
+// ---- The night ----
+
+/// A triangle that stands on its long side. Its tip is at the top.
+fn paint_tent(mut pic: [u8], x: i32, foot: i32, half: i32, high: i32, c: u8) {
+    for row in 0..high {
+        let wide: i32 = half * (row + 1) / high
+        kit.fill(mut pic, x - wide, foot - high + row, wide * 2, 1, c)
+    }
+}
+
+/// The sky, the moon, a few stars, and big black shapes behind the house: every eighth of the way is another place.
+fn paint_land(mut pic: [u8], part: i32, c: Inks, side: i32) {
+    kit.fill(mut pic, 0, 0, kit.WIDE, GROUND_Y, c.sky)
+    kit.fill(mut pic, 0, GROUND_Y, kit.WIDE, kit.HIGH - GROUND_Y, 'K')
+    for i in 0i32..9 {
+        let x: i32 = (kit.hash(i * 7 + part * 50) % 186).to_i32() + 3
+        let y: i32 = TOP + 4 + (kit.hash(i * 11 + part * 70) % 46).to_i32()
+        let long: i32 = 1 + (i & 1)
+        kit.fill(mut pic, x - long, y, long * 2 + 1, 1, 'W')
+        kit.fill(mut pic, x, y - long, 1, long * 2 + 1, 'W')
+    }
+    // The moon gets thinner in the course of the night.
+    if side != 0 {
+        let x: i32 = 96 + side * 72
+        kit.disc(mut pic, x, 33, 12, 'W')
+        kit.disc(mut pic, x + 12 - part / 2, 27, 9, c.sky)
+    }
+    for i in 0i32..14 { paint_plant(mut pic, part, i) }
+}
+
+/// The moon is where the house leaves it the most air: -1 is on the left, 1 on the right, and 0 is nowhere.
+fn moon_side(h: House) -> i32 {
+    let left: i32 = 0
+    let right: i32 = 0
+    for i in 0i32..12 {
+        if letter_of(h, i / 4 * 11 + i % 4) == '.' { left += 1 }
+        if letter_of(h, i / 4 * 11 + 10 - i % 4) == '.' { right += 1 }
+    }
+    if kit.max(left, right) < 9 { return 0 }
+    if left == right { return if part_of(h.level) & 1 == 0 { -1 } else { 1 } }
+    if left > right { -1 } else { 1 }
+}
+
+/// One of the shapes on the horizon.
+fn paint_plant(mut pic: [u8], part: i32, i: i32) {
+    let x: i32 = i * 15 - 2 + (kit.hash(i + part * 20) % 7).to_i32()
+    let high: i32 = (kit.hash(i + part * 30) % 12).to_i32()
+    let y: i32 = GROUND_Y
+    match part {
+        // Hills.
+        0 => { if i % 3 == 0 { kit.disc(mut pic, x + 5, y + 10, 26 + high / 2, 'K') } }
+        // Firs.
+        1 => {
+            paint_tent(mut pic, x, y, 9, 18 + high, 'K')
+            paint_tent(mut pic, x, y - 9 - high / 2, 7, 15, 'K')
+        }
+        // Round trees.
+        2 => {
+            kit.fill(mut pic, x - 1, y - 16, 3, 16, 'K')
+            kit.disc(mut pic, x, y - 15 - high, 8, 'K')
+        }
+        // Poplars.
+        3 => {
+            kit.fill(mut pic, x - 4, y - 24 - high, 9, 24 + high, 'K')
+            kit.disc(mut pic, x, y - 24 - high, 4, 'K')
+        }
+        // Flowers, for the moth.
+        4 => {
+            kit.fill(mut pic, x, y - 16 - high, 2, 16 + high, 'K')
+            for k in 0i32..5 { kit.disc(mut pic, x + kit.cos(k * 51) * 5 / 256, y - 18 - high + kit.sin(k * 51) * 5 / 256, 2, 'K') }
+        }
+        // Mountains.
+        5 => { if i % 3 == 1 { paint_tent(mut pic, x, y, 38, 36 + high * 2, 'K') } }
+        // Trees that the wind has bent.
+        6 => {
+            for k in 0..18 + high { kit.fill(mut pic, x + k * k / 60, y - k, 2, 1, 'K') }
+            let top: i32 = 18 + high
+            kit.disc(mut pic, x + top * top / 60 + 3, y - top, 4, 'K')
+            kit.disc(mut pic, x + top * top / 60 + 9, y - top + 1, 2, 'K')
+        }
+        // Umbrellas, for the rain.
+        7 => {
+            if i & 1 == 0 {
+                kit.fill(mut pic, x, y - 16 - high, 1, 16 + high, 'K')
+                for row in 0i32..9 {
+                    let half: i32 = kit.root(144 - (9 - row) * (9 - row) * 144 / 81)
+                    kit.fill(mut pic, x - half, y - 24 - high + row, half * 2 + 1, 1, 'K')
+                }
+            }
+        }
+        // Poles with wires.
+        8 | 11 => {
+            if i % 3 == 0 {
+                kit.fill(mut pic, x, y - 44, 3, 44, 'K')
+                kit.fill(mut pic, x - 7, y - 40, 17, 2, 'K')
+                kit.fill(mut pic, x - 5, y - 34, 13, 2, 'K')
+            }
+            for k in 0i32..15 { kit.dot(mut pic, i * 15 + k, y - 40 + (if part == 8 { 0 } else { 2 }) + (k + i % 3 * 15 - 22) * (22 - k - i % 3 * 15) / 80 + 6, 'K') }
+        }
+        // Leaves as big as houses.
+        9 => {
+            for k in 0..26 + high {
+                let half: i32 = k * (26 + high - k) / 26
+                kit.fill(mut pic, x - half / 2 + (k * k) / 90, y - k, half, 1, 'K')
+            }
+        }
+        // A fence for cats.
+        10 => {
+            kit.fill(mut pic, i * 15 - 2, y - 14, 11, 14, 'K')
+            paint_tent(mut pic, i * 15 + 3, y - 14, 5, 5, 'K')
+            kit.fill(mut pic, i * 15 - 6, y - 9, 16, 3, 'K')
+        }
+        // Hills with windmills far away.
+        _ => {
+            if i % 4 == 1 {
+                kit.disc(mut pic, x, y + 16, 30, 'K')
+                kit.fill(mut pic, x - 2, y - 32, 5, 24, 'K')
+                kit.line(mut pic, x - 8, y - 40, x + 8, y - 24, 'K')
+                kit.line(mut pic, x + 8, y - 40, x - 8, y - 24, 'K')
+            }
+        }
+    }
+}
+
+/// The ground begins where the houses end.
+const GROUND_Y: i32 = HOUSE_Y + 6 * HIGH_PLACE
+
+/// The path comes from the door, and gets wider on its way.
+fn paint_path(g: Game, mut pic: [u8], c: Inks) {
+    for col in 0i32..11 {
+        if g.house.letters[(55 + col).to_u64()] == '#' {
+            let door: i32 = middle_x(55 + col)
+            for row in 0i32..52 {
+                let half: i32 = 4 + row / 4
+                kit.fill(mut pic, door + (96 - door) * row / 90 - half, GROUND_Y + row, half * 2, 1, c.sky)
+            }
+        }
+    }
+}
+
+// ---- The house ----
+
+fn letter_of(h: House, place: i32) -> u8 { h.letters[place.to_u64()] }
+
+/// The colour of the wall at a place. The last column of each part of the house lies in the shadow.
+fn wall(h: House, place: i32, c: Inks) -> u8 {
+    if place > 65 { return c.extra }
+    let is_last: bool = place % 11 == 10 || letter_of(h, place + 1) == '.'
+    if is_last || is_roof(letter_of(h, place)) { c.shade } else { c.front }
+}
+
+fn paint_front(g: Game, mut pic: [u8], place: i32, c: Inks) {
+    let letter: u8 = letter_of(g.house, place)
+    if letter == '.' { return }
+    let x: i32 = HOUSE_X + place % 11 * WIDE_PLACE
+    let y: i32 = HOUSE_Y + place / 11 * HIGH_PLACE
+    let ink: u8 = wall(g.house, place, c)
+    for row in 0i32..HIGH_PLACE {
+        // From where to where it goes in this row.
+        let slope: i32 = 16 - (row + 1) * 4 / 3
+        let from: i32 = if letter == '<' { slope } else { if letter == '^' { slope / 2 } else { 0 } }
+        let to: i32 = if letter == '>' { 16 - slope } else { if letter == '^' { 16 - slope / 2 } else { 16 } }
+        kit.fill(mut pic, x + from, y + row, to - from, 1, ink)
+    }
+    if letter == '#' {
+        kit.fill(mut pic, x + 4, y + 2, 8, 10, if g.shine > 0 { 'Y' } else { 'K' })
+        kit.fill(mut pic, x + 5, y + 1, 6, 1, if g.shine > 0 { 'Y' } else { 'K' })
+        kit.dot(mut pic, x + 10, y + 7, if g.shine > 0 { 'K' } else { 'Y' })
+    }
+    if letter == 'b' { kit.fill(mut pic, x, y + 10, 16, 2, c.extra) }
+}
+
+/// The lift goes up and down in its shaft.
+fn paint_shaft(g: Game, mut pic: [u8], c: Inks) {
+    let x: i32 = HOUSE_X + g.house.lift * WIDE_PLACE
+    let y: i32 = HOUSE_Y + 2 * HIGH_PLACE
+    let lift: i32 = lift_at(g.house, g.clock)
+    let ink: u8 = if wall(g.house, 33 + g.house.lift, c) == c.shade { c.front } else { c.shade }
+    kit.fill(mut pic, x, y, WIDE_PLACE, 4 * HIGH_PLACE, ink)
+    kit.fill(mut pic, x + 7, y, 2, 24, 'K')
+    kit.fill(mut pic, x, y + HIGH_PLACE + lift, WIDE_PLACE, 2 * HIGH_PLACE, c.extra)
+}
+
+fn paint_sails(g: Game, mut pic: [u8], c: Inks) {
+    for i in 0i32..4 {
+        let at: (i32, i32) = sail_at(i, g.clock)
+        for k in -1i32..2 {
+            kit.line(mut pic, HUB_X + k, HUB_Y, at.0 + k, at.1, 'W')
+            kit.line(mut pic, HUB_X, HUB_Y + k, at.0, at.1 + k, 'W')
+        }
+        kit.fill(mut pic, at.0 - 8, at.1 - 6, 16, 12, c.extra)
+    }
+    kit.disc(mut pic, HUB_X, HUB_Y, 4, 'W')
+    kit.disc(mut pic, HUB_X, HUB_Y, 1, 'K')
+}
+
+/// What happens at a place with a window. The window itself is 12 by 9 dots.
+fn paint_window(g: Game, mut pic: [u8], place: i32, c: Inks, time: i32) {
+    let at: (i32, i32) = window_at(g.house, place, g.clock)
+    let x: i32 = at.0 - 6
+    let y: i32 = at.1 - 5
+    let kind: u8 = g.house.kinds[place.to_u64()]
+    let left: i32 = g.dark[place.to_u64()]
+    let flash: i32 = g.flash[place.to_u64()]
+    if left > 0 {
+        // What was only loosened jumps for a moment.
+        paint_dark(mut pic, x, if flash > 8 { y - 1 } else { y }, kind, left, c, time)
+        return
+    }
+    if flash > 8 {
+        kit.fill(mut pic, x - 2, y - 1, 16, 12, if g.head.calm == 1 { 'Y' } else { 'W' })
+        return
+    }
+    if flash > 4 { kit.fill(mut pic, x - 1, y - 1, 14, 11, 'Y') } else { kit.fill(mut pic, x, y, 12, 9, 'Y') }
+    if g.shine > 0 {
+        kit.facing(mut pic, x, y, if (time + place * 7) / 14 & 1 == 0 { DANCER } else { DANCER_TURNS }, if place & 1 == 0 { 1 } else { -1 })
+        return
+    }
+    if kind == 'z' {
+        kit.draw(mut pic, x, y, SLEEPER)
+        // The blind comes down, so one sees how long there is still light.
+        kit.fill(mut pic, x, y, 12, 9 - (g.doze[place.to_u64()] * 9 + DOZE - 1) / DOZE, c.sky)
+        return
+    }
+    let chance: i32 = kit.hash(place + g.house.level * 77).to_i32()
+    let is_second: bool = (time + chance % 90) / 28 & 1 == 1
+    // Neighbours never do the same.
+    let art: str = match (place % 11 + place / 11 * 2 + g.house.level) % 6 {
+        0 => PLANT
+        1 => if (time + chance % 90) / 40 % 3 == 0 { CAT_TAIL } else { CAT_SITS }
+        2 => READER
+        3 => LAMP
+        4 => if is_second { KETTLE_STEAM } else { KETTLE }
+        _ => if is_second { DANCER_TURNS } else { DANCER }
+    }
+    kit.facing(mut pic, x, y, art, if chance & 1 == 0 { 1 } else { -1 })
+}
+
+/// A dark window: a hole into the night, or something in front of it.
+fn paint_dark(mut pic: [u8], x: i32, y: i32, kind: u8, left: i32, c: Inks, time: i32) {
+    kit.fill(mut pic, x, y, 12, 9, c.sky)
+    if is_blind(kind) {
+        paint_blind(mut pic, x, y, side_of(kind), c.extra)
+        return
+    }
+    match kind {
+        's' => {
+            if left == 2 {
+                kit.fill(mut pic, x - 1, y - 1, 14, 11, c.extra)
+                for row in 0i32..3 {
+                    kit.fill(mut pic, x + 1, y + 1 + row * 3, 4, 1, c.sky)
+                    kit.fill(mut pic, x + 7, y + 1 + row * 3, 4, 1, c.sky)
+                }
+                kit.fill(mut pic, x + 6, y - 1, 1, 11, c.sky)
+            } else {
+                kit.fill(mut pic, x - 1, y - 1, 2, 11, c.extra)
+                kit.fill(mut pic, x + 11, y - 1, 2, 11, c.extra)
+            }
+        }
+        'j' => {
+            kit.draw(mut pic, x + 2, y, JAR)
+            kit.fill(mut pic, x + 5, y + 4 + (time / 20 & 1), 3, 2, 'Y')
+        }
+        'z' => {
+            kit.letter(mut pic, x + 1, y + 1, 'Z', 5, 'W')
+            kit.letter(mut pic, x + 8, y + 2, 'Z', 3, 'W')
+        }
+        'f' => {
+            kit.fill(mut pic, x - 1, y - 1, 14, 11, 'K')
+            kit.draw(mut pic, x, y + 1, BOLT)
+            // One light for each touch that is still missing.
+            for i in 0i32..3 { kit.fill(mut pic, x + 8, y + 6 - i * 3, 3, 2, if i < left { c.extra } else { 'Y' }) }
+        }
+        'x' => { kit.draw(mut pic, x + 3, y + 1, PLUG) }
+        _ => {}
+    }
+}
+
+/// A closed blind with an arrow: the way in which one has to fly against it.
+fn paint_blind(mut pic: [u8], x: i32, y: i32, side: i32, c: u8) {
+    kit.fill(mut pic, x - 1, y - 1, 14, 11, c)
+    for k in 0i32..4 {
+        match side {
+            BELOW => kit.fill(mut pic, x + 5 - k, y + 1 + k, 2 + k * 2, 1, 'K')
+            ABOVE => kit.fill(mut pic, x + 5 - k, y + 7 - k, 2 + k * 2, 1, 'K')
+            FROM_LEFT => kit.fill(mut pic, x + 9 - k, y + 4 - k, 1, 1 + k * 2, 'K')
+            _ => kit.fill(mut pic, x + 2 + k, y + 4 - k, 1, 1 + k * 2, 'K')
+        }
+    }
+    match side {
+        BELOW => kit.fill(mut pic, x + 5, y + 5, 2, 3, 'K')
+        ABOVE => kit.fill(mut pic, x + 5, y + 1, 2, 3, 'K')
+        FROM_LEFT => kit.fill(mut pic, x + 2, y + 4, 4, 1, 'K')
+        _ => kit.fill(mut pic, x + 6, y + 4, 4, 1, 'K')
+    }
+}
+
+/// A wire hangs from one window to the other. A light runs along it, and when it arrives, the time is over.
+fn paint_wire(g: Game, mut pic: [u8]) {
+    let is_done: bool = g.dark[g.house.wire.to_u64()] == 0 && g.dark[g.house.wire_end.to_u64()] == 0
+    let from: i32 = if g.hot == g.house.wire { g.house.wire_end } else { g.house.wire }
+    let to: i32 = if from == g.house.wire { g.house.wire_end } else { g.house.wire }
+    let a: (i32, i32) = window_at(g.house, from, g.clock)
+    let b: (i32, i32) = window_at(g.house, to, g.clock)
+    for k in 0i32..65 {
+        let x: i32 = a.0 + (b.0 - a.0) * k / 64
+        let y: i32 = a.1 + 2 + (b.1 - a.1) * k / 64 + k * (64 - k) / 128
+        kit.fill(mut pic, x, y, 1, 2, if is_done { 'Y' } else { 'W' })
+        if g.hot >= 0 && k == (GLOWS - g.glows) * 64 / GLOWS {
+            kit.disc(mut pic, x, y, 3, 'K')
+            kit.disc(mut pic, x, y, 2, 'Y')
+        }
+    }
+}
+
+// ---- What is new ----
+
+fn paint_things(g: Game, mut pic: [u8], c: Inks, time: i32) {
+    let p: Plan = g.house.plan
+    if p.cat == 1 {
+        kit.fill(mut pic, 0, LEDGE_Y, kit.WIDE, 2, c.extra)
+        paint_cat(mut pic, cat_at(g.clock), LEDGE_Y, cat_way(g.clock), g.clock / 9 & 1 == 0, g.paw > 0, c.extra)
+    }
+    if p.moth == 1 {
+        let at: (i32, i32) = moth_at(g.clock)
+        paint_moth(mut pic, at.0, at.1, time, c.extra)
+    }
+    if p.drops == 1 {
+        let at: (i32, i32) = drop_at(g.house, g.clock)
+        let part: i32 = g.clock % DRIP
+        if part < HANGS { kit.fill(mut pic, at.0 - 1, at.1, 3, 1 + part * 6 / HANGS, 'W') } else {
+            if at.1 < kit.HIGH { kit.draw(mut pic, at.0 - 2, at.1 - 3, DROP) }
+        }
+    }
+    let gust: i32 = gust_at(g.house, g.clock)
+    if gust > 0 && g.shine == 0 {
+        let way: i32 = wind_way(g.house, g.clock)
+        for i in 0i32..9 {
+            let far: i32 = gust * (if gust < 70 { 1 } else { 2 }) - (if gust < 70 { 0 } else { 70 }) + i * 53 % 90 - 90
+            let x: i32 = if way > 0 { far + i * 11 } else { kit.WIDE - far - i * 11 }
+            kit.facing(mut pic, x, 24 + i * 29 % 100 + kit.sin(gust * 3 + i * 60) * 4 / 256, BLOWN, way)
+        }
+    }
+    let star: (i32, i32) = star_at(g.house, g.clock)
+    if g.has_star == 0 { kit.draw(mut pic, star.0 - 5, star.1 - 5, STAR) }
+}
+
+priv fn paint_cat(mut pic: [u8], x: i32, foot: i32, way: i32, is_first: bool, is_up: bool, c: u8) {
+    let left: i32 = x - 10
+    kit.dyed(mut pic, left, foot - 11, CAT_BODY, way, 'a', c)
+    kit.dyed(mut pic, left, foot - 3, if is_first { CAT_LEGS } else { CAT_STEPS }, way, 'a', c)
+    if is_up {
+        let paw: i32 = x + way * 11
+        kit.fill(mut pic, paw - 1, foot - 17, 3, 11, c)
+        kit.disc(mut pic, paw, foot - 17, 2, c)
+    }
+}
+
+fn paint_moth(mut pic: [u8], x: i32, y: i32, time: i32, c: u8) {
+    kit.dyed(mut pic, x - 11, y - 6, if time / 7 & 1 == 0 { MOTH_OPEN } else { MOTH_CLOSED }, 1, 'a', c)
+}
+
+/// The washing line, with small things on it. It jumps when it has caught something.
+fn paint_line(g: Game, mut pic: [u8], c: Inks) {
+    let jump: i32 = kit.sin(g.swing * 32) * g.swing / 24
+    for x in 0i32..kit.WIDE {
+        let y: i32 = LINE_Y - 3 + (x * (kit.WIDE - x) * (700 + jump) / 9216 >> 8)
+        kit.dot(mut pic, x, y, 'W')
+        let part: i32 = x % 32
+        if part > 12 && part < 18 { kit.fill(mut pic, x, y + 1, 1, if x / 32 & 1 == 0 { 4 } else { 3 }, if x / 32 & 1 == 0 { c.extra } else { 'W' }) }
+    }
+}
+
+// ---- The leaf and the firefly ----
+
+fn paint_leaves(g: Game, mut pic: [u8]) {
+    let middle: i32 = g.leaf >> 8
+    let half: i32 = half_leaf(g)
+    let bend: i32 = if g.bend > 4 { 1 } else { 0 }
+    paint_leaf(mut pic, middle, LEAF_Y + 4 + bend, half)
+    if g.short > 0 {
+        // The part that has rolled up comes back when these are gone.
+        let wet: i32 = 1 + g.short * 3 / SHORT
+        for i in 0..kit.min(wet, 3) { kit.fill(mut pic, middle - 5 + i * 5, LEAF_Y + 10, 2, 2, 'W') }
+    }
+    if g.house.plan.second == 1 { paint_leaf(mut pic, middle, HIGH_LAND_Y - 6 - (if g.high_bend > 4 { 1 } else { 0 }), high_half(g.house)) }
+}
+
+/// One bold shape: round at the stem, with a tip at the other end and a light line in the middle.
+fn paint_leaf(mut pic: [u8], middle: i32, y: i32, half: i32) {
+    for dx in -half..half + 4 {
+        let far: i32 = if dx < 0 { dx } else { dx * half / (half + 4) }
+        let up: i32 = kit.root(kit.max((half * half - far * far) * 18 / (half * half), 0))
+        kit.fill(mut pic, middle + dx, y - up, 1, up * 2 + 1, 'G')
+        if dx < half - 2 { kit.dot(mut pic, middle + dx, y, 'W') }
+    }
+    kit.fill(mut pic, middle - half - 4, y, 5, 1, 'G')
+}
+
+/// The firefly on the leaf, and a few dots on the way it would go.
+fn paint_seat(g: Game, mut pic: [u8], time: i32) {
+    let off: i32 = seat(g)
+    let x: i32 = (g.leaf >> 8) + off
+    let y: i32 = LAND_Y - 1
+    if g.card == 0 {
+        let angle: i32 = way_up(g, g.dark, g.clock, x, off, half_leaf(g), help(g.dark, g.misses))
+        for i in 0i32..4 {
+            let far: i32 = 13 + i * 6 + time / 4 % 6
+            kit.fill(mut pic, x + kit.cos(angle) * far / 256, y + kit.sin(angle) * far / 256, 2, 2, 'W')
+        }
+    }
+    kit.draw(mut pic, x - 6, y - 7, WINGS_DOWN)
+}
+
+fn paint_fly(g: Game, mut pic: [u8], i: u64, time: i32) {
+    let f: Fly = g.flies[i]
+    // Three discs that get smaller.
+    for k in 1..4 {
+        let at: i32 = g.trails[i * 8 + k * 2 + 1]
+        if at > 0 { kit.disc(mut pic, at % kit.WIDE, at / kit.WIDE, 3 - k.to_i32(), 'Y') }
+    }
+    kit.draw(mut pic, (f.x >> 8) - 6, (f.y >> 8) - 7, if time / 3 & 1 == 0 { WINGS_UP } else { WINGS_DOWN })
+}
+
+// ---- Words ----
+
+/// The line at the top: the fireflies that are left, the house, and how many windows are still dark.
+fn paint_top(g: Game, mut pic: [u8], time: i32) {
+    kit.fill(mut pic, 0, 0, kit.WIDE, TOP, 'K')
+    for i in 0..g.lives {
+        // The last one is nervous.
+        let jump: i32 = if g.lives == 1 && g.head.calm == 0 && time / 12 % 3 == 0 { 1 } else { 0 }
+        kit.draw(mut pic, 4 + i * 10, 2 - jump, LIFE)
+    }
+    kit.write_mid(mut pic, 90, 3, "HOUSE", 'W')
+    kit.number(mut pic, 109, 3, g.house.level, 'Y')
+    let dark: i32 = dark_windows(g.dark)
+    kit.fill(mut pic, 163, 2, 11, 9, if dark == 0 { 'Y' } else { 'W' })
+    if dark > 0 { kit.fill(mut pic, 164, 3, 9, 7, 'K') }
+    kit.number_end(mut pic, 188, 3, dark, 'W')
+}
+
+/// A strip across the poster.
+fn paint_strip(mut pic: [u8]) { kit.fill(mut pic, 0, 94, kit.WIDE, 37, 'Y') }
+
+fn paint_signs(g: Game, mut pic: [u8], c: Inks, time: i32) {
+    if g.shine > 20 {
+        paint_strip(mut pic)
+        kit.huge_mid(mut pic, 96, 99, name_of(g.house), 'K', 'Y')
+        kit.write_mid(mut pic, 80, 118, "SECONDS AND FIREFLIES", 'K')
+        kit.number_end(mut pic, 180, 118, g.all_extra - g.extra, 'K')
+        return
+    }
+    if g.thanks > 0 || g.dying > 20 {
+        kit.fill(mut pic, 36, 97, 120, 13, 'W')
+        kit.write_mid(mut pic, 96, 100, if g.dying > 0 { "NO FIREFLY LEFT" } else { "ONE MORE FIREFLY!" }, 'K')
+    }
+    if g.head.mark == 0 && g.house.level == 1 && g.sitting > 20 && g.lives == LIVES {
+        kit.write_mid(mut pic, 96, 101, "PRESS TO LET IT FLY", 'W')
+    }
+    if g.card == 0 { return }
+    let level: i32 = g.house.level
+    paint_strip(mut pic)
+    if kit.is_new(level) {
+        let what: i32 = kit.chapter(level)
+        kit.fill(mut pic, 6, 99, 28, 27, c.sky)
+        paint_icon(mut pic, 20, 112, what, c, time)
+        kit.write_mid(mut pic, 113, 97, "NEW IN THIS STREET", 'K')
+        kit.huge_mid(mut pic, 113, 106, NEWS_NAMES[(what - 1).to_u64()], 'K', 'Y')
+        kit.small_mid(mut pic, 113, 124, NEWS_HINTS[(what - 1).to_u64()], 'K')
+        return
+    }
+    // The name of the house without its number stands in the middle of both together.
+    let long: i32 = 6 + kit.long(level)
+    kit.huge_mid(mut pic, 96 - kit.long(level) * 6 - 6, 100, "HOUSE", 'K', 'Y')
+    kit.huge_number_mid(mut pic, 96 + long * 6 - kit.long(level) * 6, 100, level, 'K', 'Y')
+    kit.write_mid(mut pic, 96, 119, if level == 1 { "LIGHT EVERY WINDOW" } else {
+        if level == 3 { "SHUTTERS NEED TWO TOUCHES" } else { if level == kit.LEVELS { "THE LAST ONE. GET READY!" } else { "GET READY!" } }
+    }, 'K')
+}
+
+const NEWS_NAMES: [str; 12] = [
+    "JARS", "SLEEPYHEADS", "BLINDS", "MOTH", "LIFT", "WIND", "DROPS", "FUSE BOX", "SECOND LEAF", "CAT", "WIRES", "WINDMILL",
+]
+const NEWS_HINTS: [str; 12] = [
+    "LIGHT IT AND FREE A FRIEND", "THEY DOZE OFF ONCE", "FLY IN WITH THE ARROW", "IT PUSHES YOU AWAY",
+    "SOME WINDOWS GO UP AND DOWN", "LEAVES SHOW IT FIRST", "A WET LEAF IS SHORT", "THREE TOUCHES LIGHT A ROW",
+    "THE TOP IS OPEN NOW", "IT BATS YOU BACK", "LIGHT BOTH IN FIVE SECONDS", "SOME WINDOWS TURN",
+]
+const NAMES: [str; 21] = [
+    "THE COTTAGE", "TWO SISTERS", "THE TOWER", "THE FARM", "THREE FRIENDS", "THE LOOKOUT", "THE POST OFFICE", "THE INN",
+    "THE BAKERY", "THE SCHOOL", "THE THEATRE", "ON THE HILL", "THE BALCONIES", "THE GATEHOUSE", "THE LIBRARY", "THE MANOR",
+    "THE TOWN HALL", "TALL TWINS", "GRAND HOTEL", "THE WINDMILL", "THE OLD MILL",
+]
+
+fn name_of(h: House) -> str { NAMES[h.design.to_u64()] }
+
+/// What is new, on its card. The middle of it is at (`x`, `y`).
+fn paint_icon(mut pic: [u8], x: i32, y: i32, what: i32, c: Inks, time: i32) {
+    match what {
+        JARS => paint_dark(mut pic, x - 6, y - 5, 'j', 1, c, time)
+        SLEEPERS => {
+            kit.fill(mut pic, x - 6, y - 5, 12, 9, 'Y')
+            kit.draw(mut pic, x - 6, y - 5, SLEEPER)
+        }
+        BLINDS => paint_blind(mut pic, x - 6, y - 5, BELOW, c.extra)
+        MOTH => paint_moth(mut pic, x, y, time, c.extra)
+        LIFT => {
+            kit.fill(mut pic, x - 8, y - 13, 16, 27, 'K')
+            kit.fill(mut pic, x - 8, y - 6 + kit.sin(time * 3) * 6 / 256, 16, 12, c.extra)
+            kit.fill(mut pic, x - 6, y - 5 + kit.sin(time * 3) * 6 / 256, 12, 9, 'Y')
+        }
+        WIND => { for i in 0i32..4 { kit.draw(mut pic, x - 12 + (i * 9 + time / 4) % 18, y - 10 + i * 6, BLOWN) } }
+        DROPS => {
+            kit.draw(mut pic, x - 2, y - 11 + time / 3 % 12, DROP)
+            paint_leaf(mut pic, x - 1, y + 9, 8)
+        }
+        FUSE => paint_dark(mut pic, x - 6, y - 5, 'f', 3, c, time)
+        SECOND => {
+            paint_leaf(mut pic, x - 1, y - 8, 9)
+            paint_leaf(mut pic, x - 1, y + 8, 9)
+        }
+        CAT => paint_cat(mut pic, x - 1, y + 7, 1, time / 9 & 1 == 0, time / 40 & 1 == 0, c.extra)
+        WIRES => {
+            kit.fill(mut pic, x - 9, y + 1, 18, 2, 'W')
+            kit.draw(mut pic, x - 12, y - 4, PLUG)
+            kit.draw(mut pic, x + 6, y - 4, PLUG)
+        }
+        _ => {
+            for i in 0i32..4 {
+                let to_x: i32 = x + kit.cos(time + i * 64) * 9 / 256
+                let to_y: i32 = y + kit.sin(time + i * 64) * 9 / 256
+                kit.line(mut pic, x, y, to_x, to_y, 'W')
+                kit.fill(mut pic, to_x - 3, to_y - 2, 6, 5, 'Y')
+            }
+        }
+    }
+}
+
+// ---- The feast ----
+
+/// The whole street is lit and dances at its windows, and the firefly flies into its jar and falls asleep.
+fn paint_feast(g: Game, mut pic: [u8], time: i32) {
+    let c: Inks = inks(4)
+    paint_land(mut pic, 0, c, -1)
+    let fronts: [u8; 7] = b"EIJHbvV"
+    for i in 0i32..7 {
+        let left: i32 = 2 + i * 27
+        let floors: i32 = 2 + (kit.hash(i + 3) % 4).to_i32()
+        let high: i32 = floors * 11 + 3
+        let y: i32 = GROUND_Y - high
+        kit.fill(mut pic, left, y, 26, high, fronts[i.to_u64()])
+        paint_tent(mut pic, left + 13, y, 13, 9, fronts[((i + 3) % 7).to_u64()])
+        for k in 0..floors * 2 {
+            let x: i32 = left + 2 + (k & 1) * 12
+            let top: i32 = y + 3 + k / 2 * 11
+            kit.fill(mut pic, x, top, 10, 9, 'Y')
+            kit.shape(mut pic, x - 1, top, if (time + k * 9 + i * 5) / 15 & 1 == 0 { DANCER } else { DANCER_TURNS }, if k % 3 == 0 { -1 } else { 1 }, 'K')
+        }
+    }
+    kit.huge_mid(mut pic, 60, 98, "GOOD", 'Y', 'K')
+    kit.huge_mid(mut pic, 60, 115, "NIGHT!", 'Y', 'K')
+    // The jar stands in front, big enough for the firefly.
+    kit.fill(mut pic, 137, 99, 24, 3, 'W')
+    kit.fill(mut pic, 133, 104, 32, 35, 'W')
+    kit.fill(mut pic, 131, 107, 36, 29, 'W')
+    kit.fill(mut pic, 135, 106, 28, 31, c.sky)
+    kit.fill(mut pic, 133, 109, 32, 25, c.sky)
+    let part: i32 = kit.min(g.scene, 200)
+    let x: i32 = 20 + 129 * part / 200
+    let y: i32 = 40 + 85 * part * part / 40000 + kit.sin(part * 5) * (200 - part) * 10 / 51200
+    if part < 200 {
+        kit.draw(mut pic, x - 6, y - 7, if time / 3 & 1 == 0 { WINGS_UP } else { WINGS_DOWN })
+    } else {
+        kit.draw(mut pic, x - 6, y - 2, WINGS_DOWN)
+        for i in 0i32..3 {
+            let rise: i32 = (g.scene / 3 + i * 14) % 42
+            kit.letter(mut pic, x + 8 + rise / 4, y - 4 - rise, 'Z', if rise > 20 { 5 } else { 3 }, 'W')
+        }
+    }
+    paint_top(g, mut pic, time)
+}
+
+// ---- Small pictures ----
+
+/// Who or what is behind a lit window.
+const PLANT: str = """
+    ..K...K.....
+    .KKK.KKK....
+    ..KKKKK..K..
+    ....K...KKK.
+    ....KKKKKK..
+    .....KK.....
+    ...KKKKKK...
+    ...KKKKKK...
+    ....KKKK....
+    """
+
+const CAT_SITS: str = """
+    ........K..K
+    ........KKKK
+    .K......KKKK
+    K.......KKKK
+    K...KKKKKKK.
+    K..KKKKKKKK.
+    .KKKKKKKKKK.
+    ..KKKKKKKKK.
+    ..KKK.KKKKK.
+    """
+
+const CAT_TAIL: str = """
+    ........K..K
+    ........KKKK
+    ........KKKK
+    .KKK....KKKK
+    KK..KKKKKKK.
+    K..KKKKKKKK.
+    KKKKKKKKKKK.
+    .KKKKKKKKKK.
+    ..KKK.KKKKK.
+    """
+
+const READER: str = """
+    ....KKK.....
+    ....KKK.....
+    .K..KK......
+    .K.KKKK...K.
+    .K.KKKKKKKK.
+    .K.KKKK..K..
+    .KKKKKKKK...
+    .K.....KK...
+    .K.....KKK..
+    """
+
+const LAMP: str = """
+    ...KKKKK....
+    ..KKKKKKK...
+    .KKKKKKKKK..
+    .....K......
+    .....K......
+    .....K...KK.
+    .....K..KKKK
+    ....KKK.KKKK
+    KKKKKKKKKKKK
+    """
+
+const KETTLE: str = """
+    .....K..K...
+    ....K..K....
+    .....KK.....
+    ..KKKKKKK..K
+    .K.KKKKKKKKK
+    .K.KKKKKKKK.
+    .KKKKKKKKK..
+    ..KKKKKKKK..
+    KKKKKKKKKKKK
+    """
+
+const KETTLE_STEAM: str = """
+    ....K..K....
+    .....K..K...
+    .....KK.....
+    ..KKKKKKK..K
+    .K.KKKKKKKKK
+    .K.KKKKKKKK.
+    .KKKKKKKKK..
+    ..KKKKKKKK..
+    KKKKKKKKKKKK
+    """
+
+const DANCER: str = """
+    .....KK.....
+    .K...KK...K.
+    ..K.KKKK.K..
+    ...KKKKKK...
+    ....KKKK....
+    ....KKKK....
+    ...KKKKKK...
+    ...KK..KK...
+    ..KK....K...
+    """
+
+const DANCER_TURNS: str = """
+    ..K..KK..K..
+    ..K..KK..K..
+    ...KKKKKK...
+    ....KKKK....
+    ....KKKK....
+    ...KKKKKK...
+    ..KKKKKKKK..
+    ....K..K....
+    ....K..KK...
+    """
+
+const SLEEPER: str = """
+    .......KKKK.
+    .........K..
+    ........K...
+    .KK....KKKK.
+    KKKK.KKKKK..
+    KKKKKKKKKKK.
+    KKKKKKKKKKKK
+    KKKKKKKKKKKK
+    K..........K
+    """
+
+/// What is in a dark one.
+const JAR: str = """
+    .WWWWWW.
+    ..W..W..
+    .W....W.
+    W......W
+    W......W
+    W......W
+    W......W
+    W......W
+    .WWWWWW.
+    """
+
+const BOLT: str = """
+    ...YY.
+    ..YY..
+    .YY...
+    YYYYY.
+    ..YY..
+    .YY...
+    .Y....
+    """
+
+const PLUG: str = """
+    .W..W.
+    .W..W.
+    WWWWWW
+    WWWWWW
+    .WWWW.
+    ..WW..
+    ..WW..
+    """
+
+/// The firefly, with its wings up and down. The middle of its light is at (6, 7).
+const WINGS_UP: str = """
+    ..WWW...WWW..
+    .WWWWW.WWWWW.
+    .WWWWW.WWWWW.
+    ..WWWWKWWWW..
+    ...WKKKKKW...
+    ...KYYYYYK...
+    ..KYYYYYYYK..
+    ..KYYYYYYYK..
+    ..KYYYYYYYK..
+    ...KYYYYYK...
+    ....KKKKK....
+    """
+
+const WINGS_DOWN: str = """
+    .............
+    .............
+    .............
+    WWWW.KKK.WWWW
+    WWWWKKKKKWWWW
+    .WWKYYYYYKWW.
+    ..KYYYYYYYK..
+    ..KYYYYYYYK..
+    ..KYYYYYYYK..
+    ...KYYYYYK...
+    ....KKKKK....
+    """
+
+/// A firefly in its jar: one more try.
+const LIFE: str = """
+    .WWWWWW.
+    ..WWWW..
+    .WWWWWW.
+    WW....WW
+    W..YY..W
+    W.YYYY.W
+    W..YY..W
+    WW....WW
+    .WWWWWW.
+    """
+
+const DROP: str = """
+    ..W..
+    ..W..
+    .WWW.
+    .WWW.
+    WWWWW
+    WWWWW
+    .WWW.
+    """
+
+const STAR: str = """
+    .....Y.....
+    .....Y.....
+    ....YYY....
+    YYYYYYYYYYY
+    .YYYYYYYYY.
+    ..YYYYYYY..
+    ...YYYYY...
+    ..YYYYYYY..
+    ..YYY.YYY..
+    .YY.....YY.
+    """
+
+const BLOWN: str = """
+    ..GG...
+    .GGGGG.
+    GGGGGGG
+    .GGG...
+    """
+
+/// 'a' stands for the colour that a house has for its special things.
+const MOTH_OPEN: str = """
+    ..a.................a..
+    .aaaa.....K.K.....aaaa.
+    aaaaaaa....K....aaaaaaa
+    aaaKKaaaa..K..aaaaKKaaa
+    aaaKKaaaaa.K.aaaaaKKaaa
+    .aaaaaaaaaKKKaaaaaaaaa.
+    ..aaaaaaaaKKKaaaaaaaa..
+    ....aaaaaaKKKaaaaaa....
+    ...aaaaaa.KKK.aaaaaa...
+    ..aaaaaa...K...aaaaaa..
+    ..aaaa.....K.....aaaa..
+    """
+
+const MOTH_CLOSED: str = """
+    .....a...........a.....
+    .....aaa..K.K..aaa.....
+    ....aaaaa..K..aaaaa....
+    ....aaKKaa.K.aaKKaa....
+    .....aKKaa.K.aaKKa.....
+    ......aaaaKKKaaaa......
+    .......aaaKKKaaa.......
+    .......aaaKKKaaa.......
+    ......aaaaKKKaaaa......
+    ......aaa..K..aaa......
+    .......a...K...a.......
+    """
+
+const CAT_BODY: str = """
+    aa.............a..a.
+    .a.............aaaa.
+    .a.............aKaK.
+    .a.............aaaaa
+    .aa.aaaaaaaaa..aaaa.
+    ..aaaaaaaaaaaaaaaa..
+    ...aaaaaaaaaaaaaa...
+    ...aaaaaaaaaaaaa....
+    """
+
+const CAT_LEGS: str = """
+    ...aa.aa....aa.aa...
+    ...a...a....a...a...
+    ..aa..aa...aa..aa...
+    """
+
+const CAT_STEPS: str = """
+    ....aaaa....aaaa....
+    .....aa......aa.....
+    .....aaa.....aaa....
+    """
