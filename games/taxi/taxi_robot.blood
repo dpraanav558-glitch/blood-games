@@ -1,0 +1,127 @@
+// What a careful driver would do: he looks which lane is free for longest, and brakes when none is.
+
+namespace taxi
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+    if g.mode != DRIVE || g.clock == 0 && g.v == 0 { return 0 }
+    let s: Stop = g.stops[g.next.to_u64()]
+    let to_stop: i32 = s.z - g.z
+    // How many steps each lane is free at a good speed: left, middle, right.
+    let free: [i32; 3] = [0; 3]
+    for i in 0i32..3 { free[i.to_u64()] = free_steps(g, (i - 1) * LANE, kit.max(g.v, g.plan.top * 3 / 4)) }
+
+    let now: i32 = if g.across() < -LANE / 2 { 0 } else { if g.across() > LANE / 2 { 2 } else { 1 } }
+    let best: i32 = now
+    let most: i32 = -1000
+    for i in 0i32..3 {
+        let worth: i32 = kit.min(free[i.to_u64()], 170)
+        // Two lanes away, the one between has to be free too.
+        if kit.abs(i - now) == 2 { worth = kit.min(worth, free[1]) - 20 }
+        if i == now { worth += 14 }
+        // The right lane is for those who come towards us.
+        if i == 2 { worth -= 60 }
+        if g.fork != 0 && g.branch == 0 && g.fork - g.z < 90 * M {
+            // The long road is for those who have time.
+            let is_long: bool = g.clock > 40 * 60
+            if is_long == (i == 0) { worth += 60 }
+        }
+        if worth > most {
+            most = worth
+            best = i
+        }
+    }
+    if is_behind_parade(g) && free[2] > 50 { best = 2 }
+    // Nothing in the left lane matters that it does not meet before the stop. Close to it, it waits for its turn there.
+    let is_clear: bool = free[0] > to_stop * 16 / kit.max(g.v, 1000)
+    if to_stop < 50 * M || (to_stop < 120 * M && is_clear && free[1] > 40) { best = 0 }
+    let to: i32 = (best - 1) * LANE + (if best == 0 { 10 } else { 0 })
+    let dodge: i32 = around_hole(g, to)
+    // Where the car will be when the wheel is straight again.
+    let grip: i32 = if g.plan.has(RAIN) { 7 } else { 26 }
+    let soon: i32 = g.across() + g.vx * kit.abs(g.vx) / (grip * 32) - g.curve(g.z) * (g.v / 16) / 440
+    let press: u32 = 0
+    if soon < dodge - 14 { press = kit.RIGHT }
+    if soon > dodge + 14 { press = kit.LEFT }
+    // While it changes lanes, both of them count.
+    let here: i32 = free_steps(g, (now - 1) * LANE, g.v)
+    if best != now { here = kit.min(here, free_steps(g, (best - 1) * LANE, g.v) + 30) }
+    if is_too_fast(g, here) { press |= kit.DOWN }
+    press
+}
+
+/// There is only one way past a band: on the right.
+fn is_behind_parade(g: Game) -> bool {
+    for t in g.things { if t.kind == PARADE && t.z > g.z - 20 * M && t.z < g.z + 75 * M { return true } }
+    false
+}
+
+/// How many steps it takes until the taxi meets something in a lane, when it goes at a speed.
+fn free_steps(g: Game, x: i32, v: i32) -> i32 {
+    let least: i32 = 999
+    for c in g.cars {
+        let away: i32 = c.z - g.z
+        // A three-wheeler that blinks is in both lanes.
+        let is_there: bool = kit.abs(c.x - x) < half_width(c.kind) + 74 || kit.abs(c.to - x) < half_width(c.kind) + 74
+            || (c.kind == WHEELER && c.t > 0 && c.t < 46 && x < 100)
+        if c.kind != 0 && is_there && away > -5 * M {
+            let faster: i32 = v - (if c.kind == BUS && c.t > 0 { kit.min(c.v, 300) } else { c.v })
+            if away < 4 * M { least = 0 } else { if faster > 0 { least = kit.min(least, (away - 4 * M) * 16 / faster) } }
+        }
+    }
+    for t in g.things {
+        let away: i32 = t.z - g.z
+        if t.kind != 0 && away < 160 * M && away + t.long > -3 * M {
+            let steps: i32 = kit.max(away - 4 * M, 0) * 16 / kit.max(v, 1000)
+            let is_shut: bool = match t.kind {
+                WORKS => x == t.x
+                PARADE => x < LANE
+                TIDE => x > -LANE && is_wet_soon(t.t, steps, t.long * 16 / kit.max(v, 1000))
+                HOLE => kit.abs(x - t.x) < 60 && away > 0
+                _ => false
+            }
+            if is_shut { least = kit.min(least, steps) }
+        }
+    }
+    least
+}
+
+/// Whether a wave will lie on the road when the taxi is there.
+fn is_wet_soon(t: i32, from: i32, long: i32) -> bool {
+    for k in 0i32..8 {
+        let then: i32 = (t + from - 14 + (long + 28) * k / 7 + DRY) % DRY
+        if then > SWELLS - 6 && then < LIES + 6 { return true }
+    }
+    false
+}
+
+/// The way past a hole or a cow in its own lane.
+fn around_hole(g: Game, x: i32) -> i32 {
+    for t in g.things {
+        let away: i32 = t.z - g.z
+        if away > 0 && away < 60 * M {
+            if t.kind == HOLE && kit.abs(x - t.x) < 110 { return if t.x > x { t.x - 112 } else { t.x + 112 } }
+            if (t.kind == COW || t.kind == CART) && x < -100 { return t.x + 150 }
+        }
+    }
+    x
+}
+
+fn is_too_fast(g: Game, free: i32) -> bool {
+    if free < 34 && g.v > FLOW { return true }
+    for t in g.things {
+        let away: i32 = t.z - g.z
+        if away > 0 {
+            // The way that the brakes need: v * v / (2 * 70), in the units of the road.
+            let extra: i32 = g.v - GENTLE
+            if t.kind == BREAKERS && extra > 0 && away < extra * ((g.v + GENTLE) / 32) / 70 + 3 * M { return true }
+            if t.kind == LIGHTS && t.done == 1 {
+                let steps: i32 = away * 16 / kit.max(g.v, 1)
+                // It will still be red, or red again.
+                if (t.t - steps > GREEN - 12 || t.t < steps + 5) && away < (g.v / 16) * (g.v / 140) + 14 * M { return true }
+            }
+            if t.kind == PARADE && away < 24 * M && g.across() < 196 && g.v > 500 { return true }
+            if t.kind == TIDE && free < 45 && away > 0 && g.across() > -150 { return true }
+        }
+    }
+    false
+}

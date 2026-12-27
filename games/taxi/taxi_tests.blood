@@ -1,0 +1,96 @@
+// Tests of Sea Face Taxi: whether every fare can be driven, whatever the seed.
+
+namespace taxi
+
+/// Everything that makes a fare hard, in one number.
+priv fn weight(p: Plan) -> i32 {
+    p.long / 4 + p.top / 40 + (60 - p.gap) + (260 - p.against) / 10 + p.bend / 10 + p.hill / 40 + p.places * 6 + p.kerb * 2 + p.count * 8
+}
+
+test "every fare is harder than the one before" {
+    for level in 1i32..100 {
+        assert weight(plan(level + 1)) > weight(plan(level))
+    }
+    assert weight(plan(101)) == weight(plan(100)) && weight(plan(100)) > weight(plan(1)) * 2
+}
+
+test "what is new is there, and the rest is as much as planned" {
+    for level in 1i32..200 {
+        let p: Plan = plan(level)
+        let count: i32 = 0
+        for what in BREAKERS..LIGHTS + 1 {
+            if p.has(what) {
+                count += 1
+                assert what <= kit.chapter(level)
+            }
+        }
+        assert count == p.count
+        assert level < 9 || p.has(kit.chapter(level))
+    }
+}
+
+test "nothing stands where somebody wants to stop" (seed: u64) {
+    let g: Game = Game.default()
+    for level in 1i32..101 {
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        g.next = g.riders - 1
+        if g.fork != 0 { take_branch(mut g, if seed & 1 == 0 { -1 } else { 1 }) }
+        let last: i32 = g.stops[g.next.to_u64()].z - 100 * M
+        for i in g.next..g.riders * 2 {
+            let s: Stop = g.stops[i.to_u64()]
+            assert s.z >= last + 100 * M
+            last = s.z
+            for t in g.things {
+                assert t.kind == 0 || t.kind == HAT || t.z + t.long < s.z - STRIP || t.z > s.z + STRIP
+            }
+        }
+    }
+}
+
+test "cones and holes always leave a lane free" (seed: u64) {
+    let g: Game = Game.default()
+    let tight: i32 = 0
+    for level in 1i32..101 {
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        for a in g.things {
+            for b in g.things {
+                let is_both: bool = (a.kind == WORKS || a.kind == HOLE) && (b.kind == WORKS || b.kind == HOLE)
+                // Two of them in different lanes are at least a second away from each other.
+                if is_both && a.z < b.z && lane_of(a.x) != lane_of(b.x) && b.z - a.z - a.long < 40 * M { tight += 1 }
+            }
+        }
+    }
+    assert tight == 0
+}
+
+test "the road is straight where a fare begins and ends" (seed: u64) {
+    let g: Game = Game.default()
+    for level in 1i32..101 {
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        for metre in 0i32..180 { assert g.curve(metre * M) == 0 && g.height(metre * M) == 0 }
+        for metre in -20i32..250 { assert g.curve(g.end() + metre * M) == 0 && g.height(g.end() + metre * M) == 0 }
+    }
+}
+
+test "somebody who does nothing loses nothing in the first ten seconds" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..600 { g_step(mut g, 0, 0, 0) }
+    assert g.head.over == 0 && g.clock > 3000 && g.smiles[0] == FULL
+}
+
+test "a finger alone picks up the first passenger" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..600 { g_step(mut g, kit.TOUCH | kit.NEAR, 64, 100) }
+    assert g.next == 1
+}
+
+test "the robot brings the first passenger home with a smile" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..2400 {
+        if g.head.level == 1 { g_step(mut g, g_robot(g), 0, 0) }
+    }
+    assert g.head.level == 2 && g.head.mark == 1 && g.smiles[0] > 60
+}

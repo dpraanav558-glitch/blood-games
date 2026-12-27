@@ -1,0 +1,574 @@
+// Sea Face Taxi: the last bus is gone, and the whole bay wants to go home before the clock runs out.
+//
+// The road runs into the distance, and the car goes by itself. A fare is one passenger, or two, from the kerb to the
+// stop. A gentle ride pays: every bump costs a bit of the smile, and the smile at the stop is worth points and seconds.
+// There are a hundred fares, and every eighth one brings something new to the road.
+//
+// Places along the road are in 1/256 of a metre, and begin with 0 at every fare. Places across it are in 1/256 of a lane:
+// 0 is the middle lane, and below 0 is the left one, where the kerb and the people are. Speeds are 16 times finer.
+//
+// The rules are here. taxi_plan.blood says what a fare is, taxi_traffic.blood moves the other cars.
+
+namespace taxi
+
+/// One metre.
+const M: i32 = 256
+/// One lane.
+const LANE: i32 = 256
+/// Where the road ends on both sides.
+const KERB: i32 = 384
+/// The car stands this far in front of the eye.
+const AHEAD: i32 = 1800
+/// How far one can see.
+const VIEW: i32 = 220 * M
+/// Where the first passenger waits.
+const FIRST: i32 = 140 * M
+/// How far a strip for stopping reaches from its middle.
+const STRIP: i32 = 14 * M
+/// A full smile, and the clock at the start, in steps.
+const FULL: i32 = 100
+const START_CLOCK: i32 = 3600
+/// Below this the clock turns red.
+const TIGHT: i32 = 600
+/// Over a speed breaker nobody minds this speed.
+const GENTLE: i32 = 1500
+/// The two roads of a fork part over this length, and this fast.
+const FORK_BEND: i32 = 110 * M
+const FORK_CURVE: i32 = 150
+/// How many different passengers there are.
+const GUESTS: i32 = 8
+/// Steps that a green and a red light last.
+const GREEN: i32 = 330
+const RED: i32 = 200
+/// Steps of a wave: it swells, it lies on the road, and it runs off.
+const SWELLS: i32 = 80
+const LIES: i32 = 160
+const DRY: i32 = 250
+
+// What is going on.
+const CARD: i32 = 0
+const DRIVE: i32 = 1
+const BOARD: i32 = 2
+const PAY: i32 = 3
+const SCENE: i32 = 4
+
+// What the sign says.
+const NO_WORD: i32 = 0
+const CLOSE: i32 = 1
+const BUMP: i32 = 2
+const SMOOTH: i32 = 3
+const OUCH: i32 = 4
+const MISSED_IN: i32 = 5
+const MISSED_OUT: i32 = 6
+const NO_TIME: i32 = 7
+const MORE_TIME: i32 = 8
+const HAT_CAUGHT: i32 = 9
+const RED_LIGHT: i32 = 10
+const GREEN_WAVE: i32 = 11
+const WET: i32 = 12
+const LONG_ROAD: i32 = 13
+const SHORT_ROAD: i32 = 14
+const MUSIC: i32 = 15
+const REQUEST: i32 = 16
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+    /// The fare that is being driven. The head counts on as soon as it is won.
+    fare: i32
+    mode: i32
+    /// Steps since the mode began.
+    t: i32
+    z: i32
+    /// 16 times finer than other places, so that the car slides softly.
+    x: i32
+    vx: i32
+    v: i32
+    is_braking: i32
+    /// How high the car hops, and how fast, in 1/16 of a dot.
+    lift: i32
+    lift_v: i32
+    /// Steps until the clock is at 0.
+    clock: i32
+    /// Steps that the car has stood still since the clock ran out.
+    still: i32
+    bends: [Bend; 20] = [no_bend(); 20]
+    things: [Thing; 40] = [no_thing(); 40]
+    stops: [Stop; 4] = [no_stop(); 4]
+    /// The next stop, and how many passengers this fare has.
+    next: i32
+    riders: i32
+    smiles: [i32; 2] = [0; 2]
+    guests: [i32; 2] = [0; 2]
+    /// Where the roads part, 0 for nowhere, and which one was taken: -1 is left, 1 is right.
+    fork: i32
+    branch: i32
+    cars: [Car; 14] = [no_car(); 14]
+    /// The last car that goes our way, and how far it is to the next one that comes towards us.
+    tail: i32
+    tail_x: i32
+    against: i32
+    /// Cars passed without a bump, and green lights in a row.
+    chain: i32
+    greens: i32
+    /// Steps in which nothing can be bumped into.
+    safe: i32
+    word: i32
+    word_left: i32
+    /// Tenths of a smile that have been counted at the stop, and the seconds for it.
+    paid: i32
+    gift: i32
+    has_bonus: i32
+    /// All the metres of the fares before, so that the houses stay where they are.
+    base: i32
+    /// Where the car looks, for the sun and the far shore.
+    turn: i32
+}
+
+fn tell(mut g: Game, word: i32, steps: i32) {
+    g.word = word
+    g.word_left = steps
+}
+
+fn Game.across(g: Game) -> i32 { g.x >> 4 }
+
+/// Whether somebody sits in the car.
+fn Game.has_guest(g: Game, who: i32) -> bool {
+    let is_in: bool = false
+    for i in 0..g.next {
+        let s: Stop = g.stops[i.to_u64()]
+        if s.who == who { is_in = s.is_in == 1 }
+    }
+    is_in
+}
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(14)
+    g.points.start()
+    g.fare = g.head.level.to_i32()
+    g.mode = CARD
+    g.t = 0
+    g.z = 0
+    g.x = 0
+    g.vx = 0
+    g.v = 0
+    g.is_braking = 0
+    g.lift = 0
+    g.lift_v = 0
+    g.clock = START_CLOCK
+    g.still = 0
+    g.cars = [no_car(); 14]
+    g.tail = 100 * M
+    g.tail_x = 0
+    g.against = 0
+    g.chain = 0
+    g.greens = 0
+    g.safe = 0
+    g.word = NO_WORD
+    g.word_left = 0
+    g.paid = 0
+    g.gift = 0
+    g.has_bonus = 0
+    // The first picture has a palm in front of the sun, and always other houses.
+    g.base = ((g.head.below(400) + 40) * 66 + 49) * M
+    g.turn = 0
+    make_fare(mut g)
+}
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    if g.head.over == 1 { return }
+    g.sparks.step()
+    g.points.step()
+    g.word_left = kit.max(g.word_left - 1, 0)
+    g.head.tempo = if g.clock < TIGHT && g.mode != SCENE { 125 } else { 100 }
+    g.t += 1
+    match g.mode {
+        CARD => if g.t > card_time(g.fare) || is_skipped(g, 12) { start(mut g, DRIVE) }
+        DRIVE => drive(mut g)
+        BOARD => board(mut g)
+        PAY => pay(mut g)
+        _ => if g.t > 540 || is_skipped(g, 90) { next_fare(mut g) }
+    }
+    bounce(mut g)
+    if g.mode != SCENE { traffic(mut g) }
+}
+
+fn start(mut g: Game, mode: i32) {
+    g.mode = mode
+    g.t = 0
+}
+
+/// How long the card of a fare stays. Something new needs time to be read.
+fn card_time(fare: i32) -> i32 { if kit.is_new(fare) { 150 } else { 60 } }
+
+fn is_skipped(g: Game, steps: i32) -> bool {
+    g.t > steps && g.head.pressed & (kit.FIRE | kit.TOUCH | kit.ALT | kit.LEFT | kit.RIGHT | kit.UP) != 0
+}
+
+/// The springs of the car.
+fn bounce(mut g: Game) {
+    if g.lift > 0 || g.lift_v > 0 {
+        g.lift = kit.max(g.lift + g.lift_v, 0)
+        g.lift_v -= 5
+        if g.lift == 0 { g.lift_v = 0 }
+    }
+}
+
+fn drive(mut g: Game) {
+    if g.clock > 0 {
+        g.clock -= 1
+        if g.clock > 0 && g.clock < TIGHT && g.clock % 60 == 0 { g.head.say(kit.TICK, 60) }
+        if g.clock == 0 {
+            tell(mut g, NO_TIME, 200)
+            g.head.say(kit.BAD, 55)
+        }
+    }
+    g.safe = kit.max(g.safe - 1, 0)
+    push_pedals(mut g)
+    steer(mut g)
+    let before: i32 = g.z
+    g.z += g.v >> 4
+    // The meter counts, whatever happens.
+    if before / (50 * M) != g.z / (50 * M) { g.head.score += 5 }
+    g.turn += g.curve(g.z) * g.v / 4096
+    g.turn -= g.turn / 90
+    if g.fork != 0 && g.branch == 0 && g.z >= g.fork {
+        let side: i32 = if g.across() < -LANE / 2 { -1 } else { 1 }
+        take_branch(mut g, side)
+        tell(mut g, if side < 0 { LONG_ROAD } else { SHORT_ROAD }, 110)
+        g.head.say(kit.SWISH, 60)
+    }
+    for i in 0..g.things.len() {
+        if g.things[i].kind != 0 { meet(mut g, i, before) }
+    }
+    look_for_stop(mut g)
+    if g.clock == 0 && g.v == 0 && g.mode == DRIVE {
+        g.still += 1
+        if g.still > 60 { g.head.over = 1 }
+    }
+}
+
+/// The car goes by itself, and only the brake is for the player.
+fn push_pedals(mut g: Game) {
+    // A finger that is pulled down to the foot of the picture brakes as well.
+    let is_pulled: bool = g.head.is_held(kit.TOUCH) && g.head.y > 124
+    g.is_braking = if g.head.held & (kit.DOWN | kit.ALT) != 0 || is_pulled { 1 } else { 0 }
+    let top: i32 = if kit.abs(g.across()) > 296 { g.plan.top * 2 / 3 } else { g.plan.top }
+    if g.is_braking == 1 {
+        g.v = kit.max(g.v - 70, 0)
+    } else {
+        if g.clock == 0 { g.v = kit.max(g.v - 16, 0) } else { g.v = kit.toward(g.v, top, if g.v > top { 40 } else { 22 }) }
+    }
+}
+
+fn steer(mut g: Game) {
+    let way: i32 = g.head.across() * 16
+    if g.head.is_held(kit.TOUCH) {
+        // To the finger, and softer when it is nearly there.
+        let to: i32 = kit.clamp((g.head.x - 96) * 8, -300, 300) - g.across()
+        way = kit.clamp(to / 3, -16, 16)
+    }
+    // A car that stands cannot go sideways.
+    let most: i32 = 208 * kit.min(g.v, 1600) / 1600
+    let grip: i32 = if g.plan.has(RAIN) { 7 } else { 26 }
+    g.vx = kit.toward(g.vx, way * most / 16, grip)
+    // In a bend the car is carried to the outside.
+    let drift: i32 = g.curve(g.z) * (g.v / 16) / (if g.plan.has(RAIN) { 300 } else { 440 })
+    g.x += g.vx - drift
+    let edge: i32 = 370 * 16
+    if kit.abs(g.x) > edge {
+        g.x = kit.clamp(g.x, -edge, edge)
+        g.vx = 0
+    }
+    // The kerb shakes everybody.
+    if kit.abs(g.across()) > 300 && g.v > 600 && g.head.time % 16 == 0 {
+        hurt(mut g, 1)
+        g.lift_v = 14
+        g.head.say(kit.KNOCK, 42)
+    }
+}
+
+/// Takes a bit of the smile of everybody in the car.
+fn hurt(mut g: Game, by: i32) {
+    for who in 0i32..g.riders {
+        if g.has_guest(who) { g.smiles[who.to_u64()] = kit.max(g.smiles[who.to_u64()] - by, 0) }
+    }
+}
+
+fn win(mut g: Game, points: i32) {
+    g.head.score += points.to_u32()
+    if points > 0 { g.points.show(car_x(g), 100, points, 'Y') }
+    if g.has_bonus == 0 && g.head.score >= 5000 {
+        g.has_bonus = 1
+        g.clock += 15 * 60
+        g.head.say(kit.FANFARE, 76)
+        tell(mut g, MORE_TIME, 130)
+    }
+}
+
+/// Where the car is in the picture.
+fn car_x(g: Game) -> i32 { 96 + g.across() * 25 / 256 }
+
+/// The car gets near something, or is on it.
+fn meet(mut g: Game, i: u64, before: i32) {
+    let t: Thing = g.things[i]
+    let away: i32 = t.z - g.z
+    if away > VIEW || away + t.long < -4 * M { return }
+    let x: i32 = g.across()
+    let is_crossed: bool = before < t.z && g.z >= t.z
+    match t.kind {
+        HOLE => if is_crossed && kit.abs(x - t.x) < 100 { jolt(mut g, if g.v > GENTLE { 9 } else { 3 }, 30) }
+        BREAKERS => if is_crossed {
+            if g.v > GENTLE + 150 {
+                jolt(mut g, 6 + (g.v - GENTLE) / 110, 56)
+            } else {
+                g.lift_v = 16
+                g.head.say(kit.GOOD, 67)
+                win(mut g, 50)
+                tell(mut g, SMOOTH, 60)
+            }
+        }
+        COW | CART => if away < 3 * M && away > -2 * M && kit.abs(x - t.x) < 120 && g.safe == 0 { bump(mut g, 12, 1) }
+        WORKS => works(mut g, i, before)
+        TIDE => tide(mut g, i)
+        PARADE => parade(mut g, i)
+        LIGHTS => light(mut g, i, before)
+        HAT => hat(mut g, i)
+        _ => {}
+    }
+}
+
+/// The car hits something in the road.
+fn jolt(mut g: Game, by: i32, high: i32) {
+    hurt(mut g, by)
+    g.chain = 0
+    g.lift_v = high
+    g.head.say(kit.THUD, 45)
+    g.sparks.burst(mut g.head, car_x(g), 132, 8, 420, 'O')
+    if by > 5 { tell(mut g, OUCH, 60) }
+}
+
+/// The car touches something, and both go apart. `side` is where it is pushed to.
+fn bump(mut g: Game, by: i32, side: i32) {
+    hurt(mut g, by)
+    g.chain = 0
+    g.safe = 50
+    g.vx = side * 190
+    g.v = kit.min(g.v, 900)
+    g.lift_v = 24
+    g.head.say(kit.THUD, 40)
+    // Two short tones: a horn.
+    g.head.say(kit.NOTE, 65)
+    g.sparks.burst(mut g.head, car_x(g) - side * 16, 118, 12, 520, 'Y')
+    tell(mut g, BUMP, 60)
+}
+
+/// Cones close a lane, with a barrier in front of them.
+fn works(mut g: Game, i: u64, before: i32) {
+    let t: Thing = g.things[i]
+    if kit.abs(g.across() - t.x) > 150 { return }
+    if before < t.z && g.z >= t.z {
+        bump(mut g, 15, if t.x < 0 { 1 } else { -1 })
+        return
+    }
+    // One cone every five metres.
+    if g.z > t.z && g.z < t.z + t.long && before / (5 * M) != g.z / (5 * M) {
+        hurt(mut g, 2)
+        g.chain = 0
+        g.head.say(kit.KNOCK, 55)
+        g.sparks.burst(mut g.head, car_x(g), 128, 4, 600, 'O')
+    }
+}
+
+/// A wave comes over the wall and washes over the right and the middle lane.
+fn tide(mut g: Game, i: u64) {
+    let t: i32 = g.things[i].t + 1
+    if t >= DRY { t = 0 }
+    g.things[i].t = t
+    let at: Thing = g.things[i]
+    if t == SWELLS && at.z - g.z < 90 * M { g.head.say(kit.SWISH, 40) }
+    let is_there: bool = g.z > at.z && g.z < at.z + at.long
+    if is_there && is_flooded(t) && g.across() > -150 {
+        g.v = kit.min(g.v, 1300)
+        g.vx = kit.max(g.vx - 40, -200)
+        if at.done == 0 {
+            g.things[i].done = 1
+            hurt(mut g, 12)
+            g.chain = 0
+            g.head.say(kit.SWISH, 50)
+            g.sparks.burst(mut g.head, car_x(g), 126, 16, 600, 'W')
+            tell(mut g, WET, 70)
+        }
+    }
+}
+
+fn is_flooded(t: i32) -> bool { t >= SWELLS && t < LIES }
+
+/// A slow band with lights. It takes two lanes, and everybody likes the music.
+fn parade(mut g: Game, i: u64) {
+    g.things[i].z += 9
+    let away: i32 = g.things[i].z - g.z
+    if away > -20 * M && away < 45 * M && g.things[i].t < 300 && g.head.time % 6 == 0 {
+        g.things[i].t += 6
+        for who in 0..2 { g.smiles[who] = kit.min(g.smiles[who] + 1, FULL) }
+        if g.things[i].done == 0 {
+            g.things[i].done = 1
+            tell(mut g, MUSIC, 120)
+        }
+    }
+    if g.safe == 0 && away < 4 * M && away > -18 * M && g.across() < 180 { bump(mut g, 10, 1) }
+}
+
+/// A light turns green just when somebody comes who does not hurry too much.
+fn light(mut g: Game, i: u64, before: i32) {
+    let t: Thing = g.things[i]
+    if t.t > 1 { g.things[i].t = t.t - 1 }
+    if t.t == 1 { g.things[i].t = GREEN + RED }
+    if t.t == 0 {
+        // It has just come into sight.
+        g.things[i].t = GREEN + (t.z - g.z) / (g.plan.top * 3 / 4 / 16)
+        g.things[i].done = 1
+    }
+    if before < t.z && g.z >= t.z && t.done == 1 {
+        g.things[i].done = 2
+        if is_green(t) {
+            g.greens += 1
+            g.head.say(kit.PICK, 64 + kit.min(g.greens, 6) * 3)
+            win(mut g, 50 * kit.min(g.greens, 6))
+            tell(mut g, GREEN_WAVE, 80)
+        } else {
+            g.greens = 0
+            g.chain = 0
+            hurt(mut g, 20)
+            g.head.say(kit.BAD, 62)
+            tell(mut g, RED_LIGHT, 100)
+        }
+    }
+}
+
+fn is_green(t: Thing) -> bool { t.t < GREEN }
+
+/// The wind has taken a hat, and it flies across the road.
+fn hat(mut g: Game, i: u64) {
+    let t: Thing = g.things[i]
+    let away: i32 = t.z - g.z
+    if away > 130 * M { return }
+    g.things[i].t += 1
+    // It comes from the houses and flies out to the sea.
+    g.things[i].x = -560 + t.t * 4
+    if kit.abs(away) < 4 * M && kit.abs(g.across() - t.x) < 130 {
+        g.things[i].kind = 0
+        for who in 0..2 { g.smiles[who] = kit.min(g.smiles[who] + 15, FULL) }
+        win(mut g, 500)
+        g.head.say(kit.FANFARE, 72)
+        g.sparks.burst(mut g.head, car_x(g), 100, 16, 480, 'M')
+        tell(mut g, HAT_CAUGHT, 110)
+    }
+}
+
+/// Over the marked strip on the left lane the car stops by itself.
+fn look_for_stop(mut g: Game) {
+    let s: Stop = g.stops[g.next.to_u64()]
+    if g.z < s.z - STRIP { return }
+    if g.z < s.z + STRIP {
+        if g.across() < -100 && g.safe < 30 {
+            g.head.say(kit.KNOCK, 60)
+            start(mut g, if s.is_in == 1 { BOARD } else { PAY })
+        }
+        return
+    }
+    // Too far. He knows a short cut, and waits at the next corner.
+    let by: i32 = 150 * M
+    tell(mut g, if s.is_in == 1 { MISSED_IN } else { MISSED_OUT }, 130)
+    g.head.say(kit.BAD, 60)
+    if s.is_in == 0 { hurt(mut g, 10) }
+    let to: i32 = s.z + by
+    // Not in the middle of a fork.
+    if g.fork != 0 && g.branch == 0 && to > g.fork - 60 * M { to = g.fork + 200 * M }
+    g.stops[g.next.to_u64()].z = to
+    space_stops(mut g)
+}
+
+/// Rolls to a stop at the kerb.
+fn halt(mut g: Game) {
+    g.is_braking = 1
+    g.v = kit.max(g.v - 110, 0)
+    g.z += g.v >> 4
+    g.x = kit.toward(g.x, -LANE * 16, 60)
+    g.vx = 0
+}
+
+fn board(mut g: Game) {
+    halt(mut g)
+    if g.t == 56 {
+        g.lift_v = 18
+        g.head.say(kit.GOOD, 60)
+        g.next += 1
+        tell(mut g, REQUEST, 170)
+    }
+    if g.t > 68 { start(mut g, DRIVE) }
+}
+
+/// The passenger gets out and pays: a tick for each tenth of the smile, and then the seconds.
+fn pay(mut g: Game) {
+    halt(mut g)
+    let who: u64 = g.stops[g.next.to_u64()].who.to_u64()
+    let hearts: i32 = (g.smiles[who] + 9) / 10
+    if g.t == 1 {
+        g.paid = 0
+        g.gift = 0
+        g.head.mark += 1
+        // The fare is won here, and the counting only shows it.
+        if g.next == g.riders * 2 - 1 { g.head.level = kit.min(g.fare + 1, 9999).to_u32() }
+    }
+    if g.t > 26 && g.t & 3 == 0 && g.paid < hearts {
+        g.paid += 1
+        win(mut g, 100)
+        g.head.say(kit.PICK, 60 + g.paid * 2)
+    }
+    if g.t == 72 {
+        // Half of the seconds are for the way, and half for the smile.
+        g.gift = g.plan.give * (10 + hearts) / 20 / g.riders
+        g.clock = kit.min(g.clock + g.gift * 60, 80 * 60)
+        g.still = 0
+        g.head.say(if hearts == 10 { kit.FANFARE } else { kit.GOOD }, 67)
+        if hearts == 10 { win(mut g, 500) }
+        g.sparks.burst(mut g.head, 96, 40, 14, 420, 'Y')
+    }
+    if g.t > 104 || (g.t > 74 && is_skipped(g, 74)) {
+        if g.next < g.riders * 2 - 1 {
+            g.next += 1
+            start(mut g, DRIVE)
+        } else {
+            if g.fare == kit.LEVELS { start(mut g, SCENE) } else { next_fare(mut g) }
+        }
+    }
+}
+
+/// The next fare begins where the last one ended.
+fn next_fare(mut g: Game) {
+    g.fare = g.head.level.to_i32()
+    let by: i32 = g.z
+    g.base += by
+    g.z = 0
+    g.tail = 100 * M
+    for i in 0..g.cars.len() {
+        g.cars[i].z -= by
+        let c: Car = g.cars[i]
+        // The next ones come behind those that are already there.
+        if c.kind != 0 && c.v >= 0 && c.z > g.tail {
+            g.tail = c.z
+            g.tail_x = lane_of(c.to)
+        }
+    }
+    make_fare(mut g)
+    start(mut g, CARD)
+}

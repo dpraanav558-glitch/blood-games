@@ -1,0 +1,191 @@
+// The other cars. All that go our way go equally fast, so the gaps between them stay as they were made: there is always a
+// free lane, and enough way to get there.
+
+namespace taxi
+
+/// How fast the others go, as fine as the speed of the taxi.
+const FLOW: i32 = 1090
+
+const CAR: i32 = 1
+const TRUCK: i32 = 2
+const SCOOTER: i32 = 3
+const WHEELER: i32 = 4
+const BUS: i32 = 5
+
+@derive(Copy, Default)
+@repr(C)
+struct Car {
+    kind: i32
+    z: i32
+    x: i32
+    /// Below 0 it comes towards us.
+    v: i32
+    /// The place across the road that it wants to be at.
+    to: i32
+    /// Counts the steps of a three-wheeler that blinks, or of a bus that stops.
+    t: i32
+    paint: i32
+    is_passed: i32
+}
+
+fn no_car() -> Car { Car.default() }
+
+/// Half as wide as it is, a little less than it looks.
+fn half_width(kind: i32) -> i32 {
+    match kind {
+        CAR => 74
+        TRUCK => 84
+        SCOOTER => 34
+        WHEELER => 58
+        _ => 92
+    }
+}
+
+/// While somebody gets in or out, the others hardly move on, or the road would be empty afterwards.
+fn Game.flow(g: Game) -> i32 { if g.mode == DRIVE { FLOW } else { FLOW / 5 } }
+
+fn traffic(mut g: Game) {
+    g.tail += g.flow() >> 4
+    for i in 0..g.cars.len() {
+        if g.cars[i].kind != 0 { car_step(mut g, i) }
+    }
+    if g.tail < g.z + VIEW { add_ours(mut g) }
+    g.against -= (g.v + FLOW) >> 4
+    if g.against < 0 {
+        g.against = g.head.between(g.plan.against, g.plan.against * 2) * M
+        let z: i32 = g.z + VIEW
+        // They keep away from a band and from the water.
+        if is_open(g, z - VIEW * FLOW / (FLOW + g.plan.top), 70 * M, false) { add_car(mut g, z, LANE + g.head.between(-20, 20), -FLOW) }
+    }
+}
+
+/// The next car that goes our way.
+fn add_ours(mut g: Game) {
+    // Nearly always in the other lane, so that one has to weave.
+    let is_other: bool = g.head.chance(3, 4)
+    let lane: i32 = if is_other { -LANE - g.tail_x } else { g.tail_x }
+    let least: i32 = g.plan.gap * M
+    g.tail = kit.max(g.tail + (if is_other { least } else { least * 2 / 3 }) + g.head.below(g.plan.gap / 2) * M, g.z + 100 * M)
+    // Where the taxi will meet it.
+    let there: i32 = g.tail + (g.tail - g.z) * FLOW / (g.plan.top - FLOW)
+    if g.fare == 1 && there < FIRST { return }
+    if !is_open(g, there, 40 * M, lane < 0) { return }
+    g.tail_x = lane
+    add_car(mut g, g.tail, lane, FLOW)
+}
+
+/// Whether other cars may be met at a place: not at a light or in a wave, not behind a band, and not where somebody waits.
+fn is_open(g: Game, z: i32, room: i32, is_left: bool) -> bool {
+    for t in g.things {
+        let is_shy: bool = t.kind == LIGHTS || t.kind == TIDE || t.kind == PARADE || t.kind == WORKS || t.kind == BREAKERS
+        if is_shy && z > t.z - room && z < t.z + t.long + room { return false }
+        // The band is so slow that others would run into it.
+        if t.kind == PARADE && z > t.z - 170 * M && z < t.z + room * 2 { return false }
+    }
+    if is_left {
+        for i in g.next..g.riders * 2 { if kit.abs(g.stops[i.to_u64()].z - z) < 50 * M { return false } }
+    }
+    true
+}
+
+fn add_car(mut g: Game, z: i32, x: i32, v: i32) {
+    let share: i32 = 20
+    let kind: i32 = [CAR, CAR, CAR, SCOOTER, SCOOTER, TRUCK][g.head.below(6).to_u64()]
+    if v > 0 {
+        // What is new is there more often.
+        if g.plan.has(WHEELERS) && g.head.chance(share * 2, 100) { kind = WHEELER }
+        if g.plan.has(BUSES) && x < 0 && g.head.chance(share * 3, 100) { kind = BUS }
+    }
+    let to: i32 = if kind == SCOOTER { x + g.head.between(-40, 40) } else { x }
+    for c in mut g.cars {
+        if c.kind == 0 {
+            c = Car { kind, z, x: to, v, to, t: 0, paint: g.head.below(5), is_passed: 0 }
+            return
+        }
+    }
+}
+
+fn car_step(mut g: Game, i: u64) {
+    let c: Car = g.cars[i]
+    c.z += c.v >> 4
+    c.x = kit.toward(c.x, c.to, 7)
+    let away: i32 = c.z - g.z
+    if away < -12 * M || away > VIEW + 120 * M {
+        g.cars[i].kind = 0
+        return
+    }
+    if c.v >= 0 { follow(mut g, i, mut c) }
+    if g.mode == DRIVE {
+        let aside: i32 = g.across() - c.x
+        let room: i32 = half_width(c.kind) + 66
+        if g.safe == 0 && away < 3 * M && away > -2 * M && kit.abs(aside) < room {
+            bump(mut g, 18, if aside < 0 { -1 } else { 1 })
+            // The other one goes aside too, and on.
+            c.to = kit.clamp(c.x - kit.sign(aside) * 50, -300, 300)
+            c.is_passed = 1
+        }
+        if away < -2 * M && c.is_passed == 0 {
+            c.is_passed = 1
+            pass(mut g, kit.abs(aside))
+        }
+    }
+    g.cars[i] = c
+}
+
+/// Past another car without a bump. Close to it, it is worth a little more.
+fn pass(mut g: Game, aside: i32) {
+    if aside > 340 { return }
+    g.chain += 1
+    let points: i32 = kit.min(g.chain, 10) * 10
+    if aside < 190 {
+        points *= 2
+        tell(mut g, CLOSE, 45)
+    }
+    win(mut g, points)
+    g.head.say(kit.PICK, 58 + kit.min(g.chain, 12) * 2)
+}
+
+/// Those that go our way keep off the ones in front of them, blink, turn and stop.
+fn follow(mut g: Game, i: u64, mut c: Car) {
+    let goal: i32 = g.flow()
+    let away: i32 = c.z - g.z
+    if c.kind == WHEELER {
+        // It looks for a gap first, blinks for almost a second, and then it turns.
+        if c.t == 0 && away < 62 * M && away > 42 * M && g.mode == DRIVE && is_free_beside(g, i, -LANE - lane_of(c.to)) { c.t = 1 }
+        if c.t > 0 && c.t < 200 { c.t += 1 }
+        if c.t == 45 { c.to = -LANE - lane_of(c.to) }
+    }
+    if c.kind == BUS {
+        if c.t == 0 && away < 72 * M && away > 48 * M && g.mode == DRIVE && is_open(g, c.z + 25 * M, 0, true) { c.t = 1 }
+        if c.t > 0 && c.t < 260 { c.t += 1 }
+        // The lamps burn before it gets slower.
+        if c.t > 30 && c.t < 170 { goal = 0 }
+    }
+    for t in g.things {
+        // Around the cones.
+        if t.kind == WORKS && lane_of(c.to) == t.x && c.z > t.z - 40 * M && c.z < t.z + t.long { c.to = -LANE - t.x }
+    }
+    for j in 0..g.cars.len() {
+        let other: Car = g.cars[j]
+        let before: i32 = other.z - c.z
+        if j != i && other.kind != 0 && other.v >= 0 && before > 0 && before < 13 * M && kit.abs(other.x - c.x) < 160 {
+            goal = kit.min(goal, other.v)
+        }
+        // Two next to each other are a wall. The one in the middle lane goes ahead and lets the taxi through.
+        let is_wall: bool = other.kind != 0 && other.v >= 0 && kit.abs(before) < 17 * M && lane_of(other.x) < lane_of(c.x)
+        if is_wall && away > 0 && away < 50 * M { goal = kit.min(goal * 3 / 2, FLOW * 3 / 2) }
+    }
+    c.v = kit.toward(c.v, goal, if g.mode == DRIVE { 30 } else { 200 })
+}
+
+fn lane_of(x: i32) -> i32 { if x < -LANE / 2 { -LANE } else { 0 } }
+
+fn is_free_beside(g: Game, i: u64, lane: i32) -> bool {
+    let z: i32 = g.cars[i].z
+    for j in 0..g.cars.len() {
+        let c: Car = g.cars[j]
+        if j != i && c.kind != 0 && c.v >= 0 && kit.abs(lane_of(c.to) - lane) < 80 && kit.abs(c.z - z) < 22 * M { return false }
+    }
+    // Nor onto the strip where somebody waits, or into the cones.
+    is_open(g, z + (z - g.z) * FLOW / kit.max(g.plan.top - FLOW, 1), 30 * M, true)
+}

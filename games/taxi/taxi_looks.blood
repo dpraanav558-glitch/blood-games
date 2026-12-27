@@ -1,0 +1,123 @@
+// The evening goes on: thirteen places and times of day, eight fares each.
+
+namespace taxi
+
+/// The sky from top to bottom.
+const SKIES: [str; 13] = [
+    "QVVJMMPOOY", "QmmrRROOyY", "QQVVJJMMPP", "nxiiVVAAPq", "UIIINNzzYY", "VJJMRROOYY", "KKnnnQQVVJ",
+    "KKKQQQVVJM", "KKKnnnixib", "QQVVAAZZZZ", "KQQQVVJJMO", "KnxUUUIIIN", "QVAAPPaazN",
+]
+
+// What the letters of a look stand for.
+const SEA: u64 = 0
+const SEA_NEAR: u64 = 1
+const ROAD: u64 = 2
+const ROAD_TOO: u64 = 3
+const PATH: u64 = 4
+const PATH_TOO: u64 = 5
+const LAND: u64 = 6
+const LAND_TOO: u64 = 7
+const WALL: u64 = 8
+const WALL_TOP: u64 = 9
+const SHORE: u64 = 10
+/// The sun, or the moon, from top to bottom: four stripes. A dot stands for no sun at all.
+const SUN: u64 = 11
+
+const LOOKS: [[u8; 15]; 13] = [
+    b"JVdVpqTSQKQYYOR", b"rmdVyaTSQKQYORR", b"VQdVAZVJQKQPPMM", b"idbdsdxdQKn....", b"IUdbNhvhQKUzYYO",
+    b"JVdxoyutQKQYYOR", b"nKdxVdnxQKKwwzz", b"QKdVVJQVQKKPPPM", b"inxdbdnxQKKNNCC", b"AVdgAZVAQKVwwZZ",
+    b"VQdVJMVJQKQYYOO", b"UKdxIUnUQKKwNNC", b"PAdVqaTSQKVYYOM",
+]
+
+/// The houses: three times the side that has the light and the front in the shade, then their edges, and their windows.
+const HOUSES: [str; 13] = [
+    "OEPJYHWV", "YHREPJWQ", "MJAVPJWQ", "sbAVcsWn", "NIYHPJWU", "OEaTRmWQ", "ibVQdxCY",
+    "JQVQMJCY", "IUibdxNY", "ZAcsqAWV", "MJOEVQYY", "IUdxbiNY", "PJaTNIWV",
+]
+
+/// The look of a fare. After the last fare the evenings come in another order.
+fn look_of(fare: i32) -> u64 {
+    if fare <= kit.LEVELS { kit.chapter(fare).to_u64() } else { (kit.hash(fare / 4) % 13).to_u64() }
+}
+
+/// Whether the lamps are on.
+fn is_late(look: u64) -> bool { look >= 6 && look <= 11 && look != 9 }
+
+/// The sky, the sun with its light on the water, and the far shore.
+fn paint_far(g: Game, mut pic: [u8], look: u64, time: i32) {
+    let c: [u8; 15] = LOOKS[look]
+    kit.stripes(mut pic, 0, TOP, kit.WIDE, HORIZON - TOP, SKIES[look])
+    let turn: i32 = g.turn / 150
+    box(mut pic, 0, HORIZON, kit.WIDE, 12, c[SEA])
+    box(mut pic, 0, HORIZON + 12, kit.WIDE, kit.HIGH - HORIZON - 12, c[SEA_NEAR])
+    box(mut pic, 0, HORIZON + 8, kit.WIDE, 1, c[SEA_NEAR])
+    box(mut pic, 0, HORIZON + 15, kit.WIDE, 2, c[SEA])
+    box(mut pic, 0, HORIZON + 26, kit.WIDE, 2, c[SEA])
+    if is_late(look) { paint_stars(mut pic, turn) }
+    if c[SUN] != '.' { paint_sun(g, mut pic, if g.mode == SCENE { 96 } else { kit.clamp(150 - turn / 2, 90, 180) }, c, look, time) } else { paint_clouds(mut pic, turn) }
+    paint_shore(mut pic, turn, c[SHORE], is_late(look))
+    kit.draw(mut pic, kit.around(150 - turn - time / 40, 420) - 60, HORIZON - 3, BOAT)
+}
+
+fn paint_sun(g: Game, mut pic: [u8], x: i32, c: [u8], look: u64, time: i32) {
+    // A big one in the evening, and a smaller moon above the sea at night.
+    let is_moon: bool = is_late(look) && look != 10
+    let r: i32 = if is_moon { 13 } else { 27 }
+    // After the last fare it rises.
+    let y: i32 = if is_moon { 34 } else { if g.mode == SCENE { 84 - kit.min(g.t / 7, 40) } else { 55 } }
+    for dy in -r..r + 1 {
+        let row: i32 = y + dy
+        let from_top: i32 = (dy + r) * 32 / r
+        // The dark stripes get wider towards the bottom.
+        let is_cut: bool = !is_moon && (from_top == 15 || from_top == 16 || (from_top > 19 && from_top < 22) || (from_top > 24 && from_top < 28) || from_top > 30)
+        if row < HORIZON && row >= TOP && !is_cut {
+            let half: i32 = kit.root(r * r + r / 2 - dy * dy)
+            let part: i32 = if is_moon { from_top / 16 } else { from_top / 9 }
+            box(mut pic, x - half, row, half * 2 + 1, 1, c[SUN + kit.clamp(part, 0, 3).to_u64()])
+        }
+    }
+    // Its way over the water, in broken stripes.
+    let row: i32 = HORIZON + 1
+    for i in 0i32..13 {
+        let half: i32 = r - i + (kit.hash(i * 31 + time / 14) % 7).to_i32() - 3
+        let aside: i32 = (kit.hash(i * 17 + time / 22) % 5).to_i32() - 2
+        box(mut pic, x - half + aside, row, half * 2, 1 + i / 5, c[SUN + (i / 4).to_u64()])
+        row += 2 + i / 2
+    }
+}
+
+/// Rain clouds in hard stripes.
+fn paint_clouds(mut pic: [u8], turn: i32) {
+    for i in 0i32..7 {
+        let x: i32 = kit.around(i * 61 - turn, 330) - 70
+        let y: i32 = TOP + 3 + i * 23 % 24
+        let long: i32 = 40 + i * 13 % 30
+        box(mut pic, x + 8, y - 3, long - 20, 3, 'd')
+        box(mut pic, x, y, long, 4, 'd')
+        box(mut pic, x + 6, y + 4, long - 4, 2, 'x')
+    }
+}
+
+fn paint_stars(mut pic: [u8], turn: i32) {
+    for i in 0i32..26 {
+        let place: i32 = kit.hash(i * 7 + 3).to_i32()
+        kit.dot(mut pic, kit.around(place % 260 - turn, 260), TOP + 2 + place / 260 % 26, if i % 3 == 0 { 'W' } else { 'A' })
+    }
+}
+
+/// Houses on the other side of the bay, all black.
+fn paint_shore(mut pic: [u8], turn: i32, c: u8, is_lit: bool) {
+    for i in 0i32..48 {
+        let place: i32 = kit.hash(i + 900).to_i32()
+        let x: i32 = kit.around(i * 9 - turn, 432) - 120
+        // The bay is open where the sun goes down.
+        let high: i32 = if i < 28 { 3 + place % 11 } else { if i < 34 { 2 } else { 0 } }
+        if high > 0 {
+            box(mut pic, x, HORIZON - high, 10, high + 1, c)
+            if place % 5 == 0 && high > 7 { box(mut pic, x + 4, HORIZON - high - 5, 1, 5, c) }
+            if is_lit && high > 5 {
+                for k in 0i32..3 { if kit.hash(place + k) % 2 == 0 { kit.dot(mut pic, x + 2 + k * 2, HORIZON - 3 - k * 7 % high, 'Y') } }
+            }
+        }
+    }
+}

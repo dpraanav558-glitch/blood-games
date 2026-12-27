@@ -1,0 +1,403 @@
+// The road that runs into the distance.
+//
+// The way ahead is cut into 89 slices, each a little longer than the one in front of it. For every cut `look_ahead` says
+// where the middle of the road is in the picture, and how wide a lane is there. Then everything is painted from far to
+// near, slice by slice, so that a hill or a house hides what is behind it.
+
+namespace taxi
+
+const TOP: i32 = 14
+const HORIZON: i32 = 58
+const CUTS: i32 = 90
+/// As wide as a lane is at a distance of 1, in 1/256 of a dot.
+const NEAR_LANE: i32 = 22_672_896
+/// How far the headlights reach.
+const BEAM: i32 = 46 * M
+/// The front of the houses, and the wall by the sea, across the road.
+const FRONTS: i32 = -640
+const SEA_WALL: i32 = 590
+
+@derive(Default)
+@repr(C)
+struct Way_ahead {
+    far: [i32; 90] = [0; 90]
+    /// These three are in 1/256 of a dot.
+    x: [i32; 90] = [0; 90]
+    y: [i32; 90] = [0; 90]
+    lane: [i32; 90] = [0; 90]
+}
+
+/// A place on the road in the picture. `y` is in dots, and the others are in 1/256 of a dot.
+@derive(Copy, Default)
+struct Spot {
+    x: i32
+    y: i32
+    lane: i32
+}
+
+/// How many dots something is wide or high there. 256 is as much as one lane.
+@inline(never)
+fn Spot.wide(s: Spot, size: i32) -> i32 { (s.lane * size) >> 16 }
+
+/// Where a place across the road is in the picture.
+@inline(never)
+fn Spot.at(s: Spot, across: i32) -> i32 { (s.x + (s.lane * across >> 8)) >> 8 }
+
+/// A box that stands there, all in the sizes of the road: from `across` on, `up` above the ground. It has at least one dot.
+@inline(never)
+fn Spot.box(s: Spot, mut pic: [u8], across: i32, up: i32, w: i32, h: i32, c: u8) {
+    let x: i32 = s.at(across)
+    let high: i32 = kit.max(s.wide(h), 1)
+    box(mut pic, x, s.y - s.wide(up) - high, kit.max(s.at(across + w) - x, 1), high, c)
+}
+
+/// From one number to another one, `part` of 256.
+fn between(from: i32, to: i32, part: i32) -> i32 { from + (to - from) * part / 256 }
+
+fn look_ahead(g: Game, mut road: Way_ahead) {
+    let far: i32 = 1500
+    let slope: i32 = 0
+    let x: i32 = -g.across() * 128
+    let eye: i32 = g.height(g.z) + 256
+    for i in 0..CUTS.to_u64() {
+        let z: i32 = g.z - AHEAD + far
+        let lane: i32 = NEAR_LANE / far
+        road.far[i] = far
+        road.lane[i] = lane
+        road.x[i] = 96 * 256 + (x / 256) * lane / 256
+        road.y[i] = HORIZON * 256 + (eye - g.height(z)) * 131_072 / far
+        let step: i32 = far / 24
+        slope += g.curve(z) * step / 256
+        x += slope * step / 256
+        far += step
+    }
+}
+
+/// A place between the cut `i` and the one in front of it.
+@inline(never)
+fn Way_ahead.at(road: Way_ahead, i: u64, far: i32) -> Spot {
+    let part: i32 = (road.far[i] - far) * 256 / (road.far[i] - road.far[i - 1])
+    Spot {
+        x: between(road.x[i], road.x[i - 1], part)
+        y: between(road.y[i], road.y[i - 1], part) >> 8
+        lane: between(road.lane[i], road.lane[i - 1], part)
+    }
+}
+
+/// A cut itself.
+fn Way_ahead.cut(road: Way_ahead, i: u64) -> Spot { Spot { x: road.x[i], y: road.y[i] >> 8, lane: road.lane[i] } }
+
+/// How far the two roads of a fork are apart at a place.
+fn Game.parted(g: Game, z: i32) -> i32 {
+    let past: i32 = (z - g.fork) / 256
+    if g.fork == 0 || past < 0 || past > 125 { 0 } else { past * past * FORK_CURVE / 512 }
+}
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    if g.mode == SCENE {
+        paint_scene(g, mut pic, time)
+        return
+    }
+    let look: u64 = look_of(g.fare)
+    paint_far(g, mut pic, look, time)
+    let road: Way_ahead = Way_ahead.default()
+    look_ahead(g, mut road)
+    for back in 1..CUTS.to_u64() {
+        let i: u64 = CUTS.to_u64() - back
+        paint_slice(g, mut pic, road, i, look, time)
+        let is_open: bool = g.fork != 0 && kit.abs(g.z - AHEAD + road.far[i] - g.fork - 60 * M) < 65 * M
+        if !is_open {
+            paint_wall(mut pic, road, i, LOOKS[look], g.base + g.z)
+            paint_sides(g, mut pic, road, i, look)
+        }
+        if g.plan.has(FOG) { paint_fog(g, mut pic, road, i, time) }
+        paint_things(g, mut pic, road, i, time)
+        paint_cars(g, mut pic, road, i, time)
+        if road.far[i - 1] <= AHEAD && road.far[i] > AHEAD { paint_taxi(g, mut pic, road.at(i, AHEAD), time) }
+    }
+    paint_stop_sign(g, mut pic, road, time)
+    if g.plan.has(RAIN) { paint_rain(mut pic, time, g.head.calm == 1) }
+    g.sparks.paint(mut pic)
+    g.points.paint(mut pic)
+    paint_line(g, mut pic, time)
+    paint_signs(g, mut pic, time)
+}
+
+/// The ground between two cuts, row by row.
+fn paint_slice(g: Game, mut pic: [u8], road: Way_ahead, i: u64, look: u64, time: i32) {
+    let from: i32 = road.y[i] >> 8
+    // The nearest slice goes on to the foot of the picture.
+    let to: i32 = if i == 1 { kit.max(road.y[0] >> 8, kit.HIGH) } else { road.y[i - 1] >> 8 }
+    let c: [u8; 15] = LOOKS[look]
+    let is_dark: bool = g.plan.has(NIGHT)
+    for row in kit.max(from, TOP)..kit.min(to, kit.HIGH) {
+        let part: i32 = (row - from) * 256 / (to - from)
+        let far: i32 = between(road.far[i], road.far[i - 1], part)
+        let s: Spot = Spot { x: between(road.x[i], road.x[i - 1], part), y: row, lane: between(road.lane[i], road.lane[i - 1], part) }
+        let z: i32 = g.z - AHEAD + far
+        // Two tones in turn: that is what one sees the speed by. Far away the pieces are longer, or they would flicker.
+        let tone: i32 = (g.base + z) / (if far > 90 * M { 32 * M } else { 8 * M }) & 1
+        let parted: i32 = g.parted(z)
+        let main: Spot = s
+        let other: Spot = s
+        if g.branch == 0 {
+            main.x -= s.lane * parted >> 8
+            other.x += s.lane * parted >> 8
+        } else {
+            other.x -= s.lane * (parted * 2 * g.branch) >> 8
+        }
+        let dark: i32 = if is_dark { 2 } else { 0 }
+        let is_fork: bool = parted > 0
+        if parted > 0 { paint_row(mut pic, other, c, tone, true, dark, 0, kit.WIDE) }
+        paint_row(mut pic, main, c, tone, is_fork, dark, 0, kit.WIDE)
+        if is_dark && far < BEAM {
+            // What the headlights show.
+            let half: i32 = s.wide(kit.min(150 + far / 60, (BEAM - far) / 6))
+            let middle: i32 = s.at(g.across())
+            paint_row(mut pic, main, c, tone, is_fork, 0, middle - half, middle + half)
+        }
+        paint_on_road(g, mut pic, s, z, time)
+        if g.plan.has(RAIN) && kit.hash(row / 2 * 7 + time / 5) % 4 == 0 {
+            // The sky in the wet road.
+            box(mut pic, s.at((kit.hash(row / 2 + time / 9) % 560).to_i32() - 370), row, s.wide(170), 1, 's')
+        }
+    }
+}
+
+/// One row of land, footpath, kerb and road. Only the part from `left` to `right` is painted.
+fn paint_row(mut pic: [u8], s: Spot, c: [u8], tone: i32, is_fork: bool, dark: i32, left: i32, right: i32) {
+    let is_odd: bool = tone == 1
+    if !is_fork {
+        span(mut pic, s, -4000, FRONTS, if is_odd { c[LAND] } else { c[LAND_TOO] }, dark, left, right)
+        span(mut pic, s, FRONTS, -KERB, if is_odd { c[PATH] } else { c[PATH_TOO] }, dark, left, right)
+        span(mut pic, s, KERB, SEA_WALL, if is_odd { c[PATH] } else { c[PATH_TOO] }, dark, left, right)
+    }
+    // Red and white blocks at both edges.
+    span(mut pic, s, -KERB - 30, -KERB + 6, if is_odd { 'R' } else { 'W' }, dark, left, right)
+    span(mut pic, s, KERB - 6, KERB + 30, if is_odd { 'R' } else { 'W' }, dark, left, right)
+    span(mut pic, s, -KERB + 6, KERB - 6, if is_odd { c[ROAD] } else { c[ROAD_TOO] }, dark, left, right)
+    if is_odd { span(mut pic, s, -LANE / 2 - 8, -LANE / 2 + 8, 'W', dark, left, right) }
+    // Nobody should cross this one without a reason.
+    span(mut pic, s, LANE / 2 - 11, LANE / 2 + 11, 'Y', dark, left, right)
+}
+
+/// A piece of a row, from one place across the road to another.
+fn span(mut pic: [u8], s: Spot, from: i32, to: i32, c: u8, dark: i32, left: i32, right: i32) {
+    let x0: i32 = kit.max(s.at(from), left)
+    // A line that is too thin for the distance still shows one dot.
+    let x1: i32 = kit.min(kit.max(s.at(to), s.at(from) + 1), right)
+    let colour: u8 = c
+    for _ in 0..dark { colour = kit.darker(colour) }
+    box(mut pic, x0, s.y, x1 - x0, 1, colour)
+}
+
+/// The strip where one stops, and the water of a wave.
+fn paint_on_road(g: Game, mut pic: [u8], s: Spot, z: i32, time: i32) {
+    let stop: Stop = g.stops[g.next.to_u64()]
+    if kit.abs(z - stop.z) < STRIP {
+        let is_edge: bool = kit.abs(z - stop.z) > STRIP - M
+        let is_bright: bool = (z / M + time / 6) / 4 % 2 == 0
+        span(mut pic, s, -KERB + 6, -LANE / 2 - 8, if is_edge { 'W' } else { if is_bright { 'Y' } else { 'O' } }, 0, 0, kit.WIDE)
+        span(mut pic, s, -KERB + 6, -KERB + 20, 'W', 0, 0, kit.WIDE)
+        span(mut pic, s, -LANE / 2 - 22, -LANE / 2 - 8, 'W', 0, 0, kit.WIDE)
+    }
+    if !g.plan.has(TIDE) { return }
+    for t in g.things {
+        if t.kind == TIDE && z > t.z && z < t.z + t.long {
+            let wavy: i32 = kit.sin(z / 40 + time * 5) / 9
+            let reach: i32 = reach_of(t.t) + wavy
+            if reach < SEA_WALL {
+                span(mut pic, s, reach, SEA_WALL + 40, if (z / M + time / 8) / 3 % 2 == 0 { 'C' } else { 'I' }, 0, 0, kit.WIDE)
+                span(mut pic, s, reach - 26, reach + 26, 'W', 0, 0, kit.WIDE)
+                span(mut pic, s, reach + 90, reach + 116, 'W', 0, 0, kit.WIDE)
+            }
+        }
+    }
+}
+
+/// Up to where a wave lies on the road.
+fn reach_of(t: i32) -> i32 {
+    if t < SWELLS - 12 { return SEA_WALL }
+    if t < SWELLS { return SEA_WALL - (t - SWELLS + 12) * 58 }
+    if t < LIES { return -120 }
+    kit.min(-120 + (t - LIES) * 16, SEA_WALL)
+}
+
+/// The low wall between the footpath and the sea.
+fn paint_wall(mut pic: [u8], road: Way_ahead, i: u64, c: [u8], passed: i32) {
+    let far: Spot = road.cut(i)
+    let near: Spot = road.cut(i - 1)
+    let x0: i32 = far.at(SEA_WALL)
+    let x1: i32 = near.at(SEA_WALL)
+    if x0 > kit.WIDE { return }
+    let is_post: bool = (passed + road.far[i]) / (4 * M) & 1 == 0
+    for x in kit.max(x0, 0)..kit.min(kit.max(x1, x0 + 1), kit.WIDE) {
+        let part: i32 = (x - x0) * 256 / kit.max(x1 - x0, 1)
+        let foot: i32 = between(road.y[i], road.y[i - 1], part) >> 8
+        let high: i32 = between(far.lane, near.lane, part) * 110 >> 16
+        box(mut pic, x, foot - high, 1, high + 1, if is_post { c[WALL] } else { c[WALL_TOP] })
+        box(mut pic, x, foot - high, 1, kit.max(high / 5, 1), if is_post { 'W' } else { 'P' })
+    }
+}
+
+/// Houses and palms on the left, palms and lamps on the right.
+fn paint_sides(g: Game, mut pic: [u8], road: Way_ahead, i: u64, look: u64) {
+    let eye: i32 = g.base + g.z - AHEAD
+    let from: i32 = eye + road.far[i - 1]
+    let to: i32 = eye + road.far[i]
+    let dark: i32 = if g.plan.has(NIGHT) { 1 } else { 0 }
+    let house: i32 = 22 * M
+    let n: i32 = (to - 1) / house
+    if n * house >= from {
+        let near: i32 = n * house - eye
+        if kit.hash(n) % 5 == 0 {
+            let s: Spot = road.at(i, near)
+            stand(mut pic, PALM, s.at(FRONTS - 40), s.y, s.wide(760), plain(0))
+        } else {
+            paint_house(g, mut pic, road, i, near, n, look, dark)
+        }
+    }
+    let gap: i32 = 11 * M
+    let k: i32 = (to - 1) / gap
+    if k * gap >= from {
+        let s: Spot = road.at(i, k * gap - eye)
+        match k % 6 {
+            0 => stand(mut pic, PALM, s.at(SEA_WALL - 70), s.y, s.wide(820), plain(0))
+            3 => stand(mut pic, PALM, s.at(SEA_WALL - 50), s.y, s.wide(700), Way { is_half: false, is_turned: true, red: 0, is_off: false, dark: 0 })
+            1 | 4 => paint_lamp(mut pic, s, is_late(look))
+            _ => if kit.hash(k) % 2 == 0 { stand(mut pic, COUPLE, s.at(SEA_WALL + 10), s.y - s.wide(100), s.wide(150), plain(0)) }
+        }
+    }
+}
+
+fn paint_lamp(mut pic: [u8], s: Spot, is_on: bool) {
+    let post: i32 = KERB + 50
+    s.box(mut pic, post, 0, 22, 900, 'K')
+    s.box(mut pic, post - 20, 0, 62, 60, 'K')
+    // Its arm goes out over the road.
+    s.box(mut pic, post - 230, 880, 240, 20, 'K')
+    s.box(mut pic, post - 230, 850, 110, 40, 'K')
+    if is_on {
+        disc(mut pic, s.at(post - 175), s.y - s.wide(825), kit.max(s.wide(60), 1), 'O')
+        disc(mut pic, s.at(post - 175), s.y - s.wide(830), s.wide(38), 'Y')
+    }
+}
+
+const SHOPS: [str; 6] = ["TEA", "RADIO", "CINEMA", "MANGO", "BOOKS", "SWEETS"]
+
+/// What one sees of a house: the side along the road, which has the light, and the front in the shade.
+fn paint_house(g: Game, mut pic: [u8], road: Way_ahead, i: u64, far: i32, n: i32, look: u64, dark: i32) {
+    let kind: i32 = kit.hash(n * 3 + 1).to_i32()
+    let long: i32 = if kind % 2 == 0 { 21 * M } else { 17 * M }
+    let high: i32 = 520 + kind / 2 % 4 * 190
+    let near: Spot = road.at(i, far)
+    // The far end of it.
+    let end: u64 = i
+    while end < CUTS.to_u64() - 1 && road.far[end] < far + long { end += 1 }
+    let back: Spot = if road.far[end] < far + long { road.cut(end) } else { road.at(end, far + long) }
+    let x0: i32 = near.at(FRONTS)
+    let x1: i32 = back.at(FRONTS)
+    let colours: str = HOUSES[look]
+    let pair: u64 = (kind % 3).to_u64() * 2
+    let wall: House = House {
+        n: kind, high, dark, lit: colours.byte(pair), shade: colours.byte(pair + 1), edge: colours.byte(6), glass: colours.byte(7)
+        is_late: is_late(look), is_small: near.lane < 6 * 256
+    }
+    for x in kit.max(x0, 0)..kit.min(x1, kit.WIDE) {
+        let part: i32 = (x - x0) * 256 / (x1 - x0)
+        let lane: i32 = between(near.lane, back.lane, part)
+        paint_column(mut pic, wall, x, between(near.y * 256, back.y * 256, part) >> 8, lane, NEAR_LANE / lane - far, false)
+    }
+    if kind % 3 == 0 && near.lane > 1500 {
+        // A sign on the roof.
+        near.box(mut pic, FRONTS - 540, high, 12, 40, 'K')
+        near.box(mut pic, FRONTS - 160, high, 12, 40, 'K')
+        near.box(mut pic, FRONTS - 612, high + 30, 544, 150, 'K')
+        near.box(mut pic, FRONTS - 600, high + 42, 520, 126, if kind & 1 == 0 { 'M' } else { 'C' })
+        if near.lane > 2600 { poster(mut pic, near.at(FRONTS - 340), near.y - near.wide(high + 148), near.wide(470), near.wide(90), SHOPS[(kind / 8 % 6).to_u64()], 'K') }
+    }
+    for x in kit.max(x0 - near.wide(900), 0)..kit.min(x0, kit.WIDE) {
+        // A lane is as wide as three and a half metres are long.
+        paint_column(mut pic, wall, x, near.y, near.lane, (x0 - x) * 65536 / near.lane * 7 / 2, true)
+    }
+}
+
+@derive(Copy, Default)
+struct House {
+    n: i32
+    high: i32
+    dark: i32
+    lit: u8
+    shade: u8
+    edge: u8
+    glass: u8
+    is_late: bool
+    is_small: bool
+}
+
+/// One column of a wall. `along` is how far it is from the corner, in 1/256 of a metre.
+fn paint_column(mut pic: [u8], h: House, x: i32, foot: i32, lane: i32, along: i32, is_front: bool) {
+    let top: i32 = foot - (lane * h.high >> 16)
+    let ground: u8 = if is_front { h.shade } else { h.lit }
+    // Windows, doors and the stripes of the awning come again along the wall.
+    let cell: i32 = along / 760
+    let is_window: bool = along % 760 > 210 && along % 760 < 560
+    let is_door: bool = along % 1300 > 200 && along % 1300 < 1050
+    let is_striped: bool = along / 210 & 1 == 0
+    for row in kit.max(top, TOP)..kit.min(foot, kit.HIGH) {
+        let up: i32 = (foot - row) * 65536 / lane
+        let c: u8 = ground
+        if up > h.high - 40 {
+            c = h.edge
+        } else {
+            if !h.is_small {
+                if up < 200 {
+                    // The shop, and its awning.
+                    if up > 125 {
+                        c = if is_striped { 'W' } else { if h.n & 4 == 0 { 'R' } else { 'I' } }
+                        if h.dark > 0 { c = kit.darker(c) }
+                    } else {
+                        if is_door && up > 12 { c = if h.is_late || h.n & 8 == 0 { 'Y' } else { h.glass } }
+                    }
+                } else {
+                    let floor: i32 = (up - 200) / 170
+                    let at: i32 = (up - 200) % 170
+                    if at < 16 { c = h.shade }
+                    if is_window && at > 50 && at < 130 {
+                        let is_lit: bool = kit.hash(h.n + cell * 7 + floor * 31) % 5 < (if h.is_late { 3 } else { 1 })
+                        c = if is_lit { 'Y' } else { if h.glass == 'Y' { 'K' } else { h.glass } }
+                    }
+                }
+            }
+        }
+        if h.dark > 0 && c != 'Y' { c = kit.darker(c) }
+        pic[(row * kit.WIDE + x).to_u64()] = c
+    }
+}
+
+/// A bank of fog over the road, in long hard stripes.
+fn paint_fog(g: Game, mut pic: [u8], road: Way_ahead, i: u64, time: i32) {
+    let eye: i32 = g.base + g.z - AHEAD
+    let gap: i32 = 5 * M
+    // The banks come slowly nearer.
+    let drift: i32 = time * 12
+    let k: i32 = (eye + road.far[i] - 1 + drift) / gap
+    let far: i32 = k * gap - eye - drift
+    if far < road.far[i - 1] || far < 9 * M || k / 9 % 3 == 0 { return }
+    let s: Spot = road.at(i, far)
+    for j in 0i32..4 {
+        let place: i32 = kit.hash(k * 5 + j).to_i32()
+        s.box(mut pic, place % 1100 - 1500 + kit.sin(time + place) / 3, 20 + j * 95 + place % 40, 1100 + place % 700, 44, if j == 0 { 'A' } else { if (k + j) & 1 == 0 { 'Z' } else { 'W' } })
+    }
+}
+
+fn paint_rain(mut pic: [u8], time: i32, is_calm: bool) {
+    for i in 0i32..(if is_calm { 14 } else { 34 }) {
+        let place: i32 = kit.hash(i * 5 + 77).to_i32()
+        let fall: i32 = if is_calm { time } else { time * 5 }
+        let y: i32 = TOP + (place / 7 + fall) % 130
+        let x: i32 = kit.around(place + i * 11 - fall / 3, 200)
+        kit.line(mut pic, x, y, x - 2, y + 6, if i % 3 == 0 { 'W' } else { 'c' })
+    }
+}
