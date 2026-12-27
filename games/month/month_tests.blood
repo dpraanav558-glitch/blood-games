@@ -1,0 +1,96 @@
+// Tests for Month End: difficulty progression, debut mechanics, bounds, safety, and robot play.
+
+namespace month
+
+test "every month is harder than the one before" {
+    for level in 1i32..100 {
+        assert weight(plan(level + 1)) > weight(plan(level))
+    }
+    assert weight(plan(101)) == weight(plan(100))
+    assert weight(plan(100)) > weight(plan(1)) * 2
+}
+
+test "every new element appears alone on its debut month" (seed: u64) {
+    let g: Game = Game.default()
+    for chap in 1i32..13 {
+        let lv: i32 = chap * 8 + 1
+        g_new(mut g, seed.to_u32(), lv.to_u32() * 256)
+        let p: Plan = g.plan
+        let active: i32 = 0
+        for what in 1i32..13 {
+            if p.has(what) { active += 1 }
+        }
+        assert active == 1
+        assert p.has(chap)
+        if chap == N_MAGNIFIER { assert g.mag_on == 1 }
+    }
+}
+
+test "all formations stay inside screen bounds without overlapping" (seed: u64) {
+    let g: Game = Game.default()
+    for lv in 1i32..101 {
+        g_new(mut g, seed.to_u32(), lv.to_u32() * 256)
+        let req: i32 = count_required(g)
+        assert req >= 10
+        for i in 0i32..MAX_RECS {
+            let a: Receipt = g.recs[i.to_u64()]
+            if a.kind == EMPTY { continue }
+            let ax: i32 = a.x >> 8
+            let ay: i32 = a.y >> 8
+            assert ax - rec_half_w(a.kind) >= 6 && ax + rec_half_w(a.kind) <= kit.WIDE - 6
+            assert ay >= 20 && ay <= 90
+            for j in (i + 1)..MAX_RECS {
+                let b: Receipt = g.recs[j.to_u64()]
+                if b.kind == EMPTY { continue }
+                let bx: i32 = b.x >> 8
+                let by: i32 = b.y >> 8
+                assert kit.abs(ax - bx) >= 8 || kit.abs(ay - by) >= 8
+            }
+        }
+    }
+}
+
+test "a player who does nothing is safe for the first ten seconds" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..600 { g_step(mut g, 0, 0, 0) }
+    assert g.lives == 3 && g.head.over == 0 && g.dying == 0
+}
+
+test "debit and credit alternating builds the chain and resets on repeat" {
+    let g: Game = Game.default()
+    g_new(mut g, 7, 0)
+    assert score_balance(mut g, 1) == 10
+    assert score_balance(mut g, 2) == 20
+    assert score_balance(mut g, 1) == 30
+    assert g.chain == 3 && g.tilt == 0
+    assert score_balance(mut g, 1) == 10
+    assert g.chain == 1 && g.tilt != 0
+}
+
+test "magnifier breaks automatically if too few unshielded receipts remain" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 81 * 256)
+    assert g.mag_on == 1
+    // Clear all unshielded receipts manually.
+    for i in 0..MAX_RECS {
+        if g.recs[i.to_u64()].kind != EMPTY && (g.recs[i.to_u64()].flags & F_MAG) == 0 {
+            g.recs[i.to_u64()].kind = EMPTY
+        }
+    }
+    g.card = 0
+    step_receipts(mut g)
+    assert g.mag_on == 0
+}
+
+test "the robot clears the first month" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    let steps: i32 = 0
+    while g.level() == 1 && steps < 4800 && g.head.over == 0 {
+        let press: u32 = g_robot(g)
+        g_step(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+    assert g.level() == 2 && g.head.score > 100 && g.head.mark >= 15
+}

@@ -1,0 +1,759 @@
+// Waves, level plan, receipts, and all twelve new mechanics for Month End.
+
+namespace month
+
+// The 12 new things, one every eight months from level 9 up to level 97.
+const N_TAPED: i32 = 1
+const N_CLIPS: i32 = 2
+const N_DIVERS: i32 = 3
+const N_CARBON: i32 = 4
+const N_STAPLER: i32 = 5
+const N_COFFEE: i32 = 6
+const N_ENVELOPES: i32 = 7
+const N_CONTRARY: i32 = 8
+const N_PLANES: i32 = 9
+const N_MAGNIFIER: i32 = 10
+const N_SHREDDER: i32 = 11
+const N_TWO_BLOCKS: i32 = 12
+
+// Receipt kinds.
+const EMPTY: i32 = 0
+const DEBIT: i32 = 1
+const CREDIT: i32 = 2
+const MINI_DEBIT: i32 = 3
+const MINI_CREDIT: i32 = 4
+const ENVELOPE: i32 = 5
+const CARBON: i32 = 6
+const REPORT: i32 = 7
+
+// Receipt flags.
+const F_TAPED: i32 = 1
+const F_CLIP: i32 = 2
+const F_DIVER: i32 = 4
+const F_CARBON: i32 = 8
+const F_MAG: i32 = 16
+
+const MAX_RECS: i32 = 64
+const DESK_LOSE_Y: i32 = 118
+
+/// Everything that the number of a month decides.
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    rows: i32
+    cols: i32
+    /// March speed parameter (26 at level 1 up to 125 at level 100).
+    march_rate: i32
+    /// Question firing pace (10 at level 1 up to 109 at level 100).
+    q_rate: i32
+    /// Question fall speed in 1/256 dots per step.
+    q_speed: i32
+    /// Max simultaneous questions in flight.
+    q_max: i32
+    /// Starting top y of the formation.
+    start_y: i32
+    /// Scales chapter intensity (0..12).
+    hazard: i32
+    /// Bitmask of active new mechanics (bit `what` set when mechanic `what` is on).
+    mods: i32
+}
+
+fn Plan.has(p: Plan, what: i32) -> bool { (p.mods & (1u32 << what.to_u32()).to_i32()) != 0 }
+
+/// The single source of truth for level difficulty and mechanics.
+fn plan(level: i32) -> Plan {
+    let lv: i32 = kit.clamp(level, 1, kit.LEVELS)
+    let chap: i32 = kit.chapter(lv)
+    let is_debut: bool = kit.is_new(lv)
+    // On a debut level (9, 17, ... 97), introduce the new mechanic alone so the player meets it in peace.
+    let share: i32 = if is_debut { 0 } else { if lv >= 100 { 65 } else { 42 } }
+    let mods: i32 = 0
+    for what in 1i32..13 {
+        let s: i32 = if what == N_STAPLER && !is_debut { 55 } else { share }
+        if kit.has(lv, what, s) { mods |= (1u32 << what.to_u32()).to_i32() }
+    }
+    // Two Blocks uses independent department blocks rather than per-row contrary motion.
+    if (mods & (1u32 << N_TWO_BLOCKS.to_u32()).to_i32()) != 0 {
+        mods = mods & (0xFFFF - (1u32 << N_CONTRARY.to_u32()).to_i32())
+    }
+    let rows: i32 = if lv <= 2 { 3 } else { if lv <= 6 { 4 } else { 5 } }
+    let cols: i32 = if lv == 1 { 6 } else { if lv <= 4 { 7 } else { if lv <= 10 { 8 } else { 9 } } }
+    Plan {
+        rows: rows
+        cols: cols
+        march_rate: kit.ramp(lv, 26, 125)
+        q_rate: kit.ramp(lv, 10, 109)
+        q_speed: kit.ramp(lv, 165, 310)
+        q_max: kit.ramp(lv, 1, 4)
+        start_y: kit.ramp(lv, 29, 37)
+        hazard: chap
+        mods: mods
+    }
+}
+
+/// Overall difficulty weight of a plan; must strictly increase for every level from 1 to 100.
+fn weight(p: Plan) -> i32 {
+    p.march_rate * 2 + p.q_rate * 2 + p.q_speed + p.q_max * 10 + p.rows * p.cols + p.start_y * 2 + p.hazard * 8
+}
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Receipt {
+    kind: i32
+    /// Center position in 1/256 dots.
+    x: i32
+    y: i32
+    row: i32
+    col: i32
+    hp: i32
+    max_hp: i32
+    /// 0 = main/front block, 1 = back block (Two Departments).
+    dept: i32
+    flags: i32
+    /// Index of paper-clip partner, or -1.
+    pair: i32
+    /// Countdown (steps) after this clipped receipt is hit, waiting for its partner.
+    clip_wait: i32
+    /// 0 = in formation, 1..25 = twitching, > 25 = swooping down.
+    dive: i32
+    dive_x: i32
+    dive_y: i32
+    /// Flash timer when hit without dying.
+    flash: i32
+}
+
+fn no_receipt() -> Receipt { Receipt.default() }
+
+/// Returns 1 for debit, 2 for credit, 0 for neutral kinds (envelope, carbon, report).
+fn balance_kind(kind: i32) -> i32 {
+    if kind == DEBIT || kind == MINI_DEBIT { return 1 }
+    if kind == CREDIT || kind == MINI_CREDIT { return 2 }
+    0
+}
+
+/// Whether this receipt counts toward clearing the wave.
+fn is_required(r: Receipt) -> bool { r.kind != EMPTY && r.kind != CARBON }
+
+/// Half-width in dots for collision and edge checks.
+fn rec_half_w(kind: i32) -> i32 {
+    match kind {
+        REPORT => 20
+        ENVELOPE => 5
+        MINI_DEBIT | MINI_CREDIT => 3
+        _ => 4
+    }
+}
+
+fn rec_half_h(kind: i32) -> i32 {
+    match kind {
+        REPORT => 8
+        MINI_DEBIT | MINI_CREDIT => 3
+        _ => 4
+    }
+}
+
+/// Checks whether a slot (row, col) is filled in the given formation shape.
+fn in_shape(shape: i32, row: i32, col: i32, rows: i32, cols: i32) -> bool {
+    let mid_c: i32 = cols / 2
+    let dist_c: i32 = kit.abs(col - mid_c)
+    match shape {
+        // Full block.
+        0 => true
+        // February short compact block (trim outer top/bottom corners).
+        1 => !(row == 0 && (col == 0 || col == cols - 1)) && !(row == rows - 1 && (col == 0 || col == cols - 1))
+        // Arrow / chevron pointing down.
+        2 => row < rows - 1 || dist_c <= 2
+        // Two side columns with a center aisle.
+        3 => cols < 7 || col != mid_c
+        // Checker gaps in the middle rows.
+        4 => row == 0 || row == rows - 1 || ((row + col) & 1) == 0 || dist_c >= 3
+        // Heart / ledger arch.
+        5 => {
+            if row == 0 && (col == 0 || col == cols - 1 || col == mid_c) { return false }
+            if row == rows - 1 && dist_c > 1 { return false }
+            true
+        }
+        // Stairs / terrace.
+        _ => !(row == rows - 1 && (col == 0 || col == cols - 1))
+    }
+}
+
+/// Builds a fresh wave for the current level.
+fn make_wave(mut g: Game) {
+    let lv: i32 = g.level()
+    g.plan = plan(lv)
+    let p: Plan = g.plan
+
+    for i in 0..MAX_RECS {
+        g.recs[i.to_u64()] = Receipt.default()
+        g.recs[i.to_u64()].pair = -1
+    }
+    for i in 0..MAX_PRINTS { g.prints[i.to_u64()] = Print.default() }
+    for i in 0..MAX_QS { g.qs[i.to_u64()] = Question.default() }
+    for i in 0..MAX_BOOMS { g.booms[i.to_u64()] = Boom.default() }
+    for i in 0i32..5 {
+        g.row_dir[i.to_u64()] = if p.has(N_CONTRARY) && (i & 1) == 1 { -1 } else { 1 }
+    }
+    g.dept_dir[0] = 1
+    g.dept_dir[1] = -1
+    g.march_tick[0] = 0
+    g.march_tick[1] = 0
+    g.march_frame = 0
+    g.knock_step = 0
+    g.knock_cool = 0
+    g.q_acc = 0
+    g.diver_wait = if kit.is_new(lv) && kit.chapter(lv) == N_DIVERS { 75 } else { 140 }
+    g.plane_on = 0
+    g.plane_wait = if kit.is_new(lv) && kit.chapter(lv) == N_PLANES { 65 } else { 150 }
+    g.folder_on = 0
+    g.folder_wait = if kit.is_new(lv) && kit.chapter(lv) == N_STAPLER { 90 } else { g.head.between(260, 440) }
+    g.drop_on = 0
+    g.shred_on = 0
+    g.shred_wait = if kit.is_new(lv) && kit.chapter(lv) == N_SHREDDER { 50 } else { 140 }
+    g.shred_done = 0
+    g.mag_on = 0
+    g.mag_flash = 0
+    g.wave_clean = 1
+    g.wave_time = 0
+    g.stapler = 0
+
+    // Restore files to fresh stacks each month so every level begins fair.
+    reset_files(mut g)
+
+    // Coffee puddles on the desk (never covering the starting center x = 96).
+    g.coffee_count = 0
+    g.coffee_x[0] = 0
+    g.coffee_w[0] = 0
+    g.coffee_x[1] = 0
+    g.coffee_w[1] = 0
+    if p.has(N_COFFEE) {
+        let count: i32 = if lv >= 70 && !kit.is_new(lv) { 2 } else { 1 }
+        g.coffee_count = count
+        if count == 1 {
+            let side: i32 = if g.head.chance(1, 2) { 1 } else { 0 }
+            g.coffee_x[0] = if side == 0 { g.head.between(26, 48) } else { g.head.between(116, 138) }
+            g.coffee_w[0] = 32
+        } else {
+            g.coffee_x[0] = g.head.between(22, 46)
+            g.coffee_w[0] = 28
+            g.coffee_x[1] = g.head.between(118, 142)
+            g.coffee_w[1] = 28
+        }
+    }
+
+    let is_finale: bool = lv == kit.LEVELS
+    let is_march: bool = lv % 12 == 3 && !is_finale && !p.has(N_TWO_BLOCKS)
+    let is_feb: bool = lv % 12 == 2
+    let idx: i32 = 0
+
+    if is_finale {
+        // Level 100 finale: the Giant Report of All Years on top, with escort rows below.
+        let boss: Receipt = Receipt.default()
+        boss.kind = REPORT
+        boss.x = 96 * 256
+        boss.y = 33 * 256
+        boss.row = 0
+        boss.col = 4
+        boss.hp = 18
+        boss.max_hp = 18
+        boss.pair = -1
+        g.recs[idx.to_u64()] = boss
+        idx += 1
+        let start_x: i32 = 96 - (8 * 12) / 2
+        for r in 0i32..3 {
+            for c in 0i32..9 {
+                let rec: Receipt = Receipt.default()
+                rec.kind = if ((r + c) & 1) == 0 { DEBIT } else { CREDIT }
+                rec.x = (start_x + c * 12) * 256
+                rec.y = (49 + r * 11) * 256
+                rec.row = r + 1
+                rec.col = c
+                rec.hp = 1
+                rec.max_hp = 1
+                rec.pair = -1
+                if r == 0 && (c == 1 || c == 4 || c == 7) {
+                    rec.flags |= F_TAPED
+                    rec.hp = 2
+                    rec.max_hp = 2
+                }
+                g.recs[idx.to_u64()] = rec
+                idx += 1
+            }
+        }
+    } else {
+        if p.has(N_TWO_BLOCKS) {
+            // Two Departments: front block (2 rows) and back block (3 rows) moving independently.
+            let cols: i32 = 8
+            let back_x: i32 = 96 - ((cols - 1) * 12) / 2 - 12
+            for r in 0i32..3 {
+                for c in 0i32..cols {
+                    if r == 0 && (c == 0 || c == cols - 1) { continue }
+                    let rec: Receipt = Receipt.default()
+                    rec.kind = if ((r + c + lv) & 1) == 0 { DEBIT } else { CREDIT }
+                    rec.x = (back_x + c * 12) * 256
+                    rec.y = (29 + r * 10) * 256
+                    rec.row = r
+                    rec.col = c
+                    rec.hp = 1
+                    rec.max_hp = 1
+                    rec.dept = 1
+                    rec.pair = -1
+                    g.recs[idx.to_u64()] = rec
+                    idx += 1
+                }
+            }
+            let front_x: i32 = 96 - ((cols - 1) * 12) / 2 + 12
+            for r in 0i32..2 {
+                for c in 0i32..cols {
+                    let rec: Receipt = Receipt.default()
+                    rec.kind = if ((r + c + lv + 1) & 1) == 0 { DEBIT } else { CREDIT }
+                    rec.x = (front_x + c * 12) * 256
+                    rec.y = (62 + r * 10) * 256
+                    rec.row = r + 3
+                    rec.col = c
+                    rec.hp = 1
+                    rec.max_hp = 1
+                    rec.dept = 0
+                    rec.pair = -1
+                    g.recs[idx.to_u64()] = rec
+                    idx += 1
+                }
+            }
+        } else {
+            let rows: i32 = p.rows
+            let cols: i32 = p.cols
+            let top_y: i32 = p.start_y
+            if is_march {
+                // March fiscal year-end: Giant Report at top + 3 escort rows below.
+                let boss: Receipt = Receipt.default()
+                boss.kind = REPORT
+                boss.x = 96 * 256
+                boss.y = (top_y + 4) * 256
+                boss.row = 0
+                boss.col = cols / 2
+                boss.hp = kit.min(8 + lv / 18, 12)
+                boss.max_hp = boss.hp
+                boss.pair = -1
+                g.recs[idx.to_u64()] = boss
+                idx += 1
+                rows = kit.min(rows, 3)
+                top_y += 16
+            }
+            let shape: i32 = if is_feb { 1 } else { if lv == 1 { 0 } else { (lv + 2) % 7 } }
+            let start_x: i32 = 96 - ((cols - 1) * 12) / 2
+            let row_gap: i32 = if rows >= 5 { 10 } else { 11 }
+            for r in 0i32..rows {
+                for c in 0i32..cols {
+                    if in_shape(shape, r, c, rows, cols) && idx < MAX_RECS {
+                        let rec: Receipt = Receipt.default()
+                        // Mix debits and credits evenly in every row.
+                        let is_cred: bool = ((r + c + (lv / 3)) & 1) == 1
+                        if g.head.chance(1, 5) { is_cred = !is_cred }
+                        rec.kind = if is_cred { CREDIT } else { DEBIT }
+                        rec.x = (start_x + c * 12) * 256
+                        rec.y = (top_y + r * row_gap) * 256
+                        rec.row = if is_march { r + 1 } else { r }
+                        rec.col = c
+                        rec.hp = 1
+                        rec.max_hp = 1
+                        rec.pair = -1
+                        g.recs[idx.to_u64()] = rec
+                        idx += 1
+                    }
+                }
+            }
+        }
+    }
+
+    // Apply chapter mechanics onto the spawned receipts.
+    apply_specials(mut g, idx)
+
+    let total: i32 = 0
+    for i in 0..MAX_RECS {
+        if is_required(g.recs[i.to_u64()]) { total += 1 }
+    }
+    g.wave_total = kit.max(total, 1)
+
+    // Wave intro card duration.
+    g.card = if lv == 1 { 46 } else { if kit.is_new(lv) { 150 } else { 62 } }
+    g.card_max = g.card
+}
+
+/// Assigns taped, paper clips, divers, carbon copies, envelopes, and magnifier to receipts.
+fn apply_specials(mut g: Game, count: i32) {
+    let p: Plan = g.plan
+    let is_debut: bool = kit.is_new(g.level())
+
+    // Taped receipts need 2 prints.
+    if p.has(N_TAPED) {
+        let chance: i32 = if is_debut { 38 } else { kit.clamp(16 + p.hazard * 2, 16, 40) }
+        let made: i32 = 0
+        for i in 0i32..count {
+            let r: Receipt = g.recs[i.to_u64()]
+            if (r.kind == DEBIT || r.kind == CREDIT) && (g.head.below(100) < chance || (made == 0 && i == count / 2)) {
+                r.flags |= F_TAPED
+                r.hp = 2
+                r.max_hp = 2
+                g.recs[i.to_u64()] = r
+                made += 1
+            }
+        }
+    }
+
+    // Paper clips link adjacent receipts in the same row and department.
+    if p.has(N_CLIPS) {
+        let want: i32 = if is_debut { 4 } else { kit.clamp(2 + p.hazard / 4, 2, 4) }
+        let made: i32 = 0
+        for i in 0i32..count - 1 {
+            if made >= want { break }
+            let a: Receipt = g.recs[i.to_u64()]
+            let b: Receipt = g.recs[(i + 1).to_u64()]
+            let can_pair: bool = (a.kind == DEBIT || a.kind == CREDIT) && (b.kind == DEBIT || b.kind == CREDIT)
+                && a.row == b.row && a.dept == b.dept && b.col == a.col + 1
+                && (a.flags & F_CLIP) == 0 && (b.flags & F_CLIP) == 0
+            if can_pair && (made == 0 || g.head.chance(1, 3)) {
+                a.flags |= F_CLIP
+                b.flags |= F_CLIP
+                a.pair = i + 1
+                b.pair = i
+                // Clipped pairs stay 1-hp so 2-second timing is crisp and fair.
+                a.flags = a.flags & (255 - F_TAPED)
+                b.flags = b.flags & (255 - F_TAPED)
+                a.hp = 1
+                b.hp = 1
+                a.max_hp = 1
+                b.max_hp = 1
+                g.recs[i.to_u64()] = a
+                g.recs[(i + 1).to_u64()] = b
+                made += 1
+            }
+        }
+    }
+
+    // Divers: mark several upper-row receipts as wing-tagged divers.
+    if p.has(N_DIVERS) {
+        let want: i32 = if is_debut { 6 } else { kit.clamp(3 + p.hazard / 3, 3, 7) }
+        let made: i32 = 0
+        for i in 0i32..count {
+            if made >= want { break }
+            let r: Receipt = g.recs[i.to_u64()]
+            if (r.kind == DEBIT || r.kind == CREDIT) && (r.flags & F_CLIP) == 0 && r.row <= 2 && (made < 2 || g.head.chance(1, 3)) {
+                r.flags |= F_DIVER
+                g.recs[i.to_u64()] = r
+                made += 1
+            }
+        }
+    }
+
+    // Carbon copies: stamped receipts leave a pale blocking ghost behind.
+    if p.has(N_CARBON) {
+        let chance: i32 = if is_debut { 40 } else { kit.clamp(18 + p.hazard * 2, 18, 36) }
+        let made: i32 = 0
+        for i in 0i32..count {
+            let r: Receipt = g.recs[i.to_u64()]
+            if (r.kind == DEBIT || r.kind == CREDIT) && (r.flags & F_CLIP) == 0 && (g.head.below(100) < chance || (made == 0 && i == count / 2)) {
+                r.flags |= F_CARBON
+                g.recs[i.to_u64()] = r
+                made += 1
+            }
+        }
+    }
+
+    // Envelopes: open into two small receipts when stamped.
+    if p.has(N_ENVELOPES) {
+        let want: i32 = if is_debut { 5 } else { kit.clamp(2 + p.hazard / 3, 2, 5) }
+        let made: i32 = 0
+        for i in 0i32..count {
+            if made >= want { break }
+            let r: Receipt = g.recs[i.to_u64()]
+            if (r.kind == DEBIT || r.kind == CREDIT) && (r.flags & (F_CLIP | F_DIVER | F_CARBON)) == 0
+                && (made < 2 || g.head.chance(1, 4))
+            {
+                r.kind = ENVELOPE
+                r.hp = 1
+                r.max_hp = 1
+                r.flags = 0
+                g.recs[i.to_u64()] = r
+                made += 1
+            }
+        }
+    }
+
+    // Magnifier: shields a cluster of 3..4 receipts in the top-center until balance chain reaches 3.
+    if p.has(N_MAGNIFIER) {
+        let guarded: i32 = 0
+        for i in 0i32..count {
+            let r: Receipt = g.recs[i.to_u64()]
+            if (r.kind == DEBIT || r.kind == CREDIT) && (r.flags & F_CLIP) == 0 && r.row <= 1 && r.col >= 3 && r.col <= 5 && guarded < 4 {
+                r.flags |= F_MAG
+                g.recs[i.to_u64()] = r
+                guarded += 1
+            }
+        }
+        if guarded > 0 { g.mag_on = 1 }
+    }
+}
+
+/// Counts live required (non-carbon) receipts.
+fn count_required(g: Game) -> i32 {
+    let n: i32 = 0
+    for r in g.recs {
+        if is_required(r) { n += 1 }
+    }
+    n
+}
+
+/// Counts live unshielded debit/credit receipts (used to prevent Magnifier softlocks).
+fn count_unshielded(g: Game) -> i32 {
+    let n: i32 = 0
+    for r in g.recs {
+        if is_required(r) && (r.flags & F_MAG) == 0 { n += 1 }
+    }
+    n
+}
+
+/// Breaks the magnifier lens and exposes all guarded receipts.
+fn break_magnifier(mut g: Game, with_bonus: bool) {
+    if g.mag_on == 0 { return }
+    g.mag_on = 0
+    let cx: i32 = 96
+    let cy: i32 = 42
+    let n: i32 = 0
+    for i in 0..MAX_RECS {
+        let r: Receipt = g.recs[i.to_u64()]
+        if r.kind != EMPTY && (r.flags & F_MAG) != 0 {
+            if n == 0 {
+                cx = r.x >> 8
+                cy = r.y >> 8
+            }
+            r.flags = r.flags & (255 - F_MAG)
+            g.recs[i.to_u64()] = r
+            n += 1
+        }
+    }
+    g.sparks.burst(mut g.head, cx, cy, 14, 340, 'W')
+    if with_bonus {
+        award(mut g, cx, cy - 4, 100)
+        g.head.say(kit.GOOD, 76)
+    }
+}
+
+/// Steps all receipts: marching, paper-clip timers, divers, and desk-landing check.
+fn step_receipts(mut g: Game) {
+    let alive: i32 = count_required(g)
+    if alive == 0 { return }
+
+    // Safety guard: never allow Magnifier to softlock if too few unshielded receipts remain.
+    if g.mag_on == 1 && count_unshielded(g) < 3 { break_magnifier(mut g, false) }
+
+    // Decrement flash & paper-clip timers.
+    for i in 0..MAX_RECS {
+        let r: Receipt = g.recs[i.to_u64()]
+        if r.kind != EMPTY {
+            if r.flash > 0 { r.flash -= 1 }
+            if r.clip_wait > 0 {
+                r.clip_wait -= 1
+                if r.clip_wait == 0 {
+                    // Time ran out before partner was hit: receipt snaps back intact.
+                    g.head.say(kit.BOUNCE, 52)
+                }
+            }
+            g.recs[i.to_u64()] = r
+        }
+    }
+
+    // March each active department block.
+    let depts: i32 = if g.plan.has(N_TWO_BLOCKS) { 2 } else { 1 }
+    let base_gap: i32 = kit.max(3, (1100 - g.plan.march_rate * 7) * (alive * 3 + 2) / (g.wave_total * 3 + 2) / 25)
+    g.knock_cool = kit.max(g.knock_cool - 1, 0)
+
+    for d in 0i32..depts {
+        let gap: i32 = if d == 1 { kit.max(4, base_gap + 3) } else { base_gap }
+        g.march_tick[d.to_u64()] += 1
+        if g.march_tick[d.to_u64()] >= gap {
+            g.march_tick[d.to_u64()] = 0
+            if d == 0 {
+                g.march_frame ^= 1
+                if g.knock_cool == 0 {
+                    let notes: [i32; 4] = [45, 43, 41, 40]
+                    g.head.say(kit.KNOCK, notes[(g.knock_step & 3).to_u64()])
+                    g.knock_step = (g.knock_step + 1) & 3
+                    g.knock_cool = 8
+                }
+            }
+            march_dept(mut g, d)
+        }
+    }
+
+    // Divers: periodically launch a wing-tagged receipt into a swoop.
+    if g.plan.has(N_DIVERS) {
+        step_divers(mut g)
+    }
+
+    // Check if any real non-diving receipt reached the desk.
+    let landed: bool = false
+    for r in g.recs {
+        if is_required(r) && r.dive == 0 && r.clip_wait == 0 && (r.y >> 8) + rec_half_h(r.kind) >= DESK_LOSE_Y {
+            landed = true
+        }
+    }
+    if landed {
+        g.dying = 1
+        g.late = 1
+        g.head.say(kit.BAD, 45)
+    }
+}
+
+/// Moves one department block by one crisp step (or drops 4 dots at the edge).
+fn march_dept(mut g: Game, dept: i32) {
+    if g.plan.has(N_CONTRARY) && dept == 0 {
+        // Each row marches in its own direction and turns independently.
+        for row in 0i32..5 {
+            let dir: i32 = g.row_dir[row.to_u64()]
+            let hit_edge: bool = false
+            for r in g.recs {
+                if r.kind != EMPTY && r.dept == 0 && r.row == row && r.dive == 0 {
+                    let nx: i32 = (r.x >> 8) + dir * 3
+                    let hw: i32 = rec_half_w(r.kind)
+                    if (dir > 0 && nx + hw > 184) || (dir < 0 && nx - hw < 8) { hit_edge = true }
+                }
+            }
+            if hit_edge {
+                g.row_dir[row.to_u64()] = -dir
+                for i in 0..MAX_RECS {
+                    let r: Receipt = g.recs[i.to_u64()]
+                    if r.kind != EMPTY && r.dept == 0 && r.row == row && r.dive == 0 {
+                        r.y += 4 * 256
+                        g.recs[i.to_u64()] = r
+                    }
+                }
+            } else {
+                for i in 0..MAX_RECS {
+                    let r: Receipt = g.recs[i.to_u64()]
+                    if r.kind != EMPTY && r.dept == 0 && r.row == row && r.dive == 0 {
+                        r.x += dir * 3 * 256
+                        g.recs[i.to_u64()] = r
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    let dir: i32 = g.dept_dir[dept.to_u64()]
+    let hit_edge: bool = false
+    for r in g.recs {
+        if r.kind != EMPTY && r.dept == dept && r.dive == 0 {
+            let nx: i32 = (r.x >> 8) + dir * 3
+            let hw: i32 = rec_half_w(r.kind)
+            if (dir > 0 && nx + hw > 184) || (dir < 0 && nx - hw < 8) { hit_edge = true }
+        }
+    }
+    if hit_edge {
+        g.dept_dir[dept.to_u64()] = -dir
+        for i in 0..MAX_RECS {
+            let r: Receipt = g.recs[i.to_u64()]
+            if r.kind != EMPTY && r.dept == dept && r.dive == 0 {
+                r.y += 4 * 256
+                g.recs[i.to_u64()] = r
+            }
+        }
+    } else {
+        for i in 0..MAX_RECS {
+            let r: Receipt = g.recs[i.to_u64()]
+            if r.kind != EMPTY && r.dept == dept && r.dive == 0 {
+                r.x += dir * 3 * 256
+                g.recs[i.to_u64()] = r
+            }
+        }
+    }
+}
+
+/// Launches and updates swooping divers.
+fn step_divers(mut g: Game) {
+    let active: i32 = 0
+    for i in 0..MAX_RECS {
+        let r: Receipt = g.recs[i.to_u64()]
+        if r.kind != EMPTY && r.dive > 0 {
+            active += 1
+            r.dive += 1
+            if r.dive == 26 { g.head.say(kit.SWISH, 64) }
+            if r.dive > 25 {
+                let t: i32 = r.dive - 25
+                let speed_y: i32 = 240 + g.plan.hazard * 8
+                r.y += speed_y
+                let sway: i32 = kit.sin(t * 7) * 20
+                r.x = kit.clamp(r.dive_x + sway, 14 * 256, 178 * 256)
+                // Hit stamp?
+                if g.safe == 0 && kit.abs((r.x >> 8) - (g.stamp_x >> 8)) < 9 && kit.abs((r.y >> 8) - STAMP_Y) < 8 {
+                    r.kind = EMPTY
+                    g.recs[i.to_u64()] = r
+                    add_boom(mut g, r.x >> 8, r.y >> 8, 1)
+                    blot_stamp(mut g)
+                    continue
+                }
+                // Reached bottom of screen: loop back to top of formation.
+                if (r.y >> 8) > 136 {
+                    r.dive = 0
+                    r.y = 28 * 256
+                    r.x = kit.clamp(r.dive_x, 22 * 256, 170 * 256)
+                }
+            }
+            g.recs[i.to_u64()] = r
+        }
+    }
+
+    // Don't dive during the first 10 seconds while a quiet player is still safe.
+    if g.head.time < 540 && g.head.score == 0 { return }
+    g.diver_wait -= 1
+    let max_divers: i32 = if g.plan.hazard >= 8 { 2 } else { 1 }
+    if g.diver_wait <= 0 && active < max_divers {
+        let pick: i32 = -1
+        let seen: i32 = 0
+        for i in 0i32..MAX_RECS {
+            let r: Receipt = g.recs[i.to_u64()]
+            if (r.kind == DEBIT || r.kind == CREDIT) && (r.flags & F_DIVER) != 0 && (r.flags & F_MAG) == 0 && r.dive == 0 && r.clip_wait == 0 {
+                seen += 1
+                if g.head.below(seen) == 0 { pick = i }
+            }
+        }
+        if pick >= 0 {
+            let r: Receipt = g.recs[pick.to_u64()]
+            r.dive = 1
+            r.dive_x = r.x
+            r.dive_y = r.y
+            g.recs[pick.to_u64()] = r
+        }
+        g.diver_wait = kit.clamp(220 - g.plan.hazard * 10, 100, 220)
+    }
+}
+
+/// Finds an empty receipt slot, or -1 if full.
+fn free_rec_slot(g: Game) -> i32 {
+    for i in 0i32..MAX_RECS {
+        if g.recs[i.to_u64()].kind == EMPTY { return i }
+    }
+    -1
+}
+
+/// Spawns two small receipts when an envelope is stamped.
+fn open_envelope(mut g: Game, base: Receipt) {
+    let bx: i32 = base.x
+    let by: i32 = base.y
+    for side in 0i32..2 {
+        let slot: i32 = free_rec_slot(g)
+        if slot >= 0 {
+            let m: Receipt = Receipt.default()
+            m.kind = if side == 0 { MINI_DEBIT } else { MINI_CREDIT }
+            m.x = kit.clamp(bx + (if side == 0 { -6 } else { 6 }) * 256, 14 * 256, 178 * 256)
+            m.y = by
+            m.row = base.row
+            m.col = base.col
+            m.hp = 1
+            m.max_hp = 1
+            m.dept = base.dept
+            m.pair = -1
+            g.recs[slot.to_u64()] = m
+        }
+    }
+}
