@@ -3,6 +3,7 @@
 //   node arcade/tools/letters.mjs
 
 import { writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 /** The order that kit/words.blood counts on: digits, capitals, then the signs. */
 const ORDER = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.,:!?+-/%'=<>";
@@ -86,6 +87,9 @@ function table(name, about, drawing) {
   return `/// ${about}\npub const ${name}: [u8; ${bytes.length}] = [\n${lines.join("\n")}\n]\n`;
 }
 
+/** The big letters for the page: every sign with its five columns. */
+export const LETTERS = Object.fromEntries([...ORDER].map((sign, i) => [sign, columns(BIG).slice(i * 5, i * 5 + 5)]));
+
 const text = `// Made by arcade/tools/letters.mjs, where the letters are drawn. Do not change it here.
 //
 // Every number is one column of a letter, from left to right. The top dot is the lowest bit. The letters stand in this
@@ -96,5 +100,7 @@ namespace kit
 ${table("BIG_LETTERS", "Letters of 5 by 7 dots.", BIG)}
 ${table("SMALL_LETTERS", "Letters of 3 by 5 dots.", SMALL)}`;
 
-writeFileSync(new URL("../kit/letters.blood", import.meta.url), text);
-console.log(`kit/letters.blood: ${ORDER.length} letters in two sizes`);
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  writeFileSync(new URL("../kit/letters.blood", import.meta.url), text);
+  console.log(`kit/letters.blood: ${ORDER.length} letters in two sizes`);
+}
