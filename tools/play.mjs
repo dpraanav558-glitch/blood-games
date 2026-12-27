@@ -1,0 +1,185 @@
+// Plays the finished file of a game, looks for faults, and makes pictures of it.
+//
+//   node arcade/tools/play.mjs NAME            all checks, and a sheet of pictures in arcade/out
+//   node arcade/tools/play.mjs NAME --quick    fewer games, for while one works on it
+//   node arcade/tools/play.mjs NAME --at 7:900 one big picture of the robot's game with seed 7 after 900 steps
+//   node arcade/tools/play.mjs NAME --every 60 a sheet with a picture every 60 steps instead of spread over the game
+//
+// It ends with 1 when something is wrong.
+
+import { mkdirSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { COLOURS, facts, HERE, HIGH, Play, png, sheet, WIDE } from "./file.mjs";
+
+const [name, ...rest] = process.argv.slice(2);
+const flag = (word) => rest.includes(word);
+const value = (word) => (flag(word) ? rest[rest.indexOf(word) + 1] : undefined);
+const isQuick = flag("--quick");
+const out = new URL("out/", HERE);
+mkdirSync(out, { recursive: true });
+
+const MINUTE = 60 * 60;
+const faults = new Set();
+const fault = (text) => faults.add(text);
+const seconds = (steps) => `${(steps / 60).toFixed(0)} s`;
+
+if (value("--at")) {
+  const [seed, steps] = value("--at").split(":").map(Number);
+  const play = new Play(name, seed);
+  while (play.steps < steps) play.step(...play.robot());
+  const file = new URL(`${name}-${seed}-${steps}.png`, out);
+  writeFileSync(file, png(play.image(), WIDE, HIGH, 5));
+  console.log(play.head(), fileURLToPath(file));
+  process.exit(0);
+}
+
+// The file itself.
+const about = facts(name);
+const WANTED = ["g_new", "g_robot", "g_size", "g_step"];
+const own = about.exports.filter((one) => one.startsWith("g_"));
+if (about.imports.length) fault(`it asks the page for ${about.imports.join(", ")}`);
+if (own.sort().join() !== WANTED.join()) fault(`it offers ${own.join(", ")} instead of ${WANTED.join(", ")}`);
+if (about.bytes > 40_000) fault(`the file has ${about.bytes} bytes, and 40,000 is the limit`);
+console.log(`${name}: ${about.bytes} bytes, ${about.packed} packed, and ${new Play(name, 1).size} bytes of memory`);
+
+// The players. Each one gets the game and says which buttons are down, and where the pointer is.
+function chance(seed) {
+  let s = seed * 2654435761 + 1;
+  return (count) => {
+    s = Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x9e3779b9;
+    return ((s ^ (s >>> 13)) >>> 0) % count;
+  };
+}
+const PLAYERS = {
+  robot: () => (play) => play.robot(),
+  nobody: () => () => [0, 0, 0],
+  // Changes a button now and then, as somebody does who tries what the keys do.
+  child(seed) {
+    const roll = chance(seed + 11);
+    let buttons = 0;
+    return () => {
+      if (roll(9) === 0) buttons ^= 1 << roll(6);
+      return [buttons, 0, 0];
+    };
+  },
+  // Every button at random in every step.
+  storm(seed) {
+    const roll = chance(seed + 77);
+    return () => [roll(256), roll(WIDE + 8), roll(HIGH + 8)];
+  },
+  // A finger that goes around and taps.
+  finger(seed) {
+    const roll = chance(seed + 5);
+    let [x, y, toX, toY, down] = [96, 72, 96, 72, 0];
+    return () => {
+      if (roll(25) === 0) [toX, toY] = [roll(WIDE), roll(HIGH)];
+      if (roll(12) === 0) down ^= 64;
+      x += Math.sign(toX - x) * 3;
+      y += Math.sign(toY - y) * 3;
+      return [128 | down, Math.max(0, Math.min(WIDE - 1, x)), Math.max(0, Math.min(HIGH - 1, y))];
+    };
+  },
+};
+const known = new Set(Object.keys(COLOURS).map((letter) => letter.charCodeAt(0)));
+
+/** Plays until the game is over, at most `most` steps, and then a second more. */
+function game(who, seed, most, options = {}) {
+  const play = new Play(name, seed, options);
+  const act = PLAYERS[who](seed);
+  try {
+    while (play.steps < most && play.head().over === 0) {
+      play.step(...act(play));
+      const { sound } = play.head();
+      for (const one of [sound & 0xffff, sound >>> 16]) {
+        if (one >>> 8 > 11) fault(`${who}, seed ${seed}: sound ${one >>> 8} does not exist`);
+      }
+      if (play.steps % 97 === 1 || play.steps === 2) {
+        const strange = play.image().find((letter) => !known.has(letter));
+        if (strange !== undefined) fault(`${who}, seed ${seed}, step ${play.steps}: ${strange} is not a colour`);
+      }
+    }
+    const end = { ...play.head(), steps: play.steps };
+    if (end.over) {
+      for (let i = 0; i < 90; i++) play.step(...act(play));
+      const after = play.head();
+      if (after.over !== 1 || after.score !== end.score) fault(`${who}, seed ${seed}: it goes on after its end`);
+    }
+    if (!play.isClean()) fault(`${who}, seed ${seed}: it writes outside of its memory`);
+    if (play.game.memory.buffer.byteLength !== play.pages) fault(`${who}, seed ${seed}: it takes more memory`);
+    return { ...end, play };
+  } catch (error) {
+    const file = new URL(`${name}-stopped.png`, out);
+    writeFileSync(file, png(play.image(), WIDE, HIGH, 3));
+    fault(`${who}, seed ${seed}: it stopped at step ${play.steps} (${error.message}), see ${fileURLToPath(file)}`);
+    return { ...play.head(), steps: play.steps, play };
+  }
+}
+
+const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+const row = (cells) => console.log(cells.map((cell, i) => String(cell)[i ? "padStart" : "padEnd"](i ? 13 : 8)).join(""));
+row(["player", "games", "ended", "shortest", "middle", "longest", "low score", "middle", "high", "mark"]);
+for (const [who, count, most] of [
+  ["robot", isQuick ? 6 : 24, 4 * MINUTE],
+  ["nobody", isQuick ? 2 : 6, 3 * MINUTE],
+  ["child", isQuick ? 6 : 30, 1.5 * MINUTE],
+  ["storm", isQuick ? 6 : 30, MINUTE],
+  ["finger", isQuick ? 6 : 30, MINUTE],
+]) {
+  const games = Array.from({ length: count }, (_, i) => game(who, i * 7919 + 1, most));
+  const steps = games.map((one) => one.steps);
+  const scores = games.map((one) => one.score);
+  const ended = games.filter((one) => one.over).length;
+  const times = [Math.min(...steps), middle(steps), Math.max(...steps)].map(seconds);
+  const points = [Math.min(...scores), middle(scores), Math.max(...scores)];
+  row([who, count, ended, ...times, ...points, `${Math.min(...games.map((g) => g.mark))}-${Math.max(...games.map((g) => g.mark))}`]);
+}
+
+// The same seed and the same buttons give the same game, whatever lay in the memory before.
+for (const who of ["robot", "storm"]) {
+  const [a, b] = [0, 0xff].map((dirt) => game(who, 5, isQuick ? 600 : 2400, { dirt }).play);
+  if (Buffer.compare(a.memory(), b.memory())) {
+    const [one, two] = [a.memory(), b.memory()];
+    const at = one.findIndex((byte, i) => byte !== two[i]);
+    fault(`${who}: g_new leaves old numbers in its memory, first at byte ${at} (word ${at >> 2})`);
+  }
+  if (Buffer.compare(a.image(), b.image())) fault(`${who}: the picture shows what lay in the memory before`);
+}
+// The calm version works too.
+game("robot", 3, isQuick ? 900 : 3600, { calm: 1 });
+
+// How long a step takes.
+{
+  const play = new Play(name, 9);
+  let [all, longest] = [0, 0];
+  for (let i = 0; i < 1800 && !play.head().over; i++) {
+    const buttons = play.robot();
+    const before = performance.now();
+    play.step(...buttons);
+    const took = performance.now() - before;
+    all += took;
+    if (i > 200) longest = Math.max(longest, took);
+  }
+  const each = all / play.steps;
+  console.log(`a step takes ${each.toFixed(2)} ms, the longest one ${longest.toFixed(1)} ms`);
+  if (each > 2.5) fault(`a step takes ${each.toFixed(1)} ms`);
+}
+
+// Pictures of a game of the robot.
+if (!faults.size || flag("--sheet")) {
+  const seed = Number(value("--seed") ?? 7);
+  const long = game("robot", seed, 4 * MINUTE).steps;
+  const every = Number(value("--every") ?? Math.max(1, Math.floor(long / 11)));
+  const play = new Play(name, seed);
+  const images = [];
+  while (images.length < 12) {
+    play.step(...play.robot());
+    if (play.steps === 1 || play.steps === images.length * every) images.push(play.image());
+    if (play.steps > long + every) images.push(play.image());
+  }
+  const file = new URL(`${name}.png`, out);
+  writeFileSync(file, sheet(images, 4));
+  console.log(`pictures: ${fileURLToPath(file)}`);
+}
+for (const one of faults) console.log(`FAULT ${one}`);
+console.log(faults.size ? `${faults.size} faults` : "no faults");
+process.exit(faults.size ? 1 : 0);

@@ -1,0 +1,105 @@
+// Tests of the toolbox. `seed` is another number in every round.
+
+namespace kit
+
+priv fn new_head(seed: u64) -> Head {
+    let h: Head = Head {
+        score: 0, mark: 0, over: 0, sound: 0, time: 0, seed: 1, calm: 0, held: 0, pressed: 0, x: 0, y: 0
+    }
+    h.start(seed.to_u32(), 0)
+    h
+}
+
+test "a root is the biggest number that fits" (seed: u64) {
+    let h: Head = new_head(seed)
+    for _ in 0..300 {
+        let n: i32 = h.below(2_000_000)
+        let r: i32 = root(n)
+        assert r * r <= n
+        assert (r + 1) * (r + 1) > n
+    }
+    assert root(0) == 0 && root(1) == 1 && root(-5) == 0 && root(2_000_000_000) == 44721
+}
+
+test "a turn goes around and comes back" {
+    assert sin(0) == 0 && sin(64) == 256 && sin(128) == 0 && sin(192) == -256
+    assert cos(0) == 256 && cos(64) == 0 && cos(128) == -256 && cos(-64) == 0
+    for a in 0i32..256 {
+        assert sin(a) == sin(a + 256) && sin(a) == sin(a - 512)
+        assert abs(sin(a) * sin(a) + cos(a) * cos(a) - 65536) < 700
+    }
+}
+
+test "a direction points to where it should" (seed: u64) {
+    let h: Head = new_head(seed)
+    for _ in 0..60 {
+        let a: i32 = h.below(256)
+        let long: i32 = h.between(40, 400)
+        let found: i32 = direction(cos(a) * long / 16, sin(a) * long / 16)
+        let off: i32 = around(found - a + 128, 256) - 128
+        assert abs(off) <= 2
+    }
+    assert direction(5, 0) == 0 && direction(0, 5) == 64 && direction(-5, 0) == 128 && direction(0, -5) == 192
+}
+
+test "random numbers stay in range and are spread out" (seed: u64) {
+    let h: Head = new_head(seed)
+    let counts: [i32; 6] = [0; 6]
+    for _ in 0..6000 { counts[h.below(6).to_u64()] += 1 }
+    for n in counts { assert n > 850 && n < 1150 }
+    for _ in 0..500 {
+        let n: i32 = h.between(-3, 3)
+        assert n >= -3 && n <= 3
+    }
+    assert h.below(0) == 0 && h.below(1) == 0
+}
+
+test "a button is pressed once and held for long" {
+    let h: Head = new_head(4)
+    h.step(LEFT | FIRE, 500, -20)
+    assert h.is_pressed(FIRE) && h.is_held(LEFT) && h.across() == -1
+    // Without NEAR the place of the pointer does not count.
+    assert h.x == WIDE / 2
+    h.step(LEFT | FIRE | RIGHT | NEAR, 500, -20)
+    assert !h.is_pressed(FIRE) && h.is_pressed(RIGHT) && h.across() == 0
+    assert h.x == WIDE - 1 && h.y == 0
+}
+
+test "two sounds of a step are kept" {
+    let h: Head = new_head(4)
+    h.say(PICK, 72)
+    h.say(THUD, 0)
+    h.say(BAD, 5)
+    assert h.sound == (PICK * 256 + 72) | ((THUD * 256) << 16)
+    h.step(0, 0, 0)
+    assert h.sound == 0
+}
+
+test "nothing is painted outside of the picture" (seed: u64) {
+    let h: Head = new_head(seed)
+    let pic: [u8; 27648] = ['l'; 27648]
+    for _ in 0..40 {
+        let x: i32 = h.between(-60, 250)
+        let y: i32 = h.between(-60, 200)
+        fill(mut pic, x, y, h.between(-5, 90), h.between(-5, 90), 'r')
+        disc(mut pic, x, y, h.between(0, 30), 'b')
+        ring(mut pic, x, y, h.between(0, 30), 'y')
+        line(mut pic, x, y, h.between(-60, 250), h.between(-60, 200), 'v')
+        draw(mut pic, x, y, HEART)
+        flip(mut pic, x, y, HEART)
+        mist(mut pic, x, y, 20, 20, 'k')
+        number(mut pic, x, y, h.between(-99999, 99999), 'k')
+        write_mid(mut pic, x, y, "TEN: 100%", 'k')
+        dim(mut pic, x, y, 40, 40, 2)
+        lamp(mut pic, x, y, h.between(0, 50), h.between(-9, 30), h.between(100, 160))
+        shake(mut pic, h.between(-3, 3), h.between(-3, 3))
+    }
+    // A place outside of the memory would have stopped the test. What is painted is always a colour.
+    for c in pic { assert (c >= 'a' && c <= 'z') || c == 'S' || c == 'T' || c == 'V' || c == 'A' }
+}
+
+test "numbers have as many places as they need" {
+    assert long(0) == 1 && long(9) == 1 && long(10) == 2 && long(-7) == 2 && long(1234567) == 7
+    assert toward(3, 10, 4) == 7 && toward(9, 10, 4) == 10 && toward(3, -10, 4) == -1 && toward(5, 5, 4) == 5
+    assert around(-1, 8) == 7 && around(17, 8) == 1
+}

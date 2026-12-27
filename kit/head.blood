@@ -1,0 +1,148 @@
+// What every game keeps at the front of its memory. The page reads these words after every step, so their order is
+// fixed. `crates/app/src/apps/games/arcade.rs` has the same list.
+
+namespace kit
+
+// The buttons. More than one can be down.
+pub const LEFT: u32 = 1
+pub const RIGHT: u32 = 2
+pub const UP: u32 = 4
+pub const DOWN: u32 = 8
+/// The main button: Space, Enter or X.
+pub const FIRE: u32 = 16
+/// The other button: Z or C.
+pub const ALT: u32 = 32
+/// The mouse button or a finger is down on the picture.
+pub const TOUCH: u32 = 64
+/// The pointer is over the picture, so `Head.x` and `Head.y` count.
+pub const NEAR: u32 = 128
+
+// The kinds of sounds. The page makes them. Most of them take a note: 60 is the middle C of a piano, 72 is the C above.
+/// A small dry click: a step in a menu, a tile that moves.
+pub const TICK: u32 = 1
+/// Something bounces. Takes a note.
+pub const BOUNCE: u32 = 2
+/// Something is picked up. Takes a note: let it climb when the player gets many in a row.
+pub const PICK: u32 = 3
+/// Something went well: a level, a set, a right answer.
+pub const GOOD: u32 = 4
+/// Something went wrong, or it hurt.
+pub const BAD: u32 = 5
+/// Something heavy lands or breaks.
+pub const THUD: u32 = 6
+/// Air: a jump, a throw, a swing.
+pub const SWISH: u32 = 7
+/// A clear tone of a quarter of a second. Takes a note.
+pub const NOTE: u32 = 8
+/// A longer row of notes going up: a floor is done, a new best row.
+pub const FANFARE: u32 = 9
+/// A soft low knock, for things that happen often.
+pub const KNOCK: u32 = 10
+/// The game is over. The page plays it by itself.
+pub const END: u32 = 11
+
+@derive(Copy)
+@repr(C)
+pub struct Head {
+    pub score: u32
+    /// The number that the end card talks about, such as floors, houses or keys.
+    pub mark: u32
+    /// 0 while the game goes on, 1 when it has ended.
+    pub over: u32
+    /// Up to two sounds of this step, 16 bits each: the kind times 256, plus the note.
+    pub sound: u32
+    /// Steps since the start. There are 60 in a second.
+    pub time: u32
+    pub seed: u32
+    /// 1 when the visitor wants less movement. Then nothing shakes, flashes or slides across the whole picture.
+    pub calm: u32
+    /// The buttons that are down.
+    pub held: u32
+    /// The buttons that went down in this step.
+    pub pressed: u32
+    /// Where the pointer is, in dots. It keeps its last place when the pointer leaves the picture.
+    pub x: i32
+    pub y: i32
+}
+
+/// The first line of every `g_new`.
+pub fn Head.start(mut h: Head, seed: u32, calm: u32) {
+    h.score = 0
+    h.mark = 0
+    h.over = 0
+    h.sound = 0
+    h.time = 0
+    // Seeds that are close together should differ from the start, and this kind of generator gets stuck on 0.
+    let mixed: u32 = (seed ^ (seed >> 16)).wrapping_mul(0x45D9F3B3) ^ 0x9E3779B9
+    h.seed = if mixed == 0 { 1 } else { mixed }
+    h.calm = calm
+    h.held = 0
+    h.pressed = 0
+    h.x = WIDE / 2
+    h.y = HIGH / 2
+}
+
+/// The first line of every `g_step`.
+pub fn Head.step(mut h: Head, buttons: u32, x: i32, y: i32) {
+    h.time += 1
+    h.sound = 0
+    h.pressed = buttons & (buttons ^ h.held)
+    h.held = buttons
+    if buttons & NEAR != 0 {
+        h.x = clamp(x, 0, WIDE - 1)
+        h.y = clamp(y, 0, HIGH - 1)
+    }
+}
+
+pub fn Head.is_held(h: Head, button: u32) -> bool { h.held & button != 0 }
+
+pub fn Head.is_pressed(h: Head, button: u32) -> bool { h.pressed & button != 0 }
+
+/// -1 for left, 1 for right, 0 for none or both.
+pub fn Head.across(h: Head) -> i32 {
+    (if h.is_held(RIGHT) { 1 } else { 0 }) - (if h.is_held(LEFT) { 1 } else { 0 })
+}
+
+/// -1 for up, 1 for down, 0 for none or both.
+pub fn Head.along(h: Head) -> i32 {
+    (if h.is_held(DOWN) { 1 } else { 0 }) - (if h.is_held(UP) { 1 } else { 0 })
+}
+
+/// A sound for this step. The first two of a step are heard.
+pub fn Head.say(mut h: Head, kind: u32, note: i32) {
+    let one: u32 = kind * 256 + clamp(note, 0, 127).to_u32()
+    if h.sound == 0 {
+        h.sound = one
+    } else {
+        if h.sound < 65536 { h.sound = h.sound | (one << 16) }
+    }
+}
+
+/// The next random number, from 1 to the biggest `u32`.
+pub fn Head.next(mut h: Head) -> u32 {
+    let s: u32 = h.seed
+    s = s ^ (s << 13)
+    s = s ^ (s >> 17)
+    s = s ^ (s << 5)
+    h.seed = s
+    s
+}
+
+/// A random number from 0 up to, but not including, `count`. 0 when `count` is below 1.
+pub fn Head.below(mut h: Head, count: i32) -> i32 {
+    let n: u64 = h.next().to_u64()
+    if count < 1 { return 0 }
+    ((n * count.to_u64()) >> 32).to_i32()
+}
+
+/// A random number from `low` to `high`, both possible.
+pub fn Head.between(mut h: Head, low: i32, high: i32) -> i32 { low + h.below(high - low + 1) }
+
+/// True `part` times out of `whole`.
+pub fn Head.chance(mut h: Head, part: i32, whole: i32) -> bool { h.below(whole) < part }
+
+/// For `g_robot`: the pointer is at this place, and it is down when `is_down`.
+pub fn touch(x: i32, y: i32, is_down: bool) -> u32 {
+    let place: u32 = (clamp(x, 0, WIDE - 1).to_u32() << 8) | (clamp(y, 0, HIGH - 1).to_u32() << 16)
+    place | NEAR | (if is_down { TOUCH } else { 0 })
+}

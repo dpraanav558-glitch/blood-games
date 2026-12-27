@@ -1,0 +1,153 @@
+// The picture and everything that paints on it.
+//
+// A picture is 192 by 144 dots with one letter for each dot, row after row. arcade/colours.json says which colour a
+// letter is. Whatever would stick out of the picture is left out, so a game may paint anywhere.
+
+namespace kit
+
+pub const WIDE: i32 = 192
+pub const HIGH: i32 = 144
+
+/// Paints everything in one colour. A game that covers the whole picture anyway can leave it out.
+pub fn clear(mut pic: [u8], c: u8) { for p in mut pic { p = c } }
+
+pub fn dot(mut pic: [u8], x: i32, y: i32, c: u8) {
+    if x >= 0 && x < WIDE && y >= 0 && y < HIGH { pic[(y * WIDE + x).to_u64()] = c }
+}
+
+/// The colour at a place. Outside of the picture it is 0.
+pub fn look(pic: [u8], x: i32, y: i32) -> u8 {
+    if x >= 0 && x < WIDE && y >= 0 && y < HIGH { pic[(y * WIDE + x).to_u64()] } else { 0 }
+}
+
+/// A full box.
+pub fn fill(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) {
+    let left: i32 = max(x, 0)
+    let right: i32 = min(x + w, WIDE)
+    for row in max(y, 0)..min(y + h, HIGH) {
+        for col in left..right { pic[(row * WIDE + col).to_u64()] = c }
+    }
+}
+
+/// The four sides of a box.
+pub fn frame(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) {
+    fill(mut pic, x, y, w, 1, c)
+    fill(mut pic, x, y + h - 1, w, 1, c)
+    fill(mut pic, x, y, 1, h, c)
+    fill(mut pic, x + w - 1, y, 1, h, c)
+}
+
+/// A box of which every second dot is painted, like a chess board. Good for shadows and for things one can see through.
+pub fn mist(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) {
+    for row in y..y + h {
+        for col in x..x + w {
+            if (row + col) & 1 == 0 { dot(mut pic, col, row, c) }
+        }
+    }
+}
+
+pub fn line(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
+    let x: i32 = x0
+    let y: i32 = y0
+    let across: i32 = abs(x1 - x0)
+    let down: i32 = abs(y1 - y0)
+    let off: i32 = across - down
+    for _ in 0..max(across, down) + 1 {
+        dot(mut pic, x, y, c)
+        let twice: i32 = off * 2
+        if twice > -down {
+            off -= down
+            x += sign(x1 - x0)
+        }
+        if twice < across {
+            off += across
+            y += sign(y1 - y0)
+        }
+    }
+}
+
+/// A full circle. `r` is its radius without the dot in the middle, so it is `2 * r + 1` dots wide.
+pub fn disc(mut pic: [u8], x: i32, y: i32, r: i32, c: u8) {
+    for dy in -r..r + 1 {
+        let half: i32 = root(r * r + r / 2 - dy * dy)
+        fill(mut pic, x - half, y + dy, half * 2 + 1, 1, c)
+    }
+}
+
+/// The edge of a circle.
+pub fn ring(mut pic: [u8], x: i32, y: i32, r: i32, c: u8) {
+    for dy in -r..r + 1 {
+        let half: i32 = root(r * r + r / 2 - dy * dy)
+        // From the edge of this row to where the next row towards the outside begins.
+        let next: i32 = root(r * r + r / 2 - (abs(dy) + 1) * (abs(dy) + 1))
+        let long: i32 = if abs(dy) == r { half + 1 } else { max(half - next, 1) }
+        fill(mut pic, x - half, y + dy, long, 1, c)
+        fill(mut pic, x + half - long + 1, y + dy, long, 1, c)
+    }
+}
+
+/// How many dots wide a small picture is.
+pub fn wide(art: str) -> i32 {
+    let n: i32 = 0
+    let letters: [u8] = art
+    for c in letters {
+        if c == '\n' { return n }
+        n += 1
+    }
+    n
+}
+
+/// Paints a small picture. A dot in it lets the ground show through, and every other letter is a colour:
+///
+///     const LAMP: str = """
+///         .yy.
+///         yzzy
+///         .uu.
+///         """
+pub fn draw(mut pic: [u8], x: i32, y: i32, art: str) { paint(mut pic, x, y, art, 1, 0, 0) }
+
+/// The same, looking the other way.
+pub fn flip(mut pic: [u8], x: i32, y: i32, art: str) { paint(mut pic, x, y, art, -1, 0, 0) }
+
+/// To the right when `way` is 0 or more, and flipped when it is below 0.
+pub fn facing(mut pic: [u8], x: i32, y: i32, art: str, way: i32) {
+    paint(mut pic, x, y, art, if way < 0 { -1 } else { 1 }, 0, 0)
+}
+
+/// Only the shape, all in one colour: a shadow, or a thing that was just hit.
+pub fn shape(mut pic: [u8], x: i32, y: i32, art: str, way: i32, c: u8) {
+    paint(mut pic, x, y, art, if way < 0 { -1 } else { 1 }, 0, c)
+}
+
+/// With one colour changed for another: the same coat in many colours.
+pub fn dyed(mut pic: [u8], x: i32, y: i32, art: str, way: i32, from: u8, to: u8) {
+    paint(mut pic, x, y, art, if way < 0 { -1 } else { 1 }, from, to)
+}
+
+priv fn paint(mut pic: [u8], x: i32, y: i32, art: str, way: i32, from: u8, to: u8) {
+    let start: i32 = if way < 0 { x + wide(art) - 1 } else { x }
+    let col: i32 = start
+    let row: i32 = y
+    let letters: [u8] = art
+    for c in letters {
+        if c == '\n' {
+            row += 1
+            col = start
+        } else {
+            if c != '.' { dot(mut pic, col, row, if to != 0 && (from == 0 || c == from) { to } else { c }) }
+            col += way
+        }
+    }
+}
+
+/// Moves the whole picture by a few dots, for something that shakes. Not when `Head.calm` is 1.
+pub fn shake(mut pic: [u8], dx: i32, dy: i32) {
+    for r in 0..HIGH {
+        let row: i32 = if dy > 0 { HIGH - 1 - r } else { r }
+        let from_row: i32 = clamp(row - dy, 0, HIGH - 1)
+        for k in 0..WIDE {
+            let col: i32 = if dx > 0 { WIDE - 1 - k } else { k }
+            pic[(row * WIDE + col).to_u64()] = pic[(from_row * WIDE + clamp(col - dx, 0, WIDE - 1)).to_u64()]
+        }
+    }
+}
