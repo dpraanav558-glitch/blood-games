@@ -1,11 +1,11 @@
-// The page of blood-games: a desk with a computer, a card for each game, and the table of the game that is open. The address says which one,
+// The page of blood-games: a hall full of machines, one for each game, and the table of the game that is open. The address says which one,
 // such as #source, so a game can be sent to somebody.
 
 import { lightLike, make, openGame, points, showDemo, Sounds, wantsCalm } from "./arcade.js";
 
 const SAVED = "blood-games";
 const COVER = { wide: 96, high: 72 };
-/** The monitor shows this game first. */
+/** The big machine shows this game first. */
 const FIRST = "taxi";
 /** A game plays by itself for so many milliseconds before the next one takes over. */
 const TURN = 12_000;
@@ -62,20 +62,25 @@ function makeScreen() {
   return { cover, live, screen: make("span", { class: "screen" }, cover, live) };
 }
 
-/** The card of a game. */
-function makeMachine(game) {
+/** The machine of a game. */
+function makeMachine(game, colours) {
   const { cover, live, screen } = makeScreen();
   const best = make("span", { class: "best" }, bestWords(game));
   const link = make("a", { class: "machine", href: `#${game.name}` },
-    screen, make("b", { class: "name" }, game.title), make("span", { class: "kind" }, game.kind), make("span", { class: "line" }, game.line), best);
+    make("b", { class: "sign" }, game.title),
+    make("span", { class: "case" }, screen),
+    make("span", { class: "deck" }),
+    make("span", { class: "front" }, make("span", { class: "kind" }, game.kind), make("span", { class: "line" }, game.line), best));
+  lightLike(link, game, colours);
   return { game, link, screen, cover, live, best };
 }
 
-/** The monitor on the desk. It shows one game after the other, and a click on it opens the one that is there. */
+/** The big machine. It shows one game after the other, and a click on it opens the one that is there. */
 function makeMonitor(machines, colours) {
   const { cover, live, screen } = makeScreen();
   const link = document.querySelector("#monitor");
-  link.replaceChildren(screen);
+  const sign = make("b", { class: "sign" });
+  link.replaceChildren(sign, screen);
   link.hidden = playing.hidden = false;
   const monitor = {
     link, screen, cover, live,
@@ -85,8 +90,9 @@ function makeMonitor(machines, colours) {
     show(game) {
       monitor.game = game;
       link.href = `#${game.name}`;
-      link.setAttribute("aria-label", `Play ${game.title}, the game on the monitor`);
-      playing.textContent = `On the monitor: ${game.title}. Press it to play.`;
+      link.setAttribute("aria-label", `Play ${game.title}, the game on the big machine`);
+      sign.textContent = game.title;
+      playing.textContent = `On the big machine: ${game.title}. Press it to play.`;
       lightLike(link, game, colours);
       monitor.paint(machines.findIndex((one) => one.game === game));
     },
@@ -100,8 +106,8 @@ function makeMonitor(machines, colours) {
 }
 
 /**
- * One game at a time plays by itself: on the monitor while the desk is in sight, and further down on the cards of the row
- * that is nearest to the middle of the window. The card under the pointer or with the keyboard on it goes first. A button
+ * One game at a time plays by itself: on the big machine while it is in sight, and further down on the machines of the row
+ * that is nearest to the middle of the window. The one under the pointer or with the keyboard on it goes first. A button
  * stops them all.
  */
 function wakeMachines(machines, monitor, colours) {
@@ -134,19 +140,19 @@ function wakeMachines(machines, monitor, colours) {
     const least = Math.min(...far);
     return machines.filter((_, i) => far[i] < least + 2);
   };
-  /** Whether more than half of the monitor can be seen. */
-  const isDeskInSight = () => {
+  /** Whether more than half of the big machine can be seen. */
+  const isBigInSight = () => {
     const box = monitor.link.getBoundingClientRect();
     return Math.min(box.bottom, innerHeight) - Math.max(box.top, 0) > box.height / 2;
   };
   const wakeMiddle = () => {
-    if (isDeskInSight()) return wake(monitor);
+    if (isBigInSight()) return wake(monitor);
     const all = row();
     if (!all.includes(awake)) wake(all[0]);
   };
   const wakeNext = () => {
     if (awake?.link.matches(":hover, :focus-visible")) return wake(awake);
-    if (isDeskInSight()) {
+    if (isBigInSight()) {
       if (awake === monitor) {
         sleep();
         monitor.next();
@@ -179,7 +185,7 @@ function wakeMachines(machines, monitor, colours) {
   return { sleep, wakeMiddle };
 }
 
-/** Changes the page, and lets the screen of a card or the monitor grow into the screen of its game, or shrink back into it. */
+/** Changes the page, and lets the screen of a machine grow into the screen of its game, or shrink back into it. */
 function grow(from, change) {
   if (!document.startViewTransition || wantsCalm() || document.hidden) return void change();
   if (from) from.style.viewTransitionName = "screen";
@@ -199,7 +205,7 @@ async function begin() {
   const answer = await fetch("built/games.json");
   if (!answer.ok) throw new Error(`built/games.json answers ${answer.status}`);
   const { colours, letters, games } = await answer.json();
-  const machines = games.map(makeMachine);
+  const machines = games.map((game) => makeMachine(game, colours));
   list.replaceChildren(...machines.map(({ link }) => make("li", {}, link)));
   const monitor = makeMonitor(machines, colours);
 
@@ -214,7 +220,7 @@ async function begin() {
 
   let table = null;
   let isFromHall = false;
-  /** Whether the game was opened on the monitor. Then the way back leads there too. */
+  /** Whether the game was opened on the big machine. Then the way back leads there too. */
   let isOnMonitor = false;
   monitor.link.addEventListener("click", () => (isOnMonitor = true));
   chance.hidden = false;

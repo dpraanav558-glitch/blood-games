@@ -582,7 +582,9 @@ function light(colour) {
 /** A game lights the dark room around its screen in its own colour, and in the colour of its ground when that is brighter. */
 export function lightLike(element, game, colours) {
   const [ground, , accent] = [...game.paint].map((letter) => colours[letter]);
-  element.style.setProperty("--light", light(accent) > 0.03 ? accent : ground);
+  const colour = light(accent) > 0.03 ? accent : ground;
+  element.style.setProperty("--light", colour);
+  element.style.setProperty("--on-light", wordsOn(colour));
 }
 
 // ------------------------------------------------------------------------------------------------- The table of a game
