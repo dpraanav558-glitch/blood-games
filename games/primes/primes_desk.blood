@@ -1,0 +1,277 @@
+// What else lies and moves on the page: the red pen of the teacher and its lines, the eraser, the ink blot, the folded
+// corners, the ruler, and Pi, the number that nobody can break.
+
+namespace primes
+
+/// A line of the red pen, in dots. It grows from its first end while the pen draws it.
+@derive(Copy, Default)
+@repr(C)
+struct Line {
+    x: i32
+    y: i32
+    /// Its direction in 1/256, its whole length and how much of it is drawn, in dots.
+    dx: i32
+    dy: i32
+    long: i32
+    drawn: i32
+    /// Steps until it fades. 0 when there is none.
+    left: i32
+}
+
+fn no_line() -> Line { Line.default() }
+
+/// How long a finished line stays, and how long the pen shows where it will begin.
+const STAYS: i32 = 360
+const AIMS: i32 = 45
+
+/// The ruler reaches from its pin to here, in dots, and is this wide to each side.
+const RULER_LONG: i32 = 60
+const RULER_HALF: i32 = 4
+const RULER_HOLE: i32 = 14
+
+/// How big a folded corner is, along the edge of the page.
+const FOLD: i32 = 20
+
+/// Something that floats, for the things that turn it around: a number, the plane or a dot of ink.
+@derive(Copy, Default)
+@repr(C)
+struct Body {
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    r: i32
+    skip: i32
+}
+
+/// Turns something around when it meets a red line or the ruler, and lets it through the folded corners.
+fn around_things(g: Game, before: Body) -> Body {
+    let b: Body = before
+    for l in g.lines {
+        if l.left > 0 && l.drawn > 4 { b = off_the_line(l, b) }
+    }
+    if g.plan.has(RULER) { b = off_the_ruler(g, b) }
+    if g.plan.has(CORNERS) && b.skip == 0 { b = through_the_corner(g, b) }
+    b
+}
+
+fn off_the_line(l: Line, before: Body) -> Body {
+    let b: Body = before
+    let x: i32 = (b.x >> 8) - l.x
+    let y: i32 = (b.y >> 8) - l.y
+    let along: i32 = (x * l.dx + y * l.dy) / 256
+    let aside: i32 = (y * l.dx - x * l.dy) / 256
+    if along < -b.r / 2 || along > l.drawn + b.r / 2 || kit.abs(aside) > b.r + 1 { return b }
+    // Its way towards the line, and only when it does not leave already.
+    let into: i32 = (b.vy * l.dx - b.vx * l.dy) / 256
+    let side: i32 = if aside < 0 { -1 } else { 1 }
+    if into * side >= 0 { return b }
+    b.vx += into * 2 * l.dy / 256
+    b.vy -= into * 2 * l.dx / 256
+    b
+}
+
+/// The ruler pushes away what it meets, about as fast as it moves there.
+fn off_the_ruler(g: Game, before: Body) -> Body {
+    let b: Body = before
+    let x: i32 = (b.x >> 8) - 96
+    let y: i32 = (b.y >> 8) - 66
+    let cos: i32 = kit.cos(g.ruler >> 8)
+    let sin: i32 = kit.sin(g.ruler >> 8)
+    let along: i32 = (x * cos + y * sin) / 256
+    let aside: i32 = (y * cos - x * sin) / 256
+    if along < RULER_HOLE || along > RULER_LONG + 2 || kit.abs(aside) > b.r + RULER_HALF { return b }
+    let side: i32 = if aside < 0 { -1 } else { 1 }
+    let own: i32 = along * g.plan.ruler_turn / 41
+    let goal: i32 = if side > 0 { own + 90 } else { kit.min(own - 60, -40) }
+    let into: i32 = (b.vy * cos - b.vx * sin) / 256
+    if (goal - into) * side <= 0 { return b }
+    b.vx -= (goal - into) * sin / 256
+    b.vy += (goal - into) * cos / 256
+    b
+}
+
+/// The two corners that are folded: their places in the row top left, top right, bottom right, bottom left.
+fn folded(g: Game) -> (i32, i32) { (g.folds, (g.folds + 1) & 3) }
+
+fn corner_x(corner: i32) -> i32 { if corner == 1 || corner == 2 { 192 } else { 0 } }
+
+fn corner_y(corner: i32) -> i32 { if corner > 1 { 132 } else { 0 } }
+
+fn through_the_corner(g: Game, before: Body) -> Body {
+    let b: Body = before
+    let two: (i32, i32) = folded(g)
+    for turn in 0i32..2 {
+        let from: i32 = if turn == 0 { two.0 } else { two.1 }
+        let to: i32 = if turn == 0 { two.1 } else { two.0 }
+        let deep: i32 = kit.abs((b.x >> 8) - corner_x(from)) + kit.abs((b.y >> 8) - corner_y(from))
+        if deep < FOLD - 4 {
+            // It comes out of the other one, always away from the edge.
+            let in_x: i32 = if corner_x(to) == 0 { 1 } else { -1 }
+            let in_y: i32 = if corner_y(to) == 0 { 1 } else { -1 }
+            b.x = kit.around(corner_x(to) * 256 + in_x * 9 * 256, WIDTH)
+            b.y = kit.around(corner_y(to) * 256 + in_y * 9 * 256, HEIGHT)
+            b.vx = in_x * kit.max(kit.abs(b.vx), 40)
+            b.vy = in_y * kit.max(kit.abs(b.vy), 40)
+            b.skip = 50
+            return b
+        }
+    }
+    b
+}
+
+// ---- A step ----
+
+fn desk_step(mut g: Game) {
+    if g.plan.has(RED_PEN) { pen_step(mut g) }
+    for l in mut g.lines { if l.left > 0 && l.drawn >= l.long { l.left -= 1 } }
+    if g.plan.has(ERASER) { eraser_step(mut g) }
+    if g.plan.has(BLOT) { blot_step(mut g) }
+    if g.plan.has(RULER) { g.ruler = (g.ruler + g.plan.ruler_turn) & 65535 }
+    pi_step(mut g)
+}
+
+fn pen_step(mut g: Game) {
+    g.pen_wait -= 1
+    if g.pen < 0 {
+        if g.pen_wait <= 0 { new_line(mut g) }
+        return
+    }
+    let at: u64 = g.pen.to_u64()
+    if g.pen_wait > 0 { return }
+    let l: Line = g.lines[at]
+    l.drawn = kit.min(l.drawn + 2, l.long)
+    g.lines[at] = l
+    if l.drawn % 24 == 0 { g.head.say(kit.TICK, 70) }
+    // Whoever flies along beside the tip is quick.
+    let tip_x: i32 = (l.x * 256 + l.dx * l.drawn) & 65535
+    let tip_y: i32 = l.y * 256 + l.dy * l.drawn
+    if g.pen_near == 0 && g.gone == 0 && l.drawn > 10 && far(g.plane.x, g.plane.y, tip_x, tip_y) < 17 {
+        g.pen_near = 1
+        g.head.score += 50
+        float(mut g, tip_x, tip_y - 2500, 50, 1)
+        g.head.say(kit.GOOD, 72)
+        tell(mut g, CLOSE, 80)
+    }
+    if l.drawn >= l.long {
+        g.pen = -1
+        g.pen_wait = g.plan.pen_gap
+    }
+}
+
+fn new_line(mut g: Game) {
+    let free: i32 = -1
+    for i in 0i32..LINES { if g.lines[i.to_u64()].left == 0 { free = i } }
+    if free < 0 { return }
+    // From somewhere on the left to somewhere on the right, or down the page.
+    let x: i32 = g.head.between(18, 90)
+    let y: i32 = g.head.between(20, 110)
+    let to_x: i32 = x + g.head.between(56, 84)
+    let to_y: i32 = kit.clamp(y + g.head.between(-60, 60), 14, 118)
+    let long: i32 = kit.max(kit.length(to_x - x, to_y - y), 1)
+    g.lines[free.to_u64()] = Line {
+        x: x
+        y: y
+        dx: (to_x - x) * 256 / long
+        dy: (to_y - y) * 256 / long
+        long: long
+        drawn: 0
+        left: STAYS
+    }
+    g.pen = free
+    g.pen_wait = AIMS
+    g.pen_near = 0
+    g.head.say(kit.SWISH, 60)
+}
+
+fn eraser_step(mut g: Game) {
+    if g.head.time % 90 == 0 {
+        let way: i32 = g.head.below(256)
+        g.eraser_vx = kit.cos(way) * g.plan.speed / 256
+        g.eraser_vy = kit.sin(way) * g.plan.speed / 256
+    }
+    g.eraser_x = kit.around(g.eraser_x + g.eraser_vx, WIDTH)
+    g.eraser_y = kit.around(g.eraser_y + g.eraser_vy, HEIGHT)
+    for s in mut g.shots {
+        if s.left > 0 && kit.abs(gap_x(g.eraser_x, s.x)) < 13 * 256 && kit.abs(gap_y(g.eraser_y, s.y)) < 8 * 256 {
+            s.left = 0
+            g.eraser_busy = 14
+        }
+    }
+    if g.eraser_busy == 14 {
+        g.head.say(kit.KNOCK, 76)
+        scatter(mut g, g.eraser_x, g.eraser_y + 1500, 4, 200, CRUMB)
+    }
+    g.eraser_busy = kit.max(g.eraser_busy - 1, 0)
+    for i in 0..TRAIL {
+        if g.trail_x[i] >= 0 && far(g.trail_x[i], g.trail_y[i], g.eraser_x, g.eraser_y) < 13 { g.trail_x[i] = -1 }
+    }
+}
+
+fn blot_step(mut g: Game) {
+    if g.blot_r == 0 {
+        g.blot_wait -= 1
+        if g.blot_wait <= 0 { new_blot(mut g) }
+        return
+    }
+    g.blot_r = kit.min(g.blot_r + g.plan.blot_grow, 24 * 256)
+    for s in mut g.shots {
+        if s.left > 0 && far(s.x, s.y, g.blot_x, g.blot_y) < (g.blot_r >> 8) + 1 {
+            s.left = 0
+            g.blot_r -= 900
+            g.blot_hit = 10
+        }
+    }
+    if g.blot_hit == 10 {
+        g.head.say(kit.BOUNCE, 50)
+        scatter(mut g, g.blot_x, g.blot_y, 5, 320, INK)
+    }
+    g.blot_hit = kit.max(g.blot_hit - 1, 0)
+    if g.blot_r < 5 * 256 {
+        g.blot_r = 0
+        g.blot_wait = 600
+        g.head.score += 30
+        float(mut g, g.blot_x, g.blot_y, 30, 1)
+        g.head.say(kit.GOOD, 67)
+    }
+}
+
+/// A new blot falls somewhere away from the middle, where new planes unfold, and away from the plane.
+fn new_blot(mut g: Game) {
+    let x: i32 = (if g.head.chance(1, 2) { g.head.between(24, 48) } else { g.head.between(144, 168) }) * 256
+    let y: i32 = g.head.between(30, 100) * 256
+    if far(x, y, g.plane.x, g.plane.y) < 40 { return }
+    g.blot_x = x
+    g.blot_y = y
+    g.blot_r = 9 * 256
+    g.blot_hit = 0
+    g.head.say(kit.THUD, 50)
+}
+
+/// Pi wobbles across every page once. It cannot be broken, but it can be caught.
+fn pi_step(mut g: Game) {
+    if g.pi_wait > 0 {
+        g.pi_wait -= 1
+        if g.pi_wait == 0 {
+            g.pi_x = -10 * 256
+            g.pi_y = g.head.between(26, 106) * 256
+            g.head.say(kit.NOTE, 79)
+        }
+        return
+    }
+    if g.pi_wait < 0 { return }
+    g.pi_x += 150
+    let y: i32 = pi_height(g)
+    if g.gone == 0 && kit.length((g.pi_x - g.plane.x) >> 8, (y - g.plane.y) >> 8) < 15 {
+        g.pi_wait = -1
+        g.head.score += 314
+        float(mut g, g.pi_x, y - 2000, 314, 1)
+        g.head.say(kit.FANFARE, 72)
+        scatter(mut g, g.pi_x, y, 12, 420, MARKER)
+        tell(mut g, GOT_PI, 100)
+        return
+    }
+    if g.pi_x > WIDTH + 10 * 256 { g.pi_wait = -1 }
+}
+
+fn pi_height(g: Game) -> i32 { g.pi_y + kit.sin(g.pi_x >> 7) * 14 }

@@ -1,0 +1,138 @@
+// What a careful player would do: look a little ahead for each way of steering, and take the one that keeps the best
+// distance from the rings and comes closest to what one wants.
+
+namespace primes
+
+/// How many steps it looks ahead, and how far apart it looks.
+const AHEAD: i32 = 24
+const STRIDE: i32 = 6
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+    if g.phase != PLAY || g.gone > 0 || g.dying > 0 { return 0 }
+    // What it wants: the prime or the number that costs the least time.
+    let goal: i32 = -1
+    let is_star: bool = false
+    let least: i32 = 100_000
+    for i in 0..THINGS {
+        let t: Thing = g.things[i]
+        if t.kind != 0 {
+            let cost: i32 = cost_of(g, t)
+            if cost < least {
+                least = cost
+                goal = i.to_i32()
+                is_star = t.kind == PRIME
+            }
+        }
+    }
+    let best: u32 = 0
+    let most: i32 = -100_000_000
+    for turn in -1i32..2 {
+        for push in -1i32..2 {
+            // Braking in a turn is never better than one of the two alone.
+            if push >= 0 || turn == 0 {
+                let worth: i32 = worth_of(g, turn, push, goal, is_star)
+                if worth > most {
+                    most = worth
+                    best = buttons_of(turn, push)
+                }
+            }
+        }
+    }
+    if is_in_front(g) { best | kit.FIRE } else { best }
+}
+
+fn buttons_of(turn: i32, push: i32) -> u32 {
+    let side: u32 = if turn < 0 { kit.LEFT } else { if turn > 0 { kit.RIGHT } else { 0 } }
+    side | (if push > 0 { kit.UP } else { if push < 0 { kit.DOWN } else { 0 } })
+}
+
+/// About how many steps it takes to collect a prime, or to hit a number.
+fn cost_of(g: Game, t: Thing) -> i32 {
+    let v: (i32, i32) = speed_now(t)
+    if t.kind == PRIME {
+        let dx: i32 = gap_x(g.plane.x, t.x + t.vx * 30) >> 8
+        let dy: i32 = gap_y(g.plane.y, t.y + t.vy * 30) >> 8
+        let away: i32 = kit.length(dx, dy)
+        let off: i32 = if away < 12 { 0 } else { kit.abs(turn_to(g.plane.angle, kit.direction(dx, dy))) }
+        // One that is almost gone comes first, when it can still be reached.
+        let hurry: i32 = if t.left < 260 && t.left > away { 60 } else { 0 }
+        let danger: i32 = if is_crowded(g, t) { 90 } else { 0 }
+        return away + off / 3 + danger - hurry
+    }
+    let aim: (i32, i32) = lead(g.plane, t.x, t.y, v.0, v.1)
+    let fuse: i32 = if t.left > 0 { 25 } else { 0 }
+    kit.abs(turn_to(g.plane.angle, aim.0)) / 3 + aim.1 * 2 / 3 + 34 - fuse
+}
+
+/// Whether a ring or the blot is so close to a prime that one should not go there now.
+fn is_crowded(g: Game, star: Thing) -> bool {
+    if g.blot_r > 0 && far(star.x, star.y, g.blot_x, g.blot_y) < (g.blot_r >> 8) + 10 { return true }
+    for t in g.things {
+        if t.kind == NUMBER && far(star.x, star.y, t.x, t.y) < size_of_thing(t) + 18 { return true }
+    }
+    false
+}
+
+fn worth_of(g: Game, turn: i32, push: i32, goal: i32, is_star: bool) -> i32 {
+    let p: Plane = g.plane
+    let worth: i32 = 0
+    let closest: i32 = 999
+    for step in 1i32..AHEAD + 1 {
+        p = fly(p, if step <= 14 { turn } else { 0 }, if step <= 30 { push } else { 0 })
+        if step % STRIDE == 0 {
+            worth -= danger_at(g, p, step)
+            if is_star && goal >= 0 {
+                let t: Thing = g.things[goal.to_u64()]
+                closest = kit.min(closest, far(p.x, p.y, t.x + t.vx * step, t.y + t.vy * step))
+            }
+        }
+        if step == 14 && goal >= 0 {
+            let t: Thing = g.things[goal.to_u64()]
+            if is_star {
+                let dx: i32 = gap_x(p.x, t.x + t.vx * 30) >> 4
+                let dy: i32 = gap_y(p.y, t.y + t.vy * 30) >> 4
+                worth -= kit.abs(turn_to(p.angle, kit.direction(dx, dy))) * 2
+            } else {
+                worth -= aim_cost(g, t, turn, push)
+            }
+        }
+    }
+    if is_star { worth -= closest * 6 }
+    worth
+}
+
+/// How badly a way of steering aims at a number. The aim is what counts, and then the right distance.
+fn aim_cost(g: Game, t: Thing, turn: i32, push: i32) -> i32 {
+    let v: (i32, i32) = speed_now(t)
+    let aim: (i32, i32) = lead(g.plane, t.x, t.y, v.0, v.1)
+    let off: i32 = turn_to(g.plane.angle, aim.0)
+    let cost: i32 = 0
+    if kit.abs(off) > 2 && turn != kit.sign(off) { cost += 20 + kit.abs(off) * 3 }
+    if kit.abs(off) <= 2 && turn != 0 { cost += 20 }
+    let is_far: bool = aim.1 > 80
+    if push > 0 && !(is_far && kit.abs(off) < 20) { cost += 40 }
+    if push <= 0 && is_far && kit.abs(off) < 20 { cost += 15 }
+    cost
+}
+
+/// How dangerous a place is some steps from now.
+fn danger_at(g: Game, p: Plane, steps: i32) -> i32 {
+    if g.safe > steps + 6 { return 0 }
+    let sum: i32 = 0
+    for t in g.things {
+        if t.kind == NUMBER {
+            let to: (i32, i32) = place_after(t, steps)
+            sum += fear(far(p.x, p.y, to.0, to.1) - size_of_thing(t) - 3, steps)
+        }
+    }
+    if g.blot_r > 0 { sum += fear(far(p.x, p.y, g.blot_x, g.blot_y) - (g.blot_r >> 8) - 3, steps) }
+    sum
+}
+
+/// `gap` is how many dots are left between the plane and something that crumples it.
+fn fear(gap: i32, steps: i32) -> i32 {
+    if gap > 20 { return 0 }
+    let soon: i32 = 70 - steps
+    if gap < 1 { return soon * 40 }
+    (20 - gap) * soon / 6
+}
