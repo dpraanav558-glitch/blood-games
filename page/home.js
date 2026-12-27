@@ -2,6 +2,7 @@
 // such as #source, so a game can be sent to somebody.
 
 import { make, openGame, paintLike, pixelWords, points, showDemo, Sounds, wantsCalm } from "./arcade.js";
+import { Scores } from "./scores.js";
 
 const SAVED = "blood-games";
 const COVER = { wide: 96, high: 72 };
@@ -15,6 +16,7 @@ const demos = document.querySelector("#demos");
 const chance = document.querySelector("#chance");
 const title = document.title;
 const sounds = new Sounds();
+const scores = new Scores();
 
 /** What the visitor has reached in each game stays in this browser: the best score, the furthest level, and whether the
     music is on. Without a place to save it, it lasts as long as the page. */
@@ -57,14 +59,26 @@ function makeMachine(game, letters, colours) {
   const cover = make("canvas", { class: "cover", "aria-hidden": "true" });
   const live = make("canvas", { class: "live", "aria-hidden": "true" });
   const best = make("span", { class: "best" }, bestWords(game));
+  const tops = make("span", { class: "tops" });
   const screen = make("span", { class: "screen" }, cover, live);
   const link = make("a", { class: "machine", href: `#${game.name}` },
     make("span", { class: "sign" }, make("span", { class: "arcade-aloud" }, `${game.title}. `), pixelWords(game.title, letters, 13, true)),
     make("span", { class: "case" }, screen),
     make("span", { class: "deck" }),
-    make("span", { class: "front" }, make("span", { class: "kind" }, game.kind), make("span", { class: "line" }, game.line), best));
+    make("span", { class: "front" }, make("span", { class: "kind" }, game.kind), make("span", { class: "line" }, game.line), tops, best));
   paintLike(link, game, colours);
-  return { game, link, screen, cover, live, best };
+  return { game, link, screen, cover, live, best, tops };
+}
+
+/** Writes the best of today and of all time on every machine. */
+async function showTops(machines) {
+  const all = await scores.all();
+  if (!all) return;
+  for (const { game, tops } of machines) {
+    const { today, ever } = all[game.name] ?? {};
+    const row = (words, one) => make("span", {}, `${words} `, make("b", {}, one ? `${one.name} ${points(one.score)}` : "nobody yet"));
+    tops.replaceChildren(row("Best today:", today), row("All time:", ever));
+  }
 }
 
 /**
@@ -161,6 +175,8 @@ async function begin() {
   covers.decode().then(() => machines.forEach(({ cover }, at) => paintCover(cover, covers, at)), () => {});
   const demo = wakeMachines(machines, colours);
 
+  showTops(machines);
+  setInterval(() => !document.hidden && !hall.inert && showTops(machines), 60_000);
   chance.hidden = false;
   chance.addEventListener("click", () => (location.hash = games[Math.floor(Math.random() * games.length)].name));
 
@@ -177,6 +193,7 @@ async function begin() {
     document.documentElement.classList.remove("has-table");
     document.title = title;
     best.textContent = bestWords(game);
+    showTops(machines);
     link.scrollIntoView({ block: "nearest" });
     link.focus({ preventScroll: true });
     demo.wakeMiddle();
@@ -192,7 +209,7 @@ async function begin() {
     document.documentElement.classList.add("has-table");
     document.title = `${game.title} | Blood Games`;
     table = openGame(place, {
-      game, colours, letters, sounds,
+      game, colours, letters, sounds, scores,
       url: url(game.name),
       kept: kept[game.name],
       onKeep: (reached) => keep(game.name, reached),

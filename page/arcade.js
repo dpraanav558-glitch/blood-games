@@ -1,9 +1,12 @@
 // Between a finished game and a page: the file, the frames, the keys, the thumb pads, the sounds, the music, and the card
-// with the instructions. The page of blood-games uses it (home.js), and so does the computer in my portfolio.
+// with the instructions, the name of the player and the high scores. The page of blood-games uses it (home.js).
 //
-//   const table = openGame(place, { game, url, colours, letters, kept, sounds, onKeep, onLeave });
+//   const table = openGame(place, { game, url, colours, letters, kept, sounds, scores, onKeep, onLeave });
 //   table.pause();
 //   table.close();
+
+import { NAME_LONG } from "./names.js";
+import { Log } from "./scores.js";
 
 const WIDE = 192;
 const HIGH = 144;
@@ -66,12 +69,17 @@ export class Machine {
   constructor(game) {
     game.__wasm_call_ctors?.();
     this.game = game;
-    this.state = game.blood_alloc(game.g_size() >>> 0, 16) >>> 0;
+    this.size = game.g_size() >>> 0;
+    this.state = game.blood_alloc(this.size, 16) >>> 0;
     this.picture = game.blood_alloc(WIDE * HIGH, 16) >>> 0;
   }
 
+  /** Begins a game. The same start with the same keys always gives the same game. Returns what the start was. */
   start(seed, isCalm, level = 1) {
-    this.game.g_new(this.state, seed >>> 0, (isCalm ? 1 : 0) + level * 256);
+    const from = { seed: seed >>> 0, wish: (isCalm ? 1 : 0) + level * 256 };
+    new Uint8Array(this.game.memory.buffer, this.state, this.size).fill(0);
+    this.game.g_new(this.state, from.seed, from.wish);
+    return from;
   }
 
   step(buttons, x, y) {
@@ -624,7 +632,7 @@ class Buttons {
  *
  * `game` is an entry of built/games.json, `url` its file. `kept` is what the visitor has reached in it, and whether its
  * music is on: `{ best, level, hasMusic }`. `onKeep(kept)` saves that when it has changed. `onLeave` goes back to the list.
- * `isFront` says whether the keys are for the game.
+ * `isFront` says whether the keys are for the game. `scores` knows the name and the high scores, see scores.js.
  */
 export function openGame(place, options) {
   return new Table(place, options);
@@ -639,9 +647,9 @@ class Table {
   #stop = () => {};
   #end = new AbortController();
 
-  constructor(place, { game, url, colours, letters, kept = {}, sounds = new Sounds(), isCalm = wantsCalm(),
+  constructor(place, { game, url, colours, letters, kept = {}, sounds = new Sounds(), scores = null, isCalm = wantsCalm(),
     isFront = () => true, onKeep = () => {}, onLeave = () => {}, onSound = () => {} }) {
-    Object.assign(this, { game, url, letters, sounds, isCalm, isFront, onKeep, onLeave, onSound });
+    Object.assign(this, { game, url, letters, sounds, scores, isCalm, isFront, onKeep, onLeave, onSound });
     this.kept = { best: 0, level: 1, hasMusic: true, ...kept };
     /** The level that the next game begins with. */
     this.from = this.kept.level;
@@ -654,6 +662,8 @@ class Table {
     this.pads = make("div", { class: "arcade-pads", "aria-hidden": "true" }, ...this.#makePads());
     this.scoreWords = pixelWords("0", letters);
     this.bestWords = pixelWords(points(this.kept.best), letters);
+    this.topWords = pixelWords("0", letters);
+    this.top = make("div", { class: "arcade-top-score", hidden: true }, "Best today", this.topWords);
     this.musicButton = make("button", { type: "button", class: "arcade-small arcade-music", onclick: () => this.setMusic(!this.kept.hasMusic) });
     this.soundButton = make("button", { type: "button", class: "arcade-small arcade-sound", onclick: () => this.setSound(!sounds.isOn) });
     this.pauseButton = make("button", { type: "button", class: "arcade-small arcade-pause", onclick: () => this.toggle() });
@@ -667,7 +677,7 @@ class Table {
           this.pauseButton),
         this.stage,
         make("div", { class: "arcade-numbers", "aria-hidden": "true" },
-          make("div", {}, "Score", this.scoreWords), make("div", {}, "Best", this.bestWords)),
+          make("div", {}, "Score", this.scoreWords), make("div", {}, "Your best", this.bestWords), this.top),
         this.card, this.pads));
     paintLike(this.root, game, colours);
     this.#setHands(matchMedia("(pointer: coarse)").matches ? "touch" : "mouse");
@@ -739,7 +749,8 @@ class Table {
   start() {
     this.sounds.wake();
     this.music.rewind();
-    this.machine.start(Math.random() * 2 ** 32, this.isCalm, this.from);
+    this.begun = this.machine.start(Math.random() * 2 ** 32, this.isCalm, this.from);
+    this.log = new Log();
     this.#showScore(0);
     this.#play();
   }
@@ -764,7 +775,11 @@ class Table {
       make("p", { class: "arcade-story" }, game.story),
       make("p", {}, game.how.join(" ")),
       this.#help(),
-      make("div", { class: "arcade-go" }, this.#levelSlider(), this.#mainButton("Play", () => this.start())));
+      this.#board(),
+      make("div", { class: "arcade-go" }, this.#nameField(), this.#levelSlider(), this.#mainButton("Play", () => this.start())));
+    this.scores?.of(game.name).then((lists) => this.#showLists(lists));
+    // Somebody new is asked for a name first. On a phone that would open the keyboard over the game.
+    if (this.scores && !this.scores.name && this.root.dataset.hands === "mouse" && this.isFront()) this.card.querySelector(".arcade-name-field input")?.focus({ preventScroll: true });
     this.#stop();
     this.#stop = playByItself(this.machine, this.glass, game.cover, this.isCalm,
       (fault) => this.#showFault("The game stopped by itself. That should not happen.", fault));
@@ -781,6 +796,70 @@ class Table {
 
   #help() {
     return make("p", { class: "arcade-help" }, this.root.dataset.hands === "touch" ? this.game.touch : `${this.game.keys}. P to pause, M for the music.`);
+  }
+
+  /** The name for the lists. Without one a game is played just the same, and nothing is sent. */
+  #nameField() {
+    if (!this.scores) return null;
+    const hint = make("span", { class: "arcade-hint" }, "Everybody can see it, so take a nickname. Without a name you play off the list.");
+    const input = make("input", { type: "text", value: this.scores.name, maxlength: NAME_LONG, autocomplete: "nickname", autocapitalize: "characters", spellcheck: "false", enterkeyhint: "go", placeholder: "YOUR NAME",
+      oninput: () => {
+        const tidy = this.scores.setName(input.value);
+        if (tidy !== input.value) input.value = tidy;
+        hint.classList.remove("is-fault");
+      },
+      onkeydown: (event) => {
+        if (event.key !== "Enter" || event.isComposing) return;
+        event.preventDefault();
+        this.card.querySelector(".arcade-main")?.click();
+      } });
+    return make("label", { class: "arcade-name-field" }, make("span", {}, "Your name for the high scores"), input, hint);
+  }
+
+  /** Whether the name can stay. If not, it says so. */
+  #hasFineName() {
+    const field = this.card.querySelector(".arcade-name-field");
+    if (!field || !this.scores || this.scores.isFine) return true;
+    const hint = field.querySelector(".arcade-hint");
+    hint.textContent = "Please take another name.";
+    hint.classList.add("is-fault");
+    field.querySelector("input").focus();
+    return false;
+  }
+
+  /** The place for the two lists, the best of today and the best of all time. */
+  #board() {
+    this.board = make("div", { class: "arcade-board", hidden: true });
+    return this.scores ? this.board : null;
+  }
+
+  #showLists(lists, own = null) {
+    if (!lists?.today || !this.board) return;
+    const list = (words, all) => make("section", {}, make("h3", {}, words), all.length
+      ? make("ol", {}, ...all.map(({ name, score }) => make("li", { class: own && name === own.name && score === own.score ? "is-own" : "" }, make("b", {}, name), make("span", {}, points(score)))))
+      : make("p", {}, "Nobody yet. Be the first."));
+    this.board.replaceChildren(list("Best today", lists.today), list("Best of all time", lists.ever));
+    this.board.hidden = false;
+    this.top.hidden = !lists.today.length;
+    if (lists.today.length) writePixels(this.topWords, points(lists.today[0].score), this.letters);
+  }
+
+  /** Sends the score of the game that just ended, and tells how it went. */
+  async #sendScore(run) {
+    const says = this.card.querySelector(".arcade-fate");
+    if (!says) return;
+    const own = { name: this.scores.name, score: run.score };
+    says.textContent = "The server plays your game again, to check the score.";
+    const now = await this.scores.send(this.game.name, run);
+    if (!says.isConnected) return;
+    const at = (list) => (list ?? []).findIndex(({ name, score }) => name === own.name && score === own.score) + 1;
+    const [today, ever] = [at(now.today), at(now.ever)];
+    if (now.fault) says.textContent = now.fault;
+    else if (now.run === "low") says.textContent = "Not enough for the list this time.";
+    else if (now.run !== "good") says.textContent = "This score could not be checked, so it is not on the list.";
+    else if (ever === 1) says.textContent = `The best score of all time, ${own.name}!`;
+    else says.textContent = `${own.name}, you are number ${today || ever} ${today ? "today" : "of all time"}${today && ever ? `, and number ${ever} of all time` : ""}.`;
+    this.#showLists(now, own);
   }
 
   /** Where the next game begins. Nobody has to play the first levels again. */
@@ -819,7 +898,9 @@ class Table {
   #step() {
     let head;
     try {
-      this.machine.step(this.#buttons.take(), this.#at.x, this.#at.y);
+      const [buttons, { x, y }] = [this.#buttons.take(), this.#at];
+      this.log.add(buttons, x, y);
+      this.machine.step(buttons, x, y);
       head = this.machine.head();
     } catch (fault) {
       this.#showFault(`The game stopped by itself. That should not happen. You had ${points(this.#score)} points.`, fault);
@@ -856,7 +937,25 @@ class Table {
       heading("p", "arcade-result", points(score), this.letters),
       make("p", {}, this.game.end[Math.min(mark, 2)].replace("{mark}", points(mark))),
       make("p", { class: "arcade-kind" }, isRecord ? "That is your new best score." : `Your best score is ${points(this.kept.best)}.`),
-      make("div", { class: "arcade-go" }, this.#levelSlider(), this.#mainButton("Play again", () => this.start())));
+      this.scores && make("p", { class: "arcade-fate", role: "status" }),
+      this.#board(),
+      make("div", { class: "arcade-go" }, this.scores?.name ? null : this.#nameField(), this.#levelSlider(), this.#mainButton("Play again", () => this.start())));
+    if (!this.scores || !score) return;
+    const run = { ...this.begun, score, log: this.log };
+    if (this.scores.name) {
+      this.#sendScore(run);
+      return;
+    }
+    // Who did not give a name before can still do it now.
+    const button = make("button", { type: "button", class: "arcade-small arcade-put", onclick: () => {
+      if (!this.scores.name) return void this.card.querySelector(".arcade-name-field input").focus();
+      if (!this.#hasFineName()) return;
+      this.card.querySelector(".arcade-name-field").remove();
+      button.remove();
+      this.#sendScore(run);
+    } }, "Put this score on the list");
+    this.card.querySelector(".arcade-name-field").after(button);
+    this.scores.of(this.game.name).then((lists) => this.#showLists(lists));
   }
 
   #showScore(score) {
@@ -890,7 +989,7 @@ class Table {
   /** The button that most people want now. The keyboard goes to it, so Enter is enough. */
   #mainButton(words, act) {
     return make("button", { type: "button", class: "arcade-main", onclick: () => {
-      if (performance.now() >= this.#quietUntil) act();
+      if (performance.now() >= this.#quietUntil && this.#hasFineName()) act();
     } }, words);
   }
 
@@ -945,6 +1044,8 @@ class Table {
 
   #key(event, isDown) {
     const { code } = event;
+    // In the field for the name all keys are letters.
+    if (event.target instanceof HTMLInputElement && event.target.type === "text" && !this.isPlaying) return;
     const bits = KEYS[code] ?? 0;
     if (!isDown) {
       this.#buttons.hold(code, 0);
