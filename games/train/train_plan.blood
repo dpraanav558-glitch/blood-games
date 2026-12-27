@@ -1,0 +1,148 @@
+// How each of the 100 stations is planned: one function `plan(level)` decides every speed, margin, and hazard.
+//
+// Chapters advance every 8 stations (1..8, 9..16, ... 97..100), introducing one new thing at 9, 17, 25 ... 97.
+
+namespace train
+
+// The 12 new elements, introduced at levels 9, 17, 25 ... 97.
+pub const NEW_DOWNHILL: i32 = 1
+pub const NEW_WET: i32 = 2
+pub const NEW_HEAVY: i32 = 3
+pub const NEW_TIMETABLE: i32 = 4
+pub const NEW_SIGNAL: i32 = 5
+pub const NEW_UPHILL: i32 = 6
+pub const NEW_SHORT: i32 = 7
+pub const NEW_FOG: i32 = 8
+pub const NEW_LEAVES: i32 = 9
+pub const NEW_COUPLE: i32 = 10
+pub const NEW_OLD_BRAKE: i32 = 11
+pub const NEW_NIGHT_MAIL: i32 = 12
+
+pub fn flag_of(what: i32) -> u32 { 1u32 << what.to_u32() }
+
+/// Everything the station number decides.
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    /// Entry speed in cm/s (rises evenly from 920 to 1880).
+    pub speed_cms: i32
+    /// Base dry brake grip in 1/1024 cm/step^2 (falls slightly from 50 to 34).
+    pub base_grip: i32
+    /// Allowed overshoot past the board in cm (tightens evenly from 600 to 180).
+    pub margin_cm: i32
+    /// Extra runway above minimum stopping distance in cm (from 3800 down to 900).
+    pub slack_cm: i32
+    /// Out of 60 steps, how long the stopping prediction arrow is visible on the top strip.
+    pub strip_duty: i32
+    /// Seconds of timetable slack above ideal cruise+brake time.
+    pub par_slack: i32
+    /// Slope magnitude in 1/1024 cm/step^2 when downhill or uphill is active.
+    pub slope_mag: i32
+    /// Length of a slippery leaf patch in cm when LEAVES is active.
+    pub leaf_len: i32
+    /// Brake heat gained per step of continuous braking when OLD BRAKE is active.
+    pub heat_rate: i32
+    /// Visibility distance in metres when FOG is active (smaller = thicker fog).
+    pub fog_vis_m: i32
+    /// Bitmask of active features (bits 1..12).
+    pub flags: u32
+    /// Non-zero (1..12) on the introduction level of that new thing.
+    pub intro: i32
+    /// Train length: 12 or 15 coaches.
+    pub coaches: i32
+}
+
+pub fn Plan.has_flag(p: Plan, what: i32) -> bool { (p.flags & flag_of(what)) != 0 }
+
+/// Turns a station number (1..100, and 101+) into its complete gameplay parameters.
+pub fn plan(level: i32) -> Plan {
+    let ch: i32 = kit.chapter(level)
+    let is_intro: bool = kit.is_new(level)
+    let intro: i32 = if is_intro { ch } else { 0 }
+
+    let flags: u32 = 0
+    if level >= 100 {
+        // Finale (100) and endless (101+): Night Mail plus rich mix of earlier hazards.
+        flags |= flag_of(NEW_NIGHT_MAIL)
+        flags |= flag_of(NEW_TIMETABLE)
+        flags |= flag_of(NEW_HEAVY)
+        if level == 100 {
+            flags |= flag_of(NEW_SIGNAL) | flag_of(NEW_OLD_BRAKE) | flag_of(NEW_WET)
+        } else {
+            for w in 1i32..12 {
+                if (kit.hash(level * 17 + w) % 100).to_i32() < 42 { flags |= flag_of(w) }
+            }
+        }
+    } else {
+        if is_intro && ch != NEW_NIGHT_MAIL {
+            // Meet each new element alone and in peace on its introduction station.
+            flags = flag_of(ch)
+        } else {
+            if is_intro && ch == NEW_NIGHT_MAIL {
+                // Level 97: Night Mail brings the dark board together with earlier elements.
+                flags = flag_of(NEW_NIGHT_MAIL) | flag_of(NEW_WET) | flag_of(NEW_HEAVY) | flag_of(NEW_TIMETABLE) | flag_of(NEW_OLD_BRAKE)
+            } else {
+                // Mix the current chapter's element with a deterministic subset of earlier ones.
+                for w in 1i32..13 {
+                    let share: i32 = match w {
+                        NEW_SIGNAL => 35
+                        NEW_COUPLE => 30
+                        NEW_FOG => 35
+                        NEW_LEAVES => 35
+                        NEW_OLD_BRAKE => 40
+                        _ => 42
+                    }
+                    if kit.has(level, w, share) { flags |= flag_of(w) }
+                }
+            }
+        }
+    }
+
+    // Resolve mutually exclusive combinations cleanly.
+    if (flags & flag_of(NEW_DOWNHILL)) != 0 && (flags & flag_of(NEW_UPHILL)) != 0 {
+        // Keep whichever is the active chapter, else alternate by level parity.
+        if ch == NEW_UPHILL || (ch != NEW_DOWNHILL && (level & 1) == 1) {
+            flags &= ~flag_of(NEW_DOWNHILL)
+        } else {
+            flags &= ~flag_of(NEW_UPHILL)
+        }
+    }
+    // Coupling replaces the end buffer stop and uphill rollback conflict.
+    if (flags & flag_of(NEW_COUPLE)) != 0 {
+        flags &= ~flag_of(NEW_SHORT)
+        flags &= ~flag_of(NEW_UPHILL)
+    }
+
+    let coaches: i32 = if (flags & flag_of(NEW_HEAVY)) != 0 {
+        15
+    } else {
+        if level >= 25 && (kit.hash(level * 29) & 1) == 1 { 15 } else { 12 }
+    }
+
+    let strip_duty: i32 = if level < 57 { 60 } else { kit.ramp(level, 60, 18) }
+
+    Plan {
+        speed_cms: kit.ramp(level, 920, 1880)
+        base_grip: kit.ramp(level, 50, 34)
+        margin_cm: kit.ramp(level, 600, 180)
+        slack_cm: kit.ramp(level, 3800, 900)
+        strip_duty: strip_duty
+        par_slack: kit.ramp(level, 12, 4)
+        slope_mag: if ch >= NEW_DOWNHILL { kit.ramp(level, 6, 12) } else { 0 }
+        leaf_len: if ch >= NEW_LEAVES { kit.ramp(level, 1100, 1800) } else { 0 }
+        heat_rate: if ch >= NEW_OLD_BRAKE { kit.ramp(level, 1, 2) } else { 0 }
+        fog_vis_m: if ch >= NEW_FOG { kit.ramp(level, 28, 12) } else { 40 }
+        flags: flags
+        intro: intro
+        coaches: coaches
+    }
+}
+
+/// Which of the 13 poster chapters this station uses for scenery and colour.
+pub fn scenery_chapter(level: i32) -> i32 {
+    if level <= kit.LEVELS {
+        kit.chapter(level)
+    } else {
+        (kit.hash(level * 11 + 3) % 13).to_i32()
+    }
+}

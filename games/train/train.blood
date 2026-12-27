@@ -1,0 +1,1078 @@
+// Slow Local: stop a long local train right at its board across 100 stations.
+//
+// Positions are in 1/1024 of a centimetre (`pos >> 10` is cm) and velocities in 1/1024 cm per step (60 steps/s).
+// Every level's difficulty and hazards come from `plan(level)` in train_plan.blood.
+
+namespace train
+
+pub const MAX_HEARTS: i32 = 4
+pub const START_HEARTS: i32 = 3
+pub const BRAKE_MAX: i32 = 120
+pub const EXTRA_LIFE_SCORE: u32 = 3500
+pub const READY_STEPS: i32 = 55
+pub const NEW_CARD_STEPS: i32 = 105
+pub const BOARD_STEPS: i32 = 88
+pub const FAIL_STEPS: i32 = 62
+pub const RIDE_STEPS: i32 = 150
+pub const DYING_STEPS: i32 = 50
+pub const SCENE_STEPS: i32 = 420
+pub const HOLD_LOCK_STEPS: i32 = 28
+
+// Phases of a run.
+pub const PHASE_READY: i32 = 0
+pub const PHASE_APPROACH: i32 = 1
+pub const PHASE_CREEP: i32 = 2
+pub const PHASE_BOARDING: i32 = 3
+pub const PHASE_OVER_FAIL: i32 = 4
+pub const PHASE_RIDE: i32 = 5
+pub const PHASE_DYING: i32 = 6
+
+// Signal states (from station 41 onward).
+pub const SIG_NONE: i32 = 0
+pub const SIG_RED: i32 = 1
+pub const SIG_WAIT: i32 = 2
+pub const SIG_GREEN: i32 = 3
+
+// Stop result grades.
+pub const GRADE_NONE: i32 = 0
+pub const GRADE_MARK: i32 = 1
+pub const GRADE_VERY: i32 = 2
+pub const GRADE_GOOD: i32 = 3
+pub const GRADE_COUPLE: i32 = 4
+pub const GRADE_OVER: i32 = 5
+pub const GRADE_SIGNAL: i32 = 6
+pub const GRADE_BUMP: i32 = 7
+pub const GRADE_ROLLBACK: i32 = 8
+pub const GRADE_LATE: i32 = 9
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Rider {
+    /// Centimetres from the start of the platform.
+    pub cm: i32
+    /// 0 waiting, 1 boarding toward door, 2 alighting along platform, 3 inside train.
+    pub state: i32
+    /// Silhouette variant 0..3.
+    pub look: i32
+    pub goal_cm: i32
+}
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    pub head: kit.Head
+    pub sparks: kit.Sparks
+    pub points: kit.Floating
+    pub plan: Plan
+    pub phase: i32
+    pub phase_left: i32
+    /// Station number currently displayed on screen (head.level increments immediately upon winning).
+    pub shown_level: i32
+    pub name_id: i32
+    pub coaches: i32
+    pub hearts: i32
+    pub extra_got: i32
+    pub extra_banner: i32
+    pub chain: i32
+    /// World position of train nose in 1/1024 cm.
+    pub pos: i32
+    /// Velocity in 1/1024 cm per step (may go negative briefly on uphill rollback).
+    pub vel: i32
+    pub entry_vel: i32
+    /// Brake pressure 0..BRAKE_MAX.
+    pub brake: i32
+    /// Max brake deceleration in 1/1024 cm/step^2 before heat fade.
+    pub grip: i32
+    pub brake_rate: i32
+    /// Positive uphill (slows forward), negative downhill (pushes forward).
+    pub slope: i32
+    pub drag: i32
+    /// Old-brake heat 0..100 (from station 89).
+    pub heat: i32
+    /// Uphill stop-hold counter 0..HOLD_LOCK_STEPS (from station 49).
+    pub slope_lock: i32
+    /// Furthest forward position reached on uphill, to detect rolling back off the station.
+    pub peak_pos: i32
+    pub plat_start: i32
+    pub board12: i32
+    pub board15: i32
+    pub plat_end: i32
+    pub target: i32
+    /// Approach red signal position and state (from station 41).
+    pub sig_pos: i32
+    pub sig_state: i32
+    pub sig_wait: i32
+    /// Two slippery leaf stretches in 1/1024 cm (from station 73).
+    pub leaf1_start: i32
+    pub leaf1_end: i32
+    pub leaf2_start: i32
+    pub leaf2_end: i32
+    pub station_time: i32
+    pub par_time: i32
+    pub crept: i32
+    pub stop_err: i32
+    pub stop_grade: i32
+    pub last_pts: i32
+    pub was_on_time: i32
+    pub tally_added: i32
+    pub door_open: i32
+    pub wheel: i32
+    pub scroll: i32
+    pub banner_left: i32
+    pub dip: i32
+    pub shaking: i32
+    /// Whistle salute surprise during the scenic ride.
+    pub whistle_x: i32
+    pub whistle_got: i32
+    pub steam_left: i32
+    /// Counts up during the end-of-the-line celebration after station 100.
+    pub scene: i32
+    pub riders: [Rider; 8] = [no_rider(); 8]
+}
+
+fn no_rider() -> Rider { Rider.default() }
+
+pub fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
+
+// ---- Physics helpers ----
+
+/// Converts cm/s to 1/1024 cm per step (60 steps/s).
+pub fn vel_from_cms(cms: i32) -> i32 { cms * 1024 / 60 }
+
+/// Converts 1/1024 cm per step to cm/s.
+pub fn cms_from_vel(vel: i32) -> i32 { vel * 60 / 1024 }
+
+/// True when the train's wheels are crossing a slippery autumn leaf patch.
+pub fn on_leaves(g: Game) -> bool {
+    if !g.plan.has_flag(NEW_LEAVES) { return false }
+    let in1: bool = g.leaf1_end > g.leaf1_start && g.pos >= g.leaf1_start && g.pos <= g.leaf1_end
+    let in2: bool = g.leaf2_end > g.leaf2_start && g.pos >= g.leaf2_start && g.pos <= g.leaf2_end
+    in1 || in2
+}
+
+/// Current effective grip taking old-brake heat fade into account.
+pub fn live_grip(g: Game) -> i32 {
+    if !g.plan.has_flag(NEW_OLD_BRAKE) || g.heat < 65 { return g.grip }
+    // Heat 65..100 fades grip smoothly down to 55%, rewarding pumping in short turns.
+    let factor: i32 = kit.clamp(100 - (g.heat - 65) * 45 / 35, 55, 100)
+    let floor_g: i32 = kit.max(12 - g.slope, 12)
+    kit.max(g.grip * factor / 100, floor_g)
+}
+
+/// Net deceleration in 1/1024 cm/step^2 at a given brake level (ignores transient leaf slip).
+pub fn decel_at(g: Game, brake: i32) -> i32 {
+    brake * live_grip(g) / BRAKE_MAX + g.slope + g.drag
+}
+
+/// Current net deceleration including leaf slip if on leaves right now.
+pub fn net_decel(g: Game) -> i32 {
+    let b_dec: i32 = g.brake * live_grip(g) / BRAKE_MAX
+    let grip_dec: i32 = if on_leaves(g) { b_dec / 6 } else { b_dec }
+    grip_dec + g.slope + g.drag
+}
+
+/// Stopping distance in 1/1024 cm from velocity `vel` under positive deceleration `decel`.
+pub fn stop_dist(vel: i32, decel: i32) -> i32 {
+    if vel <= 0 { return 0 }
+    if decel <= 0 { return -1 }
+    let half: i32 = vel >> 1
+    let d: i32 = (half * half / decel) << 1
+    d + half
+}
+
+/// Predicted stop position in 1/1024 cm for the top line-plan arrow.
+pub fn pred_stop(g: Game) -> i32 {
+    if g.vel <= 0 { return g.pos }
+    let d: i32 = stop_dist(g.vel, decel_at(g, g.brake))
+    if d < 0 { -1 } else { g.pos + d }
+}
+
+/// Allowed overshoot past the board in centimetres.
+pub fn over_limit_cm(g: Game) -> i32 {
+    if g.plan.has_flag(NEW_SHORT) {
+        kit.min(g.plan.margin_cm, 200)
+    } else {
+        g.plan.margin_cm
+    }
+}
+
+fn is_brake_held(h: kit.Head) -> bool {
+    h.is_held(kit.FIRE) || h.is_held(kit.RIGHT) || h.is_held(kit.TOUCH)
+}
+
+fn is_any_press(h: kit.Head) -> bool {
+    h.is_pressed(kit.FIRE) || h.is_pressed(kit.RIGHT) || h.is_pressed(kit.ALT) || h.is_pressed(kit.TOUCH)
+}
+
+// ---- Station setup from plan(level) ----
+
+fn setup_riders(mut g: Game) {
+    let span_cm: i32 = (g.plat_end - g.plat_start) >> 10
+    let target_rel: i32 = (g.target - g.plat_start) >> 10
+    for i in 0i32..8 {
+        let r: Rider = no_rider()
+        let slot: i32 = if i >= 5 {
+            target_rel + (i - 5) * 160 + g.head.between(40, 120)
+        } else {
+            240 + i * kit.max(span_cm - 480, 200) / 5 + g.head.between(0, 140)
+        }
+        r.cm = kit.clamp(slot, 160, kit.max(span_cm - 140, 180))
+        r.state = 0
+        r.look = g.head.below(4)
+        r.goal_cm = r.cm
+        g.riders[i.to_u64()] = r
+    }
+}
+
+pub fn prepare_station(mut g: Game, level: i32) {
+    let p: Plan = plan(level)
+    g.plan = p
+    g.shown_level = level
+    g.coaches = p.coaches
+    let ch: i32 = scenery_chapter(level)
+    g.name_id = ch * 2 + (kit.hash(level * 37 + 5) & 1).to_i32()
+
+    // Derive brake grip, ramp rate and slope purely from Plan.
+    let grip: i32 = p.base_grip
+    let rate: i32 = 3
+    if p.has_flag(NEW_WET) {
+        grip = grip * 72 / 100
+        rate = 2
+    }
+    if p.has_flag(NEW_HEAVY) {
+        grip = grip * 80 / 100
+    }
+    g.brake_rate = rate
+    g.drag = 1
+    g.slope = if p.has_flag(NEW_DOWNHILL) {
+        -p.slope_mag
+    } else {
+        if p.has_flag(NEW_UPHILL) { p.slope_mag } else { 0 }
+    }
+    // Always keep enough net braking margin even when wet, heavy, and downhill stack together.
+    g.grip = kit.max(grip, 28 + kit.max(-g.slope, 0))
+
+    // Entry speed from Plan with small seed variation so runs feel alive.
+    let jitter: i32 = if level == 1 { 0 } else { g.head.between(-25, 35) }
+    let cms: i32 = kit.clamp(p.speed_cms + jitter, 900, 1950)
+    g.vel = vel_from_cms(cms)
+    g.entry_vel = g.vel
+
+    // Platform dimensions in centimetres.
+    let gap_cm: i32 = if p.has_flag(NEW_SHORT) { 1500 } else { 2200 }
+    let lead_cm: i32 = if p.has_flag(NEW_SHORT) { 1800 } else { 2800 }
+    let tail_cm: i32 = if p.has_flag(NEW_SHORT) { 520 } else { 1500 }
+
+    // Compute guaranteed stoppable approach distance (full brake + build ramp + leaves + old-brake pumping + slack).
+    let full_dec: i32 = kit.max(g.grip + g.slope + g.drag, 18)
+    let full_d_cm: i32 = stop_dist(g.vel, full_dec) >> 10
+    let ramp_steps: i32 = BRAKE_MAX / kit.max(g.brake_rate, 1)
+    let ramp_cm: i32 = (g.vel * ramp_steps / 2) >> 10
+    let leaf_extra: i32 = if p.has_flag(NEW_LEAVES) {
+        if g.slope < 0 { p.leaf_len * 5 / 2 } else { p.leaf_len * 2 }
+    } else {
+        0
+    }
+    let heat_extra: i32 = if p.has_flag(NEW_OLD_BRAKE) { full_d_cm * 35 / 100 + 1200 } else { 0 }
+    let min_stop_cm: i32 = full_d_cm + ramp_cm + leaf_extra + heat_extra + p.slack_cm
+
+    g.sig_pos = 0
+    g.sig_state = SIG_NONE
+    g.sig_wait = 0
+
+    let want_cm: i32 = 0
+    if p.has_flag(NEW_SIGNAL) {
+        // Place the red signal with full stopping room ahead of it, and a brisk second leg to the board beyond it.
+        let sig_cm: i32 = kit.max(min_stop_cm, 7800)
+        g.sig_pos = sig_cm << 10
+        g.sig_state = SIG_RED
+        want_cm = sig_cm + lead_cm + 1400 + (if g.coaches == 15 { gap_cm } else { 0 })
+    } else {
+        want_cm = if level == 1 {
+            // Level 1 guarantees >14 seconds before overshooting when nobody presses anything.
+            13600
+        } else {
+            kit.max(min_stop_cm, 8200)
+        }
+    }
+
+    let b12_cm: i32 = if g.coaches == 12 { want_cm } else { want_cm - gap_cm }
+    let b15_cm: i32 = b12_cm + gap_cm
+    g.pos = 0
+    g.board12 = b12_cm << 10
+    g.board15 = b15_cm << 10
+    g.plat_start = (b12_cm - lead_cm) << 10
+    g.plat_end = (b15_cm + tail_cm) << 10
+    g.target = if g.coaches == 12 { g.board12 } else { g.board15 }
+
+    // Place slippery leaf patches along the braking zone, keeping the final 12m before the board clean.
+    g.leaf1_start = 0
+    g.leaf1_end = 0
+    g.leaf2_start = 0
+    g.leaf2_end = 0
+    if p.has_flag(NEW_LEAVES) {
+        let zone_end: i32 = (if p.has_flag(NEW_SIGNAL) { g.sig_pos >> 10 } else { g.target >> 10 }) - 1200
+        let l1_end: i32 = kit.max(zone_end - 400, 2600)
+        let l1_start: i32 = kit.max(l1_end - p.leaf_len, 1400)
+        g.leaf1_start = l1_start << 10
+        g.leaf1_end = l1_end << 10
+        if l1_start > p.leaf_len + 2800 {
+            let l2_end: i32 = l1_start - 1400
+            let l2_start: i32 = l2_end - p.leaf_len * 2 / 3
+            g.leaf2_start = l2_start << 10
+            g.leaf2_end = l2_end << 10
+        }
+    }
+
+    let cruise_s: i32 = want_cm / kit.max(cms, 1) + (if p.has_flag(NEW_SIGNAL) { 6 } else { 0 })
+    g.par_time = (cruise_s + p.par_slack) * 60
+    g.station_time = 0
+    g.brake = 0
+    g.heat = 0
+    g.slope_lock = 0
+    g.peak_pos = 0
+    g.crept = 0
+    g.stop_err = 0
+    g.stop_grade = GRADE_NONE
+    g.last_pts = 0
+    g.was_on_time = 0
+    g.tally_added = 0
+    g.door_open = 0
+    g.dip = 0
+    g.banner_left = 100
+    setup_riders(mut g)
+}
+
+// ---- Exports ----
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(16)
+    g.points.start()
+    g.plan = Plan.default()
+    let start_level: i32 = g.level()
+    g.head.mark = (start_level - 1).to_u32()
+    g.shown_level = start_level
+    g.name_id = 0
+    g.coaches = 12
+    g.hearts = START_HEARTS
+    g.extra_got = 0
+    g.extra_banner = 0
+    g.chain = 0
+    g.pos = 0
+    g.vel = 0
+    g.entry_vel = 0
+    g.brake = 0
+    g.grip = 50
+    g.brake_rate = 3
+    g.slope = 0
+    g.drag = 1
+    g.heat = 0
+    g.slope_lock = 0
+    g.peak_pos = 0
+    g.plat_start = 0
+    g.board12 = 0
+    g.board15 = 0
+    g.plat_end = 0
+    g.target = 0
+    g.sig_pos = 0
+    g.sig_state = SIG_NONE
+    g.sig_wait = 0
+    g.leaf1_start = 0
+    g.leaf1_end = 0
+    g.leaf2_start = 0
+    g.leaf2_end = 0
+    g.station_time = 0
+    g.par_time = 0
+    g.crept = 0
+    g.stop_err = 0
+    g.stop_grade = GRADE_NONE
+    g.last_pts = 0
+    g.was_on_time = 0
+    g.tally_added = 0
+    g.door_open = 0
+    g.wheel = 0
+    g.scroll = 0
+    g.banner_left = 0
+    g.dip = 0
+    g.shaking = 0
+    g.whistle_x = 0
+    g.whistle_got = 0
+    g.steam_left = 0
+    g.scene = 0
+    for r in mut g.riders { r = no_rider() }
+    prepare_station(mut g, start_level)
+    g.phase = PHASE_READY
+    g.phase_left = if g.plan.intro > 0 { NEW_CARD_STEPS } else { READY_STEPS }
+}
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    if g.head.over == 1 {
+        g.head.sound = 0
+        return
+    }
+    g.head.step(buttons, x, y)
+    g.sparks.step()
+    g.points.step()
+    g.shaking = kit.max(g.shaking - 1, 0)
+    g.extra_banner = kit.max(g.extra_banner - 1, 0)
+    g.steam_left = kit.max(g.steam_left - 1, 0)
+
+    // Music tempo follows wheel speed along the rails.
+    if g.scene > 0 {
+        g.head.tempo = 108
+        step_scene(mut g)
+        return
+    }
+    g.head.tempo = if g.vel == 0 {
+        80
+    } else {
+        kit.clamp(84 + cms_from_vel(kit.abs(g.vel)) / 36, 86, 134).to_u32()
+    }
+
+    match g.phase {
+        PHASE_READY => step_ready(mut g)
+        PHASE_APPROACH => step_approach(mut g)
+        PHASE_CREEP => step_creep(mut g)
+        PHASE_BOARDING => step_boarding(mut g)
+        PHASE_OVER_FAIL => step_over_fail(mut g)
+        PHASE_RIDE => step_ride(mut g)
+        _ => step_dying(mut g)
+    }
+}
+
+// ---- Phase logic ----
+
+fn advance_visuals(mut g: Game) {
+    let ds: i32 = (g.vel / 12) >> 2
+    g.scroll = kit.around(g.scroll + ds, 0x08000000)
+    g.wheel = kit.around(g.wheel + (g.vel >> 8), 0x08000000)
+}
+
+fn award_score(mut g: Game, pts: i32) {
+    if pts <= 0 { return }
+    g.head.score += pts.to_u32()
+    if g.extra_got == 0 && g.head.score >= EXTRA_LIFE_SCORE {
+        g.extra_got = 1
+        g.hearts = kit.min(g.hearts + 1, MAX_HEARTS)
+        g.extra_banner = 100
+        g.head.say(kit.FANFARE, 72)
+    }
+}
+
+fn step_scene(mut g: Game) {
+    g.scene += 1
+    if g.scene == 2 { g.head.say(kit.FANFARE, 72) }
+    if g.scene % 35 == 10 && g.scene < 360 {
+        let fx: i32 = g.head.between(36, 156)
+        let fy: i32 = g.head.between(24, 54)
+        let fc: u8 = b"YORw"[g.head.below(4).to_u64()]
+        g.sparks.burst(mut g.head, fx, fy, 12, 300, fc)
+        g.head.say(kit.PICK, 68 + g.head.below(10))
+    }
+    let skipped: bool = g.scene > 90 && is_any_press(g.head)
+    if g.scene >= SCENE_STEPS || skipped {
+        g.scene = 0
+        start_ride(mut g)
+    }
+}
+
+fn step_ready(mut g: Game) {
+    advance_visuals(mut g)
+    g.phase_left -= 1
+    // Let NEW cards show briefly before a press can skip them.
+    let min_hold: i32 = if g.plan.intro > 0 { 55 } else { 12 }
+    let elapsed: i32 = (if g.plan.intro > 0 { NEW_CARD_STEPS } else { READY_STEPS }) - g.phase_left
+    if g.phase_left <= 0 || (elapsed > min_hold && is_any_press(g.head)) {
+        g.phase = PHASE_APPROACH
+        g.banner_left = 90
+        g.head.say(kit.NOTE, 64)
+    }
+}
+
+fn update_brake_and_heat(mut g: Game, holding: bool) {
+    let prev_brake: i32 = g.brake
+    if holding {
+        g.brake = kit.min(g.brake + g.brake_rate, BRAKE_MAX)
+        if prev_brake == 0 { g.head.say(kit.SWISH, 48) }
+    } else {
+        g.brake = kit.max(g.brake - 3, 0)
+    }
+    if g.plan.has_flag(NEW_OLD_BRAKE) {
+        if holding && g.brake > 60 && g.vel > 0 {
+            g.heat = kit.min(g.heat + g.plan.heat_rate, 100)
+        } else {
+            g.heat = kit.max(g.heat - 4, 0)
+        }
+    }
+}
+
+fn emit_track_sparks(mut g: Game) {
+    if g.vel <= vel_from_cms(180) || g.head.time % 5 != 0 { return }
+    let sx: i32 = if g.head.chance(1, 2) { 104 } else { 44 }
+    if on_leaves(g) {
+        g.sparks.burst(mut g.head, sx, 108, 3, 240, 'O')
+        return
+    }
+    if g.brake > 68 {
+        let sc: u8 = if g.heat >= 70 { 'R' } else { if g.plan.has_flag(NEW_WET) { 'W' } else { 'O' } }
+        g.sparks.burst(mut g.head, sx, 109, 2, 200, sc)
+    }
+}
+
+fn trigger_fail(mut g: Game, grade: i32) {
+    g.stop_err = (g.pos - g.target) >> 10
+    g.stop_grade = grade
+    g.hearts = kit.max(g.hearts - 1, 0)
+    g.chain = 0
+    g.shaking = 14
+    g.door_open = 0
+    g.slope_lock = 0
+    g.phase = PHASE_OVER_FAIL
+    g.phase_left = FAIL_STEPS
+    g.head.say(kit.BAD, 54)
+    if grade == GRADE_BUMP { g.head.say(kit.THUD, 46) }
+    g.sparks.burst(mut g.head, 114, 104, 14, 340, 'R')
+}
+
+fn trigger_valid_stop(mut g: Game, is_couple: bool) {
+    g.vel = 0
+    g.dip = 0
+    g.slope_lock = 0
+    let err: i32 = (g.pos - g.target) >> 10
+    let abs_err: i32 = kit.abs(err)
+    g.stop_err = if is_couple { 0 } else { err }
+
+    let base: i32 = if is_couple { 150 } else { kit.max(100 - abs_err / 6, 15) }
+    if is_couple {
+        g.stop_grade = GRADE_COUPLE
+    } else {
+        if abs_err <= 50 {
+            g.stop_grade = GRADE_MARK
+            base += 50
+        } else {
+            g.stop_grade = if abs_err <= 200 { GRADE_VERY } else { GRADE_GOOD }
+        }
+    }
+
+    let bonus: i32 = 0
+    g.was_on_time = 0
+    if g.crept == 1 && !is_couple {
+        base = kit.max(base / 2, 15)
+        g.chain = 0
+    } else {
+        g.chain += 1
+        if g.station_time <= g.par_time {
+            g.was_on_time = 1
+            let scale: i32 = if g.plan.has_flag(NEW_TIMETABLE) { 75 } else { 35 }
+            bonus += kit.clamp((g.par_time - g.station_time) / 10, 10, scale)
+        }
+        if g.chain > 1 { bonus += kit.min(g.chain - 1, 6) * 20 }
+    }
+
+    g.last_pts = base + bonus
+    g.tally_added = 0
+    // Level is won at this exact moment: count up level and mark right away.
+    let won_level: i32 = g.shown_level
+    g.head.level = (won_level + 1).to_u32()
+    g.head.mark = won_level.to_u32()
+
+    let note: i32 = kit.min(60 + g.chain * 2, 82)
+    if g.stop_grade == GRADE_MARK || g.stop_grade == GRADE_COUPLE {
+        g.head.say(kit.FANFARE, note)
+        g.sparks.burst(mut g.head, 124, 58, 16, 360, 'Y')
+    } else {
+        g.head.say(kit.GOOD, note)
+        g.sparks.burst(mut g.head, 124, 62, 10, 260, 'w')
+    }
+    g.points.show(124, 56, g.last_pts, 'Y')
+
+    // Platform passengers walk toward open doors or alight safely behind the yellow line.
+    let nose_cm: i32 = (g.pos - g.plat_start) >> 10
+    let d1: i32 = nose_cm - 420
+    let d2: i32 = nose_cm - 1020
+    for i in 0i32..8 {
+        let r: Rider = g.riders[i.to_u64()]
+        if i < 4 {
+            r.state = 1
+            r.goal_cm = if kit.abs(r.cm - d1) <= kit.abs(r.cm - d2) { d1 } else { d2 }
+        } else {
+            r.state = 2
+            let start_d: i32 = if i & 1 == 0 { d1 } else { d2 }
+            r.cm = start_d
+            r.goal_cm = start_d + (if i & 2 == 0 { 300 } else { -300 })
+        }
+        g.riders[i.to_u64()] = r
+    }
+
+    g.phase = PHASE_BOARDING
+    g.phase_left = BOARD_STEPS
+}
+
+fn step_approach(mut g: Game) {
+    g.station_time += 1
+    g.banner_left = kit.max(g.banner_left - 1, 0)
+    g.door_open = 0
+
+    let holding: bool = is_brake_held(g.head)
+
+    // Waiting at a red signal before the platform.
+    if g.sig_state == SIG_WAIT {
+        g.vel = 0
+        g.brake = kit.min(g.brake + 4, BRAKE_MAX)
+        if g.plan.has_flag(NEW_OLD_BRAKE) { g.heat = kit.max(g.heat - 4, 0) }
+        g.sig_wait -= 1
+        if g.sig_wait <= 0 {
+            g.sig_state = SIG_GREEN
+            g.brake = 0
+            g.head.say(kit.GOOD, 72)
+            g.sparks.burst(mut g.head, 134, 48, 10, 240, 'G')
+        }
+        return
+    }
+
+    update_brake_and_heat(mut g, holding)
+
+    // After a green signal, releasing the brake rolls the train briskly toward the platform.
+    if g.sig_state == SIG_GREEN && !holding && g.brake < 45 {
+        let rem_cm: i32 = (g.target - g.pos) >> 10
+        if rem_cm > 1200 {
+            let roll_v: i32 = vel_from_cms(860)
+            if g.vel < roll_v { g.vel = kit.min(g.vel + 48, roll_v) }
+        }
+    }
+
+    // Apply deceleration / gravity.
+    if g.vel > 0 {
+        g.vel -= net_decel(g)
+        // Early-chapter cruise floor keeps novice tapping from stalling far out in open country (stations 1..8 only).
+        let active_goal: i32 = if g.sig_state == SIG_RED { g.sig_pos } else { g.target }
+        let rem_cm: i32 = (active_goal - g.pos) >> 10
+        if g.shown_level <= 8 && rem_cm > 4800 && g.sig_state != SIG_GREEN {
+            let floor_v: i32 = vel_from_cms(560)
+            if g.vel < floor_v { g.vel = floor_v }
+        }
+        if g.vel < 0 { g.vel = 0 }
+    } else {
+        // Uphill rollback if the player lets go of the brake while stopped on the slope!
+        if g.plan.has_flag(NEW_UPHILL) && !(g.sig_state == SIG_GREEN && g.pos <= g.sig_pos + (400 << 10)) {
+            if holding || g.brake > 36 {
+                let hold_dec: i32 = kit.max(g.brake * live_grip(g) / BRAKE_MAX, 16)
+                g.vel = kit.min(g.vel + hold_dec, 0)
+            } else {
+                g.vel = kit.max(g.vel - kit.max(g.slope, 6), -vel_from_cms(380))
+                g.slope_lock = 0
+            }
+        }
+    }
+
+    g.vel = kit.clamp(g.vel, -vel_from_cms(420), vel_from_cms(2200))
+    g.pos += g.vel
+    if g.pos > g.peak_pos { g.peak_pos = g.pos }
+    advance_visuals(mut g)
+    emit_track_sparks(mut g)
+    g.dip = if g.brake > 55 && g.vel > 0 && g.head.calm == 0 { 1 } else { 0 }
+
+    // Check rolling back too far down an uphill slope.
+    if g.plan.has_flag(NEW_UPHILL) && g.vel < 0 && ((g.peak_pos - g.pos) >> 10) > 900 {
+        trigger_fail(mut g, GRADE_ROLLBACK)
+        return
+    }
+
+    // Check red signal violation.
+    if g.sig_state == SIG_RED && ((g.pos - g.sig_pos) >> 10) > 220 {
+        trigger_fail(mut g, GRADE_SIGNAL)
+        return
+    }
+
+    // Coupling check: touching the waiting coaches at the board!
+    if g.plan.has_flag(NEW_COUPLE) && g.sig_state != SIG_RED {
+        if g.pos >= g.target - (35 << 10) {
+            let cms: i32 = cms_from_vel(g.vel)
+            if cms <= 240 {
+                trigger_valid_stop(mut g, true)
+            } else {
+                trigger_fail(mut g, GRADE_BUMP)
+            }
+            return
+        }
+    }
+
+    // Standard overshoot check past the board.
+    let limit: i32 = over_limit_cm(g)
+    if ((g.pos - g.target) >> 10) > limit {
+        trigger_fail(mut g, GRADE_OVER)
+        return
+    }
+
+    // Stopped at vel == 0?
+    if g.vel == 0 {
+        // Just cleared a green signal: stay in APPROACH so releasing brake rolls smoothly into the platform!
+        if g.sig_state == SIG_GREEN && g.pos <= g.sig_pos + (400 << 10) {
+            return
+        }
+        // Stopping for a red signal first.
+        if g.sig_state == SIG_RED {
+            let sig_rem: i32 = (g.sig_pos - g.pos) >> 10
+            if sig_rem <= 2200 {
+                g.sig_state = SIG_WAIT
+                g.sig_wait = 42
+                g.head.say(kit.TICK, 58)
+            } else {
+                g.phase = PHASE_CREEP
+                g.head.say(kit.KNOCK, 52)
+            }
+            return
+        }
+
+        let err_cm: i32 = (g.pos - g.target) >> 10
+        // Coupling requires rolling gently into contact with the waiting coaches.
+        if g.plan.has_flag(NEW_COUPLE) {
+            g.stop_err = err_cm
+            g.phase = PHASE_CREEP
+            g.head.say(kit.KNOCK, 52)
+            return
+        }
+
+        if err_cm < -600 {
+            g.crept = 1
+            g.stop_err = err_cm
+            g.dip = 0
+            g.phase = PHASE_CREEP
+            g.head.say(kit.KNOCK, 52)
+        } else {
+            // On uphill stations, keep holding brake briefly so the parking lock engages instead of rolling back.
+            if g.plan.has_flag(NEW_UPHILL) {
+                if holding || g.brake > 36 {
+                    g.slope_lock += 1
+                    if g.slope_lock == 1 { g.head.say(kit.TICK, 62) }
+                    if g.slope_lock >= HOLD_LOCK_STEPS { trigger_valid_stop(mut g, false) }
+                } else {
+                    g.slope_lock = 0
+                }
+            } else {
+                trigger_valid_stop(mut g, false)
+            }
+        }
+        return
+    }
+
+    let max_time: i32 = if g.plan.has_flag(NEW_SIGNAL) { 3600 } else { 2800 }
+    if g.station_time > max_time {
+        trigger_fail(mut g, GRADE_LATE)
+    }
+}
+
+fn step_creep(mut g: Game) {
+    g.station_time += 1
+    g.door_open = 0
+    let holding: bool = is_brake_held(g.head)
+
+    if g.sig_state == SIG_WAIT {
+        g.vel = 0
+        g.sig_wait -= 1
+        if g.sig_wait <= 0 {
+            g.sig_state = SIG_GREEN
+            g.phase = PHASE_APPROACH
+            g.head.say(kit.GOOD, 72)
+        }
+        return
+    }
+
+    if holding {
+        g.brake = kit.min(g.brake + 4, BRAKE_MAX)
+        let decel: i32 = kit.max(decel_at(g, g.brake), 10)
+        g.vel = kit.max(g.vel - decel, 0)
+    } else {
+        g.brake = kit.max(g.brake - 8, 0)
+        if g.plan.has_flag(NEW_OLD_BRAKE) { g.heat = kit.max(g.heat - 3, 0) }
+        if g.brake < 54 {
+            // Coupling creeps gently at egg-safe speed; regular creep rolls briskly.
+            let max_creep: i32 = if g.plan.has_flag(NEW_COUPLE) { vel_from_cms(200) } else { vel_from_cms(500) }
+            g.vel = kit.min(g.vel + 44, max_creep)
+        }
+    }
+
+    g.pos += g.vel
+    if g.pos > g.peak_pos { g.peak_pos = g.pos }
+    advance_visuals(mut g)
+    g.dip = if g.brake > 60 && g.vel > 0 && g.head.calm == 0 { 1 } else { 0 }
+
+    if g.sig_state == SIG_RED && ((g.pos - g.sig_pos) >> 10) > 220 {
+        trigger_fail(mut g, GRADE_SIGNAL)
+        return
+    }
+
+    if g.plan.has_flag(NEW_COUPLE) && g.sig_state != SIG_RED && g.pos >= g.target - (35 << 10) {
+        if cms_from_vel(g.vel) <= 240 {
+            trigger_valid_stop(mut g, true)
+        } else {
+            trigger_fail(mut g, GRADE_BUMP)
+        }
+        return
+    }
+
+    if ((g.pos - g.target) >> 10) > over_limit_cm(g) {
+        trigger_fail(mut g, GRADE_OVER)
+        return
+    }
+
+    if g.vel == 0 {
+        if g.sig_state == SIG_RED && ((g.sig_pos - g.pos) >> 10) <= 2200 {
+            g.sig_state = SIG_WAIT
+            g.sig_wait = 42
+            g.head.say(kit.TICK, 58)
+            return
+        }
+        let err_cm: i32 = (g.pos - g.target) >> 10
+        g.stop_err = err_cm
+        if !g.plan.has_flag(NEW_COUPLE) && err_cm >= -600 {
+            if g.plan.has_flag(NEW_UPHILL) {
+                if holding || g.brake > 36 {
+                    g.slope_lock += 1
+                    if g.slope_lock >= HOLD_LOCK_STEPS { trigger_valid_stop(mut g, false) }
+                } else {
+                    g.slope_lock = 0
+                }
+            } else {
+                trigger_valid_stop(mut g, false)
+            }
+            return
+        }
+    }
+
+    let max_time: i32 = if g.plan.has_flag(NEW_SIGNAL) { 3600 } else { 2800 }
+    if g.station_time > max_time {
+        trigger_fail(mut g, GRADE_LATE)
+    }
+}
+
+fn step_boarding(mut g: Game) {
+    g.vel = 0
+    g.brake = kit.max(g.brake - 4, 0)
+    g.heat = kit.max(g.heat - 4, 0)
+    g.phase_left -= 1
+    let elapsed: i32 = BOARD_STEPS - g.phase_left
+
+    if elapsed <= 12 {
+        g.door_open = kit.min(elapsed, 10)
+    } else {
+        if g.phase_left <= 12 {
+            g.door_open = kit.max(g.phase_left - 2, 0)
+        } else {
+            g.door_open = 10
+        }
+    }
+
+    if g.door_open >= 6 {
+        for i in 0..8 {
+            let r: Rider = g.riders[i]
+            if r.state == 1 {
+                r.cm = kit.toward(r.cm, r.goal_cm, 6)
+                if kit.abs(r.cm - r.goal_cm) < 8 { r.state = 3 }
+            } else {
+                if r.state == 2 { r.cm = kit.toward(r.cm, r.goal_cm, 5) }
+            }
+            g.riders[i] = r
+        }
+    }
+
+    if elapsed >= 14 && g.tally_added < g.last_pts {
+        let step_pts: i32 = kit.max(g.last_pts / 12, 5)
+        let add: i32 = kit.min(step_pts, g.last_pts - g.tally_added)
+        if elapsed % 4 == 0 || g.phase_left <= 14 {
+            g.tally_added += add
+            award_score(mut g, add)
+            if elapsed % 8 == 0 { g.head.say(kit.TICK, 66 + kit.min(g.tally_added / 30, 14)) }
+        }
+    }
+
+    if g.phase_left <= 0 {
+        if g.tally_added < g.last_pts {
+            award_score(mut g, g.last_pts - g.tally_added)
+            g.tally_added = g.last_pts
+        }
+        g.door_open = 0
+        // Station 100 triggers the grand End of the Line finale scene before continuing to 101.
+        if g.shown_level == kit.LEVELS {
+            g.scene = 1
+        } else {
+            start_ride(mut g)
+        }
+    }
+}
+
+fn step_over_fail(mut g: Game) {
+    g.door_open = 0
+    g.brake = BRAKE_MAX
+    g.vel = kit.max(g.vel - 90, 0)
+    g.pos += g.vel
+    advance_visuals(mut g)
+    g.phase_left -= 1
+    if g.phase_left <= 0 {
+        if g.hearts <= 0 {
+            g.phase = PHASE_DYING
+            g.phase_left = DYING_STEPS
+            g.head.say(kit.END, 48)
+        } else {
+            // Retry the same station after losing a heart so every station is earned.
+            prepare_station(mut g, g.level())
+            g.phase = PHASE_RIDE
+            g.phase_left = RIDE_STEPS
+            g.vel = vel_from_cms(240)
+            g.whistle_x = 240
+            g.whistle_got = 0
+            g.head.say(kit.NOTE, 58)
+        }
+    }
+}
+
+fn start_ride(mut g: Game) {
+    prepare_station(mut g, g.level())
+    g.phase = PHASE_RIDE
+    g.phase_left = RIDE_STEPS
+    g.vel = vel_from_cms(240)
+    g.whistle_x = 240
+    g.whistle_got = 0
+    g.head.say(kit.NOTE, 60)
+}
+
+fn step_ride(mut g: Game) {
+    g.door_open = 0
+    g.phase_left -= 1
+    let elapsed: i32 = RIDE_STEPS - g.phase_left
+
+    if g.vel < g.entry_vel { g.vel = kit.min(g.vel + 130, g.entry_vel) }
+    advance_visuals(mut g)
+
+    if elapsed >= 38 { g.whistle_x -= 2 }
+    if g.whistle_got == 0 && g.whistle_x >= 64 && g.whistle_x <= 176 && is_any_press(g.head) {
+        g.whistle_got = 1
+        g.steam_left = 42
+        award_score(mut g, 75)
+        g.points.show(124, 52, 75, 'Y')
+        g.sparks.burst(mut g.head, 114, 62, 12, 280, 'w')
+        g.head.say(kit.NOTE, 67)
+        g.head.say(kit.PICK, 74)
+    }
+
+    if g.phase_left <= 0 {
+        g.vel = g.entry_vel
+        g.pos = 0
+        if g.plan.intro > 0 {
+            g.phase = PHASE_READY
+            g.phase_left = NEW_CARD_STEPS
+        } else {
+            g.phase = PHASE_APPROACH
+            g.banner_left = 90
+        }
+    }
+}
+
+fn step_dying(mut g: Game) {
+    g.door_open = 0
+    g.vel = kit.max(g.vel - 60, 0)
+    advance_visuals(mut g)
+    g.phase_left -= 1
+    if g.phase_left <= 0 { g.head.over = 1 }
+}
+
+// ---- Careful driver robot (understands all 12 new mechanics) ----
+
+/// Leaf distance remaining between current nose position and `goal` (in 1/1024 cm).
+priv fn leaves_ahead(g: Game, goal: i32) -> i32 {
+    if !g.plan.has_flag(NEW_LEAVES) { return 0 }
+    let sum: i32 = 0
+    if g.leaf1_end > g.pos && g.leaf1_start < goal {
+        sum += kit.max(kit.min(g.leaf1_end, goal) - kit.max(g.leaf1_start, g.pos), 0)
+    }
+    if g.leaf2_end > g.pos && g.leaf2_start < goal {
+        sum += kit.max(kit.min(g.leaf2_end, goal) - kit.max(g.leaf2_start, g.pos), 0)
+    }
+    sum
+}
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+    if g.head.over == 1 || g.phase == PHASE_READY || g.scene > 0 { return 0 }
+
+    if g.phase == PHASE_RIDE {
+        if g.whistle_got == 0 && g.whistle_x >= 104 && g.whistle_x <= 140 {
+            return if g.head.held & kit.FIRE == 0 { kit.FIRE } else { 0 }
+        }
+        return 0
+    }
+
+    if g.phase == PHASE_APPROACH {
+        // Hold brake while waiting at a red signal or locking on an uphill slope.
+        if g.sig_state == SIG_WAIT || g.slope_lock > 0 || g.vel < 0 { return kit.FIRE }
+
+        // Choose active stop goal: red signal first, else coupling cushion or target board.
+        let is_sig: bool = g.sig_state == SIG_RED
+        let is_couple: bool = g.plan.has_flag(NEW_COUPLE) && !is_sig
+        let goal: i32 = if is_sig {
+            g.sig_pos - (260 << 10)
+        } else {
+            if is_couple { g.target - (280 << 10) } else { g.target }
+        }
+        let rem: i32 = goal - g.pos
+
+        // Coupling: once slowed to safe speed near the waiting coaches, glide softly into contact!
+        if is_couple {
+            let to_coach: i32 = g.target - g.pos
+            let cms: i32 = cms_from_vel(g.vel)
+            if to_coach < (1000 << 10) && cms <= 220 {
+                return if cms > 175 { kit.FIRE } else { 0 }
+            }
+        }
+
+        if rem <= 0 { return kit.FIRE }
+
+        // Account for slippery leaf stretches ahead and full brake build-up ramp.
+        let leaf_pct: i32 = if g.slope < 0 { 130 } else { 100 }
+        let leaf_extra: i32 = leaves_ahead(g, goal) * leaf_pct / 100
+        let ramp_steps: i32 = BRAKE_MAX / kit.max(g.brake_rate, 1)
+        let ramp_lead: i32 = g.vel * (ramp_steps / 2 + 6)
+
+        // Old brake: pump in clean turns (hold hard until heat>=70, then cool cleanly while brake drops to <=60).
+        // Because heat only builds above brake > 60, (brake <= 60 && heat > 15) can never chatter while ramping up.
+        if g.plan.has_flag(NEW_OLD_BRAKE) {
+            let em_d: i32 = stop_dist(g.vel, kit.max(decel_at(g, BRAKE_MAX), 12)) + leaf_extra
+            let has_room: bool = em_d + g.vel * 24 < rem
+            let cooling: bool = g.heat >= 70 || (g.brake <= 60 && g.heat > 15)
+            if cooling && has_room && rem > (1000 << 10) { return 0 }
+        }
+
+        // Start braking early enough for pumping (old brake) or brisk timetable arrival.
+        let plan_b: i32 = if g.plan.has_flag(NEW_OLD_BRAKE) { 94 } else { 108 }
+        let plan_dec: i32 = kit.max(decel_at(g, plan_b), 12)
+        let plan_dist: i32 = stop_dist(g.vel, plan_dec) + leaf_extra
+        if g.brake == 0 && rem > plan_dist + ramp_lead { return 0 }
+
+        // Avoid crawling slowly for long distances: let the train roll briskly until close to the goal.
+        let aim: i32 = goal - (if is_sig { 120 << 10 } else { 12 << 10 })
+        if g.vel < vel_from_cms(220) && rem > (320 << 10) { return 0 }
+        if g.vel < vel_from_cms(130) && rem > (140 << 10) { return 0 }
+        let dec: i32 = decel_at(g, g.brake)
+        if dec <= 0 { return kit.FIRE }
+        let pred: i32 = g.pos + stop_dist(g.vel, dec) + leaf_extra
+        return if pred > aim { kit.FIRE } else { 0 }
+    }
+
+    if g.phase == PHASE_CREEP {
+        if g.sig_state == SIG_WAIT || g.slope_lock > 0 { return kit.FIRE }
+        if g.vel == 0 { return 0 }
+        let goal: i32 = if g.sig_state == SIG_RED { g.sig_pos - (200 << 10) } else { g.target }
+        let rem: i32 = goal - g.pos
+        if g.plan.has_flag(NEW_COUPLE) && g.sig_state != SIG_RED {
+            return if cms_from_vel(g.vel) > 190 { kit.FIRE } else { 0 }
+        }
+        if rem <= (35 << 10) { return kit.FIRE }
+        let dec: i32 = kit.max(decel_at(g, 76), 12)
+        let pred: i32 = g.pos + stop_dist(g.vel, dec)
+        return if pred > goal - (15 << 10) { kit.FIRE } else { 0 }
+    }
+
+    0
+}
