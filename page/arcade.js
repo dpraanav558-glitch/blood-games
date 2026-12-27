@@ -857,6 +857,7 @@ class Table {
     if (now.fault) says.textContent = now.fault;
     else if (now.run === "low") says.textContent = "Not enough for the list this time.";
     else if (now.run !== "good") says.textContent = "This score could not be checked, so it is not on the list.";
+    else if (!today && !ever) says.textContent = "Your score was right, but it is not on the list now.";
     else if (ever === 1) says.textContent = `The best score of all time, ${own.name}!`;
     else says.textContent = `${own.name}, you are number ${today || ever} ${today ? "today" : "of all time"}${today && ever ? `, and number ${ever} of all time` : ""}.`;
     this.#showLists(now, own);
