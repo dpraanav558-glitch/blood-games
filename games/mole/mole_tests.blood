@@ -1,0 +1,115 @@
+// Tests of Mole and Metal: whether every garden is harder than the one before, and can be done whatever the seed.
+
+namespace mole
+
+/// Everything that makes a garden hard, in points.
+priv fn weight(p: Plan) -> i32 {
+    let sum: i32 = kit.max(p.metals - 6, 0) * METAL_COST + p.is_new * NEW_COST
+    for what in ROOTS..DEEP + 1 { if p.has(what) { sum += COSTS[what.to_u64()] } }
+    sum + (EASY_PATIENCE - p.patience) / PATIENCE_STEP + (EASY_WOBBLE - p.wobble) + (EASY_FALL - p.fall) + (p.traps - EASY_TRAPS) / 2
+        + (p.pebbles - EASY_PEBBLES) * 2
+}
+
+test "every garden is harder than the one before" {
+    for level in 2i32..101 {
+        assert weight(plan(level)) > weight(plan(level - 1))
+        assert plan(level).pebbles >= EASY_PEBBLES && plan(level).wobble > 20 && plan(level).fall > 16
+    }
+    assert weight(plan(101)) == weight(plan(100)) && weight(plan(5000)) == weight(plan(100))
+}
+
+test "a new thing comes every eight gardens, and first of all alone" {
+    for what in ROOTS..DEEP + 1 {
+        for level in 1i32..what * 8 + 1 { assert !plan(level).has(what) }
+        assert plan(what * 8 + 1).things == 1 << what.to_u32()
+        assert plan(what * 8 + 2).has(what)
+    }
+}
+
+test "every garden can be done, and has what its plan says" (seed: u64) {
+    let g: Game = Game.default()
+    for level in 1u32..101 {
+        g_new(mut g, seed.to_u32(), level * 256)
+        assert can_be_done(g)
+        assert g.time_left >= 20 * SECOND && g.count < THINGS
+        let kinds: [i32; 11] = [0; 11]
+        for t in g.things { if t.kind != NOTHING { kinds[t.kind.to_u64()] += 1 } }
+        assert kinds[PEBBLE.to_u64()] > g.plan.pebbles - 4
+        if g.plan.has(GOLD) { assert kinds[GOLDEN.to_u64()] > 0 }
+        if g.plan.has(MAGNETS) { assert kinds[IRON.to_u64()] > 0 && kinds[MAGNET.to_u64()] > 0 }
+        if g.plan.has(TINS) { assert kinds[TIN.to_u64()] > 0 }
+        if g.plan.has(SNAILS) { assert kinds[SNAIL.to_u64()] > 0 }
+        if g.plan.has(MUSHROOMS) { assert kinds[MUSHROOM.to_u64()] > 0 }
+    }
+}
+
+/// Every thing is in the square that knows about it, and no metal has got lost.
+priv fn is_sound(g: Game) -> bool {
+    let held: i32 = if g.rival.carries != NOTHING { 1 } else { 0 }
+    for n in g.stolen { held += n }
+    for i in 0..g.count {
+        let t: Thing = g.things[i.to_u64()]
+        if t.kind != NOTHING && g.on[t.at.to_u64()].to_i32() != i + 1 { return false }
+        if is_metal(t.kind) { held += 1 }
+    }
+    let used: i32 = 0
+    for at in 0i32..PLACES { if g.on[at.to_u64()] != 0 && kind_at(g, at) == NOTHING { used += 1 } }
+    for n in g.wanted { held -= n }
+    held == 0 && used == 0
+}
+
+test "nothing overlaps and no metal gets lost, whatever one presses" (seed: u64) {
+    let g: Game = Game.default()
+    let h: kit.Head = kit.Head.default()
+    h.start(seed.to_u32(), 0)
+    for i in 0u32..13 {
+        g_new(mut g, seed.to_u32(), (i * 8 + 4) * 256)
+        let press: u32 = 0
+        let looked: i32 = 0
+        for _ in 0..1500 {
+            if h.chance(1, 14) { press = 1 << h.below(4).to_u32() }
+            g_step(mut g, press, 0, 0)
+            if g.phase == DIG {
+                assert is_sound(g)
+                looked += 1
+            }
+        }
+        assert looked > 300
+    }
+}
+
+test "a pebble without ground falls, and rests on a mole that waits below it" {
+    let g: Game = Game.default()
+    g_new(mut g, 7, 256)
+    enter(mut g, DIG)
+    for i in 0..g.count { remove(mut g, i) }
+    for at in COLS..ROWS * COLS { g.ground[at.to_u64()] = EARTH }
+    let high: i32 = 3 * COLS + 5
+    for row in 4i32..7 { g.ground[(row * COLS + 5).to_u64()] = FREE }
+    put(mut g, PEBBLE, high)
+    g.mole.at = high + COLS
+    g.mole.from = high + COLS
+    for _ in 0..200 { g_step(mut g, 0, 0, 0) }
+    assert kind_at(g, high) == PEBBLE && g.mole.dizzy == 0
+    for _ in 0..200 { g_step(mut g, kit.RIGHT, 0, 0) }
+    assert kind_at(g, 6 * COLS + 5) == PEBBLE
+}
+
+test "a player who does nothing loses nothing in the first garden" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..3600 { g_step(mut g, 0, 0, 0) }
+    assert g.hearts == HEARTS && g.phase == DIG && g.time_left == g.time_whole
+}
+
+test "the robot is home in time in the first garden" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    let steps: i32 = 0
+    while g.level() == 1 && steps < 3000 {
+        let press: u32 = g_robot(g)
+        g_step(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+    assert g.level() == 2 && g.hearts == HEARTS && g.head.score > 100
+}

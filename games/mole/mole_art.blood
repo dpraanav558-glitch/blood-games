@@ -1,0 +1,415 @@
+// What Mole and Metal looks like: a white painting on a wall of mud. Everything is white on earth, tunnels are dark
+// bands with a dotted edge, and only the metals have a colour.
+
+namespace mole
+
+const PEBBLES: [str; 5] = [PEBBLE_A, PEBBLE_B, PEBBLE_C, PEBBLE_D, PEBBLE_E]
+const METALS: [str; 4] = [COPPER_ART, SILVER_ART, GOLD_ART, IRON_ART]
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    let wall: [u8; 3] = wall_of(g)
+    if g.phase == RADIO || g.phase == DANCE {
+        paint_radio_card(g, mut pic, time)
+        return
+    }
+    kit.clear(mut pic, wall[0])
+    paint_straw(g, mut pic, wall)
+    paint_frieze(g, mut pic, wall, time)
+    paint_ground(g, mut pic, wall)
+    if g.water > 0 { paint_water(g, mut pic, wall, time) }
+    paint_hills(g, mut pic, wall, time)
+    paint_things(g, mut pic, wall, time)
+    if g.rival.is_there == 1 && can_feel(g, g.rival.at) { paint_rival(g, mut pic, wall, time) }
+    paint_mole(g, mut pic, wall, time)
+    // The tin that it hides in is in front of it.
+    if kind_at(g, g.mole.at) == TIN { paint_thing(g, mut pic, g.things[thing_at(g, g.mole.at).to_u64()], wall, time) }
+    paint_weather(g, mut pic, wall, time)
+    g.sparks.paint(mut pic)
+    paint_points(g, mut pic, wall)
+    paint_line(g, mut pic, wall, time)
+    paint_words(g, mut pic, wall, time)
+}
+
+/// Numbers that float up, in white and big enough to be read on the wall.
+fn paint_points(g: Game, mut pic: [u8], wall: [u8]) {
+    let p: kit.Floating = g.points
+    if p.left < 1 { return }
+    let half: i32 = kit.long(p.n) * 3
+    kit.fill(mut pic, p.x - half - 1, p.y - 1, half * 2 + 1, 9, wall[1])
+    kit.number_mid(mut pic, p.x, p.y, p.n, 'W')
+}
+
+/// By night one sees only what the whiskers feel.
+fn can_feel(g: Game, at: i32) -> bool {
+    if !g.plan.has(NIGHT) || g.phase != DIG || at < COLS { return true }
+    let dx: i32 = at % COLS - g.mole.at % COLS
+    let dy: i32 = at / COLS - g.mole.at / COLS
+    dx * dx + dy * dy < 14 - g.plan.grown / 16
+}
+
+/// Bits of straw in the mud.
+fn paint_straw(g: Game, mut pic: [u8], wall: [u8]) {
+    for i in 0i32..70 {
+        let n: i32 = i * 31 + g.garden % 7
+        let x: i32 = (kit.hash(n) % 192).to_i32()
+        let y: i32 = kit.around((kit.hash(n + 7) % 240).to_i32() - g.view, 240)
+        let long: i32 = 2 + (kit.hash(n + 9) % 3).to_i32()
+        kit.line(mut pic, x, y, x + long, y + (kit.hash(n + 11) % 3).to_i32() - 1, wall[1])
+    }
+}
+
+fn is_dug(g: Game, at: i32) -> bool {
+    let ground: u8 = g.ground[at.to_u64()]
+    ground == FREE || ground == PARTED
+}
+
+fn paint_ground(g: Game, mut pic: [u8], wall: [u8]) {
+    let first: i32 = kit.max(g.view / SQUARE, 1)
+    for row in first..kit.min(first + 11, g.rows) {
+        for col in 0i32..COLS {
+            let at: i32 = row * COLS + col
+            let x: i32 = col * SQUARE
+            let y: i32 = row * SQUARE + TOP - g.view
+            if is_dug(g, at) {
+                tunnel(g, mut pic, at, x, y, wall)
+            } else {
+                if can_feel(g, at) {
+                    match g.ground[at.to_u64()] {
+                        ROOT => root(g, mut pic, at, x, y)
+                        HARD => clay(mut pic, x, y, wall[2], false)
+                        CRACKED => clay(mut pic, x, y, wall[2], true)
+                        LOOSE => sand(mut pic, x, y, wall[2])
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    // The piece that the mole is digging right now.
+    let m: Digger = g.mole
+    if m.done < m.whole && m.at >= COLS && !is_dug(g, m.at) && g.ground[m.at.to_u64()] != LAWN {
+        let p: (i32, i32) = m.place()
+        kit.fill(mut pic, p.0 + 1, p.1 + 1 + TOP - g.view, 10, 10, wall[1])
+    }
+}
+
+/// A square of a tunnel: dark, with dots along every side where the earth begins.
+fn tunnel(g: Game, mut pic: [u8], at: i32, x: i32, y: i32, wall: [u8]) {
+    kit.fill(mut pic, x, y, SQUARE, SQUARE, wall[1])
+    let has_left: bool = at % COLS > 0 && !is_dug(g, at - 1)
+    let has_right: bool = at % COLS < COLS - 1 && !is_dug(g, at + 1)
+    let has_top: bool = at - COLS >= COLS && !is_dug(g, at - COLS)
+    let has_foot: bool = at / COLS == g.rows - 1 || !is_dug(g, at + COLS)
+    for i in 0i32..4 {
+        let k: i32 = i * 3 + 1
+        if has_left { kit.dot(mut pic, x, y + k, 'W') }
+        if has_right { kit.dot(mut pic, x + 11, y + k, 'W') }
+        if has_top { kit.dot(mut pic, x + k, y, 'W') }
+        if has_foot { kit.dot(mut pic, x + k, y + 11, 'W') }
+    }
+    // Round corners.
+    if has_left && has_top { kit.fill(mut pic, x, y, 2, 1, wall[0]) }
+    if has_right && has_top { kit.fill(mut pic, x + 10, y, 2, 1, wall[0]) }
+    if has_left && has_foot { kit.fill(mut pic, x, y + 11, 2, 1, wall[0]) }
+    if has_right && has_foot { kit.fill(mut pic, x + 10, y + 11, 2, 1, wall[0]) }
+}
+
+/// A zigzag that goes on to the next squares of the root, with a twig or two.
+fn root(g: Game, mut pic: [u8], at: i32, x: i32, y: i32) {
+    let last: i32 = g.rows * COLS
+    let ways: [i32; 4] = [-1, 1, -COLS, COLS]
+    let ends: i32 = 0
+    for i in 0..4 {
+        let to: i32 = at + ways[i]
+        let is_inside: bool = to >= 0 && to < last && (ways[i] > 1 || ways[i] < -1 || to / COLS == at / COLS)
+        if is_inside && g.ground[to.to_u64()] == ROOT {
+            ends += 1
+            let dx: i32 = if i == 0 { -1 } else { if i == 1 { 1 } else { 0 } }
+            let dy: i32 = if i == 2 { -1 } else { if i == 3 { 1 } else { 0 } }
+            // Out to the edge in two strokes.
+            thick(mut pic, x + 5, y + 5, x + 5 + dx * 3 + dy * 3, y + 5 + dy * 3 + dx * 3)
+            thick(mut pic, x + 5 + dx * 3 + dy * 3, y + 5 + dy * 3 + dx * 3, x + 5 + dx * 6, y + 5 + dy * 6)
+        }
+    }
+    let side: i32 = if kit.hash(at) & 1 == 0 { 1 } else { -1 }
+    kit.line(mut pic, x + 6, y + 6, x + 6 + side * 4, y + 2, 'W')
+    kit.line(mut pic, x + 6, y + 6, x + 6 - side * 4, y + 10, 'W')
+    if ends < 2 {
+        kit.line(mut pic, x + 6, y + 6, x + 6 + side * 5, y + 8, 'W')
+        thick(mut pic, x + 4, y + 5, x + 7, y + 6)
+    }
+}
+
+/// A line of two dots.
+fn thick(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32) {
+    kit.line(mut pic, x0, y0, x1, y1, 'W')
+    kit.line(mut pic, x0 + 1, y0, x1 + 1, y1, 'W')
+}
+
+/// Hard clay is painted as rows of strokes, one way and the other. A crack goes through it after the first time.
+fn clay(mut pic: [u8], x: i32, y: i32, c: u8, is_cracked: bool) {
+    for i in 0i32..3 {
+        for k in 0i32..4 {
+            let left: i32 = x + i * 4 + 1
+            kit.dot(mut pic, left + (if i & 1 == 0 { k / 2 } else { 1 - k / 2 }), y + k + 1, c)
+            kit.dot(mut pic, left + (if i & 1 == 0 { 1 - k / 2 } else { k / 2 }), y + k + 7, c)
+        }
+    }
+    if is_cracked {
+        kit.fill(mut pic, x + 2, y + 2, 8, 8, 'k')
+        kit.line(mut pic, x + 3, y, x + 7, y + 4, 'W')
+        kit.line(mut pic, x + 7, y + 4, x + 3, y + 7, 'W')
+        kit.line(mut pic, x + 3, y + 7, x + 8, y + 11, 'W')
+    }
+}
+
+fn sand(mut pic: [u8], x: i32, y: i32, c: u8) {
+    for row in 0i32..4 { for col in 0i32..4 { kit.dot(mut pic, x + col * 3 + row % 2, y + row * 3 + 1, c) } }
+}
+
+/// Water in the tunnels: rows of short waves.
+fn paint_water(g: Game, mut pic: [u8], wall: [u8], time: i32) {
+    let top: i32 = TOP + g.rows * SQUARE - g.water - g.view
+    let drift: i32 = if g.head.calm == 1 { 0 } else { time / 6 }
+    for y in kit.max(top, 12)..kit.HIGH {
+        let row: i32 = (y + g.view - TOP) / SQUARE
+        if row > 0 && row < g.rows {
+            for col in 0i32..COLS {
+                if is_dug(g, row * COLS + col) {
+                    for x in col * SQUARE..col * SQUARE + SQUARE {
+                        let wave: i32 = (y - top) % 4
+                        let at: i32 = (x + drift + (y - top) / 4 * 3) & 7
+                        let is_white: bool = (wave == 0 && (at == 1 || at == 2)) || (wave == 1 && (at == 0 || at == 3)) || y == top
+                        if is_white { kit.dot(mut pic, x, y, wall[2]) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The mole's own hill, which opens at the end, and the striped one of the other mole.
+fn paint_hills(g: Game, mut pic: [u8], wall: [u8], time: i32) {
+    let foot: i32 = TOP + 10 - g.view
+    if foot < 0 { return }
+    let x: i32 = g.mole.home * SQUARE + 6
+    let is_open: bool = is_all_found(g)
+    hill(mut pic, x, foot, 15, wall[0])
+    hill(mut pic, x, foot, 13, 'W')
+    // A door, dark and open, or closed with a comb.
+    hill(mut pic, x, foot, 8, wall[1])
+    if !is_open {
+        for i in 0i32..4 { kit.fill(mut pic, x - 5 + i * 3, foot - 2 - (if i == 1 || i == 2 { 2 } else { 0 }), 1, 5, 'W') }
+    } else {
+        for i in 0i32..5 {
+            let a: i32 = 144 + i * 24
+            let near: i32 = 15 + (time / 6 + i) % 3
+            kit.line(mut pic, x + kit.cos(a) * near / 256, foot + kit.sin(a) * near / 256, x + kit.cos(a) * (near + 3) / 256, foot + kit.sin(a) * (near + 3) / 256, 'Y')
+        }
+    }
+    if g.rival.is_there == 0 { return }
+    let other: i32 = g.rival.home * SQUARE + 6
+    hill(mut pic, other, foot, 14, wall[0])
+    for i in 0i32..12 { if i % 3 != 2 { kit.fill(mut pic, other - i, foot - 11 + i, i * 2 + 1, 1, 'W') } }
+    // What it has stolen lies in front of it.
+    let place: i32 = 0
+    for kind in COPPER..IRON + 1 {
+        for _ in 0..g.stolen[kind.to_u64()] {
+            icon(mut pic, kind, other - 3 + place * 6, foot - 5, wall[1])
+            place += 1
+        }
+    }
+}
+
+fn paint_things(g: Game, mut pic: [u8], wall: [u8], time: i32) {
+    for i in 0..g.count {
+        let t: Thing = g.things[i.to_u64()]
+        // A metal glints through the night now and then.
+        let glints: bool = is_metal(t.kind) && (time + i * 37) % 150 < 14
+        if t.kind != NOTHING {
+            if can_feel(g, t.at) {
+                paint_thing(g, mut pic, t, wall, time)
+            } else {
+                if glints {
+                    let p: (i32, i32) = t.place()
+                    let y: i32 = p.1 + 6 + TOP - g.view
+                    kit.fill(mut pic, p.0 + 4, y, 5, 1, colour_of(t.kind))
+                    kit.fill(mut pic, p.0 + 6, y - 2, 1, 5, colour_of(t.kind))
+                }
+            }
+        }
+    }
+}
+
+fn paint_thing(g: Game, mut pic: [u8], t: Thing, wall: [u8], time: i32) {
+    let p: (i32, i32) = t.place()
+    let x: i32 = p.0
+    let y: i32 = p.1 + TOP - g.view
+    if y < -14 || y > kit.HIGH { return }
+    let dark: u8 = wall[1]
+    // Before it falls it wobbles.
+    if t.wait > 0 && t.kind <= PEBBLE { x += if time / 3 & 1 == 0 { 1 } else { -1 } }
+    match t.kind {
+        PEBBLE => {
+            kit.disc(mut pic, x + 6, y + 6, 5, dark)
+            kit.dyed(mut pic, x + 1, y + 1, PEBBLES[(t.look % 5).to_u64()], if (x + y) / 12 & 1 == 0 { 1 } else { -1 }, 'K', dark)
+        }
+        WORM => kit.draw(mut pic, x, y + 4, if time / 16 & 1 == 0 { WORM_A } else { WORM_B })
+        MUSHROOM => kit.dyed(mut pic, x, y + 1, if t.wait > 0 { MUSHROOM_FLAT } else { MUSHROOM_ART }, 1, 'K', dark)
+        MAGNET => {
+            kit.draw(mut pic, x, y + 1, MAGNET_ART)
+            // Its pull, as small arches.
+            let k: i32 = time / 10 % 3
+            kit.fill(mut pic, x + 5 - k, y + 11 - k, 2 + k * 2, 1, wall[2])
+        }
+        TIN => kit.draw(mut pic, x, y, if t.fell > 0 { TIN_DENTED } else { TIN_ART })
+        SNAIL => {
+            let art: str = if time / 18 & 1 == 0 { SNAIL_A } else { SNAIL_B }
+            kit.fill(mut pic, x, y + 2, 12, 9, dark)
+            kit.dyed(mut pic, x, y + 1, art, t.look, 'K', dark)
+        }
+        _ => {
+            if is_metal(t.kind) { kit.dyed(mut pic, x, y + (if t.kind == IRON { 1 } else { 0 }), METALS[(t.kind - 1).to_u64()], 1, 'K', 'k') }
+        }
+    }
+}
+
+/// A little metal for the line on top.
+fn icon(mut pic: [u8], kind: i32, x: i32, y: i32, dark: u8) {
+    let c: u8 = colour_of(kind)
+    match kind {
+        COPPER => kit.disc(mut pic, x + 3, y + 3, 3, c)
+        SILVER => {
+            hill(mut pic, x + 3, y + 3, 4, c)
+            for i in 0i32..3 { kit.fill(mut pic, x + 1 + i, y + 4 + i, 5 - i * 2, 1, c) }
+        }
+        GOLDEN => {
+            kit.disc(mut pic, x + 3, y + 3, 2, c)
+            for i in 0i32..4 { kit.dot(mut pic, x + (i & 1) * 6, y + i / 2 * 6, c) }
+            kit.fill(mut pic, x + 3, y, 1, 7, c)
+            kit.fill(mut pic, x, y + 3, 7, 1, c)
+        }
+        _ => {
+            kit.fill(mut pic, x, y, 7, 7, c)
+            kit.fill(mut pic, x + 2, y + 2, 3, 3, dark)
+        }
+    }
+}
+
+fn mole_art(d: Digger, is_moving: bool) -> str {
+    let step: bool = is_moving && d.steps / 5 & 1 == 1
+    match d.way {
+        kit.UP => if step { UP_STEP } else { UP_ART }
+        kit.DOWN => if step { DOWN_STEP } else { DOWN_ART }
+        _ => if step { SIDE_STEP } else { SIDE }
+    }
+}
+
+fn paint_mole(g: Game, mut pic: [u8], wall: [u8], time: i32) {
+    let m: Digger = g.mole
+    let p: (i32, i32) = m.place()
+    let x: i32 = p.0
+    let y: i32 = p.1 + TOP - g.view
+    let is_leaning: bool = g.lean > 0 && time / 4 & 1 == 0
+    if g.phase == SUNSET && g.clock > 30 { return }
+    if is_leaning && m.side != 0 && (m.way == kit.LEFT || m.way == kit.RIGHT) { x += m.side }
+    let art: str = mole_art(m, m.done < m.whole || g.lean > 0)
+    let flat: bool = m.way != kit.UP && m.way != kit.DOWN
+    // On the lawn something may stand behind it.
+    if m.at < COLS || m.from < COLS { edge(mut pic, x, y + 1, art, m.side, wall[0]) }
+    let blink: bool = time % 170 < 6 || m.dizzy > 0
+    kit.dyed(mut pic, x, y + 1, art, if flat { m.side } else { 1 }, 'K', if blink { 'W' } else { 'k' })
+    if flat && m.dizzy == 0 {
+        // Whiskers.
+        let nose: i32 = if m.side > 0 { x + 12 } else { x - 1 }
+        kit.dot(mut pic, nose, y + 3 + time / 12 % 2, wall[2])
+        kit.dot(mut pic, nose, y + 7 - time / 12 % 2, wall[2])
+    }
+    if m.dizzy > 0 { stars(mut pic, x + 6, y - 1, time) }
+}
+
+/// The ground shines around a figure, so that it stands out from what is behind it.
+fn edge(mut pic: [u8], x: i32, y: i32, art: str, way: i32, c: u8) {
+    for dy in -1i32..2 { for dx in -1i32..2 { kit.shape(mut pic, x + dx, y + dy, art, way, c) } }
+}
+
+/// Somebody sees stars.
+fn stars(mut pic: [u8], x: i32, y: i32, time: i32) {
+    for i in 0i32..3 {
+        let a: i32 = time * 5 + i * 85
+        let sx: i32 = x + kit.cos(a) * 8 / 256
+        let sy: i32 = y + kit.sin(a) * 3 / 256
+        kit.fill(mut pic, sx - 1, sy, 3, 1, 'W')
+        kit.fill(mut pic, sx, sy - 1, 1, 3, 'W')
+    }
+}
+
+/// The other mole has stripes.
+fn paint_rival(g: Game, mut pic: [u8], wall: [u8], time: i32) {
+    let r: Digger = g.rival
+    let p: (i32, i32) = r.place()
+    let x: i32 = p.0
+    let y: i32 = p.1 + TOP - g.view + 1
+    let is_moving: bool = r.done < r.whole && r.dizzy == 0
+    let flat: bool = r.way != kit.UP && r.way != kit.DOWN
+    let way: i32 = if flat { r.side } else { 1 }
+    let art: str = mole_art(r, is_moving)
+    if r.at < COLS && r.rest > 0 && r.dizzy == 0 && r.carries == NOTHING { return }
+    edge(mut pic, x, y, art, way, wall[1])
+    kit.dyed(mut pic, x, y, art, way, 'K', 'W')
+    for row in 0i32..11 {
+        for col in 0i32..12 {
+            // Its edge stays white, so that one sees who it is.
+            let is_inside: bool = is_white(pic, x + col, y + row) && is_white(pic, x + col - 1, y + row) && is_white(pic, x + col + 1, y + row)
+                && is_white(pic, x + col, y + row - 1) && is_white(pic, x + col, y + row + 1)
+            if (col + row) % 3 == 1 && is_inside { kit.dot(mut pic, x + col, y + row, wall[1]) }
+        }
+    }
+    if r.carries != NOTHING { icon(mut pic, r.carries, x + 3 + r.side * 3, y - 6, wall[1]) }
+    if r.dizzy > 0 { stars(mut pic, x + 6, y - 2, time) }
+}
+
+fn is_white(pic: [u8], x: i32, y: i32) -> bool { kit.look(pic, x, y) == 'W' }
+
+/// Rain, the garden roller, the crumbs below it, and the cricket.
+fn paint_weather(g: Game, mut pic: [u8], wall: [u8], time: i32) {
+    let foot: i32 = TOP + 11 - g.view
+    if is_raining(g) && foot > 12 {
+        for i in 0i32..60 {
+            let x: i32 = (kit.hash(i * 3) % 192).to_i32()
+            let y: i32 = 12 + (time * 2 + (kit.hash(i) % 40).to_i32()) % kit.max(foot - 12, 1)
+            kit.fill(mut pic, x - y / 6, y, 1, 3, wall[2])
+        }
+    }
+    for c in g.crumbs {
+        if c.left > 0 {
+            let x: i32 = c.at % COLS * SQUARE + 6
+            let y: i32 = c.at / COLS * SQUARE + TOP - g.view
+            let fell: i32 = if c.left <= DROPS { (DROPS - c.left) * 2 } else { 0 }
+            for i in 0i32..4 { kit.fill(mut pic, x - 3 + i, y + fell + i, 7 - i * 2, 1, 'W') }
+        }
+    }
+    if g.plan.has(TINS) && g.roller > -36 {
+        // A drum with spokes, and a handle behind it.
+        let x: i32 = g.roller / 2
+        let y: i32 = foot - 8
+        kit.disc(mut pic, x, y, 9, wall[0])
+        kit.line(mut pic, x, y, x - 17, y - 11, 'W')
+        kit.line(mut pic, x - 17, y - 11, x - 21, y - 11, 'W')
+        kit.disc(mut pic, x, y, 8, 'W')
+        kit.disc(mut pic, x, y, 6, wall[1])
+        for i in 0i32..6 {
+            let a: i32 = i * 43 + g.roller * 2
+            kit.line(mut pic, x, y, x + kit.cos(a) * 6 / 256, y + kit.sin(a) * 6 / 256, 'W')
+        }
+    }
+    if g.cricket_wait == 0 {
+        let hop: i32 = kit.abs(kit.sin(time * 6)) * 6 / 256
+        let x: i32 = g.cricket - 6
+        let art: str = if hop > 3 { CRICKET_B } else { CRICKET_A }
+        edge(mut pic, x, foot - 11 - hop, art, g.cricket_way, wall[0])
+        kit.dyed(mut pic, x, foot - 11 - hop, art, g.cricket_way, 'K', 'k')
+        kit.draw(mut pic, x + 4 - time / 8 % 3, foot - 22 - time / 5 % 5, NOTE_ART)
+    }
+}

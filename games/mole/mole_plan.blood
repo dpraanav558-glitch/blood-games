@@ -1,0 +1,97 @@
+// The way through a hundred gardens.
+//
+// Every garden has a budget of trouble that is a little bigger than the one before. The things in it cost some of it, and
+// so do its metals. What is left goes evenly into more pebbles, less time, a shorter wobble, a faster fall, and more
+// metals with a pebble right above them.
+
+namespace mole
+
+// The new things, in the order in which they come: the first in garden 9, and then one every eight gardens.
+const ROOTS: i32 = 1
+const GOLD: i32 = 2
+const RAIN: i32 = 3
+const CLAY: i32 = 4
+const RIVAL: i32 = 5
+const MUSHROOMS: i32 = 6
+const MAGNETS: i32 = 7
+const TINS: i32 = 8
+const NIGHT: i32 = 9
+const SAND: i32 = 10
+const SNAILS: i32 = 11
+const DEEP: i32 = 12
+
+/// How many points of trouble each of them costs, and what one more metal costs.
+const COSTS: [i32; 13] = [0, 10, 8, 16, 14, 18, 12, 10, 16, 20, 12, 14, 24]
+const METAL_COST: i32 = 3
+/// A thing that nobody has seen before is a trouble of its own.
+const NEW_COST: i32 = 20
+
+const EASY_PEBBLES: i32 = 8
+const EASY_PATIENCE: i32 = 370
+const EASY_WOBBLE: i32 = 72
+const EASY_FALL: i32 = 64
+const EASY_TRAPS: i32 = 20
+/// What one point takes away from the patience of the sun.
+const PATIENCE_STEP: i32 = 5
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    metals: i32
+    pebbles: i32
+    /// How long the sun waits, in percent of the time that a straight way through the garden takes.
+    patience: i32
+    /// Half steps that a pebble wobbles before it falls.
+    wobble: i32
+    /// Eighths of a step that it takes to fall by one square.
+    fall: i32
+    /// How many metals in a hundred have a pebble above them.
+    traps: i32
+    /// 1 in the first garden with something new.
+    is_new: i32
+    /// One bit for each of the things above.
+    things: u32
+    /// How much there is of what a garden has: from 0 in the first to 100 in the last one.
+    grown: i32
+}
+
+fn Plan.has(p: Plan, what: i32) -> bool { p.things & (1 << what.to_u32()) != 0 }
+
+/// The first two dozen gardens, in which one learns to dig, get harder more quickly than the others.
+fn budget(level: i32) -> i32 { (kit.clamp(level, 1, kit.LEVELS) - 1) * 2 + kit.min(level - 1, 24) * 2 }
+
+fn plan(level: i32) -> Plan {
+    let p: Plan = Plan.default()
+    p.things = things_of(level)
+    p.is_new = if kit.is_new(level) { 1 } else { 0 }
+    p.metals = kit.min(4 + level / 3, 6) + kit.min(level, kit.LEVELS) / 16 + (if p.has(DEEP) { 3 } else { 0 })
+    p.grown = kit.ramp(level, 0, 100)
+    let spare: i32 = budget(level) - kit.max(p.metals - 6, 0) * METAL_COST - p.is_new * NEW_COST
+    for what in ROOTS..DEEP + 1 { if p.has(what) { spare -= COSTS[what.to_u64()] } }
+    p.pebbles = EASY_PEBBLES + spare / 10
+    // In the first chapter the sun is very patient.
+    p.patience = EASY_PATIENCE + kit.max(9 - level, 0) * 20 - (spare + 4) / 5 * PATIENCE_STEP
+    p.wobble = EASY_WOBBLE - (spare + 3) / 5
+    p.fall = EASY_FALL - (spare + 2) / 5
+    p.traps = EASY_TRAPS + (spare + 1) / 5 * 2
+    p
+}
+
+/// Which things a garden mixes. A new one comes alone, and the last garden has the most.
+fn things_of(level: i32) -> u32 {
+    let newest: i32 = kit.chapter(level)
+    if newest == 0 { return 0 }
+    let list: u32 = 1 << newest.to_u32()
+    if kit.is_new(level) { return list }
+    let left: i32 = if level == kit.LEVELS { 6 } else { kit.min(1 + level / 20, 5) }
+    // Begins with another one in every garden, so that none of them comes too often.
+    let first: i32 = (kit.hash(level) % 12).to_i32()
+    for i in 0i32..12 {
+        let what: i32 = (first + i) % 12 + 1
+        if left > 0 && what < newest && kit.has(level, what, if level == kit.LEVELS { 100 } else { 65 }) {
+            list |= 1 << what.to_u32()
+            left -= 1
+        }
+    }
+    list
+}

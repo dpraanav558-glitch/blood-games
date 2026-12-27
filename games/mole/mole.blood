@@ -1,0 +1,640 @@
+// Mole and Metal: a mole wants to hear music, and digs copper, silver and a little gold for a radio out of the gardens.
+//
+// A garden is cut from the side: 16 squares wide, on top the lawn, below it 9 rows of earth, or 19 in a deep garden. The
+// mole goes from square to square and digs by walking. What loses its ground wobbles and falls. When all metals are found
+// it goes home into its hill, before the sun is down. There are a hundred gardens, and every eighth one has something new.
+//
+// A place is the number of a square, row after row. Whatever goes from one square to the next belongs to the new one from
+// its first step on, and `done` of `whole` steps say how far it is.
+//
+// The rules of the mole are here. mole_plan.blood says how hard a garden is, mole_garden.blood makes it,
+// mole_things.blood moves everything else in it.
+
+namespace mole
+
+const TOP: i32 = 24
+const SQUARE: i32 = 12
+const COLS: i32 = 16
+/// The rows of a garden with the lawn, and of a deep one.
+const ROWS: i32 = 10
+const DEEP_ROWS: i32 = 20
+const PLACES: i32 = 320
+const THINGS: i32 = 96
+const HEARTS: i32 = 3
+const MOST_HEARTS: i32 = 5
+const SECOND: i32 = 60
+
+// The ground of a square.
+const EARTH: u8 = 'e'
+const FREE: u8 = '.'
+const LAWN: u8 = ','
+const ROOT: u8 = '#'
+const HARD: u8 = 'h'
+const CRACKED: u8 = 'k'
+const LOOSE: u8 = 's'
+/// Sand that somebody has just dug through.
+const PARTED: u8 = 'p'
+
+// What lies in it.
+const NOTHING: i32 = 0
+const COPPER: i32 = 1
+const SILVER: i32 = 2
+const GOLDEN: i32 = 3
+const IRON: i32 = 4
+const PEBBLE: i32 = 5
+const WORM: i32 = 6
+const MUSHROOM: i32 = 7
+const MAGNET: i32 = 8
+const TIN: i32 = 9
+const SNAIL: i32 = 10
+/// What the metals are worth, in the order above.
+const WORTH: [i32; 5] = [0, 10, 25, 50, 40]
+
+// What the game does now.
+const CARD: i32 = 1
+const DIG: i32 = 2
+const COUNT: i32 = 3
+const RADIO: i32 = 4
+const SUNSET: i32 = 5
+const DANCE: i32 = 6
+
+/// How many steps one square takes: in a tunnel, through earth, and more in water.
+const WALK: i32 = 8
+const DIGS: i32 = 12
+const SWIMS: i32 = 7
+const PUSHES: i32 = 16
+/// Steps that one has to lean against something hard until it gives way.
+const CRACKS: i32 = 13
+const SCRATCHES: i32 = 55
+const DIZZY: i32 = 80
+/// What a pebble on the head costs, and what a worm brings.
+const HIT_COSTS: i32 = 5 * SECOND
+const SNACK: i32 = 5 * SECOND
+/// Below this it gets tight.
+const LATE: i32 = 10 * SECOND
+/// How long a row of metals waits for the next one.
+const IN_A_ROW: i32 = 4 * SECOND
+const LONG_DANCE: i32 = 540
+
+// The words that show up over the garden.
+const CAUGHT: i32 = 1
+const OPEN: i32 = 2
+const GOT_BACK: i32 = 3
+const MORE_HEARTS: i32 = 4
+const HIDDEN: i32 = 5
+const PLAYS_ALONG: i32 = 6
+const ROLLER_COMES: i32 = 7
+const RAIN_COMES: i32 = 8
+const STOLEN: i32 = 9
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Thing {
+    kind: i32
+    at: i32
+    from: i32
+    done: i32
+    whole: i32
+    /// Steps that it wobbles already, and squares that it has fallen.
+    wait: i32
+    fell: i32
+    /// Squares that it still flies up from a mushroom.
+    up: i32
+    /// Which of the drawings it has. For a tin how many dents, for a snail the way it goes.
+    look: i32
+}
+
+fn no_thing() -> Thing { Thing.default() }
+
+/// Somebody with paws: the mole, and the other one.
+@derive(Copy, Default)
+@repr(C)
+pub struct Digger {
+    is_there: i32
+    at: i32
+    from: i32
+    done: i32
+    whole: i32
+    way: u32
+    /// -1 when it looked to the left last, and 1 to the right.
+    side: i32
+    dizzy: i32
+    /// Counts its steps, for its feet.
+    steps: i32
+    /// What it carries, and where its hill is.
+    carries: i32
+    home: i32
+    rest: i32
+}
+
+/// A crumb that the garden roller shakes loose: the square where it hangs, and how long it still does.
+@derive(Copy, Default)
+@repr(C)
+pub struct Crumb {
+    at: i32
+    left: i32
+}
+
+fn no_crumb() -> Crumb { Crumb.default() }
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+    phase: i32
+    /// Steps in this phase.
+    clock: i32
+    /// The garden that one sees. The level counts up a little earlier.
+    garden: i32
+    rows: i32
+    /// How many dots the picture has gone down in a deep garden.
+    view: i32
+    hearts: i32
+    has_more: i32
+    ground: [u8; 320] = [0; 320]
+    /// The thing in each square, plus 1.
+    on: [u8; 320] = [0; 320]
+    /// How long the sand of a square is parted.
+    age: [u8; 320] = [0; 320]
+    things: [Thing; 96] = [no_thing(); 96]
+    count: i32
+    mole: Digger
+    rival: Digger
+    /// Steps that the mole leans against something.
+    lean: i32
+    /// The arrow that was pressed last, and one that waits for the next square.
+    hold: u32
+    next: u32
+    next_left: i32
+    /// Steps that nothing can hurt.
+    safe: i32
+    /// How many of each metal are still wanted, and what the other mole has in its hill.
+    wanted: [i32; 5] = [0; 5]
+    /// One bit for each kind of metal that the garden had at the start.
+    had: i32
+    stolen: [i32; 5] = [0; 5]
+    time_left: i32
+    time_whole: i32
+    /// How many metals came one soon after the other, and how long that still counts.
+    row: i32
+    row_left: i32
+    words: i32
+    words_left: i32
+    /// The water: steps until the next rain, how high it stands in dots, and how high it will.
+    rain: i32
+    water: i32
+    flood: i32
+    /// The garden roller in 1/2 dots, and steps until it comes.
+    roller: i32
+    roller_wait: i32
+    crumbs: [Crumb; 12] = [no_crumb(); 12]
+    /// The cricket on the lawn: where it is in dots, which way it goes, and steps until it comes. -1 when it has gone.
+    cricket: i32
+    cricket_way: i32
+    cricket_wait: i32
+    /// Steps that the sign of a new heart stays.
+    sign: i32
+    /// What the seconds were worth.
+    bonus: i32
+}
+
+fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
+
+fn tell(mut g: Game, words: i32) {
+    g.words = words
+    g.words_left = 90
+}
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.head.mark = g.head.level
+    g.sparks.start(14)
+    g.points.start()
+    g.hearts = HEARTS
+    g.has_more = 0
+    g.sign = 0
+    begin(mut g)
+}
+
+/// Makes the garden of this level and shows its card.
+fn begin(mut g: Game) {
+    g.garden = g.level()
+    g.plan = plan(g.garden)
+    make_garden(mut g)
+    g.view = 0
+    g.lean = 0
+    g.hold = 0
+    g.next = 0
+    g.next_left = 0
+    g.safe = 0
+    g.row = 0
+    g.row_left = 0
+    g.words = 0
+    g.words_left = 0
+    g.bonus = 0
+    enter(mut g, CARD)
+}
+
+fn enter(mut g: Game, phase: i32) {
+    g.phase = phase
+    g.clock = 0
+}
+
+/// How long the card of a garden stays.
+fn card_time(g: Game) -> i32 { if g.plan.is_new == 1 { 150 } else { if g.garden == 1 { 50 } else { 75 } } }
+
+/// Every third garden the radio plays, and that needs a little longer.
+fn radio_time(g: Game) -> i32 { if g.garden % 3 == 0 { 230 } else { 130 } }
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    if g.head.over == 1 { return }
+    g.sparks.step()
+    g.points.step()
+    g.clock += 1
+    g.sign = kit.max(g.sign - 1, 0)
+    g.words_left = kit.max(g.words_left - 1, 0)
+    g.head.tempo = if g.phase == DIG && g.time_left < LATE { 130 } else { 100 }
+    let is_skipped: bool = g.clock > 12 && g.head.pressed & 127 != 0
+    match g.phase {
+        CARD => if g.clock >= card_time(g) || is_skipped {
+            // The arrow that skips the card already counts.
+            remember(mut g)
+            enter(mut g, DIG)
+        }
+        DIG => dig(mut g)
+        COUNT => count_up(mut g)
+        RADIO => {
+            if g.garden % 3 == 0 && g.clock == 30 { g.head.say(kit.FANFARE, 67) }
+            if g.garden % 3 != 0 && g.clock == 24 { g.head.say(kit.GOOD, 64) }
+            if g.clock >= radio_time(g) || is_skipped { if g.garden == kit.LEVELS { enter(mut g, DANCE) } else { begin(mut g) } }
+        }
+        SUNSET => if g.clock >= 90 {
+            if g.hearts == 0 { g.head.over = 1 } else { begin(mut g) }
+        }
+        _ => {
+            if g.clock % 135 == 20 { g.head.say(kit.FANFARE, 67) }
+            if g.clock >= LONG_DANCE || (g.clock > 90 && is_skipped) { begin(mut g) }
+        }
+    }
+}
+
+fn dig(mut g: Game) {
+    g.safe = kit.max(g.safe - 1, 0)
+    g.row_left = kit.max(g.row_left - 1, 0)
+    if g.row_left == 0 { g.row = 0 }
+    remember(mut g)
+    step_mole(mut g)
+    if g.phase != DIG { return }
+    for i in 0..g.count { if g.things[i.to_u64()].kind != NOTHING { step_thing(mut g, i) } }
+    if g.plan.has(RIVAL) { step_rival(mut g) }
+    if g.plan.has(RAIN) { step_rain(mut g) }
+    if g.plan.has(SAND) { step_sand(mut g) }
+    if g.plan.has(TINS) { step_roller(mut g) }
+    step_cricket(mut g)
+    follow(mut g)
+    // The sun does not go down while the mole takes a breath in its first garden.
+    if g.garden == 1 && g.mole.steps == 0 { return }
+    g.time_left -= 1
+    if g.time_left <= 5 * SECOND && g.time_left > 0 && g.time_left % SECOND == 0 { g.head.say(kit.TICK, 60) }
+    if g.time_left <= 0 {
+        g.time_left = 0
+        g.hearts -= 1
+        g.head.say(kit.BAD, 55)
+        enter(mut g, SUNSET)
+    }
+}
+
+/// In a deep garden the picture goes with the mole.
+fn follow(mut g: Game) {
+    let place: (i32, i32) = g.mole.place()
+    let goal: i32 = kit.clamp(place.1 - 66, 0, (g.rows - ROWS) * SQUARE)
+    g.view = kit.toward(g.view, goal, kit.max(kit.abs(goal - g.view) / 8, 1))
+}
+
+/// Where somebody is, in dots from the left and from the top of the lawn.
+fn Digger.place(d: Digger) -> (i32, i32) { between(d.from, d.at, d.done, d.whole) }
+
+fn Thing.place(t: Thing) -> (i32, i32) { between(t.from, t.at, t.done, t.whole) }
+
+fn between(from: i32, at: i32, done: i32, whole: i32) -> (i32, i32) {
+    let part: i32 = kit.clamp(done, 0, whole) * SQUARE / kit.max(whole, 1)
+    let x: i32 = from % COLS * SQUARE + (at % COLS - from % COLS) * part
+    let y: i32 = from / COLS * SQUARE + (at / COLS - from / COLS) * part
+    (x, y)
+}
+
+/// Remembers the arrows. The one that was pressed last counts, and a short press counts too.
+fn remember(mut g: Game) {
+    for bit in 0u32..4 {
+        let way: u32 = 1 << bit
+        if g.head.is_pressed(way) {
+            g.hold = way
+            g.next = way
+            g.next_left = 14
+        }
+    }
+    if g.head.held & g.hold == 0 {
+        g.hold = 0
+        for bit in 0u32..4 { if g.head.is_held(1 << bit) { g.hold = 1 << bit } }
+    }
+    g.next_left = kit.max(g.next_left - 1, 0)
+    if g.next_left == 0 { g.next = 0 }
+}
+
+/// Where the player wants to go.
+fn wish(g: Game) -> u32 {
+    if g.next != 0 { return g.next }
+    if g.hold != 0 { return g.hold }
+    if !g.head.is_held(kit.TOUCH) { return 0 }
+    // To the finger. When something is in the way there, along the other side.
+    let place: (i32, i32) = g.mole.place()
+    let dx: i32 = g.head.x - place.0 - SQUARE / 2
+    let dy: i32 = g.head.y + g.view - TOP - place.1 - SQUARE / 2
+    let side: u32 = if kit.abs(dx) < 7 { 0 } else { if dx > 0 { kit.RIGHT } else { kit.LEFT } }
+    let end: u32 = if kit.abs(dy) < 7 { 0 } else { if dy > 0 { kit.DOWN } else { kit.UP } }
+    let first: u32 = if kit.abs(dx) > kit.abs(dy) { side } else { end }
+    let other: u32 = if first == side { end } else { side }
+    if other != 0 && !can_try(g, first) { other } else { first }
+}
+
+fn can_try(g: Game, way: u32) -> bool {
+    let to: i32 = beside(g, g.mole.at, way)
+    to >= 0 && g.ground[to.to_u64()] != ROOT && !is_solid(kind_at(g, to))
+}
+
+/// The next square that way, or -1 at the end of the garden.
+fn beside(g: Game, at: i32, way: u32) -> i32 {
+    match way {
+        kit.LEFT => if at % COLS > 0 { at - 1 } else { -1 }
+        kit.RIGHT => if at % COLS < COLS - 1 { at + 1 } else { -1 }
+        kit.UP => if at >= COLS { at - COLS } else { -1 }
+        kit.DOWN => if at / COLS < g.rows - 1 { at + COLS } else { -1 }
+        _ => -1
+    }
+}
+
+fn opposite(way: u32) -> u32 {
+    match way {
+        kit.LEFT => kit.RIGHT
+        kit.RIGHT => kit.LEFT
+        kit.UP => kit.DOWN
+        kit.DOWN => kit.UP
+        _ => 0
+    }
+}
+
+/// What nobody walks through.
+fn is_solid(kind: i32) -> bool { kind == MUSHROOM || kind == MAGNET || kind == SNAIL }
+
+fn is_metal(kind: i32) -> bool { kind >= COPPER && kind <= IRON }
+
+/// The thing in a square, or -1.
+fn thing_at(g: Game, at: i32) -> i32 { if at < 0 || at >= PLACES { -1 } else { g.on[at.to_u64()].to_i32() - 1 } }
+
+fn kind_at(g: Game, at: i32) -> i32 {
+    let i: i32 = thing_at(g, at)
+    if i < 0 { NOTHING } else { g.things[i.to_u64()].kind }
+}
+
+fn is_wet(g: Game, at: i32) -> bool { at / COLS * SQUARE + SQUARE / 2 > g.rows * SQUARE - g.water }
+
+fn step_mole(mut g: Game) {
+    let m: Digger = g.mole
+    if m.done < m.whole {
+        g.mole.done += 1
+        g.mole.steps += 1
+        // Whoever changes his mind turns around at once.
+        if g.next != 0 && g.next == opposite(m.way) && m.dizzy == 0 && kind_at(g, m.from) == NOTHING && m.done * 3 < m.whole * 2 {
+            g.mole.at = m.from
+            g.mole.from = m.at
+            g.mole.done = m.whole - m.done
+            g.mole.way = g.next
+            face(mut g)
+            g.next = 0
+            return
+        }
+        if g.mole.done < m.whole { return }
+        arrive(mut g)
+        if g.phase != DIG { return }
+    }
+    if g.mole.dizzy > 0 {
+        g.mole.dizzy -= 1
+        return
+    }
+    let way: u32 = wish(g)
+    if way == 0 {
+        g.lean = 0
+        return
+    }
+    if way != g.mole.way {
+        g.mole.way = way
+        g.lean = 0
+        face(mut g)
+    }
+    try_go(mut g, way)
+}
+
+fn face(mut g: Game) {
+    if g.mole.way == kit.LEFT { g.mole.side = -1 }
+    if g.mole.way == kit.RIGHT { g.mole.side = 1 }
+}
+
+fn try_go(mut g: Game, way: u32) {
+    let to: i32 = beside(g, g.mole.at, way)
+    if to < 0 { return }
+    let kind: i32 = kind_at(g, to)
+    let ground: u8 = g.ground[to.to_u64()]
+    if ground == ROOT || is_solid(kind) {
+        if g.lean == 0 { g.head.say(kit.KNOCK, 40) }
+        g.lean = kit.min(g.lean + 1, SCRATCHES)
+        return
+    }
+    if kind == PEBBLE {
+        push(mut g, way, to)
+        return
+    }
+    if ground == HARD {
+        g.lean += 1
+        g.mole.steps += 1
+        if g.lean < CRACKS { return }
+        g.lean = 0
+        g.ground[to.to_u64()] = CRACKED
+        g.head.say(kit.KNOCK, 52)
+        burst(mut g, to, 5, 200, 'W')
+        return
+    }
+    let steps: i32 = if ground == FREE || ground == LAWN || ground == PARTED { WALK } else { if ground == LOOSE { WALK + 1 } else { DIGS } }
+    go(mut g, to, steps)
+}
+
+fn go(mut g: Game, to: i32, steps: i32) {
+    g.mole.from = g.mole.at
+    g.mole.at = to
+    g.mole.done = 0
+    g.mole.whole = steps + (if is_wet(g, to) { SWIMS } else { 0 })
+    g.lean = 0
+    g.next = 0
+    g.next_left = 0
+}
+
+/// A pebble goes on by one square when there is room behind it. When there is none, the paws scratch it to crumbs.
+fn push(mut g: Game, way: u32, to: i32) {
+    let i: i32 = thing_at(g, to)
+    let t: Thing = g.things[i.to_u64()]
+    if t.done < t.whole { return }
+    let behind: i32 = beside(g, to, way)
+    let is_side: bool = way == kit.LEFT || way == kit.RIGHT
+    if is_side && behind >= 0 && is_open(g, behind) && !is_mole(g, behind) {
+        if g.lean < 4 {
+            g.lean += 1
+            return
+        }
+        slide(mut g, i, behind, PUSHES)
+        g.head.say(kit.KNOCK, 45)
+        go(mut g, to, PUSHES)
+        return
+    }
+    g.lean += 1
+    g.mole.steps += 1
+    if g.lean % 14 == 1 {
+        g.head.say(kit.TICK, 60)
+        burst(mut g, to, 2, 160, 'W')
+    }
+    if g.lean >= SCRATCHES {
+        g.lean = 0
+        remove(mut g, i)
+        burst(mut g, to, 12, 300, 'W')
+        g.head.say(kit.THUD, 50)
+    }
+}
+
+/// Sparks from the middle of a square.
+fn burst(mut g: Game, at: i32, count: i32, speed: i32, c: u8) {
+    g.sparks.burst(mut g.head, at % COLS * SQUARE + 6, at / COLS * SQUARE + 6 + TOP, count, speed, c)
+}
+
+/// The mole has reached a square: it is dug now, and what lies in it belongs to the mole.
+fn arrive(mut g: Game) {
+    let at: i32 = g.mole.at
+    let here: u64 = at.to_u64()
+    if g.ground[here] == EARTH || g.ground[here] == CRACKED { g.ground[here] = FREE }
+    if g.ground[here] == LOOSE || g.ground[here] == PARTED {
+        g.ground[here] = PARTED
+        g.age[here] = 0
+    }
+    let i: i32 = thing_at(g, at)
+    let kind: i32 = kind_at(g, at)
+    if is_metal(kind) {
+        remove(mut g, i)
+        collect(mut g, kind, 0)
+    }
+    if kind == WORM {
+        remove(mut g, i)
+        g.time_left = kit.min(g.time_left + SNACK, 99 * SECOND)
+        gain(mut g, 5)
+        g.head.say(kit.PICK, 60)
+        burst(mut g, at, 6, 200, 'W')
+    }
+    if at < COLS { on_lawn(mut g) }
+}
+
+/// The hills: the other mole's, where one takes back what was stolen, and one's own, which opens at the end.
+fn on_lawn(mut g: Game) {
+    if g.plan.has(RIVAL) && g.mole.at == g.rival.home {
+        for kind in COPPER..IRON + 1 {
+            while g.stolen[kind.to_u64()] > 0 {
+                g.stolen[kind.to_u64()] -= 1
+                collect(mut g, kind, 0)
+                tell(mut g, GOT_BACK)
+            }
+        }
+    }
+    if g.mole.at == g.mole.home && is_all_found(g) { win(mut g) }
+}
+
+fn is_all_found(g: Game) -> bool {
+    for n in g.wanted { if n > 0 { return false } }
+    true
+}
+
+fn gain(mut g: Game, points: i32) {
+    g.head.score += points.to_u32()
+    let place: (i32, i32) = g.mole.place()
+    g.points.show(place.0 + 6, place.1 + TOP - g.view - 7, points, 'W')
+    if g.has_more == 0 && g.head.score >= 5000 {
+        g.has_more = 1
+        g.hearts = kit.min(g.hearts + 1, MOST_HEARTS)
+        g.sign = 120
+        tell(mut g, MORE_HEARTS)
+        g.head.say(kit.FANFARE, 76)
+    }
+}
+
+/// One metal more. In a row, one soon after the other, they are worth more and more.
+fn collect(mut g: Game, kind: i32, more: i32) {
+    g.wanted[kind.to_u64()] = kit.max(g.wanted[kind.to_u64()] - 1, 0)
+    g.row = kit.min(g.row + 1, 5)
+    g.row_left = IN_A_ROW
+    g.head.say(kit.PICK, 66 + g.row * 2)
+    burst(mut g, g.mole.at, 10, 260, colour_of(kind))
+    gain(mut g, WORTH[kind.to_u64()] * g.row + more)
+    if is_all_found(g) {
+        g.head.say(kit.GOOD, 72)
+        tell(mut g, OPEN)
+    }
+}
+
+fn colour_of(kind: i32) -> u8 {
+    match kind {
+        COPPER => 'O'
+        SILVER => 'c'
+        GOLDEN => 'Y'
+        IRON => 'g'
+        _ => 'W'
+    }
+}
+
+/// Something hard falls on the head.
+fn hit(mut g: Game) {
+    g.mole.dizzy = DIZZY
+    g.safe = DIZZY + 50
+    g.row = 0
+    g.time_left = kit.max(g.time_left - HIT_COSTS, 1)
+    g.head.say(kit.BAD, 60)
+    burst(mut g, g.mole.at, 14, 320, 'W')
+    let place: (i32, i32) = g.mole.place()
+    g.points.show(place.0 + 6, place.1 + TOP - g.view - 7, -HIT_COSTS / SECOND, 'W')
+}
+
+/// Home in time. The level counts up at once, and the picture tells the rest.
+fn win(mut g: Game) {
+    gain(mut g, 50)
+    g.head.say(kit.GOOD, 60)
+    burst(mut g, g.mole.home, 14, 300, 'W')
+    if g.garden % 8 == 0 && g.hearts < HEARTS { g.hearts += 1 }
+    g.head.level = kit.min(g.level() + 1, 9999).to_u32()
+    g.head.mark = g.head.level
+    g.bonus = 0
+    enter(mut g, COUNT)
+}
+
+/// The seconds that are left, one after the other, or a few at a time when there are many.
+fn count_up(mut g: Game) {
+    if g.clock < 14 { return }
+    let left: i32 = g.time_left / SECOND
+    if left > 0 {
+        let some: i32 = kit.min(1 + left / 40, left)
+        g.time_left -= some * SECOND
+        g.bonus += some * 2
+        g.head.score += (some * 2).to_u32()
+        if g.clock % 5 == 0 { g.head.say(kit.TICK, 60) }
+        return
+    }
+    if g.clock > 85 { enter(mut g, RADIO) }
+}

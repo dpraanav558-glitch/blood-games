@@ -1,0 +1,346 @@
+// How a garden is made. First the ground, then the metals with pebbles above some of them, then everything else. A
+// garden counts only when a search from the hill reaches every metal without going through a pebble.
+
+namespace mole
+
+const TRIES: i32 = 40
+/// What a square costs that nobody can go through, and how far away something is that cannot be reached.
+const WALL: i32 = 999
+const LOST: i32 = 9999
+
+fn make_garden(mut g: Game) {
+    g.rows = if g.plan.has(DEEP) { DEEP_ROWS } else { ROWS }
+    let tries: i32 = 0
+    let is_done: bool = false
+    while !is_done {
+        tries += 1
+        lay_out(mut g, tries >= TRIES)
+        is_done = tries >= TRIES || can_be_done(g)
+    }
+    for kind in 0i32..5 {
+        g.wanted[kind.to_u64()] = 0
+        g.stolen[kind.to_u64()] = 0
+    }
+    g.had = 0
+    for t in g.things {
+        if is_metal(t.kind) {
+            g.wanted[t.kind.to_u64()] += 1
+            g.had |= 1 << t.kind
+        }
+    }
+    let extra: i32 = if g.plan.has(RAIN) { 120 } else { 100 }
+    let steps: i32 = way_through(g) / 100 * g.plan.patience / 100 * extra
+    g.time_whole = kit.clamp(steps, 20 * SECOND, 90 * SECOND) / SECOND * SECOND
+    if g.garden == 1 { g.time_whole = 60 * SECOND }
+    g.time_left = g.time_whole
+    g.rain = 7 * SECOND
+    g.water = 0
+    g.flood = kit.clamp(g.rows * 4 + g.plan.grown * g.rows / 50, 0, g.rows * SQUARE * 2 / 3)
+    g.roller = -40
+    g.roller_wait = 6 * SECOND
+    for c in mut g.crumbs { c = Crumb.default() }
+    g.cricket = 0
+    g.cricket_way = if g.head.chance(1, 2) { 1 } else { -1 }
+    g.cricket_wait = g.head.between(6, 14) * SECOND
+}
+
+/// One try. When it is `plain`, it has nothing that could stand in the way.
+fn lay_out(mut g: Game, is_plain: bool) {
+    for at in 0i32..PLACES {
+        g.ground[at.to_u64()] = if at < COLS { LAWN } else { EARTH }
+        g.on[at.to_u64()] = 0
+        g.age[at.to_u64()] = 0
+    }
+    for t in mut g.things { t = Thing.default() }
+    g.count = 0
+    let is_left: bool = g.head.chance(1, 2)
+    let home: i32 = if is_left { g.head.between(2, 5) } else { g.head.between(10, 13) }
+    g.mole = Digger.default()
+    g.mole.is_there = 1
+    g.mole.at = home
+    g.mole.from = home
+    g.mole.home = home
+    g.mole.side = if is_left { 1 } else { -1 }
+    g.rival = Digger.default()
+    g.rival.home = if is_left { g.head.between(11, 14) } else { g.head.between(1, 4) }
+    g.rival.at = g.rival.home
+    g.rival.from = g.rival.home
+    g.rival.side = -g.mole.side
+    g.rival.rest = 5 * SECOND
+    if g.plan.has(RIVAL) { g.rival.is_there = 1 }
+    // The door of the hill, and a few old tunnels.
+    g.ground[(home + COLS).to_u64()] = FREE
+    for _ in 0..1 + g.head.below(2) + g.rows / 15 {
+        let row: i32 = g.head.between(3, g.rows - 2)
+        let long: i32 = g.head.between(3, 6)
+        let col: i32 = g.head.between(0, COLS - long)
+        for i in 0..long { g.ground[(row * COLS + col + i).to_u64()] = FREE }
+    }
+    let p: Plan = g.plan
+    let size: i32 = g.rows / 10
+    if p.has(SAND) { for _ in 0..(2 + p.grown / 40) * size { patch(mut g, LOOSE, 4, 3) } }
+    if p.has(CLAY) { for _ in 0..(3 + p.grown / 25) * size { patch(mut g, HARD, 3, 2) } }
+    if p.has(ROOTS) && !is_plain { for _ in 0..(3 + p.grown / 30) * size { grow_root(mut g) } }
+    if p.has(MUSHROOMS) { for _ in 0..(2 + p.grown / 60) * size { add_shaft(mut g) } }
+    if p.has(MAGNETS) { for _ in 0..2 * size { add_magnet(mut g) } }
+    if p.has(TINS) { for _ in 0..3 * size { put(mut g, TIN, find(mut g, 2, g.rows - 2, 4)) } }
+    for i in 0..p.metals { add_metal(mut g, i) }
+    let pebbles: i32 = p.pebbles * (1 + size) / 2
+    while pebbles > 0 {
+        put(mut g, PEBBLE, find(mut g, 2, g.rows - 2, 1))
+        pebbles -= 1
+    }
+    for _ in 0..1 + size { put(mut g, WORM, find(mut g, 3, g.rows - 1, 3)) }
+    if p.has(SNAILS) { for _ in 0..(1 + p.grown / 50) * size { add_snail(mut g) } }
+}
+
+/// A free square of earth between two rows, away from things of the same kind when there is room for that. -1 when there
+/// is none.
+fn find(mut g: Game, high: i32, low: i32, apart: i32) -> i32 {
+    for tries in 0i32..60 {
+        let at: i32 = g.head.between(high, low) * COLS + g.head.below(COLS)
+        let is_near: bool = kit.abs(at % COLS - g.mole.home) < 2 && at / COLS < 4
+        if !is_near && is_plain_earth(g, at) && is_held(g, at) && (tries > 30 || is_alone(g, at, apart)) { return at }
+    }
+    -1
+}
+
+fn is_plain_earth(g: Game, at: i32) -> bool { g.ground[at.to_u64()] == EARTH && g.on[at.to_u64()] == 0 }
+
+/// Whether nothing would fall from here at once.
+fn is_held(g: Game, at: i32) -> bool {
+    let below: i32 = at + COLS
+    if below >= g.rows * COLS { return true }
+    g.ground[below.to_u64()] != FREE
+}
+
+/// Whether no other thing is nearer than `apart` squares.
+fn is_alone(g: Game, at: i32, apart: i32) -> bool {
+    for i in 0..g.count {
+        let t: Thing = g.things[i.to_u64()]
+        let far: i32 = kit.abs(t.at % COLS - at % COLS) + kit.abs(t.at / COLS - at / COLS)
+        if t.kind != NOTHING && far < apart { return false }
+    }
+    true
+}
+
+fn put(mut g: Game, kind: i32, at: i32) {
+    if at < 0 || g.count >= THINGS || g.on[at.to_u64()] != 0 { return }
+    g.things[g.count.to_u64()] = Thing {
+        kind
+        at
+        from: at
+        done: 0
+        whole: 0
+        wait: 0
+        fell: 0
+        up: 0
+        look: g.head.below(5)
+    }
+    g.count += 1
+    g.on[at.to_u64()] = g.count.to_u8()
+}
+
+/// Which metals there are: first copper and silver, gold deep down once it has come, and iron where there are magnets.
+fn add_metal(mut g: Game, i: i32) {
+    let low: i32 = g.rows - 2
+    let kind: i32 = if g.plan.has(GOLD) && i % 4 == 2 {
+        GOLDEN
+    } else {
+        if g.plan.has(MAGNETS) && i % 4 == 0 { IRON } else { if i % 5 == 3 || i % 5 == 1 && g.garden > 6 { SILVER } else { COPPER } }
+    }
+    let high: i32 = match kind {
+        GOLDEN => g.rows * 2 / 3
+        SILVER => g.rows * 4 / 10
+        _ => 2
+    }
+    let at: i32 = -1
+    if g.garden == 1 && i == 0 {
+        // The very first copper lies right below the hill.
+        at = 4 * COLS + g.mole.home
+        g.ground[at.to_u64()] = EARTH
+        g.ground[(at + COLS).to_u64()] = EARTH
+    } else {
+        if kind == IRON { at = near_magnet(g) }
+        if at < 0 { at = find(mut g, high, low, 4) }
+    }
+    if at < 0 { return }
+    put(mut g, kind, at)
+    let above: i32 = at - COLS
+    if above / COLS > 1 && g.garden > 1 && g.head.chance(g.plan.traps, 100) && is_plain_earth(g, above) { put(mut g, PEBBLE, above) }
+}
+
+/// A place for iron, with one square of earth between it and the tunnel of a magnet: whoever digs there sees it run.
+fn near_magnet(g: Game) -> i32 {
+    for i in 0..g.count {
+        let t: Thing = g.things[i.to_u64()]
+        if t.kind == MAGNET {
+            let at: i32 = t.at + (if t.at % COLS < COLS / 2 { 4 } else { -4 })
+            if is_plain_earth(g, at) && is_held(g, at) { return at }
+        }
+    }
+    -1
+}
+
+/// Some squares of another ground.
+fn patch(mut g: Game, ground: u8, wide: i32, high: i32) {
+    let row: i32 = g.head.between(3, g.rows - high)
+    let col: i32 = g.head.between(0, COLS - wide)
+    for y in 0..high {
+        // Not quite a box.
+        let from: i32 = if y == 0 { g.head.below(2) } else { 0 }
+        for x in from..wide - (if y == high - 1 { g.head.below(2) } else { 0 }) {
+            let at: i32 = (row + y) * COLS + col + x
+            if is_plain_earth(g, at) { g.ground[at.to_u64()] = ground }
+        }
+    }
+}
+
+/// A root wanders down from somewhere, and now and then to the side.
+fn grow_root(mut g: Game) {
+    let at: i32 = g.head.between(2, g.rows - 4) * COLS + g.head.between(0, COLS - 1)
+    let side: i32 = if g.head.chance(1, 2) { 1 } else { -1 }
+    for _ in 0..g.head.between(3, 5) {
+        let is_near: bool = kit.abs(at % COLS - g.mole.home) < 2 && at / COLS < 4
+        if at / COLS > g.rows - 2 || is_near || g.ground[at.to_u64()] != EARTH { return }
+        g.ground[at.to_u64()] = ROOT
+        let to: i32 = at % COLS + side
+        at = if g.head.chance(1, 2) && to >= 0 && to < COLS { at + side } else { at + COLS }
+    }
+}
+
+/// An open shaft with a mushroom at its foot, and a pebble that it throws up again and again.
+fn add_shaft(mut g: Game) {
+    let high: i32 = g.head.between(3, 4)
+    for _ in 0..20 {
+        let foot: i32 = g.head.between(high + 2, g.rows - 1) * COLS + g.head.below(COLS)
+        let is_good: bool = kit.abs(foot % COLS - g.mole.home) > 1
+        for i in 0..high + 1 { if !is_plain_earth(g, foot - i * COLS) { is_good = false } }
+        if is_good {
+            put(mut g, MUSHROOM, foot)
+            for i in 1..high { g.ground[(foot - i * COLS).to_u64()] = FREE }
+            put(mut g, PEBBLE, foot - (high - 1) * COLS)
+            return
+        }
+    }
+}
+
+/// A magnet at the end of a tunnel. The iron comes when the way is open.
+fn add_magnet(mut g: Game) {
+    let at: i32 = find(mut g, 3, g.rows - 1, 5)
+    if at < 0 { return }
+    put(mut g, MAGNET, at)
+    let side: i32 = if at % COLS < COLS / 2 { 1 } else { -1 }
+    for i in 1i32..3 {
+        let to: i32 = at + side * i
+        if to / COLS == at / COLS && is_plain_earth(g, to) && is_held(g, to) { g.ground[to.to_u64()] = FREE }
+    }
+}
+
+fn add_snail(mut g: Game) {
+    let at: i32 = find(mut g, 4, g.rows - 2, 3)
+    if at < 0 { return }
+    put(mut g, SNAIL, at)
+    g.things[(g.count - 1).to_u64()].look = if at % COLS < COLS / 2 { 1 } else { -1 }
+}
+
+/// How many steps it takes to enter each square. What a pebble costs is up to who asks: for the
+/// search and for the other mole it is a wall, and for the robot a long scratch.
+fn costs(g: Game, pebble: i32, mut cost: [i32]) {
+    for at in 0..g.rows * COLS {
+        let here: u64 = at.to_u64()
+        let steps: i32 = match g.ground[here] {
+            EARTH => DIGS
+            ROOT => WALL
+            HARD => DIGS + CRACKS
+            CRACKED => DIGS
+            LOOSE => WALK + 1
+            _ => WALK
+        }
+        if g.on[here] != 0 && steps < WALL {
+            let kind: i32 = kind_at(g, at)
+            if is_solid(kind) { steps = WALL }
+            if kind == PEBBLE { steps = pebble }
+        }
+        if g.water > 0 && steps < WALL && is_wet(g, at) { steps += SWIMS }
+        cost[here] = steps
+    }
+}
+
+/// How many steps it is from every square to the nearest one where `far` is 0 already.
+fn spread(g: Game, cost: [i32], mut far: [i32]) {
+    let last: i32 = g.rows * COLS
+    let is_new: bool = true
+    let rounds: i32 = 0
+    while is_new && rounds < 80 {
+        is_new = false
+        rounds += 1
+        for i in 0..last {
+            // Forth and back, so that long ways are found quickly.
+            let at: i32 = if rounds & 1 == 1 { i } else { last - 1 - i }
+            let col: i32 = at % COLS
+            let least: i32 = far[at.to_u64()]
+            if col > 0 { least = kit.min(least, far[(at - 1).to_u64()] + cost[(at - 1).to_u64()]) }
+            if col < COLS - 1 { least = kit.min(least, far[(at + 1).to_u64()] + cost[(at + 1).to_u64()]) }
+            if at >= COLS { least = kit.min(least, far[(at - COLS).to_u64()] + cost[(at - COLS).to_u64()]) }
+            if at < last - COLS { least = kit.min(least, far[(at + COLS).to_u64()] + cost[(at + COLS).to_u64()]) }
+            if least < far[at.to_u64()] {
+                far[at.to_u64()] = least
+                is_new = true
+            }
+        }
+    }
+}
+
+/// Whether a thing has found its place in the garden when the plan wants it.
+fn is_there(g: Game, what: i32, kind: i32) -> bool {
+    if !g.plan.has(what) { return true }
+    for i in 0..g.count { if g.things[i.to_u64()].kind == kind { return true } }
+    false
+}
+
+/// Whether every metal can be reached from the hill without going through a pebble, and nothing is missing.
+fn can_be_done(g: Game) -> bool {
+    if !is_there(g, MUSHROOMS, MUSHROOM) || !is_there(g, MAGNETS, MAGNET) || !is_there(g, TINS, TIN) || !is_there(g, SNAILS, SNAIL) {
+        return false
+    }
+    let cost: [i32; 320] = [WALL; 320]
+    let far: [i32; 320] = [LOST; 320]
+    costs(g, WALL, mut cost)
+    far[g.mole.home.to_u64()] = 0
+    spread(g, cost, mut far)
+    let metals: i32 = 0
+    for i in 0..g.count {
+        let t: Thing = g.things[i.to_u64()]
+        if is_metal(t.kind) {
+            metals += 1
+            if far[t.at.to_u64()] >= WALL { return false }
+        }
+    }
+    metals == g.plan.metals
+}
+
+/// How many steps a straight way takes: always to the nearest metal, and home at the end.
+fn way_through(g: Game) -> i32 {
+    let cost: [i32; 320] = [WALL; 320]
+    costs(g, SCRATCHES, mut cost)
+    let is_left: [bool; 96] = [false; 96]
+    for i in 0..g.count { is_left[i.to_u64()] = is_metal(g.things[i.to_u64()].kind) }
+    let at: i32 = g.mole.home
+    let sum: i32 = 0
+    for _ in 0..g.plan.metals + 1 {
+        let far: [i32; 320] = [LOST; 320]
+        far[at.to_u64()] = 0
+        spread(g, cost, mut far)
+        let best: i32 = -1
+        for i in 0..g.count {
+            if is_left[i.to_u64()] && (best < 0 || far[g.things[i.to_u64()].at.to_u64()] < far[g.things[best.to_u64()].at.to_u64()]) { best = i }
+        }
+        if best < 0 { return sum + kit.min(far[g.mole.home.to_u64()], WALL) }
+        is_left[best.to_u64()] = false
+        at = g.things[best.to_u64()].at
+        sum += kit.min(far[at.to_u64()], WALL)
+        cost[at.to_u64()] = WALK
+    }
+    sum
+}

@@ -1,0 +1,236 @@
+// Everything that is written, and the radio that grows from garden to garden.
+
+namespace mole
+
+const NAMES: [str; 13] = [
+    "", "ROOTS", "GOLD", "RAIN", "HARD CLAY", "A RIVAL", "MUSHROOMS", "IRON", "TINS", "NIGHT", "SAND", "SNAILS", "DEEP GARDENS",
+]
+const HINTS: [str; 13] = [
+    ""
+    "TOO HARD TO DIG"
+    "DEEP DOWN, AND HEAVY"
+    "TUNNELS FILL FROM BELOW"
+    "DIG IT TWICE"
+    "BUMP IT TO GET METAL BACK"
+    "THEY THROW PEBBLES UP"
+    "IT RUNS TO THE MAGNET"
+    "HIDE FROM THE ROLLER"
+    "ONLY WHISKERS CAN SEE"
+    "IT FALLS IN BEHIND YOU"
+    "THEY STOP FOR NOBODY"
+    "TWO PICTURES HIGH"
+]
+const SAYS: [str; 10] = [
+    "", "CAUGHT!", "GO HOME!", "GOT IT BACK!", "ONE MORE HEART!", "WELL HIDDEN!", "IT PLAYS ALONG!", "THE ROLLER COMES!"
+    "RAIN! UP YOU GO", "METAL IS STOLEN!"
+]
+
+/// The line on top: hearts, what is still wanted, the garden and the seconds.
+fn paint_line(g: Game, mut pic: [u8], wall: [u8], time: i32) {
+    kit.fill(mut pic, 0, 0, kit.WIDE, 10, wall[1])
+    for x in 0i32..kit.WIDE {
+        // A border of small triangles.
+        let deep: i32 = 2 - kit.abs(x % 6 - 2)
+        kit.fill(mut pic, x, 9, 1, 1 + kit.max(deep, 0), 'W')
+    }
+    for i in 0..kit.max(HEARTS, g.hearts) {
+        if i < g.hearts { kit.draw(mut pic, 3 + i * 7, 2, HEART) } else { kit.fill(mut pic, 4 + i * 7, 4, 3, 1, wall[2]) }
+    }
+    let x: i32 = 42
+    for kind in COPPER..IRON + 1 {
+        // Only what this garden had from the start.
+        if had(g, kind) {
+            icon(mut pic, kind, x, 1, wall[1])
+            let left: i32 = g.wanted[kind.to_u64()]
+            if left > 0 {
+                kit.number(mut pic, x + 9, 1, left, 'W')
+            } else {
+                kit.line(mut pic, x + 9, 4, x + 11, 6, 'W')
+                kit.line(mut pic, x + 11, 6, x + 15, 2, 'W')
+            }
+            x += 22
+        }
+    }
+    kit.small(mut pic, 130, 2, "GARDEN", wall[2])
+    kit.small_number(mut pic, 156, 2, g.garden, 'W')
+    let seconds: i32 = (g.time_left + SECOND - 1) / SECOND
+    let is_late: bool = g.time_left < LATE && g.phase == DIG
+    if !is_late || time / 8 & 1 == 0 || g.head.calm == 1 { kit.number_end(mut pic, 188, 1, seconds, 'W') }
+}
+
+fn had(g: Game, kind: i32) -> bool { g.had & (1 << kind) != 0 }
+
+/// A piece of bare wall with a double edge and a comb around it.
+fn board(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, wall: [u8]) {
+    kit.fill(mut pic, x, y, w, h, wall[1])
+    kit.frame(mut pic, x + 1, y + 1, w - 2, h - 2, 'W')
+    kit.frame(mut pic, x + 6, y + 6, w - 12, h - 12, 'W')
+    comb(mut pic, x, y, w, h, true)
+    comb(mut pic, x, y, w, h, false)
+}
+
+/// The triangles between the two edges, above and below, or on the left and on the right.
+fn comb(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, is_flat: bool) {
+    let long: i32 = if is_flat { w } else { h }
+    let count: i32 = (long - 11) / 6
+    let from: i32 = (long - count * 6 + 1) / 2
+    for i in 0..count {
+        for k in 0i32..3 {
+            let at: i32 = from + i * 6 + k
+            if is_flat {
+                kit.fill(mut pic, x + at, y + 2 + k, 5 - k * 2, 1, 'W')
+                kit.fill(mut pic, x + at, y + h - 3 - k, 5 - k * 2, 1, 'W')
+            } else {
+                kit.fill(mut pic, x + 2 + k, y + at, 1, 5 - k * 2, 'W')
+                kit.fill(mut pic, x + w - 3 - k, y + at, 1, 5 - k * 2, 'W')
+            }
+        }
+    }
+}
+
+fn paint_words(g: Game, mut pic: [u8], wall: [u8], time: i32) {
+    if g.phase == CARD {
+        if g.plan.is_new == 1 { paint_new(g, mut pic, wall, time) } else { paint_ready(g, mut pic, wall) }
+        return
+    }
+    if g.phase == COUNT {
+        board(mut pic, 38, 52, 116, 54, wall)
+        kit.write_mid(mut pic, 96, 64, "HOME IN TIME", 'W')
+        paint_sum(g, mut pic, 78)
+        return
+    }
+    if g.phase == SUNSET {
+        board(mut pic, 26, 52, 140, 48, wall)
+        kit.huge_mid(mut pic, 96, 62, "SUNSET", 'W', wall[0])
+        kit.small_mid(mut pic, 96, 83, if g.hearts > 0 { "TOO LATE. TOMORROW IS ANOTHER DAY" } else { "THE MOLE IS TIRED NOW" }, 'W')
+        return
+    }
+    if g.words_left > 0 {
+        let words: str = SAYS[g.words.to_u64()]
+        let half: i32 = words.len().to_i32() * 3
+        kit.fill(mut pic, 96 - half - 3, 14, half * 2 + 5, 11, wall[1])
+        kit.frame(mut pic, 96 - half - 3, 14, half * 2 + 5, 11, 'W')
+        kit.write_mid(mut pic, 96, 16, words, 'W')
+    }
+    if g.garden == 1 && g.mole.steps == 0 && g.phase == DIG && g.view == 0 {
+        // The very first thing to do: down to the copper.
+        let x: i32 = g.mole.home * SQUARE + 6
+        let y: i32 = TOP + 16 + time / 8 % 3 * 2
+        for i in 0i32..5 { kit.fill(mut pic, x - 4 + i, y + 3 + i, 9 - i * 2, 1, 'W') }
+        kit.fill(mut pic, x - 1, y - 2, 3, 5, 'W')
+    }
+}
+
+/// What came together: 50 for the way home, and 2 for every second.
+fn paint_sum(g: Game, mut pic: [u8], y: i32) {
+    kit.small(mut pic, 56, y + 1, "HOME", 'W')
+    kit.number_end(mut pic, 136, y, 50, 'W')
+    kit.small(mut pic, 56, y + 11, "TIME LEFT", 'W')
+    kit.number_end(mut pic, 136, y + 10, g.bonus, 'W')
+}
+
+fn paint_ready(g: Game, mut pic: [u8], wall: [u8]) {
+    board(mut pic, 14, 46, 164, 62, wall)
+    paint_title(mut pic, 57, g.garden, wall[0])
+    kit.small_mid(mut pic, 96, 77, if g.garden == kit.LEVELS { "THE LAST METALS FOR THE RADIO" } else { "FIND ALL OF THIS, THEN GO HOME" }, wall[2])
+    let kinds: i32 = 0
+    for kind in COPPER..IRON + 1 { if had(g, kind) { kinds += 1 } }
+    let x: i32 = 96 - kinds * 14 + 2
+    for kind in COPPER..IRON + 1 {
+        if had(g, kind) {
+            kit.number(mut pic, x, 89, g.wanted[kind.to_u64()], 'W')
+            kit.dyed(mut pic, x + 8, 86, METALS[(kind - 1).to_u64()], 1, 'K', 'k')
+            x += 28
+        }
+    }
+}
+
+/// GARDEN and its number in big letters.
+fn paint_title(mut pic: [u8], y: i32, garden: i32, shade: u8) {
+    let half: i32 = (7 + kit.long(garden)) * 6
+    kit.huge_mid(mut pic, 96 - half + 36, y, "GARDEN", 'W', shade)
+    kit.huge_number_mid(mut pic, 96 + half - kit.long(garden) * 6, y, garden, 'W', shade)
+}
+
+/// The card of a garden with something new: its picture in big, its name, and a hint.
+fn paint_new(g: Game, mut pic: [u8], wall: [u8], time: i32) {
+    let new: i32 = kit.chapter(g.garden)
+    board(mut pic, 10, 36, 172, 82, wall)
+    kit.small(mut pic, 20, 46, "GARDEN", wall[2])
+    kit.small_number(mut pic, 46, 46, g.garden, 'W')
+    // NEW, in a sun of its own.
+    kit.fill(mut pic, 147, 44, 24, 11, 'W')
+    kit.write(mut pic, 150, 46, "NEW", wall[1])
+    let y: i32 = 56
+    let art: str = match new {
+        GOLD => GOLD_ART
+        RIVAL => if time / 12 & 1 == 0 { SIDE } else { SIDE_STEP }
+        MUSHROOMS => if time / 16 & 1 == 0 { MUSHROOM_ART } else { MUSHROOM_FLAT }
+        MAGNETS => MAGNET_ART
+        TINS => TIN_ART
+        SNAILS => if time / 18 & 1 == 0 { SNAIL_A } else { SNAIL_B }
+        _ => ""
+    }
+    if new == GOLD || new >= RIVAL && new <= TINS || new == SNAILS { big_art(mut pic, 78, y - 2, art, 3, wall[1], new == RIVAL) } else { paint_sign(mut pic, new, y, wall, time) }
+    kit.write_mid(mut pic, 96, 94, NAMES[new.to_u64()], 'W')
+    kit.small_mid(mut pic, 96, 104, HINTS[new.to_u64()], wall[2])
+}
+
+/// A figure a few times as big.
+fn big_art(mut pic: [u8], x: i32, y: i32, art: str, times: i32, dark: u8, is_striped: bool) {
+    let letters: [u8] = art
+    let col: i32 = 0
+    let row: i32 = 0
+    for c in letters {
+        if c == '\n' {
+            row += 1
+            col = 0
+        } else {
+            let is_stripe: bool = is_striped && (col + row) % 4 == 1
+            if c != '.' && !is_stripe { kit.fill(mut pic, x + col * times, y + row * times, times, times, if c == 'K' { dark } else { c }) }
+            col += 1
+        }
+    }
+}
+
+/// The new things that are a ground, a weather or a time of day.
+fn paint_sign(mut pic: [u8], new: i32, y: i32, wall: [u8], time: i32) {
+    kit.fill(mut pic, 60, y, 72, 34, wall[0])
+    kit.frame(mut pic, 60, y, 72, 34, 'W')
+    match new {
+        ROOTS => for i in 0i32..3 {
+            let x: i32 = 72 + i * 20
+            thick(mut pic, x, y + 1, x + 5, y + 8)
+            thick(mut pic, x + 5, y + 8, x - 1, y + 16)
+            thick(mut pic, x - 1, y + 16, x + 6, y + 24)
+            kit.line(mut pic, x + 6, y + 24, x + 2, y + 31, 'W')
+            kit.line(mut pic, x + 6, y + 8, x + 12, y + 5, 'W')
+            kit.line(mut pic, x, y + 16, x - 7, y + 13, 'W')
+            kit.line(mut pic, x + 6, y + 24, x + 12, y + 27, 'W')
+        }
+        RAIN => {
+            kit.draw(mut pic, 66, y + 3, CLOUD)
+            kit.draw(mut pic, 104, y + 5, CLOUD)
+            for i in 0i32..18 { kit.fill(mut pic, 65 + i * 7 % 64, y + 13 + (time / 2 + i * 5) % 16, 1, 3, 'W') }
+        }
+        CLAY => {
+            for i in 0i32..5 { clay(mut pic, 66 + i * 12, y + 5, 'W', i == 2) }
+            for i in 0i32..5 { clay(mut pic, 66 + i * 12, y + 17, 'W', false) }
+        }
+        NIGHT => {
+            kit.disc(mut pic, 78, y + 16, 10, 'W')
+            kit.disc(mut pic, 83, y + 13, 8, wall[0])
+            for i in 0i32..9 { kit.dot(mut pic, 94 + i * 11 % 34, y + 4 + i * 7 % 26, 'W') }
+            stars(mut pic, 112, y + 14, 20)
+        }
+        SAND => for row in 0i32..2 { for col in 0i32..5 { sand(mut pic, 66 + col * 12, y + 5 + row * 12, 'W') } }
+        _ => {
+            // Two gardens on top of each other, and the way down.
+            kit.frame(mut pic, 88, y + 3, 16, 14, 'W')
+            kit.frame(mut pic, 88, y + 16, 16, 14, 'W')
+            kit.fill(mut pic, 95, y + 7, 2, 14, 'W')
+            for i in 0i32..4 { kit.fill(mut pic, 92 + i, y + 21 + i, 8 - i * 2, 1, 'W') }
+        }
+    }
+}
+
