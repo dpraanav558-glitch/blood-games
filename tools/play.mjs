@@ -4,10 +4,13 @@
 //   node arcade/tools/play.mjs NAME --quick    fewer games, for while one works on it
 //   node arcade/tools/play.mjs NAME --at 7:900 one big picture of the robot's game with seed 7 after 900 steps
 //   node arcade/tools/play.mjs NAME --every 60 a sheet with a picture every 60 steps instead of spread over the game
+//   node arcade/tools/play.mjs NAME --moments 3,5,9
+//                                              a sheet of the moments just after these sounds (see kit/head.blood)
+//   node arcade/tools/play.mjs NAME --cover    the cover from about.json in big. --cover 7,900,48,36 tries another one
 //
 // It ends with 1 when something is wrong.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { COLOURS, facts, HERE, HIGH, Play, png, sheet, WIDE } from "./file.mjs";
 
@@ -22,6 +25,44 @@ const MINUTE = 60 * 60;
 const faults = new Set();
 const fault = (text) => faults.add(text);
 const seconds = (steps) => `${(steps / 60).toFixed(0)} s`;
+
+if (flag("--moments")) {
+  const kinds = value("--moments").split(",").map(Number);
+  const play = new Play(name, Number(value("--seed") ?? 7));
+  const seen = kinds.map(() => 0);
+  const [due, images, said] = [new Map(), [], []];
+  while (images.length < 9 && play.steps < 4 * MINUTE && !play.head().over) {
+    play.step(...play.robot());
+    const { sound } = play.head();
+    for (const one of [sound & 0xffff, sound >>> 16]) {
+      const at = kinds.indexOf(one >> 8);
+      if (at >= 0 && (seen[at] += 1) <= Math.ceil(9 / kinds.length)) due.set(play.steps + 4, one >> 8);
+    }
+    if (due.has(play.steps)) {
+      images.push(play.image());
+      said.push(`sound ${due.get(play.steps)} at step ${play.steps}`);
+    }
+  }
+  const file = new URL(`${name}-moments.png`, out);
+  writeFileSync(file, sheet(images, 3, 3));
+  console.log(`${fileURLToPath(file)}: ${said.join(", ")}`);
+  process.exit(0);
+}
+
+if (flag("--cover")) {
+  const about = JSON.parse(readFileSync(new URL(`games/${name}/about.json`, HERE), "utf8"));
+  const other = value("--cover")?.split(",").map(Number);
+  const [seed, steps, left, top] = other?.length === 4 ? other : about.cover;
+  const play = new Play(name, seed);
+  while (play.steps < steps && !play.head().over) play.step(...play.robot());
+  const image = play.image();
+  const cover = new Uint8Array(96 * 72);
+  for (let y = 0; y < 72; y++) cover.set(image.subarray((top + y) * WIDE + left, (top + y) * WIDE + left + 96), y * 96);
+  const file = new URL(`${name}-cover.png`, out);
+  writeFileSync(file, png(cover, 96, 72, 5));
+  console.log(fileURLToPath(file), play.steps < steps ? `(the game ended after ${play.steps} steps)` : "");
+  process.exit(0);
+}
 
 if (value("--at")) {
   const [seed, steps] = value("--at").split(":").map(Number);
