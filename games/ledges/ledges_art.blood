@@ -1,0 +1,927 @@
+// What Ledge by Ledge looks like: folded paper diorama.
+//
+// Every mountain, ledge, cloud, guest, card and the goat itself is made of crisp flat facets and triangles with a lit
+// side, a shaded side, and straight paper-stage cast shadows. No outlines and no dithering.
+
+namespace ledges
+
+/// One palette per chapter (13 chapters, climbs 1..100+):
+/// [0] sky, [1] far lit, [2] far shade, [3] mid lit, [4] mid shade, [5] near lit, [6] near shade,
+/// [7] ledge top, [8] ledge lit, [9] ledge shade, [10] hud paper, [11] hud text.
+const LOOKS: [[u8; 12]; 13] = [
+    b"cleNjhvhjvlx", // 0  Morning Meadow
+    b"lcsjhhfSTtlx", // 1  Sunlit Pasture
+    b"NlcIUvfhIUlx", // 2  Cool Pines
+    b"cwNjhIUjhvlx", // 3  Clover Ridge
+    b"ZwcsAdgegdlx", // 4  Steam Valley
+    b"ZleAdgdeAdlx", // 5  Old Rock
+    b"cWZZcsbWcslx", // 6  Snow Line
+    b"lWcsbTtlSTlx", // 7  Alpine Pass
+    b"WZcCsbWCCblx", // 8  Glacier Wall
+    b"cWCCsbiWCIlx", // 9  Blue Ice
+    b"PWZZAqpWPJlx", // 10 Above Clouds
+    b"AZAVQdxZcsQx", // 11 Twilight Mist
+    b"QViibnxWZsQW", // 12 Starry Peak
+]
+
+const ZONES: [str; 13] = [
+    "MORNING MEADOW", "SUNLIT PASTURE", "COOL PINES", "CLOVER RIDGE", "STEAM VALLEY", "OLD ROCK", "SNOW LINE",
+    "ALPINE PASS", "GLACIER WALL", "BLUE ICE", "ABOVE CLOUDS", "TWILIGHT MIST", "STARRY PEAK",
+]
+
+const NEWS: [str; 13] = [
+    "", "CRUMBLY LEDGES", "ICE SLABS", "BUMBLE BEES", "HOT SPRINGS", "WIND GAPS", "SNOW DRIFTS", "MARMOTS",
+    "SNOWBALLS", "BIG BIRD", "PAPER LANTERNS", "MOUNTAIN FOG", "AVALANCHE",
+]
+
+const HINTS: [str; 13] = [
+    "", "ONE HOP, THEN THEY UNFOLD", "THEY SLIDE TO AND FRO", "BOUNCE ON TOP OR DODGE", "STEAM THROWS YOU HIGH",
+    "GUSTS PUSH YOU SIDEWAYS", "SWALLOW HALF YOUR JUMP", "WHISTLE, THEN POP OUT", "WATCH THEM ROLL DOWN",
+    "ITS SHADOW COMES FIRST", "RIDE THEM UPWARD", "LEDGES SHOW WHEN NEAR", "RISES BELOW. KEEP CLIMBING",
+]
+
+// Folded paper goat, 16 by 14 dots, facing right. No outlines: white lit paper (W), shaded paper (e/l),
+// brown folded horns & hooves (T/u), eye (n), and bright red scarf (R/r).
+const GOAT_RISE: str = """
+    ........TT......
+    .......T.uT.....
+    ........WWWW....
+    .......WWWWnW...
+    ......eWWWWWW...
+    ...rRRlWWWW.....
+    ..RRrrWWWWW.....
+    ..r..WWWWee.....
+    .....WWWeee.....
+    ....WW..ee......
+    ....W....e......
+    ....u....u......
+    ................
+    ................
+    """
+
+const GOAT_FLOAT: str = """
+    ................
+    ........TT......
+    .......T.uT.....
+    ........WWWW....
+    .......WWWWnW...
+    ..rRRReWWWWWW...
+    .RRrrrWWWWWW....
+    .....WWWWeee....
+    ....WWWWeeee....
+    ....W..e..W.....
+    ....u..u..u.....
+    ................
+    ................
+    ................
+    """
+
+const GOAT_FALL: str = """
+    ..r.............
+    ..RR....TT......
+    ...rR..T.uT.....
+    ....rR..WWWW....
+    .....rRWWWWnW...
+    ......eWWWWWW...
+    .....WWWWWW.....
+    ....WWWWeee.....
+    ....WWW.eee.....
+    ...WW....ee.....
+    ...W......e.....
+    ...u......u.....
+    ................
+    ................
+    """
+
+const GOAT_LAND: str = """
+    ................
+    ................
+    ................
+    ........TT......
+    .......T.uT.....
+    ........WWWW....
+    ..rRR..WWWWnW...
+    .RRrrrWWWWWWW...
+    .....WWWWeeee...
+    ....WWWWWeeee...
+    ...WW....ee.....
+    ...u......u.....
+    ................
+    ................
+    """
+
+// Folded origami heart (left half R, right half r) for the HUD.
+const HEART_PAPER: str = """
+    .RR.rr.
+    RRRrrrr
+    RRRrrrr
+    .RRrrr.
+    ..Rrr..
+    ...r...
+    """
+
+/// Draws a flat filled triangle with sharp straight edges.
+fn tri(mut pic: [u8], ax: i32, ay: i32, bx: i32, by: i32, cx: i32, cy: i32, c: u8) {
+    let x0: i32 = ax
+    let y0: i32 = ay
+    let x1: i32 = bx
+    let y1: i32 = by
+    let x2: i32 = cx
+    let y2: i32 = cy
+    if y0 > y1 { let tx: i32 = x0; let ty: i32 = y0; x0 = x1; y0 = y1; x1 = tx; y1 = ty }
+    if y1 > y2 { let tx: i32 = x1; let ty: i32 = y1; x1 = x2; y1 = y2; x2 = tx; y2 = ty }
+    if y0 > y1 { let tx: i32 = x0; let ty: i32 = y0; x0 = x1; y0 = y1; x1 = tx; y1 = ty }
+    if y0 == y2 { return }
+    let top: i32 = kit.max(y0, 0)
+    let bot: i32 = kit.min(y2, kit.HIGH - 1)
+    let h_all: i32 = y2 - y0
+    for y in top..bot + 1 {
+        let xa: i32 = x0 + (x2 - x0) * (y - y0) / h_all
+        let xb: i32 = if y < y1 {
+            if y1 == y0 { x1 } else { x0 + (x1 - x0) * (y - y0) / (y1 - y0) }
+        } else {
+            if y2 == y1 { x1 } else { x1 + (x2 - x1) * (y - y1) / (y2 - y1) }
+        }
+        let lx: i32 = kit.min(xa, xb)
+        let rx: i32 = kit.max(xa, xb)
+        kit.fill(mut pic, lx, y, rx - lx + 1, 1, c)
+    }
+}
+
+/// A straight-edged paper-stage cast shadow (no checkerboard dithering).
+fn paper_shadow(mut pic: [u8], x: i32, y: i32, w: i32, h: i32) {
+    let top: i32 = kit.max(y, TOP)
+    let bot: i32 = kit.min(y + h, kit.HIGH)
+    if top < bot { kit.dim(mut pic, x, top, w, bot - top, 1) }
+}
+
+fn zone_of(level: i32) -> u64 {
+    if level <= kit.LEVELS { kit.chapter(level).to_u64() } else { (kit.hash(level * 7) % 13).to_u64() }
+}
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    if g.scene > 0 {
+        paint_scene(g, mut pic)
+        return
+    }
+    let ch: u64 = zone_of(g.climb_num)
+    let pal: [u8; 12] = LOOKS[ch]
+    let time: i32 = g.head.time.to_i32()
+
+    // Sky and distant paper mountain backdrop.
+    paint_sky(g, mut pic, pal, ch, time)
+    paint_mountains(g, mut pic, pal, ch)
+
+    // Wind band indicators behind ledges.
+    if g.wind_dir != 0 { paint_wind(g, mut pic, time) }
+
+    // Unfolding sheets of broken crumbly ledges.
+    paint_unfolds(g, mut pic)
+
+    // Ledges, grass tufts, alpine flower, and summit hut.
+    paint_ledges(g, mut pic, pal, time)
+
+    // Mountain guests (bees, marmots, snowballs, big bird).
+    paint_foes(g, mut pic, time)
+
+    // Folded paper goat.
+    if g.dying < 36 { paint_goat(g, mut pic, time) }
+
+    // Mountain fog overlay when active.
+    if has_feature(g.plan, NEW_FOG) { paint_fog(g, mut pic, pal) }
+
+    // Rising folded-paper avalanche wall.
+    if has_feature(g.plan, NEW_AVAL) && g.aval_active == 1 { paint_avalanche(g, mut pic, time) }
+
+    // Paper confetti sparks and floating score numbers.
+    g.sparks.paint(mut pic)
+    g.points.paint(mut pic)
+
+    if g.shaking > 0 && g.head.calm == 0 {
+        kit.shake(mut pic, kit.cos(time * 95) / 110, kit.sin(time * 75) / 110)
+    }
+
+    // Top folded-paper status strip.
+    paint_hud(g, mut pic, pal, ch)
+
+    // Folded banners (SUPER JUMP, 1UP, FLOWER) and level intro / clear cards.
+    if g.banner_left > 0 { paint_banner(g, mut pic) }
+    if g.clear_timer > 0 { paint_clear_card(g, mut pic) }
+    if g.card_steps > 0 { paint_intro_card(g, mut pic, pal, ch, time) }
+}
+
+fn paint_sky(g: Game, mut pic: [u8], pal: [u8; 12], ch: u64, time: i32) {
+    let sky: u8 = pal[0]
+    kit.fill(mut pic, 0, TOP, kit.WIDE, kit.HIGH - TOP, sky)
+
+    // Subtle folded sky horizon strip (one crisp lighter/darker paper band, no dithering).
+    let band_c: u8 = if ch == 12 { 'V' } else { if ch == 10 { 'q' } else { kit.lighter(sky) } }
+    if band_c != sky {
+        tri(mut pic, 0, 56, 192, 44, 192, 144, band_c)
+        tri(mut pic, 0, 56, 0, 144, 192, 144, band_c)
+    }
+
+    // Stars & origami crescent moon on Starry Peak / Twilight Mist.
+    if ch >= 11 {
+        let star_count: i32 = if ch == 12 { 16 } else { 8 }
+        for i in 0i32..star_count {
+            let sx: i32 = (kit.hash(i * 31 + 7) % 184).to_i32() + 4
+            let sy: i32 = (kit.hash(i * 53 + 13) % 62).to_i32() + TOP + 4
+            let sc: u8 = if (i + time / 24) % 3 == 0 { 'Y' } else { 'W' }
+            kit.dot(mut pic, sx, sy, sc)
+            if i % 3 == 0 {
+                kit.dot(mut pic, sx - 1, sy, sc)
+                kit.dot(mut pic, sx + 1, sy, sc)
+                kit.dot(mut pic, sx, sy - 1, sc)
+                kit.dot(mut pic, sx, sy + 1, sc)
+            }
+        }
+        // Folded geometric diamond moon.
+        if ch == 12 {
+            tri(mut pic, 164, 22, 174, 30, 164, 38, 'Y')
+            tri(mut pic, 164, 22, 156, 30, 164, 38, 'z')
+            tri(mut pic, 167, 24, 175, 30, 167, 36, sky)
+        }
+    } else {
+        // Folded geometric paper clouds drifting slowly across the sky.
+        let drift: i32 = if g.head.calm == 1 { 0 } else { time / 14 }
+        for i in 0i32..3 {
+            let cx: i32 = kit.around(i * 68 + 18 + drift, 224) - 20
+            let cy: i32 = TOP + 12 + (i % 2) * 16 + (((g.cam_y >> 8) / 14) % 12)
+            let cloud_top: u8 = if ch == 10 { 'W' } else { 'w' }
+            let cloud_bot: u8 = if ch == 10 { 'Z' } else { 'l' }
+            tri(mut pic, cx - 14, cy + 4, cx - 2, cy - 6, cx + 10, cy + 4, cloud_top)
+            tri(mut pic, cx + 2, cy + 4, cx + 12, cy - 3, cx + 22, cy + 4, cloud_top)
+            tri(mut pic, cx - 14, cy + 4, cx + 22, cy + 4, cx + 4, cy + 8, cloud_bot)
+        }
+    }
+}
+
+/// Three parallax tiers of folded paper mountains: each peak has a sunlit left triangle and a shaded right triangle.
+fn paint_mountains(g: Game, mut pic: [u8], pal: [u8; 12], ch: u64) {
+    let cam: i32 = g.cam_y >> 8
+    // Far tier (slowest, palest).
+    let far_off: i32 = (cam / 12) % 24
+    paint_peak(mut pic, 36, 48 + far_off, 58, 96, pal[1], pal[2], ch >= 6)
+    paint_peak(mut pic, 118, 40 + far_off, 66, 104, pal[1], pal[2], ch >= 6)
+    paint_peak(mut pic, 182, 54 + far_off, 50, 90, pal[1], pal[2], ch >= 6)
+
+    // Mid tier.
+    let mid_off: i32 = (cam / 6) % 28
+    paint_peak(mut pic, 12, 74 + mid_off, 54, 80, pal[3], pal[4], ch >= 5 && ch <= 9)
+    paint_peak(mut pic, 86, 68 + mid_off, 60, 84, pal[3], pal[4], ch >= 5 && ch <= 9)
+    paint_peak(mut pic, 162, 72 + mid_off, 56, 82, pal[3], pal[4], ch >= 5 && ch <= 9)
+
+    // Near tier (deepest colour, fastest parallax).
+    let near_off: i32 = (cam / 3) % 34
+    paint_peak(mut pic, 46, 98 + near_off, 52, 62, pal[5], pal[6], false)
+    paint_peak(mut pic, 140, 94 + near_off, 58, 66, pal[5], pal[6], false)
+
+    // Folded paper pines on lower zones (meadow & pines).
+    if ch <= 3 {
+        let tree_y: i32 = 128 + near_off / 2
+        paint_pine(mut pic, 18, tree_y, 12, pal[5], pal[6])
+        paint_pine(mut pic, 174, tree_y - 4, 14, pal[5], pal[6])
+    }
+}
+
+fn paint_peak(mut pic: [u8], px: i32, py: i32, half_w: i32, h: i32, lit: u8, shade: u8, snow_cap: bool) {
+    let base_y: i32 = py + h
+    // Slight ridge crease offset makes the paper fold feel crisp and dimensional.
+    let ridge_x: i32 = px + half_w / 7
+    tri(mut pic, px, py, px - half_w, base_y, ridge_x, base_y, lit)
+    tri(mut pic, px, py, ridge_x, base_y, px + half_w, base_y, shade)
+    if snow_cap {
+        let cap_h: i32 = h / 4
+        let cap_w: i32 = half_w / 4
+        tri(mut pic, px, py, px - cap_w, py + cap_h, px + cap_w / 4, py + cap_h - 2, 'W')
+        tri(mut pic, px, py, px + cap_w / 4, py + cap_h - 2, px + cap_w, py + cap_h, 'Z')
+    }
+}
+
+fn paint_pine(mut pic: [u8], x: i32, y: i32, h: i32, lit: u8, shade: u8) {
+    let w: i32 = h / 2 + 2
+    tri(mut pic, x, y - h, x - w, y, x, y, lit)
+    tri(mut pic, x, y - h, x, y, x + w, y, shade)
+    tri(mut pic, x, y - h - 5, x - w + 2, y - h / 2, x, y - h / 2, lit)
+    tri(mut pic, x, y - h - 5, x, y - h / 2, x + w - 2, y - h / 2, shade)
+}
+
+fn paint_wind(g: Game, mut pic: [u8], time: i32) {
+    let top_sy: i32 = screen_y(g, g.wind_y1 * 256)
+    let bot_sy: i32 = screen_y(g, g.wind_y0 * 256)
+    if bot_sy < TOP || top_sy > kit.HIGH { return }
+    let lo: i32 = kit.max(top_sy, TOP + 4)
+    let hi: i32 = kit.min(bot_sy, kit.HIGH - 4)
+    if hi <= lo { return }
+
+    // Flying triangular paper flakes showing the exact wind direction.
+    let dir: i32 = g.wind_dir
+    for i in 0i32..7 {
+        let wy: i32 = g.wind_y0 + (g.wind_y1 - g.wind_y0) * (i + 1) / 8
+        let sy: i32 = screen_y(g, wy * 256)
+        if sy >= TOP + 3 && sy <= kit.HIGH - 4 {
+            let fx: i32 = kit.around(i * 37 + time * dir * 2, kit.WIDE)
+            tri(mut pic, fx, sy - 2, fx + dir * 6, sy, fx, sy + 2, 'W')
+            kit.line(mut pic, fx - dir * 6, sy, fx - dir * 1, sy, 'c')
+        }
+    }
+    // Folded paper wind arrows on the screen edges.
+    let mid_y: i32 = (lo + hi) / 2
+    let edge_x: i32 = if dir > 0 { 4 } else { kit.WIDE - 5 }
+    tri(mut pic, edge_x, mid_y - 4, edge_x + dir * 6, mid_y, edge_x, mid_y + 4, 'C')
+}
+
+fn paint_unfolds(g: Game, mut pic: [u8]) {
+    for u in g.unfolds {
+        if u.left <= 0 { continue }
+        let x: i32 = (u.x >> 8) + u.w / 2
+        let y: i32 = screen_y(g, u.y)
+        if y < TOP - 10 || y > kit.HIGH + 10 { continue }
+        let hw: i32 = u.w / 2
+        let tilt: i32 = kit.sin(u.left * 12) / 48
+        // Unfolded flat diamond sheet fluttering downward with lit & shaded halves.
+        tri(mut pic, x - hw, y + tilt, x, y - 4, x + hw, y - tilt, 'l')
+        tri(mut pic, x - hw, y + tilt, x + hw, y - tilt, x, y + 5, 'e')
+    }
+}
+
+fn paint_ledges(g: Game, mut pic: [u8], pal: [u8; 12], time: i32) {
+    let fog_on: bool = has_feature(g.plan, NEW_FOG)
+    let gy_dot: i32 = g.gy >> 8
+
+    for i in 0i32..g.ledge_count {
+        let l: Ledge = g.ledges[i.to_u64()]
+        if l.kind == L_CRUMBLE && l.state > 0 { continue }
+        let sy: i32 = screen_y(g, l.y * 256)
+        if sy < TOP - 28 || sy > kit.HIGH + 16 { continue }
+        let lx: i32 = l.x >> 8
+        let w: i32 = l.w
+
+        // Fog hides distant ledges as faint ghost-paper creases until the goat is near.
+        let is_fogged: bool = fog_on && l.kind != L_SUMMIT && kit.abs(l.y - gy_dot) > g.plan.fog_near
+        if is_fogged {
+            kit.fill(mut pic, lx + 4, sy, w - 8, 2, pal[1])
+            continue
+        }
+
+        // Straight paper-stage cast shadow below and slightly right.
+        paper_shadow(mut pic, lx + 2, sy + 5, w - 1, 3)
+
+        match l.kind {
+            L_SUMMIT => paint_summit_ledge(mut pic, lx, sy, w, time)
+            L_CRUMBLE => paint_crumble_ledge(mut pic, lx, sy, w)
+            L_ICE => paint_ice_ledge(mut pic, lx, sy, w, l.vx)
+            L_SPRING => paint_spring_ledge(mut pic, lx, sy, w, l.state, time)
+            L_SNOW => paint_snow_ledge(mut pic, lx, sy, w)
+            L_LANTERN => paint_lantern_ledge(mut pic, lx, sy, w, time)
+            _ => paint_firm_ledge(mut pic, lx, sy, w, pal)
+        }
+
+        // Snacks & surprise flower on top of the ledge.
+        if l.item == I_GRASS {
+            paint_grass_tuft(mut pic, lx + l.item_x, sy, time + i * 17)
+        } else {
+            if l.item == I_FLOWER {
+                paint_flower(mut pic, lx + l.item_x, sy, time)
+            }
+        }
+    }
+}
+
+/// Firm folded paper shelf: crisp top strip + 2 faceted bevel triangles meeting at an angled fold.
+fn paint_firm_ledge(mut pic: [u8], x: i32, y: i32, w: i32, pal: [u8; 12]) {
+    let mid: i32 = x + w * 3 / 5
+    kit.fill(mut pic, x + 1, y, w - 2, 2, pal[7])
+    tri(mut pic, x, y + 2, mid, y + 2, x + 3, y + 6, pal[8])
+    tri(mut pic, mid, y + 2, x + 3, y + 6, mid - 2, y + 6, pal[8])
+    tri(mut pic, mid, y + 2, x + w, y + 2, mid - 2, y + 6, pal[9])
+    tri(mut pic, x + w, y + 2, mid - 2, y + 6, x + w - 3, y + 6, pal[9])
+}
+
+/// Crumbly ledge: warm folded paper with a clear serrated/perforated V-notch crease in the middle.
+fn paint_crumble_ledge(mut pic: [u8], x: i32, y: i32, w: i32) {
+    let mid: i32 = x + w / 2
+    kit.fill(mut pic, x + 1, y, w / 2 - 2, 2, 'z')
+    kit.fill(mut pic, mid + 2, y, w - w / 2 - 3, 2, 'a')
+    // Left folded half + right folded half separated by a crisp triangular tear notch.
+    tri(mut pic, x, y + 2, mid - 1, y + 2, x + 3, y + 6, 'S')
+    tri(mut pic, mid - 1, y + 2, x + 3, y + 6, mid - 3, y + 6, 'T')
+    tri(mut pic, mid + 1, y + 2, x + w, y + 2, mid + 3, y + 6, 'T')
+    tri(mut pic, x + w, y + 2, mid + 3, y + 6, x + w - 3, y + 6, 't')
+    // Tiny fold-score marks.
+    kit.dot(mut pic, mid, y + 1, 't')
+    kit.dot(mut pic, mid, y + 3, 'u')
+}
+
+/// Ice slab: pointed crystalline paper boat/prism with directional glide chevrons.
+fn paint_ice_ledge(mut pic: [u8], x: i32, y: i32, w: i32, vx: i32) {
+    let mid: i32 = x + w / 2
+    // Pointed ends make ice instantly distinct even without colour.
+    tri(mut pic, x - 2, y + 2, x + 4, y, x + 4, y + 5, 'W')
+    tri(mut pic, x + w + 2, y + 2, x + w - 4, y, x + w - 4, y + 5, 's')
+    kit.fill(mut pic, x + 4, y, w - 8, 2, 'W')
+    tri(mut pic, x + 4, y + 2, mid, y + 2, x + 4, y + 6, 'C')
+    tri(mut pic, mid, y + 2, x + 4, y + 6, mid, y + 6, 'c')
+    tri(mut pic, mid, y + 2, x + w - 4, y + 2, mid, y + 6, 's')
+    tri(mut pic, x + w - 4, y + 2, mid, y + 6, x + w - 4, y + 6, 'b')
+    // Tiny directional triangle on top-center.
+    let d: i32 = if vx >= 0 { 1 } else { -1 }
+    tri(mut pic, mid - d * 2, y + 1, mid + d * 2, y + 3, mid - d * 2, y + 5, 'W')
+}
+
+/// Hot spring ledge: folded warm bowl with rising triangular white/cyan paper steam plumes.
+fn paint_spring_ledge(mut pic: [u8], x: i32, y: i32, w: i32, pulse: i32, time: i32) {
+    let mid: i32 = x + w / 2
+    // Rising angular paper steam wedges.
+    let lift: i32 = (time / 3) % 10 + (if pulse > 0 { 6 } else { 0 })
+    tri(mut pic, mid - 6, y - 1 - lift / 2, mid - 3, y - 8 - lift / 2, mid, y - 1 - lift / 2, 'W')
+    tri(mut pic, mid + 1, y - 2 - (lift + 5) % 9, mid + 4, y - 9 - (lift + 5) % 9, mid + 7, y - 2 - (lift + 5) % 9, 'c')
+    // Warm folded basin rim.
+    kit.fill(mut pic, x + 1, y, w - 2, 2, 'C')
+    tri(mut pic, x, y + 2, mid, y + 2, x + 4, y + 7, 'O')
+    tri(mut pic, mid, y + 2, x + 4, y + 7, mid, y + 7, 'o')
+    tri(mut pic, mid, y + 2, x + w, y + 2, mid, y + 7, 'E')
+    tri(mut pic, x + w, y + 2, mid, y + 7, x + w - 4, y + 7, 't')
+}
+
+/// Snow drift: fluffy triangular folded white & pale-blue snow peaks along the top.
+fn paint_snow_ledge(mut pic: [u8], x: i32, y: i32, w: i32) {
+    let mid: i32 = x + w / 2
+    // Three folded snow mounds across the top edge.
+    tri(mut pic, x, y + 2, x + w / 4, y - 3, mid, y + 2, 'W')
+    tri(mut pic, mid, y + 2, x + w * 3 / 4, y - 3, x + w, y + 2, 'W')
+    tri(mut pic, x + w / 4, y - 3, mid, y + 2, x + w / 3, y + 2, 'Z')
+    tri(mut pic, x + w * 3 / 4, y - 3, x + w, y + 2, x + w * 5 / 6, y + 2, 'Z')
+    // Thick shaded snow pillow underside.
+    tri(mut pic, x, y + 2, mid, y + 2, x + 3, y + 7, 'c')
+    tri(mut pic, mid, y + 2, x + w, y + 2, mid, y + 7, 's')
+    tri(mut pic, x + w, y + 2, mid, y + 7, x + w - 3, y + 7, 's')
+    tri(mut pic, x + 3, y + 7, mid, y + 2, mid, y + 7, 'c')
+}
+
+/// Paper lantern: glowing accordion-folded diamond lantern with a triangular paper tassel.
+fn paint_lantern_ledge(mut pic: [u8], x: i32, y: i32, w: i32, time: i32) {
+    let mid: i32 = x + w / 2
+    let glow_c: u8 = if (time / 10) & 1 == 0 { 'z' } else { 'Y' }
+    kit.fill(mut pic, x + 2, y, w - 4, 2, 'u')
+    // Accordion folded lantern body hanging below the perch bar.
+    tri(mut pic, x + 2, y + 2, mid, y + 2, x, y + 6, 'Y')
+    tri(mut pic, x, y + 6, mid, y + 2, mid, y + 10, glow_c)
+    tri(mut pic, x, y + 6, mid, y + 10, x + 4, y + 10, 'O')
+    tri(mut pic, mid, y + 2, x + w - 2, y + 2, x + w, y + 6, 'O')
+    tri(mut pic, mid, y + 2, x + w, y + 6, mid, y + 10, 'o')
+    tri(mut pic, x + w, y + 6, mid, y + 10, x + w - 4, y + 10, 'r')
+    // Little folded tassel.
+    tri(mut pic, mid, y + 10, mid - 2, y + 15, mid + 2, y + 15, 'R')
+}
+
+/// Summit ledge with the folded paper Mountain Hut and fluttering Flag!
+fn paint_summit_ledge(mut pic: [u8], x: i32, y: i32, w: i32, time: i32) {
+    // Wide lush green-and-stone folded summit terrace.
+    let mid: i32 = x + w / 2
+    kit.fill(mut pic, x, y, w, 3, 'j')
+    tri(mut pic, x, y + 3, mid, y + 3, x + 6, y + 10, 'h')
+    tri(mut pic, mid, y + 3, x + 6, y + 10, mid, y + 10, 'v')
+    tri(mut pic, mid, y + 3, x + w, y + 3, mid, y + 10, 'T')
+    tri(mut pic, x + w, y + 3, mid, y + 10, x + w - 6, y + 10, 't')
+
+    // Lush tufts of best grass along the left side.
+    paint_grass_tuft(mut pic, x + 12, y, time)
+    paint_grass_tuft(mut pic, x + 24, y, time + 12)
+
+    // Folded Alpine Hut on the right half of the summit.
+    let hx: i32 = x + w - 36
+    let hy: i32 = y
+    paper_shadow(mut pic, hx + 2, hy - 14, 24, 14)
+    // Cream folded walls (lit left, shaded right).
+    kit.fill(mut pic, hx, hy - 14, 14, 14, 'l')
+    kit.fill(mut pic, hx + 14, hy - 14, 10, 14, 'e')
+    // Cozy door & warm window.
+    kit.fill(mut pic, hx + 4, hy - 8, 5, 8, 't')
+    kit.fill(mut pic, hx + 16, hy - 10, 5, 5, 'Y')
+    // Steep two-tone folded paper triangular roof.
+    tri(mut pic, hx - 4, hy - 13, hx + 12, hy - 26, hx + 12, hy - 13, 'R')
+    tri(mut pic, hx + 12, hy - 26, hx + 28, hy - 13, hx + 12, hy - 13, 'r')
+
+    // Flagpole & fluttering triangular red/gold paper flag!
+    let fx: i32 = x + w - 6
+    let wave: i32 = kit.sin(time * 8) / 140
+    kit.fill(mut pic, fx, hy - 26, 2, 26, 'T')
+    tri(mut pic, fx + 2, hy - 26, fx + 14, hy - 22 + wave, fx + 2, hy - 18, 'R')
+    tri(mut pic, fx + 2, hy - 24, fx + 9, hy - 22 + wave, fx + 2, hy - 20, 'Y')
+}
+
+/// Three crisp angled green paper strips fanning upward.
+fn paint_grass_tuft(mut pic: [u8], x: i32, y: i32, phase: i32) {
+    let sway: i32 = kit.sin(phase * 4) / 180
+    tri(mut pic, x - 2, y, x - 5 + sway, y - 8, x, y - 1, 'h')
+    tri(mut pic, x - 1, y, x + sway, y - 10, x + 2, y, 'j')
+    tri(mut pic, x + 1, y, x + 5 + sway, y - 7, x + 3, y, 'v')
+}
+
+/// Surprise alpine origami star-flower (100 points).
+fn paint_flower(mut pic: [u8], x: i32, y: i32, time: i32) {
+    let bob: i32 = kit.sin(time * 5) / 180
+    // Folded green leaves + stem.
+    kit.fill(mut pic, x, y - 7, 1, 7, 'v')
+    tri(mut pic, x, y - 2, x - 5, y - 5, x, y - 4, 'h')
+    tri(mut pic, x + 1, y - 2, x + 5, y - 5, x + 1, y - 4, 'v')
+    // Four angular origami petals + golden center.
+    let fy: i32 = y - 9 + bob
+    tri(mut pic, x, fy - 4, x - 3, fy, x + 3, fy, 'M')
+    tri(mut pic, x, fy + 4, x - 3, fy, x + 3, fy, 'J')
+    tri(mut pic, x - 5, fy, x, fy - 2, x, fy + 2, 'P')
+    tri(mut pic, x + 5, fy, x, fy - 2, x, fy + 2, 'M')
+    kit.fill(mut pic, x - 1, fy - 1, 2, 2, 'Y')
+}
+
+fn paint_foes(g: Game, mut pic: [u8], time: i32) {
+    for i in 0u64..12 {
+        let f: Foe = g.foes[i]
+        if f.kind == F_NONE { continue }
+        let fx: i32 = f.x >> 8
+        let sy: i32 = screen_y(g, f.y)
+
+        if f.kind == F_BEE {
+            let bob: i32 = kit.sin(f.timer * 5) / 64
+            let by: i32 = sy - bob
+            if by < TOP - 10 || by > kit.HIGH + 10 { continue }
+            let d: i32 = if f.vx >= 0 { 1 } else { -1 }
+            // Flapping triangular white paper wings.
+            let wing_up: i32 = if (time / 3) & 1 == 0 { -7 } else { -3 }
+            tri(mut pic, fx - 2, by - 2, fx - 6, by + wing_up, fx + 1, by - 2, 'W')
+            tri(mut pic, fx + 1, by - 2, fx + 5, by + wing_up, fx + 4, by - 2, 'c')
+            // Folded diamond bee body with crisp yellow & dark navy facets.
+            tri(mut pic, fx - 6, by, fx, by - 4, fx, by + 4, 'Y')
+            tri(mut pic, fx + 6, by, fx, by - 4, fx, by + 4, 'O')
+            kit.fill(mut pic, fx - 2, by - 3, 2, 6, 'n')
+            kit.fill(mut pic, fx + 1, by - 3, 2, 6, 'n')
+            // Little face dot.
+            kit.dot(mut pic, fx + d * 4, by - 1, 'k')
+        } else {
+            if f.kind == F_MARMOT {
+                if sy < TOP - 12 || sy > kit.HIGH + 12 { continue }
+                // Angular dark folded burrow opening on the ledge.
+                tri(mut pic, fx - 7, sy, fx, sy - 4, fx + 7, sy, 'x')
+                if f.state == 1 {
+                    // Whistling warning! Clear folded exclamation + sound wedges.
+                    let pulse: i32 = (time / 4) & 1
+                    tri(mut pic, fx - 3, sy - 1, fx, sy - 5, fx + 3, sy - 1, 'T')
+                    tri(mut pic, fx - 1, sy - 12 - pulse, fx + 2, sy - 12 - pulse, fx, sy - 7 - pulse, 'R')
+                    kit.dot(mut pic, fx, sy - 5 - pulse, 'R')
+                    if pulse == 0 {
+                        kit.line(mut pic, fx - 6, sy - 8, fx - 4, sy - 10, 'Y')
+                        kit.line(mut pic, fx + 6, sy - 8, fx + 4, sy - 10, 'Y')
+                    }
+                } else {
+                    if f.state == 2 {
+                        // Popped-out folded paper marmot!
+                        tri(mut pic, fx - 5, sy, fx - 4, sy - 10, fx, sy, 'T')
+                        tri(mut pic, fx + 5, sy, fx + 4, sy - 10, fx, sy, 't')
+                        tri(mut pic, fx - 4, sy - 10, fx, sy - 13, fx + 4, sy - 10, 'S')
+                        tri(mut pic, fx - 4, sy - 10, fx - 5, sy - 13, fx - 2, sy - 11, 'u')
+                        tri(mut pic, fx + 4, sy - 10, fx + 5, sy - 13, fx + 2, sy - 11, 'u')
+                        kit.dot(mut pic, fx - 2, sy - 8, 'k')
+                        kit.dot(mut pic, fx + 2, sy - 8, 'k')
+                        kit.fill(mut pic, fx - 1, sy - 5, 2, 2, 'W')
+                    }
+                }
+            } else {
+                if f.kind == F_BALL {
+                    if sy < TOP - 10 || sy > kit.HIGH + 10 { continue }
+                    // Rotating faceted folded paper snowball.
+                    let spin: i32 = (f.timer / 4) & 1
+                    if spin == 0 {
+                        tri(mut pic, fx, sy - 5, fx - 5, sy, fx, sy + 5, 'W')
+                        tri(mut pic, fx, sy - 5, fx + 5, sy, fx, sy + 5, 'c')
+                        tri(mut pic, fx, sy, fx + 5, sy, fx, sy + 5, 's')
+                    } else {
+                        kit.fill(mut pic, fx - 4, sy - 4, 8, 8, 'W')
+                        tri(mut pic, fx - 4, sy - 4, fx + 4, sy - 4, fx + 4, sy + 4, 'c')
+                        tri(mut pic, fx, sy, fx + 4, sy + 4, fx - 4, sy + 4, 's')
+                    }
+                } else {
+                    if f.kind == F_BIRD {
+                        if sy < TOP - 14 || sy > kit.HIGH + 14 { continue }
+                        let d: i32 = f.home
+                        if f.state == 1 {
+                            // Crisp folded shadow gliding ahead of the bird + warning arrow at screen edge.
+                            let sx: i32 = if d > 0 { f.timer * kit.WIDE / 52 } else { kit.WIDE - f.timer * kit.WIDE / 52 }
+                            paper_shadow(mut pic, sx - 12, sy - 2, 24, 5)
+                            let ax: i32 = if d > 0 { 5 } else { kit.WIDE - 6 }
+                            if (time / 5) & 1 == 0 {
+                                tri(mut pic, ax, sy - 5, ax + d * 8, sy, ax, sy + 5, 'R')
+                            }
+                        } else {
+                            // Sweeping origami eagle!
+                            let flap: i32 = if (time / 5) & 1 == 0 { -9 } else { 7 }
+                            // Big folded wings.
+                            tri(mut pic, fx - 10, sy + flap, fx, sy - 2, fx + 3, sy + 2, 't')
+                            tri(mut pic, fx + 10, sy + flap, fx, sy - 2, fx - 3, sy + 2, 'T')
+                            // Body & golden beak.
+                            tri(mut pic, fx - d * 9, sy + 1, fx + d * 8, sy - 2, fx + d * 8, sy + 3, 'u')
+                            tri(mut pic, fx + d * 8, sy - 2, fx + d * 13, sy, fx + d * 8, sy + 2, 'Y')
+                            kit.dot(mut pic, fx + d * 6, sy - 1, 'W')
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn paint_goat(g: Game, mut pic: [u8], time: i32) {
+    // Blink gently during invulnerability frames (or tint warm when calm).
+    if g.safe > 0 && g.head.calm == 0 && (g.safe / 4) & 1 == 1 { return }
+
+    let gx: i32 = g.gx >> 8
+    let sy: i32 = screen_y(g, g.gy)
+
+    // Subtle super-jump folded chevron aura behind the goat.
+    if g.super_left > 0 || g.super_ready == 1 {
+        let pulse: u8 = if (time / 4) & 1 == 0 { 'Y' } else { 'G' }
+        tri(mut pic, gx, sy - 18, gx - 9, sy - 6, gx + 9, sy - 6, pulse)
+    }
+
+    let art: str = if g.squish > 0 {
+        GOAT_LAND
+    } else {
+        if g.vy > 220 || g.super_left > 0 {
+            GOAT_RISE
+        } else {
+            if g.vy < -220 { GOAT_FALL } else { GOAT_FLOAT }
+        }
+    }
+    let dx: i32 = gx - 8
+    let dy: i32 = sy - 12
+    kit.facing(mut pic, dx, dy, art, g.face)
+    // Draw wrapped duplicate when crossing screen edge so wrapping looks seamless.
+    if dx < 0 { kit.facing(mut pic, dx + kit.WIDE, dy, art, g.face) }
+    if dx + 16 > kit.WIDE { kit.facing(mut pic, dx - kit.WIDE, dy, art, g.face) }
+}
+
+fn paint_fog(g: Game, mut pic: [u8], pal: [u8; 12]) {
+    let gy_sy: i32 = screen_y(g, g.gy)
+    let near: i32 = g.plan.fog_near
+    let fog_c: u8 = if pal[0] == 'Q' { 'V' } else { 'Z' }
+    // Folded diagonal fog triangles over upper/lower out-of-range zones.
+    if gy_sy - near > TOP {
+        let h: i32 = gy_sy - near - TOP
+        tri(mut pic, 0, TOP, 192, TOP, 120, TOP + h, fog_c)
+        tri(mut pic, 0, TOP, 120, TOP + h, 0, TOP + h - 6, kit.lighter(fog_c))
+        tri(mut pic, 192, TOP, 192, TOP + h - 4, 120, TOP + h, fog_c)
+    }
+}
+
+fn paint_avalanche(g: Game, mut pic: [u8], time: i32) {
+    let ay: i32 = screen_y(g, g.aval_y)
+    if ay > kit.HIGH + 12 { return }
+    let base: i32 = kit.clamp(ay, TOP + 10, kit.HIGH + 6)
+    // Solid cascading bed of snow below the ridge.
+    kit.fill(mut pic, 0, base + 6, kit.WIDE, kit.HIGH - base, 'c')
+    // Rolling folded white & ice triangles along the crest.
+    let shift: i32 = if g.head.calm == 1 { 0 } else { (time / 2) % 24 }
+    for i in -1i32..10 {
+        let px: i32 = i * 24 + shift
+        let peak_h: i32 = 10 + (kit.hash(i * 19 + time / 8) % 6).to_i32()
+        tri(mut pic, px - 14, base + 8, px, base - peak_h, px + 2, base + 8, 'W')
+        tri(mut pic, px, base - peak_h, px + 2, base + 8, px + 16, base + 8, 'Z')
+        tri(mut pic, px - 8, base + 12, px + 6, base - 2, px + 18, base + 12, 'C')
+    }
+}
+
+/// Top folded-paper HUD bar (12 dots high): hearts, grass belly (5 leaves), Climb #, and altitude bar to hut.
+fn paint_hud(g: Game, mut pic: [u8], pal: [u8; 12], ch: u64) {
+    let bg: u8 = pal[10]
+    let fold: u8 = kit.darker(bg)
+    let ink: u8 = pal[11]
+    kit.fill(mut pic, 0, 0, kit.WIDE, TOP - 1, bg)
+    kit.fill(mut pic, 0, TOP - 1, kit.WIDE, 1, fold)
+    // Crisp cast shadow onto the sky below the header bar.
+    kit.dim(mut pic, 0, TOP, kit.WIDE, 1, 1)
+
+    // Folded origami hearts.
+    let lost_c: u8 = if ch >= 11 { 'd' } else { 'g' }
+    kit.row_of(mut pic, 4, 3, HEART_PAPER, g.hearts, MAX_HEARTS, lost_c)
+
+    // Five folded grass-belly triangles (light up green/gold as you eat tufts).
+    for i in 0i32..5 {
+        let tx: i32 = 46 + i * 7
+        let filled: bool = g.super_ready == 1 || g.super_left > 0 || i < g.belly
+        let c: u8 = if g.super_ready == 1 || g.super_left > 0 { 'Y' } else { if filled { 'h' } else { fold } }
+        tri(mut pic, tx, 9, tx + 3, 2, tx + 6, 9, c)
+    }
+
+    // Climb number.
+    kit.small(mut pic, 88, 3, "CLIMB", if ch >= 11 { 'Z' } else { 'd' })
+    kit.small_number(mut pic, 111, 3, g.climb_num, if ch >= 11 { 'W' } else { ink })
+
+    // Compact climb progress bar up to a tiny folded hut icon.
+    let bx: i32 = 132
+    let bw: i32 = 44
+    kit.bar(mut pic, bx, 4, bw, 4, g.best_y, kit.max(g.goal_y, 1), 'h', fold)
+    // Tiny folded hut at the right end of the bar.
+    tri(mut pic, bx + bw + 3, 5, bx + bw + 7, 1, bx + bw + 11, 5, 'R')
+    kit.fill(mut pic, bx + bw + 4, 5, 6, 5, 'e')
+
+    // Avalanche hurry tag.
+    if g.aval_active == 1 && (g.gy - g.aval_y) < 56 * 256 && ((g.head.time / 8) & 1 == 0 || g.head.calm == 1) {
+        kit.fill(mut pic, 132, TOP + 2, 56, 9, 'R')
+        kit.small_mid(mut pic, 160, TOP + 4, "AVALANCHE!", 'W')
+    }
+}
+
+/// Crisp folded paper card with a dog-ear corner fold and straight paper-stage shadow.
+fn paint_paper_card(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, paper: u8, shade: u8) {
+    paper_shadow(mut pic, x + 3, y + 3, w, h)
+    // Main sheet with top-right corner cut for the dog-ear fold.
+    kit.fill(mut pic, x, y, w - 8, h, paper)
+    kit.fill(mut pic, x + w - 8, y + 8, 8, h - 8, paper)
+    // Subtle vertical center fold crease (left lit, right gently shaded).
+    kit.fill(mut pic, x + w / 2, y, 1, h, shade)
+    // Bottom folded lip.
+    kit.fill(mut pic, x, y + h - 2, w, 2, shade)
+    // Folded dog-ear triangle at top-right.
+    tri(mut pic, x + w - 8, y, x + w - 8, y + 8, x + w, y + 8, shade)
+}
+
+fn paint_intro_card(g: Game, mut pic: [u8], pal: [u8; 12], ch: u64, time: i32) {
+    let level: i32 = g.climb_num
+    let is_new: bool = kit.is_new(level)
+    let cx: i32 = 96
+    let card_x: i32 = 16
+    let card_w: i32 = 160
+
+    if is_new {
+        let what: i32 = kit.chapter(level)
+        let card_y: i32 = 24
+        let card_h: i32 = 66
+        paint_paper_card(mut pic, card_x, card_y, card_w, card_h, 'l', 'e')
+        // Red folded NEW ribbon tab.
+        kit.fill(mut pic, card_x + 6, card_y + 5, 22, 9, 'R')
+        kit.small(mut pic, card_x + 11, card_y + 7, "NEW", 'W')
+        kit.write(mut pic, card_x + 33, card_y + 6, NEWS[what.to_u64()], 'n')
+
+        // Preview box showing the new folded-paper mechanic clearly.
+        paint_new_preview(mut pic, card_x + 10, card_y + 20, what, pal, time)
+        kit.small(mut pic, card_x + 48, card_y + 25, "CLIMB", 'd')
+        kit.small_number(mut pic, card_x + 72, card_y + 25, level, 'n')
+        kit.small(mut pic, card_x + 48, card_y + 34, ZONES[ch], 'b')
+        kit.small_mid(mut pic, cx, card_y + 53, HINTS[what.to_u64()], 'n')
+    } else {
+        // Compact folded card in the upper half so the mountain, ledges and hopping goat shine below.
+        let card_y: i32 = 24
+        let card_h: i32 = 44
+        paint_paper_card(mut pic, 26, card_y, 140, card_h, 'l', 'e')
+        // Big folded title: "CLIMB N"
+        let digits: i32 = kit.long(level)
+        let total_w: i32 = (6 + digits) * 12
+        let left: i32 = cx - total_w / 2
+        kit.huge_mid(mut pic, left + 30, card_y + 6, "CLIMB", 'n', 'g')
+        kit.huge_number_mid(mut pic, left + 66 + digits * 6, card_y + 6, level, 'R', 'e')
+        kit.small_mid(mut pic, cx, card_y + 26, ZONES[ch], 'b')
+        kit.small_mid(mut pic, cx, card_y + 35, "GET READY", 'v')
+    }
+}
+
+/// Preview icon (32x24) for each of the 12 new mechanics on its NEW folded card.
+fn paint_new_preview(mut pic: [u8], x: i32, y: i32, what: i32, pal: [u8; 12], time: i32) {
+    kit.fill(mut pic, x, y, 32, 24, pal[0])
+    match what {
+        NEW_CRUMBLE => paint_crumble_ledge(mut pic, x + 2, y + 10, 28)
+        NEW_ICE => paint_ice_ledge(mut pic, x + 3, y + 10, 26, 100)
+        NEW_BEE => {
+            let bx: i32 = x + 16
+            let by: i32 = y + 13
+            tri(mut pic, bx - 2, by - 2, bx - 6, by - 7, bx + 1, by - 2, 'W')
+            tri(mut pic, bx + 1, by - 2, bx + 5, by - 7, bx + 4, by - 2, 'c')
+            tri(mut pic, bx - 6, by, bx, by - 4, bx, by + 4, 'Y')
+            tri(mut pic, bx + 6, by, bx, by - 4, bx, by + 4, 'O')
+            kit.fill(mut pic, bx - 2, by - 3, 2, 6, 'n')
+            kit.fill(mut pic, bx + 1, by - 3, 2, 6, 'n')
+        }
+        NEW_SPRING => paint_spring_ledge(mut pic, x + 3, y + 14, 26, 10, time)
+        NEW_WIND => {
+            tri(mut pic, x + 4, y + 6, x + 14, y + 8, x + 4, y + 10, 'W')
+            tri(mut pic, x + 14, y + 13, x + 26, y + 15, x + 14, y + 17, 'C')
+        }
+        NEW_SNOW => paint_snow_ledge(mut pic, x + 3, y + 12, 26)
+        NEW_MARMOT => {
+            let mx: i32 = x + 16
+            let my: i32 = y + 20
+            tri(mut pic, mx - 8, my, mx, my - 4, mx + 8, my, 'x')
+            tri(mut pic, mx - 5, my, mx - 4, my - 10, mx, my, 'T')
+            tri(mut pic, mx + 5, my, mx + 4, my - 10, mx, my, 't')
+            tri(mut pic, mx - 4, my - 10, mx, my - 13, mx + 4, my - 10, 'S')
+            kit.dot(mut pic, mx - 2, my - 8, 'k')
+            kit.dot(mut pic, mx + 2, my - 8, 'k')
+        }
+        NEW_BALL => {
+            let bx: i32 = x + 16
+            let by: i32 = y + 12
+            tri(mut pic, bx, by - 6, bx - 6, by, bx, by + 6, 'W')
+            tri(mut pic, bx, by - 6, bx + 6, by, bx, by + 6, 'c')
+            tri(mut pic, bx, by, bx + 6, by, bx, by + 6, 's')
+        }
+        NEW_BIRD => {
+            let bx: i32 = x + 16
+            let by: i32 = y + 13
+            tri(mut pic, bx - 11, by - 7, bx, by - 1, bx + 3, by + 2, 't')
+            tri(mut pic, bx + 11, by - 7, bx, by - 1, bx - 3, by + 2, 'T')
+            tri(mut pic, bx - 8, by + 1, bx + 8, by - 2, bx + 8, by + 3, 'u')
+            tri(mut pic, bx + 8, by - 2, bx + 13, by, bx + 8, by + 2, 'Y')
+        }
+        NEW_LANTERN => paint_lantern_ledge(mut pic, x + 5, y + 5, 22, time)
+        NEW_FOG => {
+            tri(mut pic, x, y + 4, x + 32, y + 4, x + 16, y + 16, 'Z')
+            tri(mut pic, x, y + 12, x + 32, y + 12, x + 22, y + 22, 'W')
+            kit.fill(mut pic, x + 6, y + 18, 20, 2, 'A')
+        }
+        _ => {
+            tri(mut pic, x, y + 24, x + 10, y + 6, x + 20, y + 24, 'W')
+            tri(mut pic, x + 12, y + 24, x + 22, y + 9, x + 32, y + 24, 'Z')
+            tri(mut pic, x + 4, y + 24, x + 16, y + 13, x + 28, y + 24, 'C')
+        }
+    }
+}
+
+fn paint_banner(g: Game, mut pic: [u8]) {
+    let text: str = match g.banner_kind {
+        BANNER_SUPER => "SUPER JUMP!"
+        BANNER_1UP => "EXTRA HEART!"
+        _ => "ALPINE FLOWER +100"
+    }
+    let bg: u8 = match g.banner_kind {
+        BANNER_SUPER => 'h'
+        BANNER_1UP => 'R'
+        _ => 'M'
+    }
+    let w: i32 = text.len().to_i32() * 4 + 10
+    let x: i32 = 96 - w / 2
+    paper_shadow(mut pic, x + 2, TOP + 5, w, 9)
+    kit.fill(mut pic, x, TOP + 3, w, 9, bg)
+    kit.small_mid(mut pic, 96, TOP + 5, text, 'W')
+}
+
+fn paint_clear_card(g: Game, mut pic: [u8]) {
+    paint_paper_card(mut pic, 36, 22, 120, 34, 'l', 'e')
+    kit.write_mid(mut pic, 96, 27, "HUT REACHED!", 'v')
+    if g.clear_timer <= 54 {
+        kit.small(mut pic, 46, 38, "HEARTS BONUS", 'n')
+        kit.small_number_end(mut pic, 146, 38, g.hearts * 25, 'o')
+    }
+    if g.clear_timer <= 34 && g.hurt_this_climb == 0 {
+        kit.small(mut pic, 46, 46, "CLEAN CLIMB", 'v')
+        kit.small_number_end(mut pic, 146, 46, 50, 'v')
+    }
+}
+
+/// After Climb 100: the very top and the best grass in the world, then an even higher mountain appears behind it!
+fn paint_scene(g: Game, mut pic: [u8]) {
+    let t: i32 = g.scene
+    // Clear alpine sky shifting to golden-rose dawn as the bigger peak rises.
+    let sky: u8 = if t > 180 { 'P' } else { 'c' }
+    kit.fill(mut pic, 0, 0, kit.WIDE, kit.HIGH, sky)
+
+    // The even higher folded mountain rising majestically behind the clouds after t = 140!
+    if t > 130 {
+        let rise: i32 = kit.clamp((t - 130) * 65 / 120, 0, 65)
+        let peak_y: i32 = 82 - rise
+        paint_peak(mut pic, 110, peak_y, 88, 120, 'W', 'Z', true)
+        paint_peak(mut pic, 44, peak_y + 24, 62, 100, 'c', 's', true)
+        // Cloud collar hiding its base.
+        tri(mut pic, 0, 88, 48, 76, 96, 88, 'W')
+        tri(mut pic, 76, 88, 134, 74, 192, 88, 'W')
+        kit.fill(mut pic, 0, 88, kit.WIDE, 20, 'Z')
+    } else {
+        paint_peak(mut pic, 48, 46, 56, 76, 'l', 'e', true)
+        paint_peak(mut pic, 146, 50, 56, 72, 'l', 'e', true)
+    }
+
+    // Current summit peak covered in the best emerald-and-gold folded grass.
+    tri(mut pic, 18, 114, 96, 82, 96, 114, 'h')
+    tri(mut pic, 96, 82, 174, 114, 96, 114, 'v')
+    kit.fill(mut pic, 0, 114, kit.WIDE, 30, 'f')
+    for i in 0i32..7 {
+        let gx: i32 = 60 + i * 12
+        paint_grass_tuft(mut pic, gx, 94 + kit.abs(gx - 96) / 4, t + i * 9)
+    }
+
+    // Goat stands proudly on the peak, takes a bite at t = 60..110, then looks up!
+    let hop: i32 = if t > 60 && t < 110 { kit.abs(kit.sin(t * 10)) / 80 } else { 0 }
+    let pose: str = if t > 65 && t < 105 { GOAT_LAND } else { GOAT_FLOAT }
+    kit.facing(mut pic, 88, 74 - hop, pose, 1)
+
+    // Folded story card at the foot of the scene.
+    paint_paper_card(mut pic, 10, 112, 172, 28, 'l', 'e')
+    if t > 20 {
+        kit.write_mid(mut pic, 96, 116, "THE VERY TOP!", 'v')
+    }
+    if t > 75 && t <= 185 {
+        kit.small_mid(mut pic, 96, 127, "THE BEST GRASS IN THE WORLD", 'n')
+    }
+    if t > 185 {
+        kit.small_mid(mut pic, 96, 127, "BUT LOOK, A HIGHER ONE BEHIND IT!", 'R')
+    }
+}

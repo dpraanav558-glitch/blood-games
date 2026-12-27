@@ -1,0 +1,136 @@
+// What a careful mountain goat player would press: steers to the best reachable ledge, chases snacks when safe,
+// and dodges mountain guests.
+
+namespace ledges
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+    if g.head.over == 1 || g.dying > 0 || g.clear_timer > 0 || g.scene > 0 || g.card_steps > 0 { return 0 }
+
+    let gx: i32 = g.gx >> 8
+    let gy: i32 = g.gy >> 8
+
+    // While riding a paper lantern, stay centered on it until it launches.
+    if g.riding >= 0 {
+        let l: Ledge = g.ledges[g.riding.to_u64()]
+        let tx: i32 = (l.x >> 8) + l.w / 2
+        return steer_to(g, gx, tx)
+    }
+
+    // Estimate the apex altitude of the current jump so we only aim for ledges we can actually land on.
+    let apex: i32 = if g.super_left > 0 {
+        kit.min(g.goal_y + 12, gy + g.super_left * 2)
+    } else {
+        if g.vy > 0 {
+            gy + (g.vy * g.vy) / (2 * GRAV * 256)
+        } else {
+            gy
+        }
+    }
+
+    // Immediate hazard dodge when airborne and close to a non-stompable threat (or approaching from below).
+    let dodge: u32 = dodge_foes(g, gx, gy)
+    if dodge != 0 { return dodge }
+
+    // Score every valid ledge we can land on during this arc.
+    let best_x: i32 = -1
+    let best_score: i32 = -999999
+
+    for i in 0i32..g.ledge_count {
+        let l: Ledge = g.ledges[i.to_u64()]
+        if l.kind == L_CRUMBLE && l.state > 0 { continue }
+        // Must be below our apex (with 3-dot safety margin) and above the bottom of the screen.
+        if l.y > apex - 3 { continue }
+        if screen_y(g, l.y * 256) > kit.HIGH + 6 { continue }
+        // When rising, skip ledges far below us unless nothing higher exists.
+        if l.y < gy - 68 { continue }
+
+        // Predict ice slab x roughly 18 steps ahead.
+        let pred_x: i32 = l.x >> 8
+        if l.kind == L_ICE {
+            pred_x = kit.clamp((l.x + l.vx * 18) >> 8, 6, kit.WIDE - 6 - l.w)
+        }
+        let cx: i32 = pred_x + l.w / 2
+        let dx: i32 = kit.abs(wrap_dx(gx, cx))
+
+        // Estimate steps until we fall down to l.y.
+        let fall_h: i32 = kit.max(apex - l.y, 1)
+        let t_up: i32 = if g.vy > 0 { g.vy / GRAV } else { 0 }
+        let t_down: i32 = kit.root(fall_h * 512 / GRAV)
+        let avail_steps: i32 = t_up + t_down
+        let max_reach: i32 = avail_steps * 2 + l.w / 2 + 4
+        if dx > max_reach { continue }
+
+        // Check if a marmot is dangerously popped out on this ledge.
+        let marmot_danger: bool = has_active_marmot(g, i)
+
+        let sc: i32 = l.y * 12 - dx * 2
+        if l.kind == L_SUMMIT { sc += 1200 }
+        if l.kind == L_SPRING { sc += 260 }
+        if l.kind == L_LANTERN { sc += 140 }
+        if l.kind == L_SNOW { sc -= 35 }
+        if l.is_main == 1 { sc += 45 }
+        if l.item == I_FLOWER { sc += 220 }
+        if l.item == I_GRASS { sc += 95 }
+        if marmot_danger { sc -= 280 }
+
+        // Strongly prefer climbing higher than our current ledge unless falling low.
+        if l.y > gy - 4 { sc += 120 }
+
+        if sc > best_score {
+            best_score = sc
+            best_x = cx
+        }
+    }
+
+    // Fallback: steer toward the nearest main ledge if nothing scored (e.g. during super jump near summit).
+    if best_x < 0 {
+        let near_d: i32 = 99999
+        for i in 0i32..g.ledge_count {
+            let l: Ledge = g.ledges[i.to_u64()]
+            if l.kind == L_CRUMBLE && l.state > 0 { continue }
+            let d: i32 = kit.abs(l.y - gy)
+            if d < near_d {
+                near_d = d
+                best_x = (l.x >> 8) + l.w / 2
+            }
+        }
+    }
+
+    if best_x < 0 { return 0 }
+    steer_to(g, gx, best_x)
+}
+
+fn has_active_marmot(g: Game, ledge_idx: i32) -> bool {
+    for f in g.foes {
+        if f.kind == F_MARMOT && f.home == ledge_idx && f.state >= 1 { return true }
+    }
+    false
+}
+
+fn dodge_foes(g: Game, gx: i32, gy: i32) -> u32 {
+    if g.super_left > 0 || g.safe > 10 { return 0 }
+    for f in g.foes {
+        if f.kind == F_NONE || f.state < 2 { continue }
+        let fx: i32 = (f.x + f.vx * 5) >> 8
+        let fy: i32 = f.y >> 8
+        let dx: i32 = wrap_dx(gx, fx)
+        let dy: i32 = fy - (gy + 6)
+        // If we are above a stompable bee/marmot/bird and falling, no need to dodge.
+        let stompable: bool = f.kind != F_BALL
+        if stompable && g.vy <= 0 && gy >= fy - 1 { continue }
+        // If danger is close horizontally and vertically, sidestep away!
+        if kit.abs(dx) < 18 && kit.abs(dy) < 18 {
+            return if dx >= 0 { kit.LEFT } else { kit.RIGHT }
+        }
+    }
+    0
+}
+
+fn steer_to(g: Game, gx: i32, target_x: i32) -> u32 {
+    // Lead slightly against our own horizontal velocity so we don't overshoot narrow ledges.
+    let pred_gx: i32 = kit.around(gx + (g.vx >> 6), kit.WIDE)
+    let dx: i32 = wrap_dx(pred_gx, target_x)
+    if dx > 4 { return kit.RIGHT }
+    if dx < -4 { return kit.LEFT }
+    0
+}

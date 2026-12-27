@@ -1,0 +1,832 @@
+// Ledge by Ledge: a mountain goat hops up a folded paper mountain in search of the best grass at the very top.
+//
+// Coordinates: x is 0..192 dots (wrapping around left/right), y is altitude in dots increasing upward from 0 at the
+// foot of each Climb. Most positions and speeds are stored in 1/256 of a dot.
+
+namespace ledges
+
+const START_HEARTS: i32 = 3
+const MAX_HEARTS: i32 = 4
+const EXTRA_AT: u32 = 5000
+
+const GRAV: i32 = 34
+const JUMP_V: i32 = 985
+const SNOW_V: i32 = 760
+const SPRING_V: i32 = 1440
+const MAX_FALL: i32 = -1220
+const MAX_VX: i32 = 576
+const ACCEL: i32 = 96
+const FRIC: i32 = 56
+
+const DYING_STEPS: i32 = 64
+const CLEAR_STEPS: i32 = 72
+const SCENE_STEPS: i32 = 440
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+
+    /// The climb currently built and painted (may lag head.level by 1 during clear_timer).
+    climb_num: i32
+    goal_y: i32
+    ledge_count: i32
+    ledges: [Ledge; 80] = [no_ledge(); 80]
+    foe_count: i32
+    foes: [Foe; 12] = [no_foe(); 12]
+    unfolds: [Unfold; 8] = [no_unfold(); 8]
+
+    /// Goat position and velocity in 1/256 dots (gy increases upward).
+    gx: i32
+    gy: i32
+    vx: i32
+    vy: i32
+    /// -1 left, 1 right.
+    face: i32
+    /// Landing squash frames.
+    squish: i32
+
+    /// Camera bottom-reference altitude in 1/256 dots.
+    cam_y: i32
+    /// Highest altitude reached in this climb, in dots.
+    best_y: i32
+    /// Total dots climbed in prior climbs, for continuous mark in metres.
+    prior_dots: i32
+    climb_time: i32
+
+    hearts: i32
+    safe: i32
+    extra_given: i32
+    /// Grass tufts eaten toward next super jump (0..4).
+    belly: i32
+    /// 1 when 5 tufts are eaten and the next jump will be a giant super jump.
+    super_ready: i32
+    /// Steps left in the giant super jump.
+    super_left: i32
+    /// Ledge index when riding a paper lantern, else -1.
+    riding: i32
+    ride_left: i32
+    combo: i32
+    hurt_this_climb: i32
+
+    /// Wind band altitude range (dots) and direction (-1, 0, 1).
+    wind_dir: i32
+    wind_y0: i32
+    wind_y1: i32
+
+    /// Avalanche altitude in 1/256 dots and whether it has started rising.
+    aval_y: i32
+    aval_active: i32
+
+    /// Timers for dynamic guests.
+    ball_timer: i32
+    bird_timer: i32
+
+    /// Level intro card countdown, clear celebration, extra life banner, shake, dying, and summit ending scene.
+    card_steps: i32
+    card_total: i32
+    clear_timer: i32
+    banner_kind: i32
+    banner_left: i32
+    shaking: i32
+    dying: i32
+    scene: i32
+    refold_flash: i32
+}
+
+const BANNER_SUPER: i32 = 1
+const BANNER_1UP: i32 = 2
+const BANNER_FLOWER: i32 = 3
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(14)
+    g.points.start()
+
+    g.climb_num = g.head.level.to_i32()
+    g.prior_dots = 0
+    g.hearts = START_HEARTS
+    g.extra_given = 0
+    g.belly = 0
+    g.super_ready = 0
+    g.banner_kind = 0
+    g.banner_left = 0
+    g.shaking = 0
+    g.dying = 0
+    g.scene = 0
+    g.head.mark = 0
+
+    make_climb(mut g)
+}
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    if g.head.over == 1 { return }
+
+    g.sparks.step()
+    g.points.step()
+    step_unfolds(mut g)
+    g.shaking = kit.max(g.shaking - 1, 0)
+    g.banner_left = kit.max(g.banner_left - 1, 0)
+    g.refold_flash = kit.max(g.refold_flash - 1, 0)
+
+    // Ending scene after Climb 100.
+    if g.scene > 0 {
+        g.scene += 1
+        g.head.tempo = 100
+        if g.scene == 70 { g.head.say(kit.PICK, 76) }
+        if g.scene == 140 { g.head.say(kit.FANFARE, 72) }
+        let skip: bool = g.scene > 90 && (g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH))
+        if skip || g.scene > SCENE_STEPS {
+            g.scene = 0
+            g.climb_num = g.head.level.to_i32()
+            make_climb(mut g)
+        }
+        return
+    }
+
+    // Dying sequence so the player sees the last heart lost before the end card.
+    if g.dying > 0 {
+        g.dying += 1
+        g.head.tempo = 100
+        if g.dying >= DYING_STEPS { g.head.over = 1 }
+        return
+    }
+
+    // Hut celebration and bonus tally after winning a climb.
+    if g.clear_timer > 0 {
+        step_clear(mut g)
+        return
+    }
+
+    // Intro card: goat bounces cheerfully on the starting meadow while the folded card shows.
+    if g.card_steps > 0 {
+        g.card_steps -= 1
+        step_idle_hop(mut g)
+        let elapsed: i32 = g.card_total - g.card_steps
+        if elapsed > 14 && (g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH)) {
+            g.card_steps = 0
+        }
+        return
+    }
+
+    g.climb_time += 1
+    g.safe = kit.max(g.safe - 1, 0)
+    g.squish = kit.max(g.squish - 1, 0)
+
+    step_ledges(mut g)
+    step_goat(mut g)
+    step_foes(mut g)
+    step_avalanche(mut g)
+    update_tempo(mut g)
+    check_extra_life(mut g)
+}
+
+fn step_idle_hop(mut g: Game) {
+    g.vy -= GRAV
+    g.gy += g.vy
+    if g.gy <= 0 {
+        g.gy = 0
+        g.vy = 560
+        g.squish = 5
+    }
+    g.squish = kit.max(g.squish - 1, 0)
+}
+
+fn step_clear(mut g: Game) {
+    g.clear_timer -= 1
+    // Goat dances happily on the summit meadow beside the hut.
+    g.vy -= GRAV
+    g.gy += g.vy
+    if g.gy <= g.goal_y * 256 {
+        g.gy = g.goal_y * 256
+        g.vy = 520
+        g.squish = 4
+    }
+    g.squish = kit.max(g.squish - 1, 0)
+
+    // Tick bonus points visibly during the celebration.
+    if g.clear_timer == 54 {
+        let heart_pts: i32 = g.hearts * 25
+        add_points(mut g, heart_pts, 96, 54, 'Y')
+        g.head.say(kit.PICK, 72)
+    }
+    if g.clear_timer == 34 && g.hurt_this_climb == 0 {
+        add_points(mut g, 50, 96, 44, 'G')
+        g.head.say(kit.GOOD, 79)
+    }
+    if g.clear_timer == 0 {
+        if g.climb_num == kit.LEVELS {
+            g.scene = 1
+        } else {
+            g.climb_num = g.head.level.to_i32()
+            make_climb(mut g)
+        }
+    }
+}
+
+fn step_unfolds(mut g: Game) {
+    for i in 0u64..8 {
+        if g.unfolds[i].left > 0 {
+            g.unfolds[i].left -= 1
+            g.unfolds[i].y -= 280
+            g.unfolds[i].x += g.unfolds[i].vx + kit.sin(g.unfolds[i].left * 14) / 2
+        }
+    }
+}
+
+fn spawn_unfold(mut g: Game, lx: i32, ly: i32, w: i32) {
+    for i in 0u64..8 {
+        if g.unfolds[i].left == 0 {
+            g.unfolds[i] = Unfold {
+                x: lx
+                y: ly * 256
+                w: w
+                vx: g.head.between(-60, 60)
+                left: 42
+            }
+            return
+        }
+    }
+}
+
+fn step_ledges(mut g: Game) {
+    for i in 0i32..g.ledge_count {
+        let l: Ledge = g.ledges[i.to_u64()]
+        if l.kind == L_ICE {
+            l.x += l.vx
+            let min_x: i32 = 6 * 256
+            let max_x: i32 = (kit.WIDE - 6 - l.w) * 256
+            if l.x < min_x {
+                l.x = min_x
+                l.vx = kit.abs(l.vx)
+            }
+            if l.x > max_x {
+                l.x = max_x
+                l.vx = -kit.abs(l.vx)
+            }
+            g.ledges[i.to_u64()] = l
+        } else {
+            if l.kind == L_CRUMBLE && l.state > 0 {
+                // Refold after 2.5 seconds so the player can never get soft-locked below a broken bridge.
+                l.state -= 1
+                g.ledges[i.to_u64()] = l
+            } else {
+                if l.kind == L_LANTERN {
+                    // Gently rise and loop over a 44-dot vertical stroke.
+                    let base_y: i32 = l.vx
+                    let phase: i32 = (l.state + 1) % 160
+                    l.state = phase
+                    let rise: i32 = if phase < 120 { phase * 42 / 120 } else { (160 - phase) * 42 / 40 }
+                    l.y = base_y + rise
+                    g.ledges[i.to_u64()] = l
+                } else {
+                    if l.kind == L_SPRING && l.state > 0 {
+                        l.state -= 1
+                        g.ledges[i.to_u64()] = l
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn step_goat(mut g: Game) {
+    // Horizontal steering: keys or mouse/finger.
+    let steer: i32 = g.head.across()
+    if steer == 0 && g.head.is_held(kit.TOUCH) {
+        let gx_dot: i32 = g.gx >> 8
+        let dx: i32 = g.head.x - gx_dot
+        if kit.abs(dx) > 4 { steer = kit.sign(dx) }
+    }
+
+    if steer != 0 {
+        g.vx = kit.clamp(g.vx + steer * ACCEL, -MAX_VX, MAX_VX)
+        g.face = steer
+    } else {
+        g.vx = kit.toward(g.vx, 0, FRIC)
+    }
+
+    // Wind band pushes sideways while airborne (not during super jump).
+    let gy_dot: i32 = g.gy >> 8
+    if g.wind_dir != 0 && g.super_left == 0 && gy_dot >= g.wind_y0 && gy_dot <= g.wind_y1 {
+        g.vx = kit.clamp(g.vx + g.wind_dir * g.plan.wind, -MAX_VX - 80, MAX_VX + 80)
+    }
+
+    // Horizontal wrap.
+    g.gx += g.vx
+    let wrap_w: i32 = kit.WIDE * 256
+    if g.gx < 0 { g.gx += wrap_w }
+    if g.gx >= wrap_w { g.gx -= wrap_w }
+
+    let prev_y: i32 = g.gy
+
+    // Riding a paper lantern carries the goat gently upward.
+    if g.riding >= 0 {
+        let l: Ledge = g.ledges[g.riding.to_u64()]
+        let gx_dot: i32 = g.gx >> 8
+        let lx: i32 = l.x >> 8
+        g.gy = l.y * 256
+        g.vy = 0
+        g.ride_left -= 1
+        let off_edge: bool = gx_dot + 6 < lx || gx_dot - 6 > lx + l.w
+        if g.ride_left <= 0 || off_edge || l.y >= g.goal_y - 12 {
+            g.riding = -1
+            g.vy = JUMP_V
+            g.squish = 5
+            g.head.say(kit.SWISH, 74)
+        }
+    } else {
+        if g.super_left > 0 {
+            // Giant 2-second grass jump flies smoothly upward through everything!
+            g.super_left -= 1
+            if g.super_left > 24 {
+                g.vy = 540
+                if g.super_left % 5 == 0 {
+                    let sy: i32 = screen_y(g, g.gy)
+                    g.sparks.burst(mut g.head, g.gx >> 8, sy, 2, 160, if g.super_left % 10 == 0 { 'j' } else { 'Y' })
+                }
+            } else {
+                g.vy = kit.max(g.vy - GRAV, 0)
+            }
+            g.gy += g.vy
+            // Don't overshoot the summit hut!
+            if g.gy >= (g.goal_y + 18) * 256 {
+                g.super_left = 0
+                g.vy = 160
+            }
+        } else {
+            g.vy = kit.max(g.vy - GRAV, MAX_FALL)
+            g.gy += g.vy
+        }
+    }
+
+    // Check landing on ledges when falling.
+    if g.riding < 0 && g.super_left == 0 && g.vy <= 0 {
+        check_ledge_landing(mut g, prev_y)
+    }
+
+    // Collect grass tufts and alpine flower on nearby ledges.
+    check_items(mut g)
+
+    // Track highest altitude, height score, and continuous metre mark.
+    let now_y: i32 = kit.clamp(g.gy >> 8, 0, g.goal_y)
+    if now_y > g.best_y {
+        let gained: i32 = now_y - g.best_y
+        g.best_y = now_y
+        g.head.score += gained.to_u32()
+        g.head.mark = ((g.prior_dots + g.best_y) / METRE).to_u32()
+    }
+
+    // Camera climbs smoothly with the goat (never scrolls down during normal play).
+    let want_cam: i32 = g.gy - 58 * 256
+    if want_cam > g.cam_y {
+        let max_cam: i32 = kit.max(0, (g.goal_y - 78) * 256)
+        g.cam_y = kit.min(want_cam, max_cam)
+    }
+
+    // Falling below the bottom of the screen costs a heart and rescues the goat onto a safe ledge.
+    if screen_y(g, g.gy) > kit.HIGH + 14 {
+        fall_out(mut g)
+    }
+}
+
+fn check_ledge_landing(mut g: Game, prev_y: i32) {
+    let gx_dot: i32 = g.gx >> 8
+    for i in 0i32..g.ledge_count {
+        let l: Ledge = g.ledges[i.to_u64()]
+        if l.kind == L_CRUMBLE && l.state > 0 { continue }
+        let ly: i32 = l.y * 256
+        let lx: i32 = l.x >> 8
+        let crossed: bool = prev_y >= ly - 3 * 256 && g.gy <= ly + 2 * 256
+        let within_x: bool = gx_dot + 6 >= lx && gx_dot - 6 <= lx + l.w
+        if crossed && within_x {
+            g.gy = ly
+            g.squish = 6
+            let sy: i32 = screen_y(g, ly)
+
+            // Summit hut reached -> Climb won!
+            if l.kind == L_SUMMIT {
+                win_climb(mut g)
+                return
+            }
+
+            // Super Grass Jump ready -> bleat and launch!
+            if g.super_ready == 1 {
+                g.super_ready = 0
+                g.super_left = 108
+                g.vy = 560
+                g.head.say(kit.FANFARE, 72)
+                g.sparks.burst(mut g.head, gx_dot, sy, 14, 340, 'G')
+                g.banner_kind = BANNER_SUPER
+                g.banner_left = 65
+                return
+            }
+
+            match l.kind {
+                L_CRUMBLE => {
+                    g.vy = JUMP_V
+                    g.ledges[i.to_u64()].state = 150
+                    spawn_unfold(mut g, l.x, l.y, l.w)
+                    g.head.say(kit.THUD, 54)
+                    g.sparks.burst(mut g.head, gx_dot, sy, 6, 180, 'S')
+                }
+                L_SPRING => {
+                    g.vy = SPRING_V
+                    g.ledges[i.to_u64()].state = 22
+                    g.head.say(kit.BOUNCE, 78)
+                    g.head.say(kit.SWISH, 84)
+                    g.sparks.burst(mut g.head, gx_dot, sy, 10, 280, 'W')
+                }
+                L_SNOW => {
+                    g.vy = SNOW_V
+                    g.head.say(kit.KNOCK, 46)
+                    g.sparks.burst(mut g.head, gx_dot, sy, 8, 160, 'W')
+                }
+                L_LANTERN => {
+                    g.riding = i
+                    g.ride_left = 38
+                    g.vy = 0
+                    g.head.say(kit.NOTE, 72)
+                    g.sparks.burst(mut g.head, gx_dot, sy, 6, 150, 'Y')
+                }
+                _ => {
+                    g.vy = JUMP_V
+                    g.head.say(kit.BOUNCE, 62 + kit.min(g.combo, 8))
+                    g.sparks.burst(mut g.head, gx_dot, sy, 4, 130, 'l')
+                }
+            }
+            return
+        }
+    }
+}
+
+fn check_items(mut g: Game) {
+    let gx_dot: i32 = g.gx >> 8
+    let gy_dot: i32 = (g.gy >> 8) + 6
+    for i in 0i32..g.ledge_count {
+        let l: Ledge = g.ledges[i.to_u64()]
+        if l.item == I_NONE { continue }
+        if l.kind == L_CRUMBLE && l.state > 0 { continue }
+        let ix: i32 = (l.x >> 8) + l.item_x
+        let iy: i32 = l.y + 6
+        if kit.abs(wrap_dx(gx_dot, ix)) < 12 && kit.abs(gy_dot - iy) < 12 {
+            let sy: i32 = screen_y(g, iy * 256)
+            if l.item == I_GRASS {
+                g.ledges[i.to_u64()].item = I_NONE
+                g.belly += 1
+                g.combo = kit.min(g.combo + 1, 8)
+                let pts: i32 = 10 + (if g.combo > 1 { (g.combo - 1) * 2 } else { 0 })
+                add_points(mut g, pts, ix, sy - 6, 'j')
+                g.sparks.burst(mut g.head, ix, sy, 8, 220, 'h')
+                if g.belly >= 5 {
+                    g.belly = 0
+                    g.super_ready = 1
+                    g.head.say(kit.GOOD, 79)
+                    g.banner_kind = BANNER_SUPER
+                    g.banner_left = 75
+                } else {
+                    g.head.say(kit.PICK, 65 + g.belly * 3)
+                }
+            } else {
+                // Surprise alpine flower: 100 points!
+                g.ledges[i.to_u64()].item = I_NONE
+                add_points(mut g, 100, ix, sy - 8, 'M')
+                g.head.say(kit.FANFARE, 76)
+                g.sparks.burst(mut g.head, ix, sy, 14, 300, 'M')
+                g.banner_kind = BANNER_FLOWER
+                g.banner_left = 70
+            }
+        }
+    }
+}
+
+fn step_foes(mut g: Game) {
+    let p: Plan = g.plan
+    let gx_dot: i32 = g.gx >> 8
+    let gy_dot: i32 = (g.gy >> 8) + 6
+
+    // Spawn snowballs periodically when active.
+    if has_feature(p, NEW_BALL) && g.climb_time > 120 {
+        g.ball_timer -= 1
+        if g.ball_timer <= 0 {
+            spawn_snowball(mut g)
+            g.ball_timer = kit.clamp(210 - p.guests * 18, 95, 190)
+        }
+    }
+
+    // Spawn big bird periodically when active.
+    if has_feature(p, NEW_BIRD) && g.climb_time > 140 {
+        g.bird_timer -= 1
+        if g.bird_timer <= 0 {
+            spawn_bird(mut g)
+            g.bird_timer = kit.clamp(280 - p.guests * 20, 145, 250)
+        }
+    }
+
+    for i in 0u64..12 {
+        let f: Foe = g.foes[i]
+        if f.kind == F_NONE { continue }
+
+        if f.kind == F_BEE {
+            f.x += f.vx
+            f.timer += 1
+            if f.x < 10 * 256 {
+                f.x = 10 * 256
+                f.vx = kit.abs(f.vx)
+            }
+            if f.x > (kit.WIDE - 10) * 256 {
+                f.x = (kit.WIDE - 10) * 256
+                f.vx = -kit.abs(f.vx)
+            }
+            let bob_y: i32 = (f.y >> 8) + kit.sin(f.timer * 5) / 64
+            g.foes[i] = f
+            check_foe_hit(mut g, i, f.x >> 8, bob_y, 8, true)
+        } else {
+            if f.kind == F_MARMOT {
+                f.timer += 1
+                // 0..84 hidden, 85..134 whistling warning, 135..194 popped out.
+                let phase: i32 = f.timer % 195
+                if phase == 85 && is_on_screen(g, f.y) { g.head.say(kit.NOTE, 82) }
+                f.state = if phase < 85 { 0 } else { if phase < 135 { 1 } else { 2 } }
+                g.foes[i] = f
+                if f.state == 2 {
+                    check_foe_hit(mut g, i, f.x >> 8, (f.y >> 8) + 6, 8, true)
+                }
+            } else {
+                if f.kind == F_BALL {
+                    f.timer += 1
+                    f.vy = kit.max(f.vy - 22, -700)
+                    let prev_by: i32 = f.y
+                    f.x += f.vx
+                    f.y += f.vy
+                    // Bounce/roll across ledges.
+                    if f.vy <= 0 {
+                        let bx: i32 = f.x >> 8
+                        for j in 0i32..g.ledge_count {
+                            let l: Ledge = g.ledges[j.to_u64()]
+                            if l.kind == L_CRUMBLE && l.state > 0 { continue }
+                            let ly: i32 = (l.y + 4) * 256
+                            let lx: i32 = l.x >> 8
+                            if prev_by >= ly - 3 * 256 && f.y <= ly + 2 * 256 && bx >= lx - 2 && bx <= lx + l.w + 2 {
+                                f.y = ly
+                                f.vy = 140
+                            }
+                        }
+                    }
+                    // Wrap horizontally or expire off bottom of camera.
+                    if f.x < 0 { f.x += kit.WIDE * 256 }
+                    if f.x >= kit.WIDE * 256 { f.x -= kit.WIDE * 256 }
+                    if screen_y(g, f.y) > kit.HIGH + 16 || f.timer > 360 {
+                        g.foes[i] = no_foe()
+                    } else {
+                        g.foes[i] = f
+                        check_foe_hit(mut g, i, f.x >> 8, f.y >> 8, 7, false)
+                    }
+                } else {
+                    if f.kind == F_BIRD {
+                        f.timer += 1
+                        if f.state == 1 {
+                            // Shadow sweeps across for 52 steps as a clear visual warning.
+                            if f.timer == 1 { g.head.say(kit.SWISH, 52) }
+                            if f.timer >= 52 {
+                                f.state = 2
+                                f.timer = 0
+                            }
+                            g.foes[i] = f
+                        } else {
+                            // Big bird swoops across horizontally.
+                            f.x += f.vx
+                            if (f.vx > 0 && f.x > (kit.WIDE + 24) * 256) || (f.vx < 0 && f.x < -24 * 256) {
+                                g.foes[i] = no_foe()
+                            } else {
+                                g.foes[i] = f
+                                check_foe_hit(mut g, i, f.x >> 8, f.y >> 8, 10, true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let _: i32 = gx_dot + gy_dot
+}
+
+fn spawn_snowball(mut g: Game) {
+    let active: i32 = 0
+    for f in g.foes { if f.kind == F_BALL { active += 1 } }
+    if active >= 2 { return }
+    for i in 0u64..12 {
+        if g.foes[i].kind == F_NONE {
+            let spawn_y: i32 = kit.min((g.cam_y >> 8) + 126, g.goal_y - 12)
+            let spawn_x: i32 = g.head.between(18, kit.WIDE - 18)
+            let dir: i32 = if g.head.chance(1, 2) { 1 } else { -1 }
+            let spd: i32 = kit.clamp(g.plan.speed * 5 / 9, 90, 180)
+            g.foes[i] = Foe {
+                kind: F_BALL
+                x: spawn_x * 256
+                y: spawn_y * 256
+                vx: dir * spd
+                vy: -80
+                timer: 0
+                state: 2
+                home: 0
+            }
+            return
+        }
+    }
+}
+
+fn spawn_bird(mut g: Game) {
+    for f in g.foes { if f.kind == F_BIRD { return } }
+    for i in 0u64..12 {
+        if g.foes[i].kind == F_NONE {
+            let dir: i32 = if g.head.chance(1, 2) { 1 } else { -1 }
+            let target_y: i32 = kit.clamp((g.gy >> 8) + g.head.between(14, 34), 60, g.goal_y - 24)
+            let spd: i32 = kit.clamp(g.plan.speed * 9 / 10, 160, 260)
+            g.foes[i] = Foe {
+                kind: F_BIRD
+                x: if dir > 0 { -16 * 256 } else { (kit.WIDE + 16) * 256 }
+                y: target_y * 256
+                vx: dir * spd
+                vy: 0
+                timer: 0
+                state: 1
+                home: dir
+            }
+            return
+        }
+    }
+}
+
+fn check_foe_hit(mut g: Game, idx: u64, fx: i32, fy: i32, rad: i32, stompable: bool) {
+    let gx_dot: i32 = g.gx >> 8
+    let gy_feet: i32 = g.gy >> 8
+    let gy_mid: i32 = gy_feet + 6
+    if kit.abs(wrap_dx(gx_dot, fx)) > rad + 4 || kit.abs(gy_mid - fy) > rad + 4 { return }
+
+    let sy: i32 = screen_y(g, fy * 256)
+    // Super jump smashes every guest harmlessly for +20 points!
+    if g.super_left > 0 {
+        defeat_foe(mut g, idx, fx, sy)
+        return
+    }
+    // Landing from above bounces off bees, marmots, and the big bird for +20 points!
+    if stompable && g.vy <= 0 && gy_feet >= fy - 2 {
+        g.vy = JUMP_V * 11 / 10
+        g.squish = 5
+        g.riding = -1
+        defeat_foe(mut g, idx, fx, sy)
+        return
+    }
+    // Otherwise pushed away, costing a heart.
+    if g.safe == 0 {
+        g.vx = kit.sign(wrap_dx(fx, gx_dot)) * 380
+        if g.vx == 0 { g.vx = 380 }
+        g.vy = kit.max(g.vy, 320)
+        g.riding = -1
+        hurt(mut g)
+    }
+}
+
+fn defeat_foe(mut g: Game, idx: u64, fx: i32, sy: i32) {
+    let kind: i32 = g.foes[idx].kind
+    if kind == F_MARMOT {
+        // Marmot ducks back into its hole.
+        g.foes[idx].timer = 0
+        g.foes[idx].state = 0
+    } else {
+        g.foes[idx] = no_foe()
+    }
+    g.combo = kit.min(g.combo + 1, 8)
+    add_points(mut g, 20, fx, sy - 6, 'Y')
+    g.head.say(kit.BOUNCE, 74 + g.combo)
+    g.sparks.burst(mut g.head, fx, sy, 10, 260, 'W')
+}
+
+fn step_avalanche(mut g: Game) {
+    if !has_feature(g.plan, NEW_AVAL) { return }
+    // Never starts during the first 11 seconds unless the player has already climbed 3 metres.
+    if g.aval_active == 0 && (g.climb_time > 660 || g.best_y >= 120) {
+        g.aval_active = 1
+    }
+    if g.aval_active == 0 { return }
+
+    // Keep avalanche within reasonable distance below camera so it stays exciting.
+    let floor_y: i32 = g.cam_y - 38 * 256
+    if g.aval_y < floor_y { g.aval_y = floor_y }
+    g.aval_y += g.plan.aval_speed
+
+    if g.aval_y >= g.gy + 6 * 256 && g.safe == 0 && g.super_left == 0 {
+        g.aval_y = kit.max(-24 * 256, g.gy - 58 * 256)
+        g.vy = JUMP_V * 5 / 4
+        g.riding = -1
+        hurt(mut g)
+    }
+}
+
+fn fall_out(mut g: Game) {
+    g.riding = -1
+    g.super_left = 0
+    g.combo = 0
+    hurt(mut g)
+    if g.dying > 0 { return }
+
+    // Rescue: restore crumbly ledges and place goat on the nearest safe ledge near the bottom of the view.
+    let rescue_idx: i32 = 0
+    let cam_dot: i32 = g.cam_y >> 8
+    let best_dist: i32 = 99999
+    for i in 0i32..g.ledge_count - 1 {
+        let l: Ledge = g.ledges[i.to_u64()]
+        if l.kind == L_CRUMBLE { g.ledges[i.to_u64()].state = 0 }
+        if l.is_main == 1 {
+            let d: i32 = kit.abs(l.y - (cam_dot + 12))
+            if d < best_dist {
+                best_dist = d
+                rescue_idx = i
+            }
+        }
+    }
+    let rl: Ledge = g.ledges[rescue_idx.to_u64()]
+    g.gx = rl.x + (rl.w / 2) * 256
+    g.gy = (rl.y + 8) * 256
+    g.vx = 0
+    g.vy = JUMP_V
+    g.cam_y = kit.max(0, (rl.y - 26) * 256)
+    if has_feature(g.plan, NEW_AVAL) {
+        g.aval_y = kit.min(g.aval_y, (rl.y - 54) * 256)
+    }
+}
+
+/// For so many steps after the start a fall costs nothing, so that anybody can find out how the goat jumps.
+const PRACTICE: u32 = 1200
+
+fn hurt(mut g: Game) {
+    if g.head.time > PRACTICE { g.hearts -= 1 }
+    g.hurt_this_climb = 1
+    g.safe = 95
+    g.shaking = 10
+    g.combo = 0
+    g.head.say(kit.BAD, 54)
+    g.sparks.burst(mut g.head, g.gx >> 8, kit.clamp(screen_y(g, g.gy), 16, 136), 12, 320, 'R')
+    if g.hearts <= 0 {
+        g.hearts = 0
+        g.dying = 1
+    }
+}
+
+fn win_climb(mut g: Game) {
+    g.prior_dots += g.goal_y
+    g.best_y = g.goal_y
+    g.head.mark = (g.prior_dots / METRE).to_u32()
+    // Count up level immediately at the moment the climb is won.
+    g.head.level = kit.min(g.head.level.to_i32() + 1, 9999).to_u32()
+    g.clear_timer = CLEAR_STEPS
+    g.vy = 520
+    g.vx = 0
+    g.riding = -1
+    g.super_left = 0
+    g.head.say(kit.FANFARE, 67)
+    g.sparks.burst(mut g.head, g.gx >> 8, screen_y(g, g.gy) - 8, 16, 320, 'Y')
+}
+
+fn add_points(mut g: Game, pts: i32, x: i32, y: i32, c: u8) {
+    g.head.score += pts.to_u32()
+    g.points.show(x, kit.clamp(y, TOP + 8, kit.HIGH - 10), pts, c)
+}
+
+fn check_extra_life(mut g: Game) {
+    if g.extra_given == 0 && g.head.score >= EXTRA_AT {
+        g.extra_given = 1
+        g.hearts = kit.min(g.hearts + 1, MAX_HEARTS)
+        g.head.say(kit.FANFARE, 79)
+        g.banner_kind = BANNER_1UP
+        g.banner_left = 80
+    }
+}
+
+fn update_tempo(mut g: Game) {
+    if g.super_left > 0 {
+        g.head.tempo = 112
+        return
+    }
+    let aval_close: bool = g.aval_active == 1 && (g.gy - g.aval_y) < 52 * 256
+    if aval_close || g.hearts == 1 {
+        g.head.tempo = 122
+    } else {
+        g.head.tempo = 100
+    }
+}
+
+/// Converts a world altitude (1/256 dots) to a screen row (dots).
+fn screen_y(g: Game, wy: i32) -> i32 { BASE_Y - ((wy - g.cam_y) >> 8) }
+
+fn is_on_screen(g: Game, wy: i32) -> bool {
+    let sy: i32 = screen_y(g, wy)
+    sy >= TOP - 8 && sy <= kit.HIGH + 8
+}

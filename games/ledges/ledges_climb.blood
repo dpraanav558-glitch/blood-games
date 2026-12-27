@@ -1,0 +1,433 @@
+// How each Climb of the mountain is planned and built: 100 climbs, each harder than the last, with something new
+// every eighth climb.
+
+namespace ledges
+
+const TOP: i32 = 12
+const BASE_Y: i32 = 128
+const METRE: i32 = 40
+const MAX_LEDGES: i32 = 80
+const MAX_FOES: i32 = 12
+const MAX_UNFOLDS: i32 = 8
+
+// The twelve new things, arriving at climbs 9, 17, 25 ... 97.
+const NEW_CRUMBLE: i32 = 1
+const NEW_ICE: i32 = 2
+const NEW_BEE: i32 = 3
+const NEW_SPRING: i32 = 4
+const NEW_WIND: i32 = 5
+const NEW_SNOW: i32 = 6
+const NEW_MARMOT: i32 = 7
+const NEW_BALL: i32 = 8
+const NEW_BIRD: i32 = 9
+const NEW_LANTERN: i32 = 10
+const NEW_FOG: i32 = 11
+const NEW_AVAL: i32 = 12
+
+// Kinds of ledges.
+const L_FIRM: i32 = 0
+const L_CRUMBLE: i32 = 1
+const L_ICE: i32 = 2
+const L_SPRING: i32 = 3
+const L_SNOW: i32 = 4
+const L_LANTERN: i32 = 5
+const L_SUMMIT: i32 = 6
+
+// What sits on a ledge.
+const I_NONE: i32 = 0
+const I_GRASS: i32 = 1
+const I_FLOWER: i32 = 2
+
+// Guests and hazards.
+const F_NONE: i32 = 0
+const F_BEE: i32 = 1
+const F_MARMOT: i32 = 2
+const F_BALL: i32 = 3
+const F_BIRD: i32 = 4
+
+/// Everything the climb number decides. Speeds are in 1/256 of a dot per step.
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    metres: i32
+    wide: i32
+    gap: i32
+    speed: i32
+    hazard_pct: i32
+    guests: i32
+    wind: i32
+    fog_near: i32
+    aval_speed: i32
+    /// Bit `what` is 1 when new thing `what` (1..12) is active in this climb.
+    features: u32
+}
+
+fn has_feature(p: Plan, what: i32) -> bool {
+    if what < 1 || what > 12 { return false }
+    (p.features & (1u32 << what.to_u32())) != 0
+}
+
+fn plan(level: i32) -> Plan {
+    let part: i32 = kit.chapter(level)
+    let bits: u32 = 0
+    if kit.is_new(level) {
+        bits = 1u32 << part.to_u32()
+    } else {
+        for what in 1i32..13 {
+            // Mix older mechanics at 50% share; the newest unlocked one is always included by kit.has.
+            let share: i32 = if what == NEW_AVAL || what == NEW_FOG { 45 } else { 52 }
+            if kit.has(level, what, share) { bits |= 1u32 << what.to_u32() }
+        }
+    }
+    Plan {
+        metres: kit.ramp(level, 12, 30)
+        wide: kit.ramp(level, 44, 28)
+        gap: kit.ramp(level, 24, 36)
+        speed: kit.ramp(level, 100, 280)
+        hazard_pct: if part >= NEW_CRUMBLE { kit.ramp(level, 22, 60) } else { 0 }
+        guests: if part >= NEW_BEE { kit.ramp(level, 1, 6) } else { 0 }
+        wind: if part >= NEW_WIND { kit.ramp(level, 14, 30) } else { 0 }
+        fog_near: if part >= NEW_FOG { kit.ramp(level, 66, 50) } else { 0 }
+        aval_speed: if part >= NEW_AVAL { kit.ramp(level, 30, 44) } else { 0 }
+        features: bits
+    }
+}
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Ledge {
+    /// Left edge in 1/256 of a dot.
+    x: i32
+    /// Height above the foot of the climb, in dots.
+    y: i32
+    /// Width in dots.
+    w: i32
+    kind: i32
+    /// Horizontal speed for ice slabs (1/256 dots/step), or base y for lanterns (in dots).
+    vx: i32
+    /// 0 intact, >0 broken timer for crumbly, or rise phase for lanterns, or bounce pulse.
+    state: i32
+    /// I_NONE, I_GRASS, or I_FLOWER.
+    item: i32
+    /// Offset of the item from ledge left, in dots.
+    item_x: i32
+    /// 1 if on the guaranteed main climb path, 0 if an optional snack/side ledge.
+    is_main: i32
+}
+
+fn no_ledge() -> Ledge { Ledge.default() }
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Foe {
+    kind: i32
+    /// Position in 1/256 of a dot (y is altitude above base).
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    /// Timer/phase for marmot whistle/pop, bird shadow/swoop, or general animation.
+    timer: i32
+    /// State: 0 hidden/inactive, 1 warning/shadow, 2 active/dangerous.
+    state: i32
+    /// Home ledge index for marmots, or direction for birds.
+    home: i32
+}
+
+fn no_foe() -> Foe { Foe.default() }
+
+/// A broken crumbly ledge unfolding into a flat sheet of paper sailing down.
+@derive(Copy, Default)
+@repr(C)
+pub struct Unfold {
+    x: i32
+    y: i32
+    w: i32
+    vx: i32
+    left: i32
+}
+
+fn no_unfold() -> Unfold { Unfold.default() }
+
+/// Shortest signed horizontal delta from `from` to `to` on the wrapping 192-wide screen.
+fn wrap_dx(from: i32, to: i32) -> i32 {
+    let d: i32 = to - from
+    if d > kit.WIDE / 2 { d - kit.WIDE } else { if d < -kit.WIDE / 2 { d + kit.WIDE } else { d } }
+}
+
+/// Builds a fresh climb from `g.climb_num` and `g.head` randomness.
+fn make_climb(mut g: Game) {
+    let level: i32 = g.climb_num
+    g.plan = plan(level)
+    let p: Plan = g.plan
+
+    for i in 0u64..80 { g.ledges[i] = no_ledge() }
+    for i in 0u64..12 { g.foes[i] = no_foe() }
+    for i in 0u64..8 { g.unfolds[i] = no_unfold() }
+
+    g.goal_y = p.metres * METRE
+    g.ledge_count = 0
+    g.foe_count = 0
+
+    // Base meadow ledge: wide and firm right under the goat so nobody can lose at the start.
+    g.ledges[0] = Ledge {
+        x: 52 * 256
+        y: 0
+        w: 88
+        kind: L_FIRM
+        vx: 0
+        state: 0
+        item: I_NONE
+        item_x: 0
+        is_main: 1
+    }
+    g.ledge_count = 1
+
+    let cur_y: i32 = 0
+    let cur_cx: i32 = 96
+    let prev_kind: i32 = L_FIRM
+    let step_idx: i32 = 0
+    let is_intro: bool = kit.is_new(level)
+    let intro_what: i32 = if is_intro { kit.chapter(level) } else { 0 }
+    let has_flower: bool = false
+
+    // Build the guaranteed main path all the way to just below the summit.
+    while cur_y < g.goal_y - 22 && g.ledge_count < MAX_LEDGES - 16 {
+        step_idx += 1
+        let min_dy: i32 = if step_idx == 1 { 24 } else { if prev_kind == L_SNOW { 18 } else { kit.max(20, p.gap - 4) } }
+        let max_dy: i32 = if step_idx == 1 { 28 } else { if prev_kind == L_SNOW { 24 } else { kit.min(40, p.gap + 4) } }
+        let dy: i32 = g.head.between(min_dy, max_dy)
+        if cur_y + dy > g.goal_y - 20 {
+            if g.goal_y - cur_y <= (if prev_kind == L_SNOW { 26 } else { 40 }) { break }
+            dy = (g.goal_y - cur_y) / 2
+        }
+        cur_y += dy
+
+        let kind: i32 = pick_ledge_kind(mut g, p, step_idx, cur_y, intro_what)
+        let w: i32 = ledge_width(p, kind, step_idx)
+        // Pick a reachable x (wrapped distance <= 68 dots from previous center).
+        let side: i32 = if g.head.chance(1, 2) { 1 } else { -1 }
+        let shift: i32 = if step_idx == 1 { g.head.between(14, 34) } else { g.head.between(24, 66) }
+        let raw_cx: i32 = kit.around(cur_cx + side * shift, kit.WIDE)
+        let lx: i32 = kit.clamp(raw_cx - w / 2, 6, kit.WIDE - 6 - w)
+        // The edge of the picture can push it too far away. Then it goes to the other side.
+        if kit.abs(wrap_dx(cur_cx, lx + w / 2)) > 72 {
+            lx = kit.clamp(kit.around(cur_cx - side * shift, kit.WIDE) - w / 2, 6, kit.WIDE - 6 - w)
+        }
+        let cx: i32 = lx + w / 2
+
+        let vx: i32 = 0
+        if kind == L_ICE {
+            let dir: i32 = if g.head.chance(1, 2) { 1 } else { -1 }
+            vx = dir * kit.clamp(p.speed * 7 / 10, 70, 200)
+        }
+        if kind == L_LANTERN {
+            // Store base y in vx so the lantern can oscillate gently upward.
+            vx = cur_y
+        }
+
+        // Grass tufts appear on trickier main ledges or periodically.
+        let item: i32 = I_NONE
+        if step_idx >= 2 && cur_y < g.goal_y - 36 {
+            let want_grass: bool = (kind == L_CRUMBLE || kind == L_ICE || kind == L_SNOW) && g.head.chance(2, 5)
+            if want_grass || (step_idx % 4 == 2 && g.head.chance(3, 5)) { item = I_GRASS }
+        }
+        let item_x: i32 = if w > 18 { w / 2 } else { 9 }
+
+        let idx: u64 = g.ledge_count.to_u64()
+        g.ledges[idx] = Ledge {
+            x: lx * 256
+            y: cur_y
+            w: w
+            kind: kind
+            vx: vx
+            state: 0
+            item: item
+            item_x: item_x
+            is_main: 1
+        }
+        g.ledge_count += 1
+        cur_cx = cx
+        prev_kind = kind
+
+        // Optional side/snack ledge on the opposite side for "Snacks Choose the Way" and the Surprise Flower.
+        let want_flower: bool = !has_flower && cur_y >= g.goal_y * 45 / 100 && cur_y <= g.goal_y * 80 / 100
+        let want_snack: bool = !want_flower && step_idx >= 2 && step_idx % 3 == 0 && cur_y < g.goal_y - 44
+        if (want_flower || want_snack) && g.ledge_count < MAX_LEDGES - 4 {
+            let sw: i32 = kit.clamp(p.wide - 4, 24, 36)
+            let scx: i32 = kit.around(cx + 96 + g.head.between(-20, 20), kit.WIDE)
+            let slx: i32 = kit.clamp(scx - sw / 2, 6, kit.WIDE - 6 - sw)
+            let sy: i32 = cur_y + g.head.between(-5, 5)
+            if kit.abs((slx + sw / 2) - cx) >= (w + sw) / 2 + 12 && sy > 24 && sy < g.goal_y - 24 {
+                let sitem: i32 = if want_flower { I_FLOWER } else { I_GRASS }
+                if want_flower { has_flower = true }
+                g.ledges[g.ledge_count.to_u64()] = Ledge {
+                    x: slx * 256
+                    y: sy
+                    w: sw
+                    kind: if has_feature(p, NEW_CRUMBLE) && !want_flower && g.head.chance(1, 3) { L_CRUMBLE } else { L_FIRM }
+                    vx: 0
+                    state: 0
+                    item: sitem
+                    item_x: sw / 2
+                    is_main: 0
+                }
+                g.ledge_count += 1
+            }
+        }
+    }
+
+    // Guarantee the surprise flower exists on every climb.
+    if !has_flower && g.ledge_count > 3 {
+        let mid: u64 = (g.ledge_count * 2 / 3).to_u64()
+        g.ledges[mid].item = I_FLOWER
+        g.ledges[mid].item_x = g.ledges[mid].w / 2
+    }
+
+    // Summit ledge with the Mountain Hut and Flag.
+    g.ledges[g.ledge_count.to_u64()] = Ledge {
+        x: 44 * 256
+        y: g.goal_y
+        w: 104
+        kind: L_SUMMIT
+        vx: 0
+        state: 0
+        item: I_NONE
+        item_x: 0
+        is_main: 1
+    }
+    g.ledge_count += 1
+
+    // Wind band setup.
+    if has_feature(p, NEW_WIND) {
+        g.wind_dir = if g.head.chance(1, 2) { 1 } else { -1 }
+        g.wind_y0 = if intro_what == NEW_WIND { 48 } else { g.goal_y / 4 }
+        g.wind_y1 = kit.min(g.goal_y - 24, g.wind_y0 + kit.max(180, g.goal_y / 2))
+    } else {
+        g.wind_dir = 0
+        g.wind_y0 = 0
+        g.wind_y1 = 0
+    }
+
+    // Populate mountain guests: bees, marmots, and timers for snowballs & big bird.
+    place_guests(mut g, p, intro_what)
+
+    // Avalanche starts well below the starting meadow and waits before rising.
+    g.aval_y = if has_feature(p, NEW_AVAL) { -24 * 256 } else { -9999 * 256 }
+    g.aval_active = 0
+
+    // Place the goat safely above the base meadow ledge.
+    g.gx = 96 * 256
+    g.gy = 14 * 256
+    g.vx = 0
+    g.vy = 0
+    g.face = 1
+    g.squish = 0
+    g.cam_y = 0
+    g.best_y = 0
+    g.climb_time = 0
+    g.safe = 60
+    g.super_left = 0
+    g.riding = -1
+    g.ride_left = 0
+    g.hurt_this_climb = 0
+    g.combo = 0
+    g.clear_timer = 0
+    g.ball_timer = if intro_what == NEW_BALL { 60 } else { 150 }
+    g.bird_timer = if intro_what == NEW_BIRD { 70 } else { 210 }
+    g.card_steps = if level == 1 { 50 } else { if is_intro { 150 } else { 60 } }
+    g.card_total = g.card_steps
+    g.refold_flash = 0
+}
+
+fn pick_ledge_kind(mut g: Game, p: Plan, step_idx: i32, cur_y: i32, intro_what: i32) -> i32 {
+    if step_idx == 1 { return L_FIRM }
+    // On an intro level for a ledge type, put it right at step 2 so you meet it early and cleanly.
+    if intro_what == NEW_CRUMBLE && (step_idx == 2 || g.head.chance(45, 100)) { return L_CRUMBLE }
+    if intro_what == NEW_ICE && (step_idx == 2 || g.head.chance(45, 100)) { return L_ICE }
+    if intro_what == NEW_SPRING && (step_idx == 2 || (step_idx % 4 == 2 && cur_y < g.goal_y - 90)) { return L_SPRING }
+    if intro_what == NEW_SNOW && (step_idx == 2 || g.head.chance(42, 100)) { return L_SNOW }
+    if intro_what == NEW_LANTERN && (step_idx == 2 || (step_idx % 3 == 2 && cur_y < g.goal_y - 60)) { return L_LANTERN }
+    if intro_what > 0 { return L_FIRM }
+
+    if !g.head.chance(p.hazard_pct, 100) {
+        // Helpful ledges (springs & lanterns) also appear outside hazard rolls.
+        if has_feature(p, NEW_SPRING) && cur_y < g.goal_y - 90 && g.head.chance(14, 100) { return L_SPRING }
+        if has_feature(p, NEW_LANTERN) && cur_y < g.goal_y - 60 && g.head.chance(14, 100) { return L_LANTERN }
+        return L_FIRM
+    }
+
+    // Pick among unlocked ledge types active in this climb.
+    let choices: [i32; 5] = [0; 5]
+    let n: i32 = 0
+    if has_feature(p, NEW_CRUMBLE) { choices[n.to_u64()] = L_CRUMBLE; n += 1 }
+    if has_feature(p, NEW_ICE) { choices[n.to_u64()] = L_ICE; n += 1 }
+    if has_feature(p, NEW_SNOW) { choices[n.to_u64()] = L_SNOW; n += 1 }
+    if has_feature(p, NEW_SPRING) && cur_y < g.goal_y - 90 { choices[n.to_u64()] = L_SPRING; n += 1 }
+    if has_feature(p, NEW_LANTERN) && cur_y < g.goal_y - 60 { choices[n.to_u64()] = L_LANTERN; n += 1 }
+    if n == 0 { L_FIRM } else { choices[g.head.below(n).to_u64()] }
+}
+
+fn ledge_width(p: Plan, kind: i32, step_idx: i32) -> i32 {
+    if step_idx == 1 { return kit.max(p.wide + 6, 42) }
+    match kind {
+        L_LANTERN => 26
+        L_SPRING => kit.max(p.wide - 4, 26)
+        L_SNOW => kit.min(p.wide + 4, 44)
+        _ => p.wide
+    }
+}
+
+fn place_guests(mut g: Game, p: Plan, intro_what: i32) {
+    // Bumble bees patrol in open air between ledges.
+    if has_feature(p, NEW_BEE) {
+        let bees: i32 = if intro_what == NEW_BEE { 3 } else { kit.clamp((p.guests + 1) / 2, 1, 4) }
+        let span: i32 = kit.max(g.goal_y - 110, 80)
+        for i in 0i32..bees {
+            if g.foe_count < MAX_FOES {
+                let by: i32 = 76 + span * i / kit.max(bees, 1) + g.head.between(0, 20)
+                let bx: i32 = g.head.between(24, kit.WIDE - 24)
+                let dir: i32 = if g.head.chance(1, 2) { 1 } else { -1 }
+                let bvx: i32 = dir * kit.clamp(p.speed * 6 / 10, 75, 190)
+                g.foes[g.foe_count.to_u64()] = Foe {
+                    kind: F_BEE
+                    x: bx * 256
+                    y: by * 256
+                    vx: bvx
+                    vy: 0
+                    timer: g.head.below(128)
+                    state: 2
+                    home: 0
+                }
+                g.foe_count += 1
+            }
+        }
+    }
+
+    // Marmots sit on firm ledges above y = 70.
+    if has_feature(p, NEW_MARMOT) {
+        let want: i32 = if intro_what == NEW_MARMOT { 3 } else { kit.clamp(p.guests / 2, 1, 3) }
+        let placed: i32 = 0
+        for i in 2i32..g.ledge_count - 1 {
+            let l: Ledge = g.ledges[i.to_u64()]
+            let min_y: i32 = if intro_what == NEW_MARMOT { 54 } else { 90 }
+            let spaced: bool = placed == 0 || l.y > 70 + placed * (g.goal_y / kit.max(want + 1, 2))
+            if placed < want && g.foe_count < MAX_FOES && l.kind == L_FIRM && l.w >= 28 && l.y >= min_y && spaced {
+                // Keep item away from marmot burrow.
+                g.ledges[i.to_u64()].item = I_NONE
+                g.foes[g.foe_count.to_u64()] = Foe {
+                    kind: F_MARMOT
+                    x: l.x + (l.w / 2) * 256
+                    y: l.y * 256
+                    vx: 0
+                    vy: 0
+                    timer: if placed == 0 && intro_what == NEW_MARMOT { 70 } else { g.head.below(120) }
+                    state: 0
+                    home: i
+                }
+                g.foe_count += 1
+                placed += 1
+            }
+        }
+    }
+}
