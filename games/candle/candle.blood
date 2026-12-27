@@ -1,0 +1,797 @@
+// Candle and Keys: an old house at night, seen through your own eyes, and a candle that burns down.
+//
+// A house is a maze of squares. Its way to the stairs is cut by doors, and every door has a key of the same colour and
+// shape. A small bell always rings from the next thing to find, higher when it is nearer. candle_house.blood makes the
+// houses, a hundred of them and more, and every eighth one has something new.
+//
+// A square has a number: 15 to a row, whatever the size of the house. The other floor begins at 240, so that a square
+// there is 240 more than the one above or below it. Directions go from 0 to 3: east, south, west, north, so a turn to
+// the right adds 1. Places in the picture are in 1/256 of a square.
+
+namespace candle
+
+const TOP: i32 = 16
+/// Steps for one square, for a quarter turn, and before a held key turns once more.
+const WALK: i32 = 10
+const TURN: i32 = 8
+const REST: i32 = 12
+/// Steps that a door takes to slide open.
+const OPEN: i32 = 24
+/// Steps for the way down the stairs. The new house is made in the middle of it.
+const FADE: i32 = 48
+const CANDLES: i32 = 3
+/// How many parts of 16 a candle end gives back.
+const END_GIVES: i32 = 4
+/// Steps of darkness before the next candle is lit, and before the game ends.
+const DARK: i32 = 50
+const LAST: i32 = 80
+/// Steps between two rings of the bell.
+const RING: i32 = 90
+/// The candle is nearly down when this part of it is left: one of 4.
+const LOW: i32 = 4
+/// The candle waits while the card of a house hangs there, and that is until the player moves.
+const WELCOME: i32 = 80
+/// The card of a house with something new in it stays longer.
+const NEW: i32 = 150
+/// One more candle, once, for this many points.
+const GIFT_FOR: u32 = 5000
+/// The cat comes to somebody who has stood still for so long, and a moth leaves him.
+const CALM_DOWN: i32 = 45
+/// Steps of the cat for one square. It is slower than the player, but not much.
+const PAWS: i32 = 13
+/// The scene after the hundredth house.
+const MORNING: i32 = 540
+
+// What lies on a square.
+const NOTHING: i32 = 0
+const KEY: i32 = 1
+const CANDLE_END: i32 = 2
+const OLD_MAP: i32 = 3
+/// It carries the last key. Afterwards it is happy, and stays.
+const CAT: i32 = 4
+const HAPPY_CAT: i32 = 5
+const LEVER: i32 = 6
+const LAMP: i32 = 7
+const LIT_LAMP: i32 = 8
+/// A key that the cat has.
+const CARRIED: i32 = 9
+
+// What the signs tell.
+const STAIRS: i32 = 0
+const HOUSE: i32 = 1
+const FIND_DOOR: i32 = 2
+const LOCKED: i32 = 3
+const THE_MAP: i32 = 4
+const NEXT_CANDLE: i32 = 5
+const DRAUGHT: i32 = 6
+const FIND_STAIRS: i32 = 7
+const CANDLE_LOW: i32 = 8
+const GIFT: i32 = 9
+const PAPER: i32 = 10
+const FELL: i32 = 11
+const PULLED: i32 = 12
+const TURNED: i32 = 13
+const MOTH: i32 = 14
+const LIGHT: i32 = 15
+const RUMBLE: i32 = 16
+const SHY_CAT: i32 = 17
+const PURR: i32 = 18
+const SHUT: i32 = 19
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Thing {
+    kind: i32
+    at: i32
+    /// Which key it is.
+    which: i32
+}
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    /// The points that were won last, and how long they still float up.
+    gain: i32
+    gain_left: i32
+    /// The house that is walked through. `head.level` is one more as soon as the stairs are reached.
+    house: i32
+    plan: Plan
+    walls: [Walls; 2] = [no_walls(); 2]
+    /// '#' is a wall, '.' is free, 'S' are the stairs out, and '0', '1', '2' are closed doors. 's' is a wall of paper, 'G'
+    /// a shut gate and 'o' an open one, 'M' a mirror, 'R' a room that turns, 'T' a trapdoor, 'L' the ladder out of the
+    /// cellar, 'U' stairs up and 'D' the same stairs from above.
+    grid: [u8; 480] = [0; 480]
+    /// 1 when the player has seen the square.
+    seen: [u8; 480] = [0; 480]
+    /// How many barriers are between the start and a square.
+    part: [u8; 480] = [0; 480]
+    /// Three keys, three candle ends, the cat or an old map, a lever and three lamps.
+    things: [Thing; 11] = [no_thing(); 11]
+    door_at: [i32; 3] = [0; 3]
+    door_part: [i32; 3] = [0; 3]
+    stairs: i32
+    gate_part: i32
+    /// The gate on the way, and the other one that shuts when it opens.
+    gate: i32
+    other_gate: i32
+    /// The trapdoor or the stairs up, what leads back down or up, and where the ladder comes out. -1 when there is none.
+    up_at: i32
+    down_at: i32
+    out_at: i32
+    /// Squares with an open window. -1 when there is none.
+    windy: [i32; 4] = [0; 4]
+    /// The wall that opened last and the one that shut, and how long that still shows.
+    moved: [i32; 2] = [0; 2]
+    moved_left: i32
+    wall_in: i32
+    /// Where the cat comes from, and steps until it has arrived.
+    cat_from: i32
+    cat_left: i32
+    /// Steps that a moth has been here, 0 when there is none, and steps until one comes.
+    moth: i32
+    moth_in: i32
+    /// Steps since the player moved.
+    still: i32
+    /// How dark the house is itself, from 0 to 40. It changes softly near a lamp.
+    shade: i32
+    /// Which keys are in the pocket, and which doors are open, one bit for each.
+    keys: u32
+    opened: u32
+    /// The square where the player stands or is going to, and where he comes from.
+    at: i32
+    before: i32
+    face: i32
+    /// -1 or 1 during a turn.
+    turning: i32
+    /// Steps until the player has arrived.
+    slide: i32
+    /// Steps until a held key turns once more.
+    rest: i32
+    /// The ways that were wished for in the last step, and one that still waits.
+    held: u32
+    wish: u32
+    /// The door that slides open, and for how long still.
+    opening: i32
+    open_left: i32
+    bump: i32
+    candles: i32
+    burn: i32
+    longest: i32
+    dark: i32
+    /// On the stairs: seconds of candle that still have to be counted, steps to wait, and then the dark.
+    count: i32
+    wait: i32
+    fade: i32
+    /// The square where the player is after the dark. -1 for the next house.
+    goes_to: i32
+    /// Steps of the scene after the hundredth house.
+    morning: i32
+    has_gift: i32
+    /// Steps since the bell rang.
+    rung: i32
+    words: i32
+    words_left: i32
+    /// Counts up after the last candle.
+    dying: i32
+}
+
+fn no_thing() -> Thing { Thing.default() }
+
+fn no_walls() -> Walls { Walls.default() }
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(8)
+    g.gain = 0
+    g.gain_left = 0
+    g.house = g.head.level.to_i32()
+    g.held = 0
+    g.candles = CANDLES
+    g.longest = plan(g.house).longest
+    g.burn = g.longest
+    g.dark = 0
+    g.count = 0
+    g.wait = 0
+    g.fade = 0
+    g.goes_to = -1
+    g.morning = 0
+    g.has_gift = 0
+    g.dying = 0
+    g.gate = 0
+    g.other_gate = 0
+    g.gate_part = 0
+    g.moved = [0, 0]
+    for i in 0..3 {
+        g.door_at[i] = 0
+        g.door_part[i] = 0
+    }
+    make_house(mut g)
+}
+
+/// Everything as it is when one comes into a house.
+fn begin(mut g: Game) {
+    g.before = g.at
+    g.keys = 0
+    g.opened = 0
+    g.turning = 0
+    g.slide = 0
+    g.rest = 0
+    g.wish = 0
+    g.opening = 0
+    g.open_left = 0
+    g.bump = 0
+    g.rung = 0
+    g.moved_left = 0
+    g.wall_in = g.plan.sliding
+    g.cat_left = 0
+    g.moth = 0
+    g.moth_in = g.plan.moths / 2
+    g.still = 0
+    g.shade = if g.plan.lamps > 0 { 40 } else { 0 }
+    // The burning candle keeps its share.
+    g.burn = g.burn * (g.plan.longest / 10) / (g.longest / 10)
+    g.longest = g.plan.longest
+    tell(mut g, HOUSE, if kit.is_new(g.house) { NEW } else { WELCOME })
+    look_around(mut g)
+}
+
+fn tell(mut g: Game, words: i32, steps: i32) {
+    g.words = words
+    g.words_left = steps
+}
+
+/// A sign that explains something new, only in the first houses that have it.
+fn teach(mut g: Game, what: i32, words: i32) {
+    if g.house < what * 8 + 4 { tell(mut g, words, 150) }
+}
+
+/// Remembers what can be seen from here: the squares around, and straight ahead up to the next wall. In a dark house one
+/// sees only what is near.
+fn look_around(mut g: Game) {
+    let at: i32 = g.at
+    let most: i32 = if g.shade > 20 { 1 } else { 6 }
+    for _ in 0..most {
+        for way in 0i32..4 {
+            let next: i32 = beside(at, way)
+            g.seen[next.to_u64()] = 1
+            g.seen[beside(next, way + 1).to_u64()] = 1
+        }
+        g.seen[at.to_u64()] = 1
+        let c: u8 = g.grid[beside(at, g.face).to_u64()]
+        if !is_open(c) || c == 's' { return }
+        at = beside(at, g.face)
+    }
+}
+
+/// What has to be found: the next key, then its door, and at last the stairs.
+fn goal(g: Game) -> i32 {
+    for i in 0..3 {
+        if i < g.plan.doors.to_u64() && g.opened & (1 << i.to_u32()) == 0 {
+            return if g.keys & (1 << i.to_u32()) == 0 { g.things[i].at } else { g.door_at[i] }
+        }
+    }
+    g.stairs
+}
+
+/// Where the bell rings from: the goal, or what leads to it. That is the way to the other floor, or the lever.
+fn bell(g: Game) -> i32 {
+    let to: i32 = goal(g)
+    if to / FLOOR != g.at / FLOOR { to = if g.at < FLOOR { g.up_at } else { g.down_at } }
+    if g.plan.gates > 0 {
+        let far: [i32; 480] = [0; 480]
+        flood(g, g.keys, to, false, mut far)
+        if far[g.at.to_u64()] == 999 { return g.things[7].at }
+    }
+    to
+}
+
+/// How near a square is to the player, from 0 to 8.
+fn nearness(g: Game, at: i32) -> i32 {
+    kit.clamp(9 - kit.length((col_of(at) - col_of(g.at)) * 4, (row_of(at) - row_of(g.at)) * 4) / 5, 0, 8)
+}
+
+// ---- The rules ----
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    g.sparks.step()
+    g.gain_left = kit.max(g.gain_left - 1, 0)
+    listen(mut g)
+    if g.dying > 0 {
+        g.dying = kit.min(g.dying + 1, LAST)
+        if g.dying == LAST { g.head.over = 1 }
+        return
+    }
+    if g.count > 0 || g.wait > 0 || g.morning > 0 || g.fade > 0 { return leave(mut g) }
+    g.words_left = kit.max(g.words_left - 1, 0)
+    if g.words == HOUSE && g.words_left > 0 {
+        // Something new is worth a look. A press takes the card away, but not in the first moment.
+        if kit.is_new(g.house) {
+            if g.wish != 0 && g.words_left < NEW - 20 { g.words_left = 0 }
+            g.wish = 0
+            return
+        }
+        if g.held != 0 { g.words_left = kit.min(g.words_left, 50) }
+    } else {
+        burn_down(mut g)
+        if g.dying > 0 { return }
+    }
+    if g.has_gift == 0 && g.head.score >= GIFT_FOR {
+        g.has_gift = 1
+        g.candles += 1
+        g.head.say(kit.FANFARE, 67)
+        tell(mut g, GIFT, 150)
+    }
+    g.bump = kit.max(g.bump - 1, 0)
+    ring(mut g)
+    stir(mut g)
+    if g.open_left > 0 {
+        g.open_left -= 1
+        if g.open_left == 0 { walk(mut g, g.face) }
+        return
+    }
+    if g.slide > 0 {
+        g.still = 0
+        g.slide -= 1
+        if g.slide == 3 && g.turning == 0 { arrive(mut g) }
+        if g.slide > 0 || g.fade > 0 { return }
+        if g.turning == 0 && g.grid[g.at.to_u64()] == 'R' {
+            // The floor turns, and the player with it.
+            turn(mut g, 1)
+            g.wish = 0
+            g.head.say(kit.THUD, 50)
+            return teach(mut g, TURNERS, TURNED)
+        }
+        g.turning = 0
+    }
+    g.rest = kit.max(g.rest - 1, 0)
+    act(mut g)
+}
+
+/// The bell, and how fast the music goes: it hurries when the candle is nearly down.
+fn ring(mut g: Game) {
+    g.head.tempo = if g.burn < g.longest / LOW { 125 } else { 100 }
+    g.rung += 1
+    if g.rung == RING {
+        g.rung = 0
+        g.head.say(kit.NOTE, 60 + nearness(g, bell(g)) * 3)
+    }
+}
+
+/// Everything after a house is done, and the way to another floor.
+fn leave(mut g: Game) {
+    if g.count > 0 {
+        g.count -= 1
+        g.head.score += 5
+        if g.count % 6 == 0 { g.head.say(kit.TICK, 60) }
+        return
+    }
+    if g.wait > 0 {
+        g.wait -= 1
+        if g.wait > 0 { return }
+        if g.house == kit.LEVELS {
+            g.morning = MORNING
+            g.head.say(kit.FANFARE, 72)
+        } else {
+            g.fade = FADE
+        }
+        return
+    }
+    if g.morning > 0 {
+        g.morning -= 1
+        // The cat purrs, and a press goes on.
+        if g.morning == MORNING - 150 { g.head.say(kit.GOOD, 72) }
+        if g.morning < MORNING - 200 && g.wish != 0 { g.morning = 0 }
+        if g.morning == 0 { g.fade = FADE }
+        g.wish = 0
+        return
+    }
+    g.fade -= 1
+    if g.fade == FADE / 2 {
+        if g.goes_to < 0 {
+            g.house += 1
+            make_house(mut g)
+        } else {
+            g.at = g.goes_to
+            g.before = g.at
+            g.slide = 0
+            g.wish = 0
+            g.goes_to = -1
+            look_around(mut g)
+        }
+    }
+}
+
+/// What the player wishes: from the keys, or from the third of the picture where the finger is.
+fn listen(mut g: Game) {
+    let ways: u32 = g.head.held & (kit.LEFT | kit.RIGHT | kit.UP | kit.DOWN)
+    if g.head.is_held(kit.TOUCH) {
+        ways |= if g.head.x < 64 { kit.LEFT } else { if g.head.x >= 128 { kit.RIGHT } else { kit.UP } }
+    }
+    let new: u32 = ways & (ways ^ g.held)
+    if new != 0 { g.wish = new }
+    g.held = ways
+}
+
+fn act(mut g: Game) {
+    let is_new: bool = g.wish != 0
+    let ways: u32 = if is_new { g.wish } else { g.held }
+    let side: i32 = (if ways & kit.RIGHT != 0 { 1 } else { 0 }) - (if ways & kit.LEFT != 0 { 1 } else { 0 })
+    g.wish = 0
+    if side != 0 && (is_new || g.rest == 0) { return turn(mut g, side) }
+    // Who holds a turn and "ahead" together goes around the corner instead of around himself.
+    if g.held & kit.UP != 0 || ways & kit.UP != 0 { return ahead(mut g, is_new) }
+    if ways & kit.DOWN != 0 {
+        if is_open(g.grid[beside(g.at, g.face + 2).to_u64()]) { walk(mut g, g.face + 2) } else { knock(mut g, is_new) }
+    }
+}
+
+fn turn(mut g: Game, side: i32) {
+    g.face = (g.face + side) & 3
+    g.turning = side
+    g.before = g.at
+    g.slide = TURN
+    g.rest = REST
+    look_around(mut g)
+}
+
+fn ahead(mut g: Game, is_new: bool) {
+    let to: i32 = beside(g.at, g.face)
+    let next: u8 = g.grid[to.to_u64()]
+    if is_open(next) { return walk(mut g, g.face) }
+    if next >= '0' && next <= '2' { return try_door(mut g, (next - '0').to_i32(), is_new) }
+    match next {
+        'S' => go_down(mut g)
+        'L' => climb(mut g, g.out_at)
+        'U' => climb(mut g, before_stairs(g, g.down_at))
+        'D' => climb(mut g, before_stairs(g, g.up_at))
+        'G' => {
+            knock(mut g, is_new)
+            if is_new { teach(mut g, GATES, SHUT) }
+        }
+        _ => {
+            // At a bend there is only one way to go on, so a held key follows it.
+            let is_left: bool = is_way(g, g.face + 3)
+            let is_right: bool = is_way(g, g.face + 1)
+            if !is_new && is_left != is_right { turn(mut g, if is_left { -1 } else { 1 }) } else { knock(mut g, is_new) }
+        }
+    }
+}
+
+/// Whether one plainly sees a way on this side.
+fn is_way(g: Game, way: i32) -> bool {
+    let c: u8 = g.grid[beside(g.at, way).to_u64()]
+    c != 's' && can_pass(c, 0)
+}
+
+/// The square in front of the stairs to the other floor.
+fn before_stairs(g: Game, stairs: i32) -> i32 {
+    for way in 0i32..4 {
+        if is_open(g.grid[beside(stairs, way).to_u64()]) { return beside(stairs, way) }
+    }
+    g.at
+}
+
+/// To the other floor, with the back to where one comes from.
+fn climb(mut g: Game, to: i32) {
+    g.goes_to = to
+    g.fade = FADE
+    g.words_left = 0
+    g.head.say(kit.KNOCK, 72)
+    for way in 0i32..4 {
+        if is_open(g.grid[beside(to, way).to_u64()]) { g.face = way }
+    }
+}
+
+fn try_door(mut g: Game, door: i32, is_new: bool) {
+    if g.keys & (1 << door.to_u32()) != 0 {
+        g.opened |= 1 << door.to_u32()
+        g.opening = door
+        g.open_left = OPEN
+        g.grid[beside(g.at, g.face).to_u64()] = '.'
+        win(mut g, 50)
+        g.head.say(kit.GOOD, 62)
+        sparkle(mut g, 96, 84, COLOURS[door.to_u64()])
+        look_around(mut g)
+        // The bell is quick to say what comes next.
+        g.rung = RING - OPEN
+        if door == g.plan.doors - 1 { tell(mut g, FIND_STAIRS, 120) }
+    } else {
+        if is_new || g.words != LOCKED || g.words_left == 0 {
+            g.head.say(kit.THUD, 60)
+            g.bump = 8
+        }
+        g.opening = door
+        tell(mut g, LOCKED, 100)
+    }
+}
+
+/// Against a wall.
+fn knock(mut g: Game, is_new: bool) {
+    if is_new {
+        g.bump = 6
+        g.head.say(kit.KNOCK, 60)
+    }
+}
+
+fn walk(mut g: Game, way: i32) {
+    g.before = g.at
+    g.at = beside(g.at, way)
+    g.turning = 0
+    g.slide = WALK
+    look_around(mut g)
+}
+
+fn sparkle(mut g: Game, x: i32, y: i32, c: u8) { g.sparks.burst(mut g.head, x, y, 14, 400, c) }
+
+fn win(mut g: Game, points: i32) {
+    g.head.score += points.to_u32()
+    g.gain = points
+    g.gain_left = 50
+}
+
+fn go_down(mut g: Game) {
+    win(mut g, 200)
+    g.head.mark += 1
+    g.head.level = (g.house + 1).to_u32()
+    g.head.say(kit.FANFARE, 60)
+    g.count = g.burn / 60
+    g.wait = 30
+    g.words_left = 0
+}
+
+fn arrive(mut g: Game) {
+    for i in 0..11 {
+        let thing: Thing = g.things[i]
+        if thing.kind != NOTHING && thing.at == g.at { pick_up(mut g, i, thing) }
+    }
+    if is_windy(g, g.at) && !is_windy(g, g.before) {
+        g.head.say(kit.SWISH, 60)
+        teach(mut g, WINDOWS, DRAUGHT)
+    }
+    match g.grid[g.at.to_u64()] {
+        's' => {
+            // It was only paper. Now it is a hole.
+            g.grid[g.at.to_u64()] = '.'
+            win(mut g, 50)
+            g.head.say(kit.GOOD, 67)
+            sparkle(mut g, 96, 84, 'k')
+            teach(mut g, PAPER_WALL, PAPER)
+        }
+        'T' => {
+            g.goes_to = g.at + FLOOR
+            g.fade = FADE
+            g.head.say(kit.SWISH, 48)
+            g.head.say(kit.THUD, 48)
+            teach(mut g, CELLAR, FELL)
+        }
+        _ => {}
+    }
+}
+
+fn pick_up(mut g: Game, i: u64, thing: Thing) {
+    match thing.kind {
+        KEY => {
+            g.things[i].kind = NOTHING
+            take_key(mut g, thing.which)
+        }
+        CANDLE_END => {
+            g.things[i].kind = NOTHING
+            g.burn = kit.min(g.burn + g.longest * END_GIVES / 16, g.longest)
+            win(mut g, 20)
+            g.head.say(kit.PICK, 64)
+            sparkle(mut g, 150, 96, 'O')
+        }
+        OLD_MAP => {
+            g.things[i].kind = NOTHING
+            win(mut g, 50)
+            g.head.say(kit.GOOD, 72)
+            tell(mut g, THE_MAP, 120)
+            for at in 0..480 { g.seen[at] = 1 }
+        }
+        CAT => {
+            g.things[i].kind = HAPPY_CAT
+            g.things[thing.which.to_u64()].kind = NOTHING
+            take_key(mut g, thing.which)
+            g.head.say(kit.GOOD, 72)
+            tell(mut g, PURR, 120)
+        }
+        LEVER => {
+            // Whatever is shut opens, and the other way around.
+            for at in [g.gate, g.other_gate] {
+                g.grid[at.to_u64()] = if g.grid[at.to_u64()] == 'G' { 'o' } else { 'G' }
+            }
+            g.things[i].which = 1 - thing.which
+            g.head.say(kit.THUD, 72)
+            g.rung = RING - 30
+            teach(mut g, GATES, PULLED)
+        }
+        LAMP => {
+            g.things[i].kind = LIT_LAMP
+            win(mut g, 30)
+            g.head.say(kit.PICK, 79)
+            sparkle(mut g, 96, 70, 'Y')
+            teach(mut g, DARKNESS, LIGHT)
+        }
+        _ => {}
+    }
+}
+
+fn take_key(mut g: Game, which: i32) {
+    g.keys |= 1 << which.to_u32()
+    win(mut g, 100)
+    g.head.say(kit.PICK, 72 + which * 4)
+    sparkle(mut g, 96, 88, COLOURS[which.to_u64()])
+    g.opening = which
+    if g.house < 3 || g.house == 9 { tell(mut g, FIND_DOOR, 150) }
+    g.rung = RING - 30
+}
+
+fn is_windy(g: Game, at: i32) -> bool {
+    for one in g.windy { if one == at { return true } }
+    false
+}
+
+/// Whether a lit lamp is at most two squares away.
+fn is_by_a_lamp(g: Game) -> bool {
+    for t in g.things {
+        let away: i32 = kit.max(kit.abs(col_of(t.at) - col_of(g.at)), kit.abs(t.at / ROW - g.at / ROW))
+        if t.kind == LIT_LAMP && away < 3 { return true }
+    }
+    false
+}
+
+fn burn_down(mut g: Game) {
+    if g.dark > 0 {
+        g.dark -= 1
+        if g.dark == 12 { g.head.say(kit.SWISH, 72) }
+        return
+    }
+    let fast: i32 = if is_windy(g, g.at) { 5 } else { 1 }
+    if g.moth > 0 { fast += 1 }
+    // Whoever has light around him needs only half of his own.
+    if g.plan.lamps > 0 && is_by_a_lamp(g) && g.head.time & 1 == 0 { fast = 0 }
+    let low: i32 = g.longest / LOW
+    if g.burn > low && g.burn - fast <= low { tell(mut g, CANDLE_LOW, 130) }
+    g.burn -= fast
+    // The end of a candle can be heard.
+    if g.burn > 0 && g.burn < low && g.head.time % 60 == 0 { g.head.say(kit.TICK, 60) }
+    if g.burn > 0 { return }
+    g.candles -= 1
+    g.head.say(kit.BAD, 60)
+    if g.candles == 0 {
+        g.burn = 0
+        g.dying = 1
+        g.words_left = 0
+    } else {
+        g.burn = g.longest
+        g.dark = DARK
+        tell(mut g, NEXT_CANDLE, 170)
+    }
+}
+
+/// What moves by itself: the cat, a moth, the walls and the shadows.
+fn stir(mut g: Game) {
+    g.still = kit.min(g.still + 1, 999)
+    if g.things[6].kind == CAT { sneak(mut g) }
+    if g.plan.moths > 0 { flutter(mut g) }
+    if g.plan.lamps > 0 { g.shade = kit.toward(g.shade, if is_by_a_lamp(g) { 0 } else { 40 }, 2) }
+    g.moved_left = kit.max(g.moved_left - 1, 0)
+    if g.plan.sliding > 0 {
+        g.wall_in -= 1
+        if g.wall_in == 0 {
+            g.wall_in = g.plan.sliding
+            slide_wall(mut g)
+            if g.moved_left > 0 {
+                g.head.say(kit.THUD, 40)
+                g.bump = 8
+                teach(mut g, SLIDING, RUMBLE)
+            }
+        }
+    }
+}
+
+/// The cat runs away from somebody who comes near, and is curious about somebody who stands still.
+fn sneak(mut g: Game) {
+    let at: i32 = g.things[6].at
+    if g.cat_left > 0 {
+        g.cat_left -= 1
+        if g.cat_left == 0 {
+            g.cat_from = at
+            if at == g.at { pick_up(mut g, 6, g.things[6]) }
+        }
+        return
+    }
+    if g.head.time & 3 != 0 || at / FLOOR != g.at / FLOOR { return }
+    let far: [i32; 480] = [0; 480]
+    flood(g, 0, g.at, false, mut far)
+    let away: i32 = far[at.to_u64()]
+    let is_coming: bool = g.still > CALM_DOWN && away < 8
+    let is_afraid: bool = g.still < 20 && away < 4
+    if away < 5 { teach(mut g, CARRIER, SHY_CAT) }
+    if !is_coming && !is_afraid { return }
+    let wanted: i32 = if is_coming { away - 1 } else { away + 1 }
+    let first: i32 = g.head.below(4)
+    for i in 0i32..4 {
+        let to: i32 = beside(at, first + i)
+        if g.cat_left == 0 && far[to.to_u64()] == wanted {
+            g.cat_left = PAWS
+            g.things[6].at = to
+            g.things[g.things[6].which.to_u64()].at = to
+        }
+    }
+}
+
+/// A moth comes, circles the flame and makes it burn faster, until the player stands still.
+fn flutter(mut g: Game) {
+    if g.moth == 0 {
+        g.moth_in -= 1
+        if g.moth_in < 1 {
+            g.moth = 1
+            g.head.say(kit.SWISH, 84)
+            teach(mut g, MOTHS, MOTH)
+        }
+        return
+    }
+    g.moth += 1
+    if g.moth > 30 && g.still > CALM_DOWN {
+        g.moth = 0
+        g.moth_in = g.plan.moths
+        win(mut g, 20)
+        g.head.say(kit.PICK, 80)
+    }
+}
+
+// ---- What a careful player would do ----
+
+/// It knows only what the map shows, and guesses that there is a way where it has not been yet.
+@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+    if g.count > 0 || g.wait > 0 || g.fade > 0 || g.dying > 0 || g.open_left > 0 || g.morning > 0 { return 0 }
+    // It reads what is new, and stands still for a moth.
+    if g.words == HOUSE && g.words_left > 60 && kit.is_new(g.house) { return 0 }
+    if g.moth > 30 { return 0 }
+    let to: i32 = bell(g)
+    let far: [i32; 480] = [0; 480]
+    flood(g, 0, g.at, false, mut far)
+    // It waits for the cat.
+    if g.things[6].kind == CAT && to == g.things[6].at && far[to.to_u64()] < 5 && g.seen[to.to_u64()] == 1 { return 0 }
+    // A candle end that is not far away is worth it, and in the dark a lamp.
+    let near: i32 = 9
+    for t in g.things {
+        let is_wanted: bool = (t.kind == CANDLE_END && g.burn < g.longest * 11 / 16) || (t.kind == LAMP && far[t.at.to_u64()] < 4)
+        if is_wanted && g.seen[t.at.to_u64()] == 1 && far[t.at.to_u64()] < near {
+            near = far[t.at.to_u64()]
+            to = t.at
+        }
+    }
+    flood(g, g.keys, to, true, mut far)
+
+    let best: i32 = g.face
+    let least: i32 = far[g.at.to_u64()]
+    for i in 0i32..4 {
+        let next: i32 = far[beside(g.at, g.face + i).to_u64()]
+        if next < least {
+            least = next
+            best = g.face + i
+        }
+    }
+    // On a long straight way it holds the key, and for everything else it taps.
+    let long: i32 = 0
+    let at: i32 = g.at
+    while long < 3 && far[beside(at, best).to_u64()] < far[at.to_u64()] {
+        at = beside(at, best)
+        long += 1
+    }
+    let is_ahead: bool = (best - g.face) & 3 == 0
+    if is_ahead && long == 3 { return kit.UP }
+    if g.slide > 0 || g.head.time % 14 != 0 { return 0 }
+    match (best - g.face) & 3 {
+        0 => kit.UP
+        3 => kit.LEFT
+        _ => kit.RIGHT
+    }
+}
