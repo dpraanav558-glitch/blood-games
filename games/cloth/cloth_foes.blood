@@ -1,0 +1,534 @@
+// Everything that moves across the cloth: stray dye drops, temperamental drops, bleach drops, splitting drops, tailor
+// shears, the sleeping workshop cat, wind gusts, overhead dye rain, and the golden bonus spool.
+
+namespace cloth
+
+/// Moves all active drops, bounces them off printed cloth and pegs, and checks smudges against wet lines and the block.
+fn step_drops(mut g: Game) {
+    for i in 0..8 {
+        let d: Drop = g.drops[i]
+        if d.kind != DROP_NONE {
+            step_one_drop(mut g, i)
+            if g.dying > 0 { return }
+        }
+    }
+}
+
+fn step_one_drop(mut g: Game, slot: u64) {
+    let d: Drop = g.drops[slot]
+    if d.wait > 0 { d.wait -= 1 }
+
+    // Temperamental second drop leans subtly toward the player's wet line when nearby.
+    if d.kind == DROP_TEMPER && g.trail_len > 0 && d.wait == 0 {
+        let mid: u64 = (g.trail_len / 2).to_u64()
+        let tx: i32 = cell_mid_x(g.trail_x[mid].to_i32()) * 256
+        let ty: i32 = cell_mid_y(g.trail_y[mid].to_i32()) * 256
+        let dx: i32 = (tx - d.x) >> 8
+        let dy: i32 = (ty - d.y) >> 8
+        if kit.length(dx, dy) < 56 {
+            let pull: i32 = kit.clamp(g.plan.temper / 18, 1, 4)
+            d.vx += kit.sign(dx) * pull
+            d.vy += kit.sign(dy) * pull
+            // Keep drop speed clamped so it never shoots out of control.
+            let cap: i32 = g.plan.speed + 42
+            let cur: i32 = kit.length(d.vx, d.vy)
+            if cur > cap && cur > 0 {
+                d.vx = d.vx * cap / cur
+                d.vy = d.vy * cap / cur
+            }
+            d.wait = 16
+        }
+    }
+
+    // Try moving along X, then Y, bouncing cleanly off printed cloth, pegs, holes, and the sleeping cat.
+    let bounced: bool = false
+    let hit_cx: i32 = -1
+    let hit_cy: i32 = -1
+    let nx: i32 = d.x + d.vx
+    let ncx: i32 = ((nx >> 8) + kit.sign(d.vx) * 3 - CLOTH_X) / CELL
+    let cy: i32 = ((d.y >> 8) - CLOTH_Y) / CELL
+    if drop_blocked(g, ncx, cy) {
+        d.vx = -d.vx
+        bounced = true
+        hit_cx = ncx
+        hit_cy = cy
+    } else {
+        d.x = nx
+    }
+
+    let ny: i32 = d.y + d.vy
+    let cx: i32 = ((d.x >> 8) - CLOTH_X) / CELL
+    let ncy: i32 = ((ny >> 8) + kit.sign(d.vy) * 3 - CLOTH_Y) / CELL
+    if drop_blocked(g, cx, ncy) {
+        d.vy = -d.vy
+        bounced = true
+        hit_cx = cx
+        hit_cy = ncy
+    } else {
+        d.y = ny
+    }
+
+    // Keep strictly inside the interior cloth pixel bounds.
+    let min_x: i32 = (CLOTH_X + CELL + 3) * 256
+    let max_x: i32 = (CLOTH_X + (COLS - 1) * CELL - 4) * 256
+    let min_y: i32 = (CLOTH_Y + CELL + 3) * 256
+    let max_y: i32 = (CLOTH_Y + (ROWS - 1) * CELL - 4) * 256
+    d.x = kit.clamp(d.x, min_x, max_x)
+    d.y = kit.clamp(d.y, min_y, max_y)
+
+    // Ensure drops never stall at zero velocity along an axis.
+    if kit.abs(d.vx) < 40 { d.vx = if d.vx < 0 { -60 } else { 60 } }
+    if kit.abs(d.vy) < 40 { d.vy = if d.vy < 0 { -60 } else { 60 } }
+
+    // If a drop somehow ended up on a printed cell (e.g. tight bounce), nudge it to the nearest white cell.
+    let cur_cx: i32 = kit.clamp(((d.x >> 8) - CLOTH_X) / CELL, 1, COLS - 2)
+    let cur_cy: i32 = kit.clamp(((d.y >> 8) - CLOTH_Y) / CELL, 1, ROWS - 2)
+    if drop_blocked(g, cur_cx, cur_cy) {
+        let free: i32 = nearest_white(g, cur_cx, cur_cy)
+        if free >= 0 {
+            d.x = cell_mid_x(free % COLS) * 256
+            d.y = cell_mid_y(free / COLS) * 256
+        }
+    }
+
+    g.drops[slot] = d
+
+    if bounced {
+        // Bleach drop nibbles an interior printed square (never border, never captured knots).
+        if d.kind == DROP_BLEACH && d.wait == 0 && hit_cx > 0 && hit_cx < COLS - 1 && hit_cy > 0 && hit_cy < ROWS - 1 {
+            nibble_print(mut g, hit_cx, hit_cy)
+            g.drops[slot].wait = kit.clamp(76 - g.plan.bleach_rate / 2, 24, 65)
+        }
+        update_drop_aim(mut g, slot)
+    }
+
+    // Check smudge against player wet line, player block on white, or mirror wet line!
+    let px: i32 = g.drops[slot].x >> 8
+    let py: i32 = g.drops[slot].y >> 8
+    let dcx: i32 = kit.clamp((px - CLOTH_X) / CELL, 0, COLS - 1)
+    let dcy: i32 = kit.clamp((py - CLOTH_Y) / CELL, 0, ROWS - 1)
+    let on: u8 = g.cell[idx(dcx, dcy)]
+
+    if g.trail_len > 0 {
+        if is_trail(on) {
+            hurt(mut g)
+            return
+        }
+        // Check proximity to the block itself while on white.
+        if kit.abs(px - block_x(g)) < 7 && kit.abs(py - block_y(g)) < 7 {
+            hurt(mut g)
+            return
+        }
+        // Check proximity to any trail square center (forgiving 5-dot radius).
+        for t in 0i32..g.trail_len {
+            let tcx: i32 = g.trail_x[t.to_u64()].to_i32()
+            let tcy: i32 = g.trail_y[t.to_u64()].to_i32()
+            if kit.abs(px - cell_mid_x(tcx)) < 5 && kit.abs(py - cell_mid_y(tcy)) < 5 {
+                hurt(mut g)
+                return
+            }
+        }
+    }
+
+    // Mirror block wet line hit: smudges the mirror line and hurts if the mirror had stepped out past 1 square.
+    if g.mirror_active == 1 && g.m_trail_len > 0 {
+        let hit_mirror: bool = on == MIRROR_TRAIL || (kit.abs(px - mirror_x(g)) < 6 && kit.abs(py - mirror_y(g)) < 6)
+        if hit_mirror {
+            if g.m_trail_len >= 2 {
+                hurt(mut g)
+            } else {
+                clear_mirror_trail(mut g)
+                g.head.say(kit.KNOCK, 48)
+            }
+        }
+    }
+}
+
+fn drop_blocked(g: Game, cx: i32, cy: i32) -> bool {
+    if !in_bounds(cx, cy) { return true }
+    let v: u8 = g.cell[idx(cx, cy)]
+    if is_printed(v) || v == PEG || v == HOLE { return true }
+    if g.cat_active == 1 && g.cat_state == 0 && cx == g.cat_cx && cy == g.cat_cy { return true }
+    false
+}
+
+fn nearest_white(g: Game, cx: i32, cy: i32) -> i32 {
+    let best: i32 = -1
+    let least: i32 = 999
+    for y in 1i32..ROWS - 1 {
+        for x in 1i32..COLS - 1 {
+            if g.cell[idx(x, y)] == WHITE && (g.cat_active == 0 || x != g.cat_cx || y != g.cat_cy) {
+                let far: i32 = kit.abs(x - cx) + kit.abs(y - cy)
+                if far < least {
+                    least = far
+                    best = y * COLS + x
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Bleach nibbles a printed interior square back to white cloth (never touching outer border, player, or won knots).
+fn nibble_print(mut g: Game, cx: i32, cy: i32) {
+    if is_border(cx, cy) { return }
+    if !is_printed(g.cell[idx(cx, cy)]) { return }
+    if cx == g.px && cy == g.py { return }
+    if cx == g.tx && cy == g.ty { return }
+    for k in 0..5 {
+        if g.knots[k].done == 1 && g.knots[k].cx == cx && g.knots[k].cy == cy { return }
+    }
+    g.cell[idx(cx, cy)] = WHITE
+    g.motif[idx(cx, cy)] = g.motif[idx(cx, cy)] & SILK_BIT
+    g.sparks.burst(mut g.head, cell_mid_x(cx), cell_mid_y(cy), 5, 160, 'w')
+    g.head.say(kit.TICK, 76)
+}
+
+/// Raycasts forward from a drop to find its next bounce point for the faint preview dot.
+fn update_drop_aim(mut g: Game, slot: u64) {
+    let d: Drop = g.drops[slot]
+    let sx: i32 = d.x
+    let sy: i32 = d.y
+    let vx: i32 = d.vx
+    let vy: i32 = d.vy
+    if vx == 0 && vy == 0 { return }
+    for _ in 0..160 {
+        sx += vx * 2
+        sy += vy * 2
+        let px: i32 = sx >> 8
+        let py: i32 = sy >> 8
+        let cx: i32 = (px - CLOTH_X) / CELL
+        let cy: i32 = (py - CLOTH_Y) / CELL
+        if drop_blocked(g, cx, cy) {
+            g.drops[slot].aim_x = kit.clamp(px - (vx >> 7), CLOTH_X + CELL, CLOTH_X + (COLS - 1) * CELL - 1)
+            g.drops[slot].aim_y = kit.clamp(py - (vy >> 7), CLOTH_Y + CELL, CLOTH_Y + (ROWS - 1) * CELL - 1)
+            return
+        }
+    }
+    g.drops[slot].aim_x = d.x >> 8
+    g.drops[slot].aim_y = d.y >> 8
+}
+
+/// Splits a splitting drop into two nimble small drops when its white pocket gets cornered.
+fn check_splitters(mut g: Game, seen: [u8; 332]) {
+    for i in 0..8 {
+        if g.drops[i].kind == DROP_SPLITTER {
+            let d: Drop = g.drops[i]
+            let cx: i32 = kit.clamp(((d.x >> 8) - CLOTH_X) / CELL, 1, COLS - 2)
+            let cy: i32 = kit.clamp(((d.y >> 8) - CLOTH_Y) / CELL, 1, ROWS - 2)
+            // Count how many of the 4 neighbors are printed/blocked, or whether the pocket shrunk tightly.
+            let walls: i32 = 0
+            if drop_blocked(g, cx - 1, cy) { walls += 1 }
+            if drop_blocked(g, cx + 1, cy) { walls += 1 }
+            if drop_blocked(g, cx, cy - 1) { walls += 1 }
+            if drop_blocked(g, cx, cy + 1) { walls += 1 }
+            let open: i32 = 0
+            for y in 1i32..ROWS - 1 {
+                for x in 1i32..COLS - 1 {
+                    if g.cell[idx(x, y)] == WHITE && seen[idx(x, y)] == 1 { open += 1 }
+                }
+            }
+            if walls >= 2 || open < 90 {
+                // Find a free slot for the twin drop.
+                let free_slot: i32 = -1
+                for s in 0i32..MAX_DROPS {
+                    if g.drops[s.to_u64()].kind == DROP_NONE && free_slot < 0 { free_slot = s }
+                }
+                g.drops[i].kind = DROP_SMALL
+                if free_slot >= 0 {
+                    let twin: Drop = d
+                    twin.kind = DROP_SMALL
+                    twin.vx = -d.vx
+                    twin.vy = d.vy
+                    g.drops[free_slot.to_u64()] = twin
+                    update_drop_aim(mut g, free_slot.to_u64())
+                }
+                g.sparks.burst(mut g.head, d.x >> 8, d.y >> 8, 12, 260, 'B')
+                g.head.say(kit.BOUNCE, 70)
+            }
+        }
+    }
+}
+
+// ---- Tailor Shears (run along the edge of the print in one direction) ----
+
+fn step_shears(mut g: Game) {
+    if g.shears.active == 0 { return }
+    let sh: Shears = g.shears
+    sh.step += 1
+    if sh.step >= sh.dur {
+        sh.step = 0
+        sh.prev_cx = sh.cx
+        sh.prev_cy = sh.cy
+        let dxs: [i32; 4] = [1, 0, -1, 0]
+        let dys: [i32; 4] = [0, 1, 0, -1]
+        // Wall-following order: turn toward white edge first, then straight, then away, then back.
+        let order: [i32; 4] = [
+            (sh.dir - sh.turn_sign + 4) & 3,
+            sh.dir,
+            (sh.dir + sh.turn_sign + 4) & 3,
+            (sh.dir + 2) & 3,
+        ]
+        let moved: bool = false
+        for k in 0..4 {
+            if !moved {
+                let d: i32 = order[k]
+                let nx: i32 = sh.cx + dxs[d.to_u64()]
+                let ny: i32 = sh.cy + dys[d.to_u64()]
+                if in_bounds(nx, ny) && is_printed(g.cell[idx(nx, ny)]) && touches_white(g, nx, ny) {
+                    sh.cx = nx
+                    sh.cy = ny
+                    sh.dir = d
+                    moved = true
+                }
+            }
+        }
+        // Fallback if print edge shifted under the shears: walk any printed neighbor.
+        if !moved {
+            for k in 0..4 {
+                if !moved {
+                    let d: i32 = order[k]
+                    let nx: i32 = sh.cx + dxs[d.to_u64()]
+                    let ny: i32 = sh.cy + dys[d.to_u64()]
+                    if in_bounds(nx, ny) && is_printed(g.cell[idx(nx, ny)]) {
+                        sh.cx = nx
+                        sh.cy = ny
+                        sh.dir = d
+                        moved = true
+                    }
+                }
+            }
+        }
+    }
+    g.shears = sh
+
+    // Check snip against the player block.
+    let sx: i32 = shears_x(g)
+    let sy: i32 = shears_y(g)
+    if g.safe == 0 && kit.abs(sx - block_x(g)) < 6 && kit.abs(sy - block_y(g)) < 6 {
+        hurt(mut g)
+    }
+}
+
+fn touches_white(g: Game, cx: i32, cy: i32) -> bool {
+    for dy in -1i32..2 {
+        for dx in -1i32..2 {
+            let nx: i32 = cx + dx
+            let ny: i32 = cy + dy
+            if in_bounds(nx, ny) {
+                let v: u8 = g.cell[idx(nx, ny)]
+                if v == WHITE || is_trail(v) || v == MIRROR_TRAIL || v == HOLE { return true }
+            }
+        }
+    }
+    false
+}
+
+fn shears_x(g: Game) -> i32 {
+    let a: i32 = cell_mid_x(g.shears.prev_cx)
+    let b: i32 = cell_mid_x(g.shears.cx)
+    a + (b - a) * g.shears.step / kit.max(g.shears.dur, 1)
+}
+
+fn shears_y(g: Game) -> i32 {
+    let a: i32 = cell_mid_y(g.shears.prev_cy)
+    let b: i32 = cell_mid_y(g.shears.cy)
+    a + (b - a) * g.shears.step / kit.max(g.shears.dur, 1)
+}
+
+// ---- Workshop Cat (sleeps on white cloth, wakes when print touches it, hops elsewhere) ----
+
+fn check_cat_wake(mut g: Game) {
+    if g.cat_active == 0 || g.cat_state != 0 { return }
+    let cx: i32 = g.cat_cx
+    let cy: i32 = g.cat_cy
+    let touched: bool = is_printed(g.cell[idx(cx, cy)])
+        || (cx > 0 && is_printed(g.cell[idx(cx - 1, cy)]))
+        || (cx < COLS - 1 && is_printed(g.cell[idx(cx + 1, cy)]))
+        || (cy > 0 && is_printed(g.cell[idx(cx, cy - 1)]))
+        || (cy < ROWS - 1 && is_printed(g.cell[idx(cx, cy + 1)]))
+    if !touched { return }
+
+    let spot: i32 = find_cat_spot(mut g, cx, cy)
+    if spot < 0 {
+        // Cloth is almost filled: cat hops off onto the wooden bench.
+        g.cat_active = 0
+        g.head.say(kit.NOTE, 76)
+        return
+    }
+    g.cat_from_x = cell_mid_x(cx)
+    g.cat_from_y = cell_mid_y(cy)
+    g.cat_cx = spot % COLS
+    g.cat_cy = spot / COLS
+    g.cat_state = 1
+    g.cat_timer = 28
+    g.head.say(kit.NOTE, 74)
+}
+
+fn step_cat(mut g: Game) {
+    if g.cat_active == 0 || g.cat_state == 0 { return }
+    g.cat_timer -= 1
+    if g.cat_timer <= 0 {
+        g.cat_state = 0
+        g.head.say(kit.KNOCK, 52)
+    }
+}
+
+fn find_cat_spot(mut g: Game, old_x: i32, old_y: i32) -> i32 {
+    for turn in 0i32..60 {
+        let cx: i32 = g.head.between(2, COLS - 3)
+        let cy: i32 = g.head.between(2, ROWS - 3)
+        let ok: bool = g.cell[idx(cx, cy)] == WHITE
+        if ok && (cx == g.px && cy == g.py) { ok = false }
+        if ok && old_x >= 0 && kit.abs(cx - old_x) + kit.abs(cy - old_y) < 4 && turn < 40 { ok = false }
+        if ok {
+            for k in 0..5 {
+                if g.knots[k].done == 0 && g.knots[k].cx == cx && g.knots[k].cy == cy { ok = false }
+            }
+        }
+        if ok && turn < 45 {
+            if is_printed(g.cell[idx(cx - 1, cy)]) || is_printed(g.cell[idx(cx + 1, cy)])
+                || is_printed(g.cell[idx(cx, cy - 1)]) || is_printed(g.cell[idx(cx, cy + 1)]) { ok = false }
+        }
+        if ok { return cy * COLS + cx }
+    }
+    -1
+}
+
+// ---- Wind Gusts (leaves warn first, then all drops change direction together) ----
+
+fn step_wind(mut g: Game) {
+    if g.wind_active == 0 { return }
+    if g.wind_gust > 0 { g.wind_gust -= 1 }
+    if g.wind_warn > 0 {
+        g.wind_warn -= 1
+        if g.wind_warn == 0 {
+            // Gust hits: every drop swings cleanly into the wind direction.
+            g.wind_gust = 36
+            g.head.say(kit.SWISH, 64)
+            let base: i32 = g.wind_dir * 64
+            for i in 0..8 {
+                if g.drops[i].kind != DROP_NONE {
+                    let speed: i32 = kit.max(kit.length(g.drops[i].vx, g.drops[i].vy), g.plan.speed)
+                    let slant: i32 = if (i.to_i32() & 1) == 0 { 22 } else { -22 }
+                    let ang: i32 = (base + slant + 256) & 255
+                    g.drops[i].vx = kit.cos(ang) * speed / 256
+                    g.drops[i].vy = kit.sin(ang) * speed / 256
+                    update_drop_aim(mut g, i)
+                }
+            }
+            g.wind_timer = kit.clamp(380 - g.plan.wind_rate * 2, 180, 340)
+        }
+        return
+    }
+    g.wind_timer -= 1
+    if g.wind_timer <= 0 {
+        g.wind_dir = (g.wind_dir + 1 + g.head.below(3)) & 3
+        g.wind_warn = 90
+        g.head.say(kit.SWISH, 74)
+    }
+}
+
+// ---- Dye Rain (shadow grows, then a spot splashes down and unmakes interior print) ----
+
+fn step_rain(mut g: Game) {
+    if g.rain_active == 0 { return }
+    if g.rain_stage == 0 {
+        g.rain_timer -= 1
+        if g.rain_timer <= 0 {
+            // Pick a target square; never target the player's starting spot during the first 10 seconds.
+            let rx: i32 = g.head.between(2, COLS - 3)
+            let ry: i32 = g.head.between(2, ROWS - 3)
+            for _ in 0..24 {
+                let tx: i32 = g.head.between(2, COLS - 3)
+                let ty: i32 = g.head.between(2, ROWS - 3)
+                if is_printed(g.cell[idx(tx, ty)]) {
+                    rx = tx
+                    ry = ty
+                    break
+                }
+            }
+            g.rain_x = rx
+            g.rain_y = ry
+            g.rain_stage = 1
+        }
+        return
+    }
+    g.rain_stage += 1
+    if g.rain_stage == 75 {
+        // Splash! Unprint a small cross of interior squares (never outer border or won knots).
+        g.head.say(kit.THUD, 56)
+        let cx: i32 = g.rain_x
+        let cy: i32 = g.rain_y
+        g.sparks.burst(mut g.head, cell_mid_x(cx), cell_mid_y(cy), 14, 260, 'i')
+        let dxs: [i32; 5] = [0, 1, -1, 0, 0]
+        let dys: [i32; 5] = [0, 0, 0, 1, -1]
+        let hit_player: bool = false
+        for k in 0..5 {
+            let ux: i32 = cx + dxs[k]
+            let uy: i32 = cy + dys[k]
+            if ux > 0 && ux < COLS - 1 && uy > 0 && uy < ROWS - 1 {
+                if ux == g.px && uy == g.py && g.cloth_time > 600 { hit_player = true }
+                if is_trail(g.cell[idx(ux, uy)]) { hit_player = true }
+                if is_printed(g.cell[idx(ux, uy)]) && !(ux == g.px && uy == g.py) {
+                    let is_won_knot: bool = false
+                    for m in 0..5 {
+                        if g.knots[m].done == 1 && g.knots[m].cx == ux && g.knots[m].cy == uy { is_won_knot = true }
+                    }
+                    if !is_won_knot {
+                        g.cell[idx(ux, uy)] = WHITE
+                        g.motif[idx(ux, uy)] = g.motif[idx(ux, uy)] & SILK_BIT
+                    }
+                }
+            }
+        }
+        if hit_player { hurt(mut g) }
+    }
+    if g.rain_stage >= 92 {
+        g.rain_stage = 0
+        g.rain_timer = kit.clamp(250 - g.plan.rain_rate, 130, 240)
+    }
+}
+
+// ---- Golden Thread Spool (once-per-cloth surprise worth 300 points) ----
+
+fn step_spool(mut g: Game) {
+    if g.spool_caught == 1 { return }
+    if g.spool_active == 0 {
+        if g.cloth_time >= g.spool_due {
+            g.spool_active = 1
+            let from_left: bool = g.head.chance(1, 2)
+            let row: i32 = g.head.between(3, ROWS - 4)
+            g.spool_x = (if from_left { CLOTH_X + CELL } else { CLOTH_X + (COLS - 2) * CELL }) * 256
+            g.spool_y = cell_mid_y(row) * 256
+            g.spool_vx = if from_left { 135 } else { -135 }
+            g.spool_vy = if g.head.chance(1, 2) { 32 } else { -32 }
+            g.head.say(kit.NOTE, 79)
+        }
+        return
+    }
+    g.spool_x += g.spool_vx
+    g.spool_y += g.spool_vy
+    let sy: i32 = g.spool_y >> 8
+    if sy < CLOTH_Y + CELL * 2 || sy > CLOTH_Y + (ROWS - 2) * CELL { g.spool_vy = -g.spool_vy }
+    let sx: i32 = g.spool_x >> 8
+    if kit.abs(sx - block_x(g)) < 9 && kit.abs(sy - block_y(g)) < 9 {
+        catch_spool(mut g)
+        return
+    }
+    if sx < CLOTH_X - 4 || sx > CLOTH_X + COLS * CELL + 4 {
+        g.spool_active = 0
+        g.spool_caught = 1
+    }
+}
+
+fn catch_spool(mut g: Game) {
+    if g.spool_active == 0 { return }
+    let sx: i32 = g.spool_x >> 8
+    let sy: i32 = g.spool_y >> 8
+    g.spool_active = 0
+    g.spool_caught = 1
+    add_score(mut g, 300, sx, sy - 6, 'Y')
+    g.sparks.burst(mut g.head, sx, sy, 18, 320, 'Y')
+    g.head.say(kit.FANFARE, 76)
+}

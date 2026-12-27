@@ -1,0 +1,1072 @@
+// What Fill the Cloth looks like: hand-carved woodblock prints on off-white cotton over a wooden workshop table, with
+// clay bowls of dye along the lower edge, repeating stamped motifs, and 13 workshop sceneries across 100 cloths.
+
+namespace cloth
+
+/// The five traditional block-print dye pairs: main ink, second tone, and a light wet-shine colour.
+/// 0: Indigo (B, i), 1: Madder (R, E), 2: Leaf (v, H), 3: Violet (V, M), 4: Mustard (H, t).
+const INKS: [[u8; 3]; 5] = [
+    b"Bic",
+    b"REq",
+    b"vHj",
+    b"VMZ",
+    b"Htz",
+]
+
+/// The 13 workshop sceneries (one per chapter of 8 cloths):
+/// [0] cloth ground, [1] cloth weave dot, [2] table main wood, [3] table grain, [4] table dark rim,
+/// [5] top rail paper/wood, [6] top rail border, [7] top rail ink text, [8] table accent (mat/leaves/trim).
+const SCENES: [[u8; 9]; 13] = [
+    b"leTSulTui", // 0: Morning Workshop (warm teak, crisp off-white cotton)
+    b"leSTuwteE", // 1: Madder Courtyard (honey oak, light paper rail)
+    b"wlSTulTuf", // 2: Garden Bench (bright cotton, sunlit pale wood)
+    b"letuTeSui", // 3: Tailor's Table (walnut bench, soft sand rail)
+    b"weeSTlTtu", // 4: Sunlit Terrace (bleached driftwood table)
+    b"leTtuwteV", // 5: Twin-Dye Studio (rich teak, deep violet label)
+    b"wlEFTSFtu", // 6: Silk Loom Room (rosewood bench, warm ivory rail)
+    b"lSutTwteF", // 7: Old Storeloft (aged timber, warm cream cotton)
+    b"weSaTlTuf", // 8: Cat's Veranda (golden bamboo bench)
+    b"lcgdtlTui", // 9: Monsoon Indigo Shed (cool rain-washed slate bench)
+    b"wlTHtSTuV", // 10: Windy Balcony (sunlit golden teak)
+    b"zlFuESttF", // 11: Master's Bench (warm ivory cloth, mahogany bench)
+    b"wlTSuSTuR", // 12: Royal Atelier (bright cotton, carved cedar & crimson)
+]
+
+const INK_NAMES: [str; 5] = ["INDIGO", "MADDER", "LEAF", "VIOLET", "MUSTARD"]
+
+const SCENE_NAMES: [str; 13] = [
+    "MORNING TABLE", "MADDER VAT", "GARDEN BENCH", "TAILOR TABLE", "SUNLIT TERRACE", "TWIN-DYE STUDIO",
+    "SILK LOOM ROOM", "OLD STORELOFT", "CAT VERANDA", "MONSOON SHED", "WINDY BALCONY", "MASTER BENCH", "ROYAL ATELIER",
+]
+
+const NEW_NAMES: [str; 13] = [
+    "", "SECOND DROP", "WOODEN PEGS", "TAILOR SHEARS", "BLEACH DROP", "TWO INKS", "SILK PATCHES", "MOTH HOLES",
+    "WORKSHOP CAT", "SPLITTING DROP", "OPEN WINDOW", "MIRROR BLOCK", "DYE RAIN",
+]
+
+const NEW_HINTS: [str; 13] = [
+    "", "A LIVELY DROP JOINS IN", "BLOCK ALL, ANCHOR LINES", "RUN ALONG THE PRINT EDGE", "NIBBLES AT YOUR PRINT",
+    "DIP AT BOWLS TO MATCH", "TWICE AS FAST ON SILK", "BLOCK CANNOT CROSS THEM", "WAKES WHEN PRINT TOUCHES",
+    "SPLITS WHEN CORNERED", "LEAVES WARN OF GUSTS", "PRINTS THE OTHER WAY", "DODGE SHADOWS, UNPRINTS",
+]
+
+/// Returns the dye index (0..4) for ink slot `which` (0 = primary, 1 = secondary) on this cloth.
+fn ink_slot(level: i32, which: i32) -> u64 {
+    let base: i32 = (level - 1) % 5
+    let slot: i32 = if which == 0 { base } else { (base + 2) % 5 }
+    slot.to_u64()
+}
+
+fn ink_main_col(level: i32, which: i32) -> u8 { INKS[ink_slot(level, which)][0] }
+
+fn ink_alt_col(level: i32, which: i32) -> u8 { INKS[ink_slot(level, which)][1] }
+
+fn ink_shine_col(level: i32, which: i32) -> u8 { INKS[ink_slot(level, which)][2] }
+
+fn scene_of(level: i32) -> u64 {
+    if level <= kit.LEVELS { kit.chapter(level).to_u64() } else { (kit.hash(level / 4) % 13).to_u64() }
+}
+
+// ---- Hand-carved woodblock motifs ('1' = main ink, '2' = second tone, '.' = off-white cotton) ----
+
+/// 8x8 running geometric border stamp along the cloth hem.
+const PAT_BORDER: [u8; 64] = [
+    '.', '.', '2', '1', '1', '2', '.', '.',
+    '.', '2', '.', '.', '.', '.', '2', '.',
+    '2', '.', '.', '1', '1', '.', '.', '2',
+    '1', '.', '1', '2', '2', '1', '.', '1',
+    '1', '.', '1', '2', '2', '1', '.', '1',
+    '2', '.', '.', '1', '1', '.', '.', '2',
+    '.', '2', '.', '.', '.', '.', '2', '.',
+    '.', '.', '2', '1', '1', '2', '.', '.',
+]
+
+/// 8x8 delicate bandhani dot rosettes (small fills).
+const PAT_DOTS: [u8; 64] = [
+    '.', '.', '1', '.', '.', '.', '.', '.',
+    '.', '1', '2', '1', '.', '.', '2', '.',
+    '.', '.', '1', '.', '.', '.', '.', '.',
+    '.', '.', '.', '.', '.', '1', '.', '.',
+    '.', '2', '.', '.', '1', '2', '1', '.',
+    '.', '.', '.', '.', '.', '1', '.', '.',
+    '.', '.', '1', '.', '.', '.', '.', '.',
+    '.', '.', '.', '.', '.', '.', '2', '.',
+]
+
+/// 8x8 diagonal vine leaves (small-medium fills).
+const PAT_LEAVES: [u8; 64] = [
+    '.', '.', '1', '1', '.', '.', '.', '2',
+    '.', '1', '2', '1', '.', '.', '2', '.',
+    '.', '1', '1', '.', '.', '2', '.', '.',
+    '.', '.', '.', '.', '2', '.', '.', '.',
+    '.', '.', '.', '2', '.', '1', '1', '.',
+    '.', '.', '2', '.', '1', '2', '1', '.',
+    '.', '2', '.', '.', '1', '1', '.', '.',
+    '2', '.', '.', '.', '.', '.', '.', '.',
+]
+
+/// 16x16 classic mango / paisley (ambi) motif (medium fills).
+const PAT_MANGO: [u8; 256] = [
+    '.', '.', '.', '.', '.', '.', '1', '1', '1', '.', '.', '.', '.', '.', '.', '.',
+    '.', '.', '.', '.', '1', '1', '.', '.', '.', '1', '1', '.', '.', '.', '2', '.',
+    '.', '.', '.', '1', '2', '.', '.', '2', '.', '.', '.', '1', '.', '2', '1', '2',
+    '.', '.', '1', '.', '.', '.', '2', '1', '2', '.', '.', '1', '.', '.', '2', '.',
+    '.', '.', '1', '.', '2', '.', '1', '.', '1', '.', '.', '1', '.', '.', '.', '.',
+    '.', '1', '.', '.', '1', '.', '.', '2', '.', '.', '1', '.', '.', '.', '.', '.',
+    '.', '1', '.', '2', '.', '.', '.', '.', '.', '1', '.', '.', '.', '1', '.', '.',
+    '.', '1', '.', '.', '.', '2', '.', '.', '1', '.', '.', '.', '1', '2', '1', '.',
+    '.', '.', '1', '.', '.', '.', '1', '1', '.', '.', '.', '.', '.', '1', '.', '.',
+    '.', '.', '.', '1', '1', '1', '.', '.', '.', '.', '2', '.', '.', '.', '.', '.',
+    '.', '.', '.', '.', '.', '.', '.', '.', '.', '2', '1', '2', '.', '.', '.', '.',
+    '.', '2', '.', '.', '.', '.', '1', '1', '.', '.', '2', '.', '.', '.', '1', '.',
+    '2', '1', '2', '.', '.', '1', '2', '2', '1', '.', '.', '.', '.', '1', '2', '1',
+    '.', '2', '.', '.', '.', '1', '.', '.', '1', '.', '.', '.', '.', '.', '1', '.',
+    '.', '.', '.', '.', '.', '.', '1', '1', '.', '.', '.', '2', '.', '.', '.', '.',
+    '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.',
+]
+
+/// 16x16 woven block-print fish with ripples (medium-large fills).
+const PAT_FISH: [u8; 256] = [
+    '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.',
+    '.', '2', '2', '.', '.', '.', '2', '2', '.', '.', '.', '2', '2', '.', '.', '.',
+    '.', '.', '.', '.', '.', '.', '1', '1', '1', '.', '.', '.', '.', '.', '.', '.',
+    '.', '.', '.', '.', '1', '1', '2', '1', '2', '1', '1', '.', '.', '.', '1', '.',
+    '.', '.', '.', '1', '.', '1', '1', '2', '1', '1', '.', '1', '.', '1', '1', '.',
+    '.', '.', '1', '.', '2', '.', '2', '1', '2', '.', '1', '.', '1', '2', '1', '.',
+    '.', '1', '.', '1', '.', '1', '1', '2', '1', '1', '.', '1', '2', '1', '1', '.',
+    '.', '.', '1', '.', '.', '.', '2', '1', '2', '.', '1', '.', '1', '2', '1', '.',
+    '.', '.', '.', '1', '1', '1', '1', '2', '1', '1', '.', '1', '.', '1', '1', '.',
+    '.', '.', '.', '.', '.', '1', '1', '1', '1', '.', '.', '.', '.', '.', '1', '.',
+    '.', '.', '.', '.', '.', '.', '2', '2', '.', '.', '.', '.', '.', '.', '.', '.',
+    '.', '.', '2', '2', '.', '.', '.', '.', '.', '2', '2', '.', '.', '.', '2', '.',
+    '.', '.', '.', '.', '2', '2', '.', '.', '.', '.', '.', '2', '2', '.', '.', '.',
+    '.', '.', '1', '.', '.', '.', '.', '.', '1', '.', '.', '.', '.', '.', '.', '.',
+    '.', '1', '2', '1', '.', '.', '.', '1', '2', '1', '.', '.', '.', '.', '.', '.',
+    '.', '.', '1', '.', '.', '.', '.', '.', '1', '.', '.', '.', '.', '.', '.', '.',
+]
+
+/// 16x16 ceremonial woodblock elephant (large fills).
+const PAT_ELEPHANT: [u8; 256] = [
+    '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.',
+    '.', '.', '2', '.', '.', '1', '1', '1', '1', '1', '1', '.', '.', '.', '.', '.',
+    '.', '2', '1', '2', '1', '1', '2', '1', '2', '1', '2', '1', '.', '.', '.', '.',
+    '.', '.', '2', '1', '1', '1', '1', '2', '1', '2', '1', '1', '1', '.', '.', '.',
+    '.', '.', '1', '1', '2', '1', '1', '1', '2', '1', '1', '1', '1', '1', '.', '.',
+    '.', '1', '.', '1', '1', '1', '2', '2', '2', '2', '1', '1', '1', '1', '1', '.',
+    '.', '1', '.', '.', '1', '1', '2', '1', '1', '2', '1', '1', '1', '.', '1', '.',
+    '.', '1', '1', '.', '.', '1', '1', '1', '1', '1', '1', '1', '1', '.', '2', '.',
+    '.', '.', '1', '.', '.', '1', '1', '.', '.', '.', '1', '1', '.', '.', '.', '.',
+    '.', '.', '.', '.', '.', '1', '1', '.', '.', '.', '1', '1', '.', '.', '.', '.',
+    '.', '.', '.', '.', '.', '1', '2', '.', '.', '.', '1', '2', '.', '.', '.', '.',
+    '.', '.', '.', '.', '.', '1', '1', '.', '.', '.', '1', '1', '.', '.', '.', '.',
+    '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.',
+    '.', '2', '.', '.', '.', '.', '.', '2', '.', '.', '.', '.', '.', '2', '.', '.',
+    '2', '1', '2', '.', '.', '.', '2', '1', '2', '.', '.', '.', '2', '1', '2', '.',
+    '.', '2', '.', '.', '.', '.', '.', '2', '.', '.', '.', '.', '.', '2', '.', '.',
+]
+
+/// 16x16 grand woodblock peacock with fanned feathers (huge fills).
+const PAT_PEACOCK: [u8; 256] = [
+    '.', '.', '.', '2', '.', '.', '1', '2', '1', '.', '.', '2', '.', '.', '.', '.',
+    '.', '.', '2', '1', '2', '1', '.', '1', '.', '1', '2', '1', '2', '.', '.', '.',
+    '.', '1', '.', '2', '.', '1', '2', '.', '2', '1', '.', '2', '.', '1', '.', '.',
+    '2', '1', '2', '.', '1', '.', '1', '2', '1', '.', '1', '.', '2', '1', '2', '.',
+    '.', '2', '.', '1', '.', '2', '.', '1', '.', '2', '.', '1', '.', '2', '.', '.',
+    '.', '.', '1', '.', '2', '.', '1', '1', '1', '.', '2', '.', '1', '.', '.', '.',
+    '.', '.', '.', '1', '.', '1', '2', '1', '2', '1', '.', '1', '.', '.', '.', '.',
+    '.', '.', '.', '.', '1', '1', '1', '1', '1', '1', '1', '.', '.', '2', '.', '.',
+    '.', '.', '.', '.', '.', '1', '2', '1', '2', '1', '.', '.', '2', '1', '.', '.',
+    '.', '.', '.', '.', '.', '.', '1', '1', '1', '.', '.', '.', '.', '1', '1', '.',
+    '.', '.', '.', '.', '.', '.', '.', '1', '1', '1', '.', '.', '1', '1', '.', '.',
+    '.', '.', '.', '.', '.', '.', '.', '.', '1', '1', '1', '1', '1', '.', '.', '.',
+    '.', '.', '.', '.', '.', '.', '.', '.', '.', '1', '1', '.', '.', '.', '.', '.',
+    '.', '.', '.', '.', '.', '.', '.', '.', '2', '.', '.', '2', '.', '.', '.', '.',
+    '.', '.', '.', '.', '.', '.', '.', '2', '2', '.', '2', '2', '.', '.', '.', '.',
+    '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.',
+]
+
+// ---- Sprites for workshop actors ----
+
+/// The wooden printing block seen from above (12x12): warm carved wood with central handle and corner bevels.
+const BLOCK_ART: str = """
+    .tTTTTTTTTt.
+    tTSSSSSSSSSt
+    tTSttttttTSt
+    tTStSSSSSTSt
+    tTStSTTTSTSt
+    tTStSTTTSTSt
+    tTStSTTTSTSt
+    tTStttttTTSt
+    tTSTTTTTTTSt
+    tTttttttttTt
+    .tttttttttt.
+    ..uuuuuuuu..
+    """
+
+/// Mirror wooden block: pale ash/ivory handle with a bright sky inlay so it is unmistakable.
+const MIRROR_ART: str = """
+    .dSSSSSSSSd.
+    dSwwwwwwwwSd
+    dSwccccccwSd
+    dSwcWWWWcwSd
+    dSwcWccWcwSd
+    dSwcWccWcwSd
+    dSwcWWWWcwSd
+    dSwccccccwSd
+    dSwwwwwwwwSd
+    dSTTTTTTTTSd
+    .dddddddddd.
+    ..uuuuuuuu..
+    """
+
+/// Wooden peg pinned into the cloth (8x8).
+const PEG_ART: str = """
+    ..tttt..
+    .tSSSSu.
+    tSSTTTTt
+    tSTTTTTu
+    tTtttttu
+    .tuuuuu.
+    ..uuuu..
+    ........
+    """
+
+/// Curled sleeping ginger workshop cat (10x9).
+const CAT_SLEEP: str = """
+    ..o....o..
+    .oao..oao.
+    .ooaooooo.
+    oooyoooyoo
+    oaoooaoooo
+    ooaoooooao
+    .ooaoooao.
+    ..oooooo..
+    ...tttt...
+    """
+
+/// Waking/leaping workshop cat (10x9).
+const CAT_LEAP: str = """
+    .o..o.....
+    oaooo.....
+    oowwooo...
+    .ooooaoo..
+    ..ooaooao.
+    .oo....oo.
+    o........o
+    ..........
+    ..........
+    """
+
+/// Golden thread spool surprise (9x7).
+const SPOOL_ART: str = """
+    tTTTTTTTt
+    .HYYYYYH.
+    .HYzYYzH.
+    .HYYYYYH.
+    .HYYYYYH.
+    .HYYYYYH.
+    tTTTTTTTt
+    """
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    if g.scene > 0 {
+        paint_finale(g, mut pic)
+        return
+    }
+    if g.celebrate > 0 {
+        paint_celebrate(g, mut pic)
+        return
+    }
+
+    let time: i32 = g.head.time.to_i32()
+    let lvl: i32 = g.cloth_level
+    let sc: [u8; 9] = SCENES[scene_of(lvl)]
+
+    paint_table(g, mut pic, sc, lvl, time)
+    paint_cloth_surface(g, mut pic, sc, lvl, time)
+    paint_knots(g, mut pic, lvl, time)
+    paint_pegs_and_holes(g, mut pic, sc)
+    if g.cat_active == 1 { paint_cat(g, mut pic, time) }
+    if g.spool_active == 1 { paint_spool(g, mut pic, time) }
+    paint_drops(g, mut pic, lvl, time)
+    if g.shears.active == 1 { paint_shears(g, mut pic, time) }
+    if g.rain_active == 1 && g.rain_stage > 0 { paint_rain(g, mut pic) }
+    if g.mirror_active == 1 { paint_mirror_block(g, mut pic, lvl, time) }
+    paint_player_block(g, mut pic, lvl, time)
+    if g.wind_active == 1 && (g.wind_warn > 0 || g.wind_gust > 0) { paint_wind(g, mut pic, time) }
+
+    g.sparks.paint(mut pic)
+    g.points.paint(mut pic)
+
+    if g.shaking > 0 && g.head.calm == 0 {
+        kit.shake(mut pic, kit.cos(time * 95) / 110, kit.sin(time * 75) / 110)
+    }
+
+    paint_top_rail(g, mut pic, sc, lvl)
+    if g.extra_banner > 0 { paint_extra_banner(mut pic, sc) }
+    if g.card_timer > 0 { paint_card(g, mut pic, sc, lvl) }
+}
+
+/// Paints the wooden workshop table around the cloth, cloth fringes, and dye bowls along the lower edge.
+fn paint_table(g: Game, mut pic: [u8], sc: [u8; 9], lvl: i32, time: i32) {
+    let wood: u8 = sc[2]
+    let grain: u8 = sc[3]
+    let dark: u8 = sc[4]
+    kit.fill(mut pic, 0, TOP, kit.WIDE, kit.HIGH - TOP, wood)
+
+    // Horizontal wooden plank seams and natural grain lines.
+    for row in TOP..kit.HIGH {
+        if row % 16 == 0 {
+            kit.fill(mut pic, 0, row, kit.WIDE, 1, dark)
+        } else {
+            if (row * 3 + scene_of(lvl).to_i32()) % 7 == 0 {
+                let start: i32 = (kit.hash(row * 19 + lvl) % 40).to_i32()
+                kit.fill(mut pic, start, row, 140, 1, grain)
+            }
+        }
+    }
+
+    // Subtle soft edge right beneath the cloth hem (not a black outline, just natural wood bevel).
+    kit.fill(mut pic, CLOTH_X, CLOTH_Y + ROWS * CELL, COLS * CELL, 1, dark)
+
+    // Woven off-white cotton fringes hanging off the left and right edges of the cloth onto the table.
+    let sway: i32 = if g.wind_gust > 0 && g.head.calm == 0 { kit.sin(time * 24) / 200 } else { 0 }
+    for y in CLOTH_Y..CLOTH_Y + ROWS * CELL {
+        if (y & 1) == 0 {
+            let len: i32 = 2 + ((y >> 1) & 1)
+            let fc: u8 = if (y & 2) == 0 { sc[0] } else { sc[1] }
+            kit.fill(mut pic, CLOTH_X - len, y + sway, len, 1, fc)
+            kit.fill(mut pic, CLOTH_X + COLS * CELL, y + sway, len, 1, fc)
+        }
+    }
+
+    // Small ceramic bowls of dye nestled along the lower wooden edge of the table!
+    let two: bool = has_feat(g.plan, TWO_INKS)
+    let bx_a: i32 = cell_mid_x(BOWL_A_X)
+    let bx_b: i32 = cell_mid_x(BOWL_B_X)
+    paint_bowl(mut pic, bx_a, 139, ink_main_col(lvl, 0), ink_shine_col(lvl, 0), two && g.cur_ink == 0, two, '1')
+    paint_bowl(mut pic, bx_b, 139, ink_main_col(lvl, if two { 1 } else { 0 }), ink_shine_col(lvl, if two { 1 } else { 0 }), two && g.cur_ink == 1, two, '2')
+    // A small extra rinse bowl or dye saucer on the far side for workshop atmosphere.
+    paint_bowl(mut pic, 22, 139, ink_alt_col(lvl, 0), sc[0], false, false, '0')
+    paint_bowl(mut pic, 170, 139, sc[8], sc[0], false, false, '0')
+}
+
+/// Paints a small terracotta workshop bowl filled with gleaming dye at the bottom edge of the table.
+priv fn paint_bowl(mut pic: [u8], x: i32, y: i32, dye: u8, shine: u8, active: bool, labeled: bool, tag: u8) {
+    // Terracotta rim and body.
+    kit.fill(mut pic, x - 7, y - 3, 14, 6, 'E')
+    kit.fill(mut pic, x - 6, y - 4, 12, 8, 'E')
+    kit.fill(mut pic, x - 5, y + 3, 10, 1, 'F')
+    // Dye pool inside the bowl.
+    kit.fill(mut pic, x - 5, y - 3, 10, 5, dye)
+    kit.fill(mut pic, x - 4, y - 2, 3, 1, shine)
+    if active {
+        // Golden highlight ring around the loaded ink bowl so the player sees it at a glance.
+        kit.frame(mut pic, x - 8, y - 5, 16, 10, 'Y')
+    }
+    if labeled {
+        kit.letter(mut pic, x + 9, y - 2, tag, 3, if active { 'Y' } else { 'w' })
+    }
+}
+
+/// Paints the cotton cloth: off-white weave, silk shimmer, repeating hand-carved motifs, and wet lines.
+fn paint_cloth_surface(g: Game, mut pic: [u8], sc: [u8; 9], lvl: i32, time: i32) {
+    let ground: u8 = sc[0]
+    let weave: u8 = sc[1]
+    let ink0_a: u8 = ink_main_col(lvl, 0)
+    let ink0_b: u8 = ink_alt_col(lvl, 0)
+    let ink0_s: u8 = ink_shine_col(lvl, 0)
+    let ink1_a: u8 = ink_main_col(lvl, 1)
+    let ink1_b: u8 = ink_alt_col(lvl, 1)
+    let ink1_s: u8 = ink_shine_col(lvl, 1)
+
+    for cy in 0i32..ROWS {
+        for cx in 0i32..COLS {
+            let at: u64 = idx(cx, cy)
+            let v: u8 = g.cell[at]
+            let mbyte: u8 = g.motif[at]
+            let sx: i32 = CLOTH_X + cx * CELL
+            let sy: i32 = CLOTH_Y + cy * CELL
+
+            // 1. Base off-white woven cotton (or silk sheen on silk squares).
+            let is_silk: bool = (mbyte & SILK_BIT) != 0
+            for dy in 0i32..CELL {
+                let py: i32 = sy + dy
+                for dx in 0i32..CELL {
+                    let px: i32 = sx + dx
+                    let c: u8 = ground
+                    if is_silk {
+                        let diag: i32 = (px + py - (if g.head.calm == 0 { time / 6 } else { 0 })) & 7
+                        c = if diag == 0 { 'W' } else { if diag == 1 { 'z' } else { 'w' } }
+                    } else {
+                        // Very fine cotton weave: single dots of `e` (or chapter weave colour).
+                        if (px & 3) == 0 && (py & 3) == 2 { c = weave }
+                        if (px & 3) == 2 && (py & 3) == 0 && ((px + py) & 7) == 2 { c = weave }
+                    }
+                    pic[(py * kit.WIDE + px).to_u64()] = c
+                }
+            }
+
+            // 2. Hand-stamped woodblock motif on printed squares.
+            if is_printed(v) {
+                let c1: u8 = if v == PRINTED_A { ink0_a } else { ink1_a }
+                let c2: u8 = if v == PRINTED_A { ink0_b } else { ink1_b }
+                let shine: u8 = if v == PRINTED_A { ink0_s } else { ink1_s }
+                let is_fresh: bool = (mbyte & FRESH_BIT) != 0 && g.fresh_timer > 4 && g.head.calm == 0
+                let pat: u8 = mbyte & 15
+                stamp_cell(mut pic, sx, sy, cx, cy, pat, c1, c2, if is_fresh { shine } else { ground })
+                // Crisp hand-stamped edge where printed cloth meets white cloth (slightly uneven like wood!).
+                paint_print_edge(g, mut pic, cx, cy, sx, sy, c2)
+            }
+
+            // 3. Wet ink trail left by the wooden block (shines gently!).
+            if is_trail(v) {
+                let c1: u8 = if v == TRAIL_A { ink0_a } else { ink1_a }
+                let shine: u8 = if v == TRAIL_A { ink0_s } else { ink1_s }
+                paint_wet_square(mut pic, sx, sy, c1, shine, time, g.head.calm == 1)
+            }
+            if v == MIRROR_TRAIL {
+                let c1: u8 = ink0_b
+                let shine: u8 = 'c'
+                paint_wet_square(mut pic, sx, sy, c1, shine, time + 12, g.head.calm == 1)
+            }
+        }
+    }
+}
+
+/// Stamps one 8x8 square of the repeating woodblock motif with authentic uneven woodblock texture.
+fn stamp_cell(mut pic: [u8], sx: i32, sy: i32, cx: i32, cy: i32, pat: u8, c1: u8, c2: u8, ground_tint: u8) {
+    let ox: i32 = (cx & 1) * 8
+    let oy: i32 = (cy & 1) * 8
+    for dy in 0i32..CELL {
+        let py: i32 = sy + dy
+        for dx in 0i32..CELL {
+            let px: i32 = sx + dx
+            let ch: u8 = match pat {
+                0 => PAT_BORDER[(dy * 8 + dx).to_u64()]
+                1 => PAT_DOTS[(dy * 8 + dx).to_u64()]
+                2 => PAT_LEAVES[(dy * 8 + dx).to_u64()]
+                3 => PAT_MANGO[((oy + dy) * 16 + (ox + dx)).to_u64()]
+                4 => PAT_FISH[((oy + dy) * 16 + (ox + dx)).to_u64()]
+                5 => PAT_ELEPHANT[((oy + dy) * 16 + (ox + dx)).to_u64()]
+                _ => PAT_PEACOCK[((oy + dy) * 16 + (ox + dx)).to_u64()]
+            }
+            if ch != '.' {
+                // Tiny hand-pressed woodblock gaps (~1 in 23 ink pixels lets cotton show through).
+                let grain_gap: bool = pat != MOTIF_BORDER && (kit.hash(px * 31 + py * 17) % 23) == 0
+                if !grain_gap {
+                    pic[(py * kit.WIDE + px).to_u64()] = if ch == '1' { c1 } else { c2 }
+                }
+            } else {
+                if ground_tint != 'l' && ((px + py) & 1) == 0 {
+                    // Subtle fresh-ink wet shimmer on newly printed cotton.
+                    if ground_tint != pic[(py * kit.WIDE + px).to_u64()] && ground_tint != 'w' && ground_tint != 'z' {
+                        pic[(py * kit.WIDE + px).to_u64()] = ground_tint
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Delicate hand-stamped hairline border where printed cloth borders unprinted white cotton.
+fn paint_print_edge(g: Game, mut pic: [u8], cx: i32, cy: i32, sx: i32, sy: i32, edge: u8) {
+    if cy > 0 && !is_printed(g.cell[idx(cx, cy - 1)]) {
+        for dx in 0i32..CELL {
+            if (kit.hash(sx + dx + sy * 7) & 7) != 0 { kit.dot(mut pic, sx + dx, sy, edge) }
+        }
+    }
+    if cy < ROWS - 1 && !is_printed(g.cell[idx(cx, cy + 1)]) {
+        for dx in 0i32..CELL {
+            if (kit.hash(sx + dx + (sy + 7) * 7) & 7) != 0 { kit.dot(mut pic, sx + dx, sy + 7, edge) }
+        }
+    }
+    if cx > 0 && !is_printed(g.cell[idx(cx - 1, cy)]) {
+        for dy in 0i32..CELL {
+            if (kit.hash(sx + (sy + dy) * 11) & 7) != 0 { kit.dot(mut pic, sx, sy + dy, edge) }
+        }
+    }
+    if cx < COLS - 1 && !is_printed(g.cell[idx(cx + 1, cy)]) {
+        for dy in 0i32..CELL {
+            if (kit.hash(sx + 7 + (sy + dy) * 11) & 7) != 0 { kit.dot(mut pic, sx + 7, sy + dy, edge) }
+        }
+    }
+}
+
+fn paint_wet_square(mut pic: [u8], sx: i32, sy: i32, c1: u8, shine: u8, time: i32, calm: bool) {
+    kit.fill(mut pic, sx + 1, sy + 1, 6, 6, c1)
+    kit.fill(mut pic, sx, sy + 2, 8, 4, c1)
+    kit.fill(mut pic, sx + 2, sy, 4, 8, c1)
+    let glint: i32 = if calm { 2 } else { (time / 4 + sx + sy) % 4 }
+    kit.fill(mut pic, sx + 2 + (glint & 1), sy + 2 + ((glint >> 1) & 1), 2, 1, shine)
+    kit.dot(mut pic, sx + 4, sy + 4, 'w')
+}
+
+/// Paints the five golden knots sewn into the cloth. In TWO INKS cloths, Ink-2 knots have a distinct bow shape and tag.
+fn paint_knots(g: Game, mut pic: [u8], lvl: i32, time: i32) {
+    let two: bool = has_feat(g.plan, TWO_INKS)
+    for k in 0..5 {
+        let kn: Knot = g.knots[k]
+        let mx: i32 = cell_mid_x(kn.cx) + (if kn.shake > 0 && g.head.calm == 0 { kit.sin(kn.shake * 50) / 110 } else { 0 })
+        let my: i32 = cell_mid_y(kn.cy)
+        if kn.done == 1 {
+            // Captured knot: warm golden medallion settled neatly into the print.
+            kit.fill(mut pic, mx - 2, my - 2, 5, 5, 'H')
+            kit.fill(mut pic, mx - 1, my - 1, 3, 3, 'Y')
+            kit.dot(mut pic, mx, my, 'w')
+        } else {
+            let pulse: i32 = if g.head.calm == 0 && ((time + k.to_i32() * 9) / 14 & 1) == 0 { 1 } else { 0 }
+            if two && kn.ink == 1 {
+                // Distinct Ink-2 knot: double cross-stitch diamond in secondary ink with bright gold center & '2' pips.
+                let ic: u8 = ink_main_col(lvl, 1)
+                kit.fill(mut pic, mx - 4, my - 1, 9, 3, ic)
+                kit.fill(mut pic, mx - 1, my - 4, 3, 9, ic)
+                kit.fill(mut pic, mx - 2, my - 2, 5, 5, 'Y')
+                kit.dot(mut pic, mx - 3, my - 3, ic)
+                kit.dot(mut pic, mx + 3, my - 3, ic)
+                kit.dot(mut pic, mx - 3, my + 3, ic)
+                kit.dot(mut pic, mx + 3, my + 3, ic)
+                kit.dot(mut pic, mx, my, if pulse == 1 { 'W' } else { ic })
+            } else {
+                // Classic golden sewn knot: braided round gold thread with subtle primary ink tie when TWO INKS is active.
+                let ring: u8 = if two { ink_main_col(lvl, 0) } else { 'o' }
+                kit.fill(mut pic, mx - 3, my - 2, 7, 5, ring)
+                kit.fill(mut pic, mx - 2, my - 3, 5, 7, ring)
+                kit.fill(mut pic, mx - 2, my - 2, 5, 5, 'y')
+                kit.fill(mut pic, mx - 1, my - 1, 3, 3, if pulse == 1 { 'z' } else { 'Y' })
+                kit.dot(mut pic, mx - 2, my, 'H')
+                kit.dot(mut pic, mx + 2, my, 'H')
+                kit.dot(mut pic, mx, my - 2, 'H')
+                kit.dot(mut pic, mx, my + 2, 'H')
+            }
+        }
+    }
+}
+
+/// Paints wooden pegs and ragged moth holes (showing the wooden workshop table beneath the cloth!).
+fn paint_pegs_and_holes(g: Game, mut pic: [u8], sc: [u8; 9]) {
+    for cy in 1i32..ROWS - 1 {
+        for cx in 1i32..COLS - 1 {
+            let v: u8 = g.cell[idx(cx, cy)]
+            let sx: i32 = CLOTH_X + cx * CELL
+            let sy: i32 = CLOTH_Y + cy * CELL
+            if v == PEG {
+                kit.draw(mut pic, sx, sy, PEG_ART)
+            }
+            if v == HOLE {
+                // Ragged moth-eaten hole showing dark wooden table planks underneath!
+                kit.fill(mut pic, sx + 1, sy + 1, 6, 6, sc[4])
+                kit.fill(mut pic, sx + 2, sy + 2, 4, 4, sc[2])
+                kit.dot(mut pic, sx + 1, sy + 1, sc[1])
+                kit.dot(mut pic, sx + 6, sy + 1, sc[1])
+                kit.dot(mut pic, sx + 1, sy + 6, sc[1])
+                kit.dot(mut pic, sx + 6, sy + 6, sc[1])
+                kit.dot(mut pic, sx + 3, sy + 4, sc[3])
+                kit.dot(mut pic, sx + 4, sy + 4, sc[3])
+            }
+        }
+    }
+}
+
+/// Paints the player's 12x12 carved wooden printing block with subtle shadow underneath and ink on its rim.
+fn paint_player_block(g: Game, mut pic: [u8], lvl: i32, time: i32) {
+    if g.safe > 0 && g.head.calm == 0 && (g.safe / 4 & 1) == 1 { return }
+    let bx: i32 = block_x(g)
+    let by: i32 = block_y(g)
+    // Gentle tap-lift bob while moving across squares.
+    let lift: i32 = if g.step_pos > 0 && g.step_pos <= g.step_dur / 2 && g.head.calm == 0 { 1 } else { 0 }
+    // Shadow directly underneath the wooden block ("no shading except under the block").
+    kit.mist(mut pic, bx - 5, by + 5, 11, 2, 'u')
+    kit.draw(mut pic, bx - 6, by - 6 - lift, BLOCK_ART)
+    // Small dab of the currently loaded ink peeking along the bottom carved lip.
+    let ink: u8 = ink_main_col(lvl, g.cur_ink)
+    kit.fill(mut pic, bx - 4, by + 4 - lift, 8, 1, ink)
+    // Tiny directional notch on the handle showing where the block is headed.
+    let nx: i32 = bx + dir_dx(g.face) * 2
+    let ny: i32 = by - 1 - lift + dir_dy(g.face) * 2
+    kit.dot(mut pic, nx, ny, ink)
+    if g.dying > 0 && (time / 4 & 1) == 0 {
+        kit.disc(mut pic, bx, by, 4, 'R')
+    }
+}
+
+fn paint_mirror_block(g: Game, mut pic: [u8], lvl: i32, time: i32) {
+    let mx: i32 = mirror_x(g)
+    let my: i32 = mirror_y(g)
+    let lift: i32 = if g.step_pos > 0 && g.step_pos <= g.step_dur / 2 && g.head.calm == 0 { 1 } else { 0 }
+    kit.mist(mut pic, mx - 5, my + 5, 11, 2, 'd')
+    kit.draw(mut pic, mx - 6, my - 6 - lift, MIRROR_ART)
+    let ink: u8 = ink_alt_col(lvl, g.cur_ink)
+    kit.fill(mut pic, mx - 4, my + 4 - lift, 8, 1, ink)
+    let _ = time
+}
+
+/// Paints every dye drop: fat glossy body with two joyful eyes looking ahead, plus its faint next-bounce dot!
+fn paint_drops(g: Game, mut pic: [u8], lvl: i32, time: i32) {
+    let cloth_ink: u64 = ink_slot(lvl, 0)
+    // Pick a rich contrasting dye colour for stray drops so they pop against both white cloth and current print!
+    let main_d: u8 = if cloth_ink == 0 || cloth_ink == 3 { 'm' } else { 'i' }
+    let gloss_d: u8 = if cloth_ink == 0 || cloth_ink == 3 { 'R' } else { 'B' }
+    let temp_d: u8 = if cloth_ink == 1 { 'V' } else { 'r' }
+    let temp_g: u8 = if cloth_ink == 1 { 'M' } else { 'O' }
+
+    for i in 0..8 {
+        let d: Drop = g.drops[i]
+        if d.kind != DROP_NONE {
+            // Faint preview dot showing where the drop will bounce next.
+            if d.aim_x >= CLOTH_X && d.aim_y >= CLOTH_Y {
+                kit.dot(mut pic, d.aim_x, d.aim_y, 'g')
+                kit.dot(mut pic, d.aim_x + 1, d.aim_y, 'g')
+                kit.dot(mut pic, d.aim_x, d.aim_y + 1, 'g')
+            }
+
+            let dx: i32 = d.x >> 8
+            let dy: i32 = d.y >> 8
+            let squish: i32 = if g.head.calm == 0 && ((time + i.to_i32() * 7) / 10 & 1) == 0 { 1 } else { 0 }
+            let look_x: i32 = kit.sign(d.vx)
+            let look_y: i32 = kit.sign(d.vy)
+
+            if d.kind == DROP_BLEACH {
+                // Pale milky bleach drop with soft sky rim and wide dreamy eyes.
+                kit.disc(mut pic, dx, dy, 4, 's')
+                kit.disc(mut pic, dx, dy - squish, 3, 'w')
+                kit.dot(mut pic, dx - 2, dy - 2, 'W')
+                kit.fill(mut pic, dx - 2, dy - 1, 2, 2, 'i')
+                kit.fill(mut pic, dx + 1, dy - 1, 2, 2, 'i')
+                kit.dot(mut pic, dx - 2 + (if look_x > 0 { 1 } else { 0 }), dy - 1, 'W')
+                kit.dot(mut pic, dx + 1 + (if look_x > 0 { 1 } else { 0 }), dy - 1, 'W')
+            } else {
+                if d.kind == DROP_SMALL {
+                    // Nimble split drop (smaller radius, same cheerful eyes).
+                    kit.disc(mut pic, dx, dy, 3, main_d)
+                    kit.dot(mut pic, dx - 1, dy - 2, 'W')
+                    kit.dot(mut pic, dx - 1, dy, 'W')
+                    kit.dot(mut pic, dx + 1, dy, 'W')
+                    kit.dot(mut pic, dx - 1 + look_x, dy, 'K')
+                    kit.dot(mut pic, dx + 1 + look_x, dy, 'K')
+                } else {
+                    let body: u8 = if d.kind == DROP_TEMPER { temp_d } else { main_d }
+                    let hi: u8 = if d.kind == DROP_TEMPER { temp_g } else { gloss_d }
+                    let r: i32 = if d.kind == DROP_SPLITTER { 5 } else { 4 }
+                    // Plump glossy droplet body.
+                    kit.disc(mut pic, dx, dy + squish, r, body)
+                    kit.disc(mut pic, dx, dy - 1, r - 1, hi)
+                    if d.kind == DROP_SPLITTER {
+                        // Double lobe crease to telegraph that it will split!
+                        kit.fill(mut pic, dx, dy - 4, 1, 8, body)
+                        kit.dot(mut pic, dx - 3, dy - 2, 'W')
+                        kit.dot(mut pic, dx + 2, dy - 2, 'W')
+                    } else {
+                        kit.fill(mut pic, dx - 2, dy - 3, 2, 1, 'W')
+                        kit.dot(mut pic, dx - 3, dy - 2, 'c')
+                    }
+                    // Two cheerful white eyes with pupils looking toward velocity!
+                    kit.fill(mut pic, dx - 3, dy - 1, 2, 2, 'W')
+                    kit.fill(mut pic, dx + 1, dy - 1, 2, 2, 'W')
+                    kit.dot(mut pic, dx - 3 + (if look_x >= 0 { 1 } else { 0 }), dy - 1 + (if look_y > 0 { 1 } else { 0 }), 'K')
+                    kit.dot(mut pic, dx + 1 + (if look_x >= 0 { 1 } else { 0 }), dy - 1 + (if look_y > 0 { 1 } else { 0 }), 'K')
+                    // Joyful little grin!
+                    kit.fill(mut pic, dx - 1, dy + 2, 3, 1, 'W')
+                    if d.kind == DROP_TEMPER {
+                        // Lively angled brows on the second temperamental drop.
+                        kit.dot(mut pic, dx - 3, dy - 2, 'Y')
+                        kit.dot(mut pic, dx + 2, dy - 2, 'Y')
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Brass tailor shears snipping along the print edge.
+fn paint_shears(g: Game, mut pic: [u8], time: i32) {
+    let sx: i32 = shears_x(g)
+    let sy: i32 = shears_y(g)
+    let open: i32 = if g.head.calm == 0 && (time / 7 & 1) == 0 { 2 } else { 1 }
+    // Brass finger rings.
+    kit.ring(mut pic, sx - 2, sy + 2, 2, 'H')
+    kit.ring(mut pic, sx + 2, sy + 2, 2, 'H')
+    // Crossing steel blades pointing in travel direction.
+    kit.line(mut pic, sx - 2, sy + 1, sx - open, sy - 4, 'g')
+    kit.line(mut pic, sx + 2, sy + 1, sx + open, sy - 4, 'w')
+    kit.dot(mut pic, sx, sy, 'Y')
+}
+
+fn paint_cat(g: Game, mut pic: [u8], time: i32) {
+    if g.cat_state == 0 {
+        let cx: i32 = cell_mid_x(g.cat_cx)
+        let cy: i32 = cell_mid_y(g.cat_cy)
+        kit.draw(mut pic, cx - 5, cy - 4, CAT_SLEEP)
+        // Little sleepy breathing Zzz dot above the curled cat.
+        if g.head.calm == 0 && (time / 24 & 1) == 0 {
+            kit.small(mut pic, cx + 3, cy - 8, "Z", 't')
+        }
+    } else {
+        let to_x: i32 = cell_mid_x(g.cat_cx)
+        let to_y: i32 = cell_mid_y(g.cat_cy)
+        let p: i32 = 28 - g.cat_timer
+        let x: i32 = g.cat_from_x + (to_x - g.cat_from_x) * p / 28
+        let arc: i32 = p * (28 - p) / 14
+        let y: i32 = g.cat_from_y + (to_y - g.cat_from_y) * p / 28 - arc
+        kit.draw(mut pic, x - 5, y - 4, CAT_LEAP)
+    }
+}
+
+fn paint_spool(g: Game, mut pic: [u8], time: i32) {
+    let sx: i32 = g.spool_x >> 8
+    let sy: i32 = g.spool_y >> 8
+    let bob: i32 = if g.head.calm == 0 { kit.sin(time * 12) / 160 } else { 0 }
+    kit.draw(mut pic, sx - 4, sy - 3 + bob, SPOOL_ART)
+}
+
+fn paint_wind(g: Game, mut pic: [u8], time: i32) {
+    let dxs: [i32; 4] = [1, 0, -1, 0]
+    let dys: [i32; 4] = [0, 1, 0, -1]
+    let dx: i32 = dxs[g.wind_dir.to_u64()]
+    let dy: i32 = dys[g.wind_dir.to_u64()]
+    // Fluttering autumn leaves blown across the cloth warn of the gust direction!
+    for i in 0i32..8 {
+        let progress: i32 = (time * 3 + i * 27) % 160
+        let lx: i32 = if dx != 0 {
+            if dx > 0 { CLOTH_X + progress } else { CLOTH_X + COLS * CELL - progress }
+        } else {
+            CLOTH_X + 12 + i * 20 + kit.sin(progress * 4 + i * 30) / 36
+        }
+        let ly: i32 = if dy != 0 {
+            if dy > 0 { CLOTH_Y + (progress * 110 / 160) } else { CLOTH_Y + 115 - (progress * 110 / 160) }
+        } else {
+            CLOTH_Y + 10 + i * 14 + kit.sin(progress * 4 + i * 40) / 40
+        }
+        kit.fill(mut pic, lx, ly, 3, 2, if (i & 1) == 0 { 'v' } else { 'o' })
+        kit.dot(mut pic, lx + dx, ly + dy, 'h')
+    }
+    if g.wind_gust > 0 {
+        // Gentle wind-streak ripples across the cotton.
+        for s in 0i32..5 {
+            let rx: i32 = CLOTH_X + ((time * 5 + s * 37) % 150)
+            let ry: i32 = CLOTH_Y + 14 + s * 22
+            kit.fill(mut pic, rx, ry, 14, 1, 'w')
+        }
+    }
+}
+
+fn paint_rain(g: Game, mut pic: [u8]) {
+    let rx: i32 = cell_mid_x(g.rain_x)
+    let ry: i32 = cell_mid_y(g.rain_y)
+    if g.rain_stage < 75 {
+        // Growing dark shadow on the cloth warning where the overhead drop will fall.
+        let r: i32 = 2 + g.rain_stage * 9 / 75
+        kit.ring(mut pic, rx, ry, r, 'i')
+        kit.mist(mut pic, rx - r / 2, ry - r / 2, r, r, 'd')
+        if g.rain_stage > 50 { kit.disc(mut pic, rx, ry, 2, 'i') }
+    } else {
+        // Big splash ring!
+        let spread: i32 = (g.rain_stage - 74) * 2
+        kit.ring(mut pic, rx, ry, kit.min(spread + 4, 14), 'B')
+        kit.disc(mut pic, rx, ry, kit.max(5 - (g.rain_stage - 75) / 3, 1), 'i')
+    }
+}
+
+/// Top workshop shelf / hanging rail (13px high, light craft palette, never black).
+fn paint_top_rail(g: Game, mut pic: [u8], sc: [u8; 9], lvl: i32) {
+    kit.fill(mut pic, 0, 0, kit.WIDE, TOP - 1, sc[5])
+    kit.fill(mut pic, 0, TOP - 1, kit.WIDE, 1, sc[6])
+
+    // Hearts on the left.
+    let most: i32 = if g.got_extra == 1 { MAX_HEARTS } else { HEARTS }
+    kit.row_of(mut pic, 4, 3, kit.HEART, g.hearts, most, sc[1])
+
+    // Five golden knot pips showing progress on this cloth!
+    let kx: i32 = 46
+    for k in 0i32..KNOTS {
+        let kn: Knot = g.knots[k.to_u64()]
+        let px: i32 = kx + k * 8
+        if kn.done == 1 {
+            kit.fill(mut pic, px, 3, 5, 5, 'H')
+            kit.fill(mut pic, px + 1, 4, 3, 3, 'Y')
+        } else {
+            let rim: u8 = if has_feat(g.plan, TWO_INKS) && kn.ink == 1 { ink_main_col(lvl, 1) } else { 't' }
+            kit.frame(mut pic, px, 3, 5, 5, rim)
+            kit.dot(mut pic, px + 2, 5, 'y')
+        }
+    }
+
+    // Current cloth number.
+    kit.small(mut pic, 94, 4, "CLOTH", 'u')
+    kit.small_number(mut pic, 118, 4, lvl, ink_main_col(lvl, 0))
+
+    // Combo indicator or tiny hung cloths on a workshop cord on the right.
+    if g.combo >= 2 && g.combo_timer > 0 {
+        kit.small(mut pic, 146, 4, "X", 'R')
+        kit.small_number(mut pic, 151, 4, g.combo, 'R')
+    } else {
+        // Mini drying line with up to 5 tiny finished cloths!
+        kit.fill(mut pic, 146, 2, 42, 1, 't')
+        let hung: i32 = kit.min(g.head.mark.to_i32(), 5)
+        for h in 0i32..5 {
+            let hx: i32 = 148 + h * 8
+            if h < hung {
+                let hc: u8 = INKS[(h % 5).to_u64()][0]
+                kit.fill(mut pic, hx, 3, 6, 7, 'l')
+                kit.fill(mut pic, hx + 1, 4, 4, 5, hc)
+                kit.dot(mut pic, hx + 2, 6, 'l')
+                kit.dot(mut pic, hx + 1, 2, 'T')
+                kit.dot(mut pic, hx + 4, 2, 'T')
+            } else {
+                kit.dot(mut pic, hx + 2, 3, sc[1])
+            }
+        }
+    }
+}
+
+fn paint_extra_banner(mut pic: [u8], sc: [u8; 9]) {
+    kit.panel(mut pic, 48, 22, 96, 15, sc[5], 'R')
+    kit.write_mid(mut pic, 96, 26, "EXTRA HEART!", 'R')
+}
+
+/// Printed cotton swatch card shown at the start of each cloth, or a big NEW card every 8 levels.
+fn paint_card(g: Game, mut pic: [u8], sc: [u8; 9], lvl: i32) {
+    let ink: u8 = ink_main_col(lvl, 0)
+    let alt: u8 = ink_alt_col(lvl, 0)
+    if kit.is_new(lvl) {
+        let what: i32 = kit.chapter(lvl)
+        kit.panel(mut pic, 16, 36, 160, 70, 'l', ink)
+        kit.frame(mut pic, 19, 39, 154, 64, alt)
+        // Illustrated icon box on the left.
+        paint_new_icon(mut pic, 26, 48, what, lvl)
+        kit.small(mut pic, 58, 46, "NEW", 'R')
+        kit.small(mut pic, 76, 46, "CLOTH", 't')
+        kit.small_number(mut pic, 100, 46, lvl, ink)
+        kit.write(mut pic, 58, 56, NEW_NAMES[what.to_u64()], ink)
+        kit.small(mut pic, 58, 70, NEW_HINTS[what.to_u64()], 'u')
+        kit.small_mid(mut pic, 96, 92, SCENE_NAMES[what.to_u64()], alt)
+    } else {
+        kit.panel(mut pic, 26, 42, 140, 58, 'l', ink)
+        kit.frame(mut pic, 29, 45, 134, 52, alt)
+        kit.huge_mid(mut pic, 96, 51, "CLOTH", ink, sc[1])
+        kit.number_mid(mut pic, 96, 69, lvl, alt)
+        kit.small_mid(mut pic, 96, 80, INK_NAMES[ink_slot(lvl, 0)], ink)
+        kit.small_mid(mut pic, 96, 89, "GET READY", 't')
+    }
+}
+
+/// Custom 24x20 hand-drawn workshop icon for each of the 12 new things on the NEW card.
+fn paint_new_icon(mut pic: [u8], x: i32, y: i32, what: i32, lvl: i32) {
+    kit.fill(mut pic, x, y, 24, 20, 'w')
+    kit.frame(mut pic, x, y, 24, 20, 'e')
+    match what {
+        TWO_DROPS => {
+            kit.disc(mut pic, x + 8, y + 10, 4, 'i')
+            kit.dot(mut pic, x + 7, y + 9, 'W')
+            kit.dot(mut pic, x + 9, y + 9, 'W')
+            kit.disc(mut pic, x + 16, y + 10, 4, 'R')
+            kit.dot(mut pic, x + 15, y + 9, 'W')
+            kit.dot(mut pic, x + 17, y + 9, 'W')
+        }
+        PEGS => {
+            kit.draw(mut pic, x + 4, y + 6, PEG_ART)
+            kit.draw(mut pic, x + 13, y + 6, PEG_ART)
+        }
+        SHEARS => {
+            kit.ring(mut pic, x + 9, y + 14, 2, 'H')
+            kit.ring(mut pic, x + 15, y + 14, 2, 'H')
+            kit.line(mut pic, x + 9, y + 12, x + 14, y + 4, 'd')
+            kit.line(mut pic, x + 15, y + 12, x + 10, y + 4, 'g')
+        }
+        BLEACH => {
+            kit.fill(mut pic, x + 2, y + 2, 10, 16, 'B')
+            kit.disc(mut pic, x + 14, y + 10, 4, 's')
+            kit.disc(mut pic, x + 14, y + 10, 3, 'w')
+            kit.dot(mut pic, x + 13, y + 9, 'i')
+            kit.dot(mut pic, x + 15, y + 9, 'i')
+        }
+        TWO_INKS => {
+            paint_bowl(mut pic, x + 7, y + 12, ink_main_col(lvl, 0), 'w', false, false, '0')
+            paint_bowl(mut pic, x + 17, y + 12, ink_main_col(lvl, 1), 'w', false, false, '0')
+        }
+        SILK => {
+            kit.fill(mut pic, x + 4, y + 4, 16, 12, 'z')
+            kit.line(mut pic, x + 5, y + 14, x + 15, y + 4, 'W')
+            kit.line(mut pic, x + 9, y + 15, x + 18, y + 6, 'W')
+        }
+        HOLES => {
+            kit.fill(mut pic, x + 6, y + 5, 12, 10, 'u')
+            kit.fill(mut pic, x + 8, y + 7, 8, 6, 'T')
+            kit.dot(mut pic, x + 6, y + 5, 'w')
+            kit.dot(mut pic, x + 17, y + 5, 'w')
+        }
+        CAT => kit.draw(mut pic, x + 7, y + 6, CAT_SLEEP)
+        SPLIT_DROP => {
+            kit.disc(mut pic, x + 9, y + 10, 3, 'i')
+            kit.disc(mut pic, x + 15, y + 10, 3, 'i')
+            kit.dot(mut pic, x + 8, y + 9, 'W')
+            kit.dot(mut pic, x + 14, y + 9, 'W')
+        }
+        WIND => {
+            kit.line(mut pic, x + 3, y + 6, x + 19, y + 6, 's')
+            kit.line(mut pic, x + 5, y + 12, x + 21, y + 12, 's')
+            kit.fill(mut pic, x + 12, y + 7, 4, 3, 'v')
+            kit.fill(mut pic, x + 7, y + 13, 4, 2, 'o')
+        }
+        MIRROR => kit.draw(mut pic, x + 6, y + 4, MIRROR_ART)
+        _ => {
+            kit.ring(mut pic, x + 12, y + 12, 5, 'i')
+            kit.disc(mut pic, x + 12, y + 6, 3, 'B')
+            kit.dot(mut pic, x + 11, y + 5, 'W')
+        }
+    }
+}
+
+/// Celebration scene: lifts the finished cloth by its two upper corners onto the workshop drying line with fringes and
+/// ticks up bonus points in plain sight.
+fn paint_celebrate(g: Game, mut pic: [u8]) {
+    let lvl: i32 = g.cloth_level
+    let sc: [u8; 9] = SCENES[scene_of(lvl)]
+    let ink: u8 = ink_main_col(lvl, 0)
+    let alt: u8 = ink_alt_col(lvl, 0)
+
+    // Warm workshop plaster wall & wooden drying line across the top.
+    kit.fill(mut pic, 0, 0, kit.WIDE, kit.HIGH, sc[5])
+    kit.fill(mut pic, 0, 128, kit.WIDE, 16, sc[2])
+    kit.fill(mut pic, 0, 128, kit.WIDE, 1, sc[4])
+    // Drying rope sagging slightly.
+    for x in 0i32..kit.WIDE {
+        let sag: i32 = (x * (kit.WIDE - x)) / 1800
+        kit.dot(mut pic, x, 24 + sag, 'u')
+    }
+
+    // Earlier cloths already hanging on the left and right of the line!
+    let done: i32 = kit.min(g.head.mark.to_i32() - 1, 4)
+    for h in 0i32..done {
+        let hx: i32 = if h < 2 { 10 + h * 26 } else { 136 + (h - 2) * 26 }
+        let hc: u8 = INKS[((lvl + h) % 5).to_u64()][0]
+        kit.fill(mut pic, hx, 28, 20, 26, 'l')
+        kit.frame(mut pic, hx + 2, 30, 16, 22, hc)
+        kit.fill(mut pic, hx + 5, 34, 10, 14, hc)
+        kit.fill(mut pic, hx + 7, 37, 6, 8, 'l')
+        // Two wooden clothespins at the upper corners.
+        kit.fill(mut pic, hx + 2, 23, 2, 6, 'T')
+        kit.fill(mut pic, hx + 16, 23, 2, 6, 'T')
+    }
+
+    // The newly finished cloth lifts smoothly up to the rope by its two upper corners!
+    let lift: i32 = kit.max(24 - g.celebrate * 2, 0)
+    let cx: i32 = 64
+    let cy: i32 = 27 + lift
+    let cw: i32 = 64
+    let ch: i32 = 46
+    // Cloth shadow on wall.
+    kit.mist(mut pic, cx + 2, cy + 2, cw, ch, sc[1])
+    // Miniaturized faithful preview of the finished cloth!
+    kit.fill(mut pic, cx, cy, cw, ch, 'l')
+    for py in 0i32..ROWS {
+        for px in 0i32..COLS {
+            let v: u8 = g.cell[idx(px, py)]
+            if is_printed(v) {
+                let c: u8 = if v == PRINTED_A { ink } else { ink_main_col(lvl, 1) }
+                let rx: i32 = cx + 2 + px * (cw - 4) / COLS
+                let ry: i32 = cy + 2 + py * (ch - 4) / ROWS
+                kit.fill(mut pic, rx, ry, 3, 3, if ((px + py) & 1) == 0 { c } else { alt })
+                if ((px * 3 + py) & 3) == 0 { kit.dot(mut pic, rx + 1, ry + 1, 'l') }
+            }
+        }
+    }
+    // Fringes dangling cleanly at the bottom of the hung cloth!
+    for fx in 0i32..cw {
+        if (fx & 1) == 0 { kit.fill(mut pic, cx + fx, cy + ch, 1, 4, if (fx & 2) == 0 { 'l' } else { 'e' }) }
+    }
+    // Two wooden pegs pinching its upper corners onto the rope.
+    kit.fill(mut pic, cx + 3, cy - 5, 3, 7, 'T')
+    kit.fill(mut pic, cx + 4, cy - 5, 1, 7, 't')
+    kit.fill(mut pic, cx + cw - 6, cy - 5, 3, 7, 'T')
+    kit.fill(mut pic, cx + cw - 5, cy - 5, 1, 7, 't')
+
+    // Title & tally label below.
+    kit.write_mid(mut pic, 96, 8, "CLOTH HUNG!", ink)
+    kit.panel(mut pic, 28, 84, 136, 48, 'l', ink)
+    kit.small(mut pic, 38, 92, "PRINT AREA", 'u')
+    if g.bonus_paid >= 1 { kit.small_number_end(mut pic, 154, 92, g.bonus_area, ink) }
+    kit.small(mut pic, 38, 102, "CLEAN CLOTH", 'u')
+    if g.bonus_paid >= 2 { kit.small_number_end(mut pic, 154, 102, g.bonus_clean, 'v') }
+    kit.small(mut pic, 38, 112, "HEARTS LEFT", 'u')
+    if g.bonus_paid >= 3 { kit.small_number_end(mut pic, 154, 112, g.bonus_hearts, 'R') }
+
+    g.sparks.paint(mut pic)
+    g.points.paint(mut pic)
+}
+
+/// Level 100 Finale: a grand peacock grows out of all the workshop's block-printed patterns on the biggest cloth!
+fn paint_finale(g: Game, mut pic: [u8]) {
+    let t: i32 = g.scene
+    // Huge off-white ceremonial cotton cloth on the master's cedar table.
+    kit.fill(mut pic, 0, 0, kit.WIDE, kit.HIGH, 'T')
+    kit.fill(mut pic, 8, 6, 176, 108, 'l')
+    kit.frame(mut pic, 10, 8, 172, 104, 'B')
+    kit.frame(mut pic, 12, 10, 168, 100, 'R')
+    // Fringes along left and right.
+    for y in 8i32..112 {
+        if (y & 1) == 0 {
+            kit.fill(mut pic, 4, y, 4, 1, 'l')
+            kit.fill(mut pic, 184, y, 4, 1, 'l')
+        }
+    }
+
+    // Peacock tail feathers bloom outward step by step in all 5 dye inks!
+    let bloom: i32 = kit.min(t / 3, 52)
+    let cx: i32 = 96
+    let cy: i32 = 74
+    let cols5: [u8; 5] = b"BRvVH"
+    for f in 0i32..11 {
+        let ang: i32 = 136 + f * 11
+        let reach: i32 = kit.min(bloom, 44)
+        let ex: i32 = cx + kit.cos(ang) * reach / 256
+        let ey: i32 = cy + kit.sin(ang) * reach / 256
+        let c: u8 = cols5[(f % 5).to_u64()]
+        kit.line(mut pic, cx, cy, ex, ey, c)
+        if reach > 16 {
+            kit.disc(mut pic, ex, ey, 5, c)
+            kit.disc(mut pic, ex, ey, 3, 'H')
+            kit.disc(mut pic, ex, ey, 1, 'i')
+        }
+    }
+    // Stamped corner motifs in the four corners once the bloom unfolds.
+    if t > 80 {
+        stamp_cell(mut pic, 18, 16, 0, 0, MOTIF_MANGO, 'R', 'E', 'l')
+        stamp_cell(mut pic, 26, 16, 1, 0, MOTIF_MANGO, 'R', 'E', 'l')
+        stamp_cell(mut pic, 18, 24, 0, 1, MOTIF_MANGO, 'R', 'E', 'l')
+        stamp_cell(mut pic, 26, 24, 1, 1, MOTIF_MANGO, 'R', 'E', 'l')
+
+        stamp_cell(mut pic, 158, 16, 0, 0, MOTIF_FISH, 'B', 'i', 'l')
+        stamp_cell(mut pic, 166, 16, 1, 0, MOTIF_FISH, 'B', 'i', 'l')
+        stamp_cell(mut pic, 158, 24, 0, 1, MOTIF_FISH, 'B', 'i', 'l')
+        stamp_cell(mut pic, 166, 24, 1, 1, MOTIF_FISH, 'B', 'i', 'l')
+    }
+    if t > 140 {
+        stamp_cell(mut pic, 18, 86, 0, 0, MOTIF_ELEPHANT, 'v', 'H', 'l')
+        stamp_cell(mut pic, 26, 86, 1, 0, MOTIF_ELEPHANT, 'v', 'H', 'l')
+        stamp_cell(mut pic, 18, 94, 0, 1, MOTIF_ELEPHANT, 'v', 'H', 'l')
+        stamp_cell(mut pic, 26, 94, 1, 1, MOTIF_ELEPHANT, 'v', 'H', 'l')
+
+        stamp_cell(mut pic, 158, 86, 0, 0, MOTIF_PEACOCK, 'V', 'M', 'l')
+        stamp_cell(mut pic, 166, 86, 1, 0, MOTIF_PEACOCK, 'V', 'M', 'l')
+        stamp_cell(mut pic, 158, 94, 0, 1, MOTIF_PEACOCK, 'V', 'M', 'l')
+        stamp_cell(mut pic, 166, 94, 1, 1, MOTIF_PEACOCK, 'V', 'M', 'l')
+    }
+    // Peacock body, neck, crown, and golden knots around it.
+    kit.disc(mut pic, cx, cy + 4, 9, 'i')
+    kit.disc(mut pic, cx, cy + 4, 6, 'B')
+    kit.fill(mut pic, cx - 2, cy - 12, 5, 14, 'i')
+    kit.disc(mut pic, cx, cy - 14, 4, 'B')
+    kit.dot(mut pic, cx + 1, cy - 15, 'W')
+    kit.fill(mut pic, cx + 3, cy - 14, 3, 2, 'H')
+    kit.dot(mut pic, cx - 2, cy - 19, 'H')
+    kit.dot(mut pic, cx, cy - 20, 'H')
+    kit.dot(mut pic, cx + 2, cy - 19, 'H')
+
+    // Caption on a cotton band along the bottom.
+    kit.fill(mut pic, 0, 118, kit.WIDE, 26, 'l')
+    kit.fill(mut pic, 0, 118, kit.WIDE, 1, 'B')
+    if t > 30 { kit.write_mid(mut pic, 96, 121, "THE HUNDREDTH CLOTH", 'i') }
+    if t > 120 { kit.small_mid(mut pic, 96, 131, "A PEACOCK OUT OF EVERY PATTERN YOU PRINTED", 'R') }
+    if t > 220 { kit.small_mid(mut pic, 96, 138, "NOW THE MASTER LINE GOES ON...", 't') }
+}

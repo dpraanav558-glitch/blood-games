@@ -1,0 +1,371 @@
+// How each of the 100 cloths is planned and laid out: difficulty ramp, the 12 new things, knots, pegs, silk, holes,
+// cat, and dye drops.
+
+namespace cloth
+
+// The 12 new things, one every eight levels from level 9 up to level 97.
+const TWO_DROPS: i32 = 1
+const PEGS: i32 = 2
+const SHEARS: i32 = 3
+const BLEACH: i32 = 4
+const TWO_INKS: i32 = 5
+const SILK: i32 = 6
+const HOLES: i32 = 7
+const CAT: i32 = 8
+const SPLIT_DROP: i32 = 9
+const WIND: i32 = 10
+const MIRROR: i32 = 11
+const DYE_RAIN: i32 = 12
+
+// Bit flags for active mechanics on a cloth.
+fn flag_of(what: i32) -> u32 { 1u32 << what.to_u32() }
+
+/// Everything that the level number decides. All difficulty terms rise smoothly from level 1 to 100.
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    /// Drop speed in 1/256 of a dot per step. Rises by 2 on every single level.
+    speed: i32
+    /// Base count of dye drops (1..3).
+    drops: i32
+    /// How eagerly a lively drop bends toward a wet line (0..75).
+    temper: i32
+    /// How far knots spread toward the middle of the cloth (2..6).
+    spread: i32
+    /// Shears pace along the print edge (0 before chapter 3, then rising).
+    shear_speed: i32
+    /// How often bleach nibbles the print (0 before chapter 4, then rising).
+    bleach_rate: i32
+    /// How often wind gusts turn the drops (0 before chapter 10, then rising).
+    wind_rate: i32
+    /// How often dye rain drips from above (0 before chapter 12, then rising).
+    rain_rate: i32
+    /// Which of the 12 new things are active on this cloth.
+    features: u32
+}
+
+fn plan(level: i32) -> Plan {
+    let part: i32 = kit.chapter(level)
+    let features: u32 = 0
+    if kit.is_new(level) {
+        // Every new thing is met alone and in peace on its first cloth.
+        features = flag_of(part)
+    } else {
+        if part > 0 {
+            features |= flag_of(part)
+            // Mix in a handful of older things, keeping early levels clean and late levels rich.
+            let share: i32 = kit.ramp(level, 26, 46)
+            let cap: i32 = if level >= 100 { 6 } else { 2 + part / 4 }
+            let count: i32 = 1
+            // Walk older chapters in a mixed order so the same ones do not always win the cap.
+            for k in 1i32..13 {
+                let what: i32 = ((k * 5 + level) % 12) + 1
+                if what < part && count < cap && kit.has(level, what, share) {
+                    features |= flag_of(what)
+                    count += 1
+                }
+            }
+            // Level 100 is a grand finale cloth with rich mechanics, still fair.
+            if level == kit.LEVELS {
+                features |= flag_of(TWO_DROPS) | flag_of(PEGS) | flag_of(SHEARS) | flag_of(TWO_INKS) | flag_of(SILK) | flag_of(DYE_RAIN)
+            }
+        }
+    }
+    Plan {
+        speed: kit.ramp(level, 124, 322)
+        drops: 1 + (if part >= TWO_DROPS { 1 } else { 0 }) + (if part >= HOLES { 1 } else { 0 })
+        temper: if part >= TWO_DROPS { kit.ramp(level, 14, 74) } else { 0 }
+        spread: kit.ramp(level, 2, 6)
+        shear_speed: if part >= SHEARS { kit.ramp(level, 54, 130) } else { 0 }
+        bleach_rate: if part >= BLEACH { kit.ramp(level, 28, 92) } else { 0 }
+        wind_rate: if part >= WIND { kit.ramp(level, 32, 96) } else { 0 }
+        rain_rate: if part >= DYE_RAIN { kit.ramp(level, 36, 100) } else { 0 }
+        features: features
+    }
+}
+
+fn has_feat(p: Plan, what: i32) -> bool { p.features & flag_of(what) != 0 }
+
+/// Builds a fresh cloth for `g.head.level`.
+fn make_cloth(mut g: Game) {
+    let level: i32 = g.head.level.to_i32()
+    g.cloth_level = level
+    g.plan = plan(level)
+    let p: Plan = g.plan
+
+    // Clear the cloth and print a border of one square all around.
+    for i in 0..GRID {
+        g.cell[i] = WHITE
+        g.motif[i] = 0
+    }
+    for cy in 0i32..ROWS {
+        for cx in 0i32..COLS {
+            if is_border(cx, cy) {
+                let at: u64 = idx(cx, cy)
+                g.cell[at] = PRINTED_A
+                g.motif[at] = MOTIF_BORDER
+            }
+        }
+    }
+
+    // Place the player wooden block at the top middle of the printed border.
+    g.px = COLS / 2
+    g.py = 0
+    g.tx = g.px
+    g.ty = g.py
+    g.step_pos = 0
+    g.step_dur = 4
+    g.face = kit.DOWN
+    g.want_dir = 0
+    g.want_left = 0
+    g.start_x = g.px
+    g.start_y = g.py
+    g.trail_len = 0
+    for i in 0..TRAIL_MAX {
+        g.trail_x[i] = 0
+        g.trail_y[i] = 0
+    }
+    g.cur_ink = 0
+    g.last_motif = MOTIF_DOTS
+    g.fresh_timer = 0
+    g.combo = 0
+    g.combo_timer = 0
+    g.cloth_time = 0
+    g.cloth_hurt = 0
+    g.quiet = 120
+    g.safe = 0
+    g.card_timer = if kit.is_new(level) { 150 } else { if level == 1 { 52 } else { 64 } }
+    g.celebrate = 0
+    g.bonus_area = 0
+    g.bonus_clean = 0
+    g.bonus_hearts = 0
+    g.bonus_paid = 0
+
+    // Reset mirror block.
+    g.mirror_active = if has_feat(p, MIRROR) { 1 } else { 0 }
+    g.mx = COLS - 1 - g.px
+    g.my = ROWS - 1 - g.py
+    g.m_tx = g.mx
+    g.m_ty = g.my
+    g.m_start_x = g.mx
+    g.m_start_y = g.my
+    g.m_trail_len = 0
+    for i in 0..TRAIL_MAX {
+        g.m_trail_x[i] = 0
+        g.m_trail_y[i] = 0
+    }
+
+    // Place silk patches (purely helpful shiny squares) first.
+    if has_feat(p, SILK) {
+        let patches: i32 = if kit.is_new(level) { 4 } else { 3 + g.head.below(3) }
+        for _ in 0..patches {
+            let sx: i32 = g.head.between(2, COLS - 5)
+            let sy: i32 = g.head.between(2, ROWS - 5)
+            let sw: i32 = g.head.between(2, 4)
+            let sh: i32 = g.head.between(2, 3)
+            for dy in 0i32..sh {
+                for dx in 0i32..sw {
+                    g.motif[idx(sx + dx, sy + dy)] |= SILK_BIT
+                }
+            }
+        }
+    }
+
+    // Place pegs (block all, close areas) keeping spacing so nothing ever boxes in a knot.
+    if has_feat(p, PEGS) {
+        let count: i32 = if kit.is_new(level) { 5 } else { 3 + g.head.below(4) }
+        for _ in 0..count {
+            let placed: bool = false
+            for _ in 0..40 {
+                if !placed {
+                    let cx: i32 = g.head.between(3, COLS - 4)
+                    let cy: i32 = g.head.between(3, ROWS - 4)
+                    if is_clear_patch(g, cx, cy) {
+                        g.cell[idx(cx, cy)] = PEG
+                        placed = true
+                    }
+                }
+            }
+        }
+    }
+
+    // Place moth holes (block player, never close areas), also well spaced.
+    if has_feat(p, HOLES) {
+        let count: i32 = if kit.is_new(level) { 5 } else { 3 + g.head.below(4) }
+        for _ in 0..count {
+            let placed: bool = false
+            for _ in 0..40 {
+                if !placed {
+                    let cx: i32 = g.head.between(3, COLS - 4)
+                    let cy: i32 = g.head.between(3, ROWS - 4)
+                    if is_clear_patch(g, cx, cy) {
+                        g.cell[idx(cx, cy)] = HOLE
+                        placed = true
+                    }
+                }
+            }
+        }
+    }
+
+    // Sew five golden knots into open white squares, well spaced from each other and from pegs/holes.
+    let has_two: bool = has_feat(p, TWO_INKS)
+    for k in 0i32..KNOTS {
+        let knot: Knot = Knot.default()
+        knot.ink = if has_two && k >= 3 { 1 } else { 0 }
+        let placed: bool = false
+        // Spread knots gently around the cloth in five zones so they feel balanced.
+        for turn in 0i32..80 {
+            if !placed {
+                let pad: i32 = if turn > 40 { 2 } else { kit.clamp(p.spread / 2 + 1, 2, 4) }
+                let cx: i32 = g.head.between(pad, COLS - 1 - pad)
+                let cy: i32 = g.head.between(pad, ROWS - 1 - pad)
+                let ok: bool = g.cell[idx(cx, cy)] == WHITE && open_neighbors(g, cx, cy) >= 3
+                if ok && turn < 55 {
+                    for prev in 0i32..k {
+                        let o: Knot = g.knots[prev.to_u64()]
+                        if kit.abs(cx - o.cx) + kit.abs(cy - o.cy) < 4 { ok = false }
+                    }
+                }
+                if ok {
+                    knot.cx = cx
+                    knot.cy = cy
+                    placed = true
+                }
+            }
+        }
+        if !placed {
+            knot.cx = 3 + k * 3
+            knot.cy = 3 + (k % 3) * 3
+            g.cell[idx(knot.cx, knot.cy)] = WHITE
+        }
+        g.knots[k.to_u64()] = knot
+    }
+
+    // Place the sleeping workshop cat on an open white square away from knots.
+    g.cat_active = 0
+    g.cat_cx = 0
+    g.cat_cy = 0
+    g.cat_state = 0
+    g.cat_timer = 0
+    g.cat_from_x = 0
+    g.cat_from_y = 0
+    if has_feat(p, CAT) {
+        let spot: i32 = find_cat_spot(mut g, -1, -1)
+        if spot >= 0 {
+            g.cat_active = 1
+            g.cat_cx = spot % COLS
+            g.cat_cy = spot / COLS
+        }
+    }
+
+    // Spawn dye drops. On a quiet "new thing" cloth, keep just one calm drop unless the new thing IS drops.
+    for i in 0..MAX_DROPS { g.drops[i.to_u64()] = Drop.default() }
+    let is_intro: bool = kit.is_new(level)
+    let normal_count: i32 = if is_intro {
+        if kit.chapter(level) == TWO_DROPS { 2 } else { 1 }
+    } else {
+        if has_feat(p, SPLIT_DROP) || has_feat(p, BLEACH) { kit.min(p.drops, 2) } else { p.drops }
+    }
+    let slot: i32 = 0
+    for d in 0i32..normal_count {
+        if slot < MAX_DROPS {
+            let kind: i32 = if d == 1 && has_feat(p, TWO_DROPS) { DROP_TEMPER } else { DROP_NORMAL }
+            spawn_drop(mut g, slot, kind, p.speed + (if kind == DROP_TEMPER { 22 } else { 0 }))
+            slot += 1
+        }
+    }
+    if has_feat(p, BLEACH) && slot < MAX_DROPS {
+        spawn_drop(mut g, slot, DROP_BLEACH, kit.max(p.speed - 25, 110))
+        slot += 1
+    }
+    if has_feat(p, SPLIT_DROP) && slot < MAX_DROPS {
+        spawn_drop(mut g, slot, DROP_SPLITTER, kit.max(p.speed - 15, 115))
+        slot += 1
+    }
+
+    // Tailor shears on the far bottom edge of the printed border so nobody is hit for 10+ seconds.
+    g.shears = Shears.default()
+    if has_feat(p, SHEARS) {
+        g.shears.active = 1
+        g.shears.cx = COLS / 2
+        g.shears.cy = ROWS - 1
+        g.shears.prev_cx = g.shears.cx
+        g.shears.prev_cy = g.shears.cy
+        g.shears.dir = 2
+        g.shears.turn_sign = if g.head.chance(1, 2) { 1 } else { -1 }
+        g.shears.dur = kit.clamp(28 - p.shear_speed / 8, 12, 26)
+        g.shears.step = 0
+    }
+
+    // Wind timer.
+    g.wind_active = if has_feat(p, WIND) { 1 } else { 0 }
+    g.wind_timer = 260
+    g.wind_warn = 0
+    g.wind_dir = g.head.below(4)
+    g.wind_gust = 0
+
+    // Dye rain timer.
+    g.rain_active = if has_feat(p, DYE_RAIN) { 1 } else { 0 }
+    g.rain_timer = 220
+    g.rain_stage = 0
+    g.rain_x = COLS / 2
+    g.rain_y = ROWS / 2
+
+    // Surprise golden spool: crosses once per cloth.
+    g.spool_active = 0
+    g.spool_caught = 0
+    g.spool_due = g.head.between(660, 1020)
+    g.spool_x = 0
+    g.spool_y = 0
+    g.spool_vx = 0
+    g.spool_vy = 0
+}
+
+/// True when a 3x3 patch around `(cx, cy)` is all white cotton so pegs and holes stay cleanly separated.
+fn is_clear_patch(g: Game, cx: i32, cy: i32) -> bool {
+    for dy in -1i32..2 {
+        for dx in -1i32..2 {
+            if g.cell[idx(cx + dx, cy + dy)] != WHITE { return false }
+        }
+    }
+    true
+}
+
+/// How many of the 4 orthogonal neighbors are open white cloth.
+fn open_neighbors(g: Game, cx: i32, cy: i32) -> i32 {
+    let n: i32 = 0
+    if cx > 1 && g.cell[idx(cx - 1, cy)] == WHITE { n += 1 }
+    if cx < COLS - 2 && g.cell[idx(cx + 1, cy)] == WHITE { n += 1 }
+    if cy > 1 && g.cell[idx(cx, cy - 1)] == WHITE { n += 1 }
+    if cy < ROWS - 2 && g.cell[idx(cx, cy + 1)] == WHITE { n += 1 }
+    n
+}
+
+fn spawn_drop(mut g: Game, slot: i32, kind: i32, speed: i32) {
+    let cx: i32 = COLS / 2
+    let cy: i32 = ROWS / 2
+    for _ in 0..60 {
+        let tx: i32 = g.head.between(3, COLS - 4)
+        let ty: i32 = g.head.between(4, ROWS - 4)
+        if g.cell[idx(tx, ty)] == WHITE && (g.cat_active == 0 || tx != g.cat_cx || ty != g.cat_cy) {
+            cx = tx
+            cy = ty
+            break
+        }
+    }
+    // Pick a crisp diagonal angle so drops wander across the whole cloth cleanly.
+    let quad: i32 = g.head.below(4)
+    let angle: i32 = quad * 64 + g.head.between(18, 46)
+    let d: Drop = Drop {
+        kind: kind
+        x: cell_mid_x(cx) * 256
+        y: cell_mid_y(cy) * 256
+        vx: kit.cos(angle) * speed / 256
+        vy: kit.sin(angle) * speed / 256
+        wait: 0
+        aim_x: cell_mid_x(cx)
+        aim_y: cell_mid_y(cy)
+    }
+    g.drops[slot.to_u64()] = d
+    update_drop_aim(mut g, slot.to_u64())
+}
