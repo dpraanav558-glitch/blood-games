@@ -801,7 +801,7 @@ class Table {
   /** The name for the lists. Without one a game is played just the same, and nothing is sent. */
   #nameField() {
     if (!this.scores) return null;
-    const hint = make("span", { class: "arcade-hint" }, "Everybody can see it, so take a nickname. Without a name you play off the list.");
+    const hint = make("span", { class: "arcade-hint" }, "Everybody can see it, so take a nickname.");
     const input = make("input", { type: "text", value: this.scores.name, maxlength: NAME_LONG, autocomplete: "nickname", autocapitalize: "characters", spellcheck: "false", enterkeyhint: "go", placeholder: "YOUR NAME",
       oninput: () => {
         const tidy = this.scores.setName(input.value);
@@ -813,7 +813,7 @@ class Table {
         event.preventDefault();
         this.card.querySelector(".arcade-main")?.click();
       } });
-    return make("label", { class: "arcade-name-field" }, make("span", {}, "Your name for the high scores"), input, hint);
+    return make("label", { class: "arcade-name-field" }, make("span", {}, "Your name"), input, hint);
   }
 
   /** Whether the name can stay. If not, it says so. */
@@ -935,9 +935,9 @@ class Table {
     this.#showCard(
       heading("h3", "arcade-word", "Game over", this.letters),
       heading("p", "arcade-result", points(score), this.letters),
+      this.scores && make("p", { class: "arcade-fate", role: "status" }),
       make("p", {}, this.game.end[Math.min(mark, 2)].replace("{mark}", points(mark))),
       make("p", { class: "arcade-kind" }, isRecord ? "That is your new best score." : `Your best score is ${points(this.kept.best)}.`),
-      this.scores && make("p", { class: "arcade-fate", role: "status" }),
       this.#board(),
       make("div", { class: "arcade-go" }, this.scores?.name ? null : this.#nameField(), this.#levelSlider(), this.#mainButton("Play again", () => this.start())));
     if (!this.scores || !score) return;

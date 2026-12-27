@@ -127,9 +127,9 @@ export class Scores extends DurableObject {
   /** The best scores, each name once. */
   best(game, day, long = LONG) {
     const rows = this.sql.exec(
-      `SELECT name, MAX(score) AS score, level, run FROM scores WHERE game = ? AND (? = '' OR day = ?) GROUP BY name ORDER BY score DESC, id LIMIT ?`,
+      `SELECT name, MAX(score) AS score, level FROM scores WHERE game = ? AND (? = '' OR day = ?) GROUP BY name ORDER BY score DESC, id LIMIT ?`,
       game, day, day, long + HIDDEN.length).toArray();
-    return rows.filter(({ name }) => !HIDDEN.includes(name)).slice(0, long);
+    return rows.filter(({ name }) => !HIDDEN.includes(name)).slice(0, long).map(({ name, score, level }) => ({ name, score, level }));
   }
 
   lists(game) {

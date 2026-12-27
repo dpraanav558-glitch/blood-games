@@ -14,7 +14,8 @@ They are written in [Blood](https://github.com/anomalyco/blood), a young program
 | Levels | 2,000. A robot has to win every one of them before a game comes in |
 | Size | One WebAssembly file of 50 to 90 kilobytes for each game. All of them together are 490 KB when they are packed |
 | Pictures and music | Made in code. There is no picture file and no sound file in any game |
-| What is sent away | Nothing. Best scores stay in your browser |
+| High scores | The best of today and of all time in every game, with names. The server plays each record again before it counts |
+| What is sent away | Without a name, nothing. With one, your name, your score and the keys of that game |
 
 I'm [Pranav Dhabale](https://pranavdhabale.vercel.app), a research analyst in Mumbai. I decide which games there are and how they should feel, and I test them. AI coding agents write most of the code.
 
@@ -44,6 +45,14 @@ I'm [Pranav Dhabale](https://pranavdhabale.vercel.app), a research analyst in Mu
 | [**Pin to Pin**](https://blood-games.pranavdhabale.workers.dev/#pins) | Growing line | Lead a red thread from pin to pin, and see what somebody has taken. |
 
 Every eighth level brings something new. Each game begins at any level that you have reached, and its music has a switch of its own: the button on top, or the key M.
+
+## Where a high score comes from
+
+A list of high scores on a website usually believes what the page tells it, so anybody can send a score that never happened. This one asks for proof.
+
+A game here is made of whole numbers only. The same start with the same keys gives the same game on every computer, to the last point. So the page keeps two things while you play: the number that the game began with, and which keys were down at each of its 60 steps in a second. When your score is good enough for a list, both are sent, and the server plays your whole game again. Only when it ends at the same step with the same score does your name go on the list.
+
+The names have up to ten letters and numbers, as on an old machine, and rude ones are refused. The day begins at midnight in India. The server keeps the name, the score, the level and the day, and nothing about your computer.
 
 ## How a game works
 
@@ -88,7 +97,8 @@ A dot lets the ground show through. There are 52 colours, one for each small and
 | `kit` | What the games share: drawing, letters, light, sparks, random numbers, buttons, sounds, levels and music |
 | `games` | The games, one folder for each |
 | `built` | The finished files. They are kept here, so nobody needs Blood to use them |
-| `page` | The arcade itself: the hall with the desk and the cards, and the player for a game |
+| `page` | The arcade itself: the hall with the machines, and the player for a game |
+| `server` | The high scores: it plays every record again before it counts |
 | `tools` | Builds the games, plays them to look for faults, and makes pictures of them |
 
 ## Build and test
@@ -104,7 +114,15 @@ The first line checks, tests and builds all games. The second one plays a finish
 
 ## Put it online
 
-There is nothing to build for the page. Any host for plain files can serve this folder as it is. On Cloudflare every push to `main` goes online by itself. The rules for safety are in `_headers`.
+There is nothing to build for the page. Any host for plain files can serve this folder as it is, and then everything works except for the high scores.
+
+With the high scores it runs on Cloudflare Workers, also on the free plan. Connect the repository there, and every push to `main` goes online by itself. The settings are in `wrangler.jsonc`, the rules for safety in `_headers`, and what visitors don't need in `.assetsignore`. To take a name off the lists, add it to `server/hidden.js` and push.
+
+```
+node --import ./tools/scores/hook.mjs tools/scores/test.mjs
+```
+
+This tests the score server without Cloudflare: a clumsy robot plays every game, and made-up scores must be refused.
 
 ## Add a game
 
