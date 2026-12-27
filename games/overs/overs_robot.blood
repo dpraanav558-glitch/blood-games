@@ -1,0 +1,59 @@
+// What a careful village cricketer would press.
+
+namespace overs
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+    if g.head.over == 1 || g.mode == MODE_LOST { return 0 }
+
+    // Wait long enough on cards so --news 40 shows the NEW card cleanly, then skip.
+    if g.mode == MODE_CARD {
+        let wait: i32 = if kit.is_new(g.match_num) { 52 } else { 22 }
+        return if g.mode_t >= wait && (g.head.held & kit.FIRE) == 0 { kit.FIRE } else { 0 }
+    }
+    if g.mode == MODE_OVER {
+        return if g.mode_t >= 26 && (g.head.held & kit.FIRE) == 0 { kit.FIRE } else { 0 }
+    }
+    if g.mode == MODE_BONUS {
+        return if g.mode_t >= 44 && (g.head.held & kit.FIRE) == 0 { kit.FIRE } else { 0 }
+    }
+    if g.mode == MODE_FINALE {
+        return if g.mode_t >= 110 && (g.head.held & kit.FIRE) == 0 { kit.FIRE } else { 0 }
+    }
+    if g.mode == MODE_DOG {
+        return if g.dog_cool == 0 && g.dog_runs < 3 && (g.head.held & kit.FIRE) == 0 { kit.FIRE } else { 0 }
+    }
+    if g.mode != MODE_FLIGHT || g.shot_done == 1 { return 0 }
+
+    // Aim for err == -2 (inside the PERFECT window, while giving the delayed `person` player a fair late-cut chance).
+    let err: i32 = g.flight_step - g.ideal_step
+    if err != -2 { return 0 }
+
+    // Toe ball: dig it out with DOWN.
+    if g.ball_kind == BALL_TOE { return kit.DOWN }
+
+    // Bouncer: hook it high for six!
+    if g.ball_kind == BALL_BOUNCE { return kit.UP }
+
+    // Choose the best shot by reading the field map, the Wall, the Wind, and any Target board.
+    let left_ok: bool = g.wall_sector != 1
+    let right_ok: bool = g.wall_sector != 3
+    let high_sec: i32 = kit.clamp(2 + g.wind, 1, 3)
+    let high_ok: bool = g.wall_sector != high_sec
+
+    // Go for the bonus kite or a big six when high is safe and we want runs!
+    if high_ok && g.kite_active == 1 && g.kite_x > 26 && g.kite_x < 166 { return kit.FIRE }
+
+    // Hit the target board if it is on a safe side.
+    if g.target_sector == 1 && left_ok { return kit.LEFT }
+    if g.target_sector == 3 && right_ok { return kit.RIGHT }
+    if g.target_sector == high_sec && high_ok { return kit.FIRE }
+
+    // On harder chases, lift clean sixes when straight/drifted sector is free of the Wall.
+    let need_rate: i32 = (g.plan.target - g.runs) * 10 / kit.max(g.balls_left, 1)
+    if high_ok && (need_rate >= 24 || g.match_num >= 9) { return kit.FIRE }
+
+    // Otherwise beat the field: hit to the side with fewer fielders.
+    if left_ok && (!right_ok || sector_count(g, 1) <= sector_count(g, 3)) { return kit.LEFT }
+    if right_ok { return kit.RIGHT }
+    kit.FIRE
+}

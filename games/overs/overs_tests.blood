@@ -1,0 +1,73 @@
+// Tests of Three Overs: difficulty rises on every match, new things arrive alone, and the robot can win.
+
+namespace overs
+
+/// Everything that makes a match harder, in one number.
+priv fn weight(p: Plan) -> i32 {
+    p.target * 4 + p.speed * 2 + p.spread + p.stump_pct + p.trick_pct
+}
+
+test "every match is harder than the one before" {
+    for lv in 1i32..100 { assert weight(plan(lv + 1)) > weight(plan(lv)) }
+    assert weight(plan(101)) == weight(plan(100)) && weight(plan(100)) > weight(plan(1)) * 2
+}
+
+test "each new thing arrives alone in its own match" {
+    for what in 1i32..13 {
+        let lv: i32 = what * 8 + 1
+        let p: Plan = plan(lv)
+        assert p.features == (1u32 << what.to_u32())
+    }
+}
+
+test "every field formation leaves at least one open gap" (seed: u64) {
+    let g: Game = Game.default()
+    for lv in 1i32..101 {
+        g_new(mut g, seed.to_u32(), lv.to_u32() * 256)
+        let left: i32 = sector_count(g, 1)
+        let mid: i32 = sector_count(g, 2)
+        let right: i32 = sector_count(g, 3)
+        assert left + mid + right == 5
+        assert left <= 1 || mid <= 1 || right <= 1
+    }
+}
+
+test "a player who does nothing loses nothing in the first ten seconds" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..600 { g_step(mut g, 0, 0, 0) }
+    assert g.head.over == 0 && g.wickets == WICKETS && g.head.score == 0
+}
+
+test "the robot wins the first match" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    let steps: i32 = 0
+    while g.head.level == 1 && g.head.over == 0 && steps < 3600 {
+        let press: u32 = g_robot(g)
+        g_step(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+    assert g.head.level == 2 && g.head.score >= 120 && g.head.mark >= 4
+}
+
+test "the robot can start directly at match 40 and win it" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 40 * 256)
+    assert g.head.level == 40 && g.wickets == WICKETS && g.head.score == 0
+    let steps: i32 = 0
+    while g.head.level == 40 && g.head.over == 0 && steps < 5400 {
+        let press: u32 = g_robot(g)
+        g_step(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+    assert g.head.level == 41 && g.head.over == 0
+}
+
+test "left arm mirrors the bowler starting side" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 57 * 256)
+    assert has_feat(g.plan, F_LEFT) && g.bowler_arm == 1
+    g_new(mut g, seed.to_u32(), 1 * 256)
+    assert g.bowler_arm == -1
+}

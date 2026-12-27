@@ -1,0 +1,1160 @@
+// Three Overs: village cricket on a warm evening. Eighteen balls, a target to chase, and fielders to beat.
+//
+// The batter stands at the bottom looking down the pitch. LEFT and RIGHT hit to either side, UP or FIRE lifts high for
+// six, and DOWN or ALT digs out low balls at the feet. Timing decides how cleanly the bat meets the ball, while the five
+// fielders on the map decide how many runs it buys. Every eighth match brings something new.
+
+namespace overs
+
+const TOP: i32 = 14
+const WICKETS: i32 = 3
+const EXTRA_AT: u32 = 2000
+const SWEET_Z: i32 = 10000
+const STUMP_Z: i32 = 10700
+
+// The 12 new things, one on every eighth match from match 9 to match 97.
+const F_SLOW: i32 = 1
+const F_SPIN: i32 = 2
+const F_TOE: i32 = 3
+const F_BOUNCE: i32 = 4
+const F_WALL: i32 = 5
+const F_WIND: i32 = 6
+const F_LEFT: i32 = 7
+const F_LAMPS: i32 = 8
+const F_TARGET: i32 = 9
+const F_DOG: i32 = 10
+const F_WET: i32 = 11
+const F_TWO: i32 = 12
+
+// Phases of a match.
+const MODE_CARD: i32 = 0
+const MODE_OVER: i32 = 1
+const MODE_READY: i32 = 2
+const MODE_RUNUP: i32 = 3
+const MODE_FLIGHT: i32 = 4
+const MODE_HIT: i32 = 5
+const MODE_DOG: i32 = 6
+const MODE_BONUS: i32 = 7
+const MODE_FINALE: i32 = 8
+const MODE_LOST: i32 = 9
+
+// Kinds of delivery.
+const BALL_STRAIGHT: i32 = 0
+const BALL_SLOW: i32 = 1
+const BALL_SPIN: i32 = 2
+const BALL_TOE: i32 = 3
+const BALL_BOUNCE: i32 = 4
+const BALL_WET: i32 = 5
+
+// Shot directions: 0 none, 1 left, 2 high/straight, 3 right, 4 low dig.
+const SHOT_NONE: i32 = 0
+const SHOT_LEFT: i32 = 1
+const SHOT_HIGH: i32 = 2
+const SHOT_RIGHT: i32 = 3
+const SHOT_DIG: i32 = 4
+
+// Comic callout words.
+const WORD_NONE: i32 = 0
+const WORD_TOK: i32 = 1
+const WORD_CRACK: i32 = 2
+const WORD_FOUR: i32 = 3
+const WORD_SIX: i32 = 4
+const WORD_MISSED: i32 = 5
+const WORD_OUT: i32 = 6
+const WORD_SAFE: i32 = 7
+const WORD_DIG: i32 = 8
+const WORD_TARGET: i32 = 9
+const WORD_DOG: i32 = 10
+const WORD_EXTRA: i32 = 11
+const WORD_KITE: i32 = 12
+
+/// Everything that the number of a match decides.
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    balls: i32
+    target: i32
+    /// Base speed in pitch units per step (sweet spot is 10000).
+    speed: i32
+    /// Random speed variation above base speed.
+    spread: i32
+    /// Percent of deliveries aimed at the stumps.
+    stump_pct: i32
+    /// Percent of deliveries that use a special trick when unlocked.
+    trick_pct: i32
+    /// Bitmask of active features (bits 1..12).
+    features: u32
+}
+
+/// A fielder standing on the oval. Sector: 1 left, 2 straight, 3 right. Depth: 0 inner, 1 outer.
+@derive(Copy, Default)
+@repr(C)
+pub struct Fielder {
+    sector: i32
+    depth: i32
+    x: i32
+    y: i32
+    is_wall: i32
+}
+
+fn no_fielder() -> Fielder { Fielder.default() }
+
+fn plan(level: i32) -> Plan {
+    let lv: i32 = kit.clamp(level, 1, kit.LEVELS)
+    let ch: i32 = kit.chapter(lv)
+    let balls: i32 = if lv <= 4 { 6 } else { if lv <= 8 { 12 } else { 18 } }
+    let target: i32 = if lv <= 4 {
+        3 + lv
+    } else {
+        if lv <= 8 {
+            8 + (lv - 4) * 2
+        } else {
+            kit.ramp(lv, 17, 48)
+        }
+    }
+    let feats: u32 = 0
+    if kit.is_new(lv) {
+        feats = 1u32 << ch.to_u32()
+    } else {
+        let share: i32 = if lv >= 100 { 65 } else { 42 }
+        for what in 1i32..13 {
+            if kit.has(lv, what, share) { feats |= 1u32 << what.to_u32() }
+        }
+    }
+    Plan {
+        balls: balls
+        target: target
+        speed: kit.ramp(lv, 185, 335)
+        spread: kit.ramp(lv, 0, 50)
+        stump_pct: kit.ramp(lv, 55, 92)
+        trick_pct: if ch > 0 { kit.ramp(lv, 38, 86) } else { 0 }
+        features: feats
+    }
+}
+
+fn has_feat(p: Plan, what: i32) -> bool { (p.features & (1u32 << what.to_u32())) != 0 }
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+    /// Match number currently painted on screen (stays on won match during bonus tally).
+    match_num: i32
+    mode: i32
+    mode_t: i32
+    mode_len: i32
+    runs: i32
+    total_runs: i32
+    /// How often a lost match may still be played again.
+    replays: i32
+    balls_left: i32
+    ball_in_over: i32
+    over_num: i32
+    wickets: i32
+    max_wickets: i32
+    extra_given: i32
+    streak: i32
+    /// Whether the player has already seen the bowled explanation.
+    seen_sticks: i32
+    sticks_hint: i32
+    /// Current bowler (0 or 1 for TWO BOWLERS) and arm side (-1 right-arm, 1 left-arm).
+    bowler_id: i32
+    bowler_arm: i32
+    /// Wind direction (-1 left, 0 calm, 1 right).
+    wind: i32
+    /// Target board sector (0 none, 1 left, 2 straight, 3 right) and whether hit this over.
+    target_sector: i32
+    target_hit: i32
+    /// Five fielders.
+    fielders: [Fielder; 5] = [no_fielder(); 5]
+    wall_sector: i32
+    /// Current delivery state.
+    ball_kind: i32
+    ball_z: i32
+    ball_vz: i32
+    base_vz: i32
+    bounce_z: i32
+    bounced: i32
+    start_x: i32
+    bounce_x: i32
+    end_x: i32
+    spin_dir: i32
+    release_h: i32
+    loft_h: i32
+    end_h: i32
+    ball_x: i32
+    ball_h: i32
+    flight_step: i32
+    ideal_step: i32
+    runup_len: i32
+    /// Swing and shot state.
+    shot_dir: i32
+    shot_err: i32
+    shot_done: i32
+    shot_runs: i32
+    shot_out: i32
+    swing_t: i32
+    /// Outfield ball flight after hit (in screen dots * 16).
+    hit_x: i32
+    hit_y: i32
+    hit_vx: i32
+    hit_vy: i32
+    hit_h: i32
+    hit_vh: i32
+    hit_sector: i32
+    hit_caught: i32
+    /// Timing bar display after a ball (-14..+14, valid when timing_t > 0).
+    timing_err: i32
+    timing_t: i32
+    /// Comic starburst word.
+    word: i32
+    word_t: i32
+    /// Dog chase state.
+    dog_x: i32
+    dog_y: i32
+    dog_vx: i32
+    dog_runs: i32
+    dog_cool: i32
+    dog_used: i32
+    /// Bonus kite crossing the sky once per match.
+    kite_x: i32
+    kite_y: i32
+    kite_vx: i32
+    kite_active: i32
+    kite_done: i32
+    /// Bonus tally step counters.
+    bonus_stage: i32
+    bonus_total: i32
+    /// Screen shake and stumps scatter timer.
+    shake_t: i32
+    stumps_hit: i32
+    /// Team shirt accent colour index for opponent.
+    opp_team: i32
+}
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(14)
+    g.points.start()
+    g.match_num = g.head.level.to_i32()
+    g.mode = MODE_CARD
+    g.mode_t = 0
+    g.mode_len = 50
+    g.runs = 0
+    g.total_runs = 0
+    g.replays = 2
+    g.balls_left = 6
+    g.ball_in_over = 0
+    g.over_num = 1
+    g.wickets = WICKETS
+    g.max_wickets = WICKETS
+    g.extra_given = 0
+    g.streak = 0
+    g.seen_sticks = 0
+    g.sticks_hint = 0
+    g.bowler_id = 0
+    g.bowler_arm = -1
+    g.wind = 0
+    g.target_sector = 0
+    g.target_hit = 0
+    for f in mut g.fielders { f = no_fielder() }
+    g.wall_sector = 0
+    g.ball_kind = BALL_STRAIGHT
+    g.ball_z = 0
+    g.ball_vz = 190
+    g.base_vz = 190
+    g.bounce_z = 5600
+    g.bounced = 0
+    g.start_x = -12
+    g.bounce_x = 0
+    g.end_x = 0
+    g.spin_dir = 0
+    g.release_h = 100
+    g.loft_h = 20
+    g.end_h = 75
+    g.ball_x = 0
+    g.ball_h = 100
+    g.flight_step = 0
+    g.ideal_step = 48
+    g.runup_len = 28
+    g.shot_dir = SHOT_NONE
+    g.shot_err = 0
+    g.shot_done = 0
+    g.shot_runs = 0
+    g.shot_out = 0
+    g.swing_t = 0
+    g.hit_x = 96 * 16
+    g.hit_y = 110 * 16
+    g.hit_vx = 0
+    g.hit_vy = 0
+    g.hit_h = 0
+    g.hit_vh = 0
+    g.hit_sector = 2
+    g.hit_caught = 0
+    g.timing_err = 0
+    g.timing_t = 0
+    g.word = WORD_NONE
+    g.word_t = 0
+    g.dog_x = 20
+    g.dog_y = 90
+    g.dog_vx = 2
+    g.dog_runs = 0
+    g.dog_cool = 0
+    g.dog_used = 0
+    g.kite_x = -24
+    g.kite_y = 26
+    g.kite_vx = 1
+    g.kite_active = 0
+    g.kite_done = 0
+    g.bonus_stage = 0
+    g.bonus_total = 0
+    g.shake_t = 0
+    g.stumps_hit = 0
+    g.opp_team = 0
+    start_match(mut g, g.head.level.to_i32())
+}
+
+fn start_match(mut g: Game, lv: i32) {
+    g.match_num = lv
+    g.plan = plan(lv)
+    g.runs = 0
+    g.balls_left = g.plan.balls
+    g.ball_in_over = 0
+    g.over_num = 1
+    g.wickets = g.max_wickets
+    g.streak = 0
+    g.sticks_hint = 0
+    g.bowler_id = 0
+    g.bowler_arm = if has_feat(g.plan, F_LEFT) { 1 } else { -1 }
+    g.wind = if has_feat(g.plan, F_WIND) { if g.head.chance(1, 2) { 1 } else { -1 } } else { 0 }
+    g.target_hit = 0
+    g.dog_used = 0
+    g.kite_active = 0
+    g.kite_done = 0
+    g.kite_x = -24
+    g.kite_y = 24
+    g.kite_vx = 1
+    g.word = WORD_NONE
+    g.word_t = 0
+    g.timing_t = 0
+    g.stumps_hit = 0
+    g.swing_t = 0
+    g.shot_dir = SHOT_NONE
+    g.shot_done = 0
+    g.opp_team = (lv * 3 + g.head.below(4)) % 6
+    setup_field(mut g)
+    g.mode = MODE_CARD
+    g.mode_t = 0
+    g.mode_len = if kit.is_new(lv) { 150 } else { if lv == 1 { 50 } else { 65 } }
+}
+
+/// Arranges five fielders across Left (1), Straight (2), and Right (3), always leaving at least one open gap.
+fn setup_field(mut g: Game) {
+    let counts: [i32; 3] = [1, 1, 3]
+    let roll: i32 = g.head.below(6)
+    if roll == 0 {
+        counts = [3, 1, 1]
+    } else {
+        if roll == 1 {
+            counts = [1, 1, 3]
+        } else {
+            if roll == 2 {
+                counts = [2, 0, 3]
+            } else {
+                if roll == 3 {
+                    counts = [3, 0, 2]
+                } else {
+                    if roll == 4 {
+                        counts = [2, 2, 1]
+                    } else {
+                        counts = [1, 2, 2]
+                    }
+                }
+            }
+        }
+    }
+
+    // Place the Wall on whichever side (Left or Right) has at least one fielder.
+    g.wall_sector = 0
+    if has_feat(g.plan, F_WALL) {
+        g.wall_sector = if g.head.chance(1, 2) { 1 } else { 3 }
+        // Make sure the other side is open so reading the field always works.
+        if g.wall_sector == 1 { counts = [2, 2, 1] } else { counts = [1, 2, 2] }
+    }
+
+    // Target board sits on a non-Wall side so it is fair to aim at.
+    g.target_sector = 0
+    g.target_hit = 0
+    if has_feat(g.plan, F_TARGET) {
+        let pick: i32 = 1 + g.head.below(3)
+        if pick == g.wall_sector { pick = if g.wall_sector == 1 { 3 } else { 1 } }
+        g.target_sector = pick
+    }
+
+    let idx: i32 = 0
+    let wall_done: i32 = 0
+    for sec in 1i32..4 {
+        let n: i32 = counts[(sec - 1).to_u64()]
+        for k in 0i32..n {
+            if idx < 5 {
+                let is_w: i32 = if g.wall_sector == sec && wall_done == 0 { 1 } else { 0 }
+                if is_w == 1 { wall_done = 1 }
+                let pos: (i32, i32) = fielder_spot(sec, k, n)
+                g.fielders[idx.to_u64()] = Fielder {
+                    sector: sec
+                    depth: if k & 1 == 1 { 1 } else { 0 }
+                    x: pos.0
+                    y: pos.1
+                    is_wall: is_w
+                }
+                idx += 1
+            }
+        }
+    }
+}
+
+/// Visual position of a fielder on the green field (outfield dots).
+fn fielder_spot(sec: i32, k: i32, n: i32) -> (i32, i32) {
+    if sec == 1 {
+        if n == 1 { return (32, 82) }
+        if k == 0 { return (22, 88) }
+        if k == 1 { return (46, 74) }
+        return (30, 68)
+    }
+    if sec == 3 {
+        if n == 1 { return (160, 82) }
+        if k == 0 { return (170, 88) }
+        if k == 1 { return (146, 74) }
+        return (162, 68)
+    }
+    // Straight sector (behind bowler).
+    if n == 1 { return (74, 62) }
+    if k == 0 { return (70, 61) }
+    (122, 61)
+}
+
+/// How many fielders cover a sector (1 left, 2 straight, 3 right).
+fn sector_count(g: Game, sec: i32) -> i32 {
+    let n: i32 = 0
+    for f in g.fielders {
+        if f.sector == sec { n += 1 }
+    }
+    n
+}
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    if g.head.over == 1 { return }
+    g.sparks.step()
+    g.points.step()
+    g.head.mark = g.total_runs.to_u32()
+
+    let tight: bool = (g.balls_left <= 6 && g.runs < g.plan.target) || g.wickets == 1
+    g.head.tempo = if tight && g.mode >= MODE_READY && g.mode <= MODE_DOG { 116 } else { 100 }
+
+    if g.shake_t > 0 { g.shake_t -= 1 }
+    if g.word_t > 0 { g.word_t -= 1 }
+    if g.timing_t > 0 { g.timing_t -= 1 }
+    if g.swing_t > 0 { g.swing_t -= 1 }
+    if g.stumps_hit > 0 { g.stumps_hit -= 1 }
+    if g.sticks_hint > 0 { g.sticks_hint -= 1 }
+
+    // Surprise kite crosses the sky once per match.
+    if g.kite_active == 1 {
+        g.kite_x += g.kite_vx
+        if g.kite_x > kit.WIDE + 20 || g.kite_x < -28 { g.kite_active = 0 }
+    }
+
+    match g.mode {
+        MODE_CARD => step_card(mut g)
+        MODE_OVER => step_over_card(mut g)
+        MODE_READY => step_ready(mut g)
+        MODE_RUNUP => step_runup(mut g)
+        MODE_FLIGHT => step_flight(mut g)
+        MODE_HIT => step_hit(mut g)
+        MODE_DOG => step_dog(mut g)
+        MODE_BONUS => step_bonus(mut g)
+        MODE_FINALE => step_finale(mut g)
+        _ => step_lost(mut g)
+    }
+}
+
+fn any_press(g: Game) -> bool {
+    (g.head.pressed & (kit.LEFT | kit.RIGHT | kit.UP | kit.DOWN | kit.FIRE | kit.ALT | kit.TOUCH)) != 0
+}
+
+fn read_shot(g: Game) -> i32 {
+    if g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.UP) { return SHOT_HIGH }
+    if g.head.is_pressed(kit.DOWN) || g.head.is_pressed(kit.ALT) { return SHOT_DIG }
+    if g.head.is_pressed(kit.LEFT) { return SHOT_LEFT }
+    if g.head.is_pressed(kit.RIGHT) { return SHOT_RIGHT }
+    if g.head.is_pressed(kit.TOUCH) {
+        if g.head.y < 68 { return SHOT_HIGH }
+        if g.head.y > 118 { return SHOT_DIG }
+        return if g.head.x < kit.WIDE / 2 { SHOT_LEFT } else { SHOT_RIGHT }
+    }
+    SHOT_NONE
+}
+
+fn step_card(mut g: Game) {
+    g.mode_t += 1
+    let min_show: i32 = if kit.is_new(g.match_num) { 45 } else { 15 }
+    if g.mode_t >= g.mode_len || (g.mode_t >= min_show && any_press(g)) {
+        prepare_ball(mut g)
+    }
+}
+
+fn step_over_card(mut g: Game) {
+    g.mode_t += 1
+    if g.mode_t >= g.mode_len || (g.mode_t >= 20 && any_press(g)) {
+        prepare_ball(mut g)
+    }
+}
+
+fn prepare_ball(mut g: Game) {
+    g.mode = MODE_READY
+    g.mode_t = 0
+    g.mode_len = if g.match_num == 1 && g.ball_in_over == 0 { 24 } else { 18 }
+    g.shot_done = 0
+    g.shot_dir = SHOT_NONE
+    g.shot_runs = 0
+    g.shot_out = 0
+    g.hit_caught = 0
+    g.bounced = 0
+    g.ball_z = 0
+    g.flight_step = 0
+
+    // Launch the surprise kite once per match around ball 3 or 4.
+    if g.kite_done == 0 && g.kite_active == 0 && (g.ball_in_over == 2 || g.ball_in_over == 3) {
+        g.kite_active = 1
+        g.kite_done = 1
+        let from_left: bool = g.head.chance(1, 2)
+        g.kite_x = if from_left { -16 } else { kit.WIDE + 12 }
+        g.kite_y = 20 + g.head.below(12)
+        g.kite_vx = if from_left { 1 } else { -1 }
+    }
+
+    // Choose delivery type based on active features and bowler habits.
+    let kind: i32 = BALL_STRAIGHT
+    let trick_roll: i32 = g.head.below(100)
+    let want_trick: bool = trick_roll < g.plan.trick_pct
+    if want_trick {
+        let pool: [i32; 5] = [0; 5]
+        let n: i32 = 0
+        if has_feat(g.plan, F_SLOW) { pool[n.to_u64()] = BALL_SLOW; n += 1 }
+        if has_feat(g.plan, F_SPIN) { pool[n.to_u64()] = BALL_SPIN; n += 1 }
+        if has_feat(g.plan, F_TOE) { pool[n.to_u64()] = BALL_TOE; n += 1 }
+        if has_feat(g.plan, F_BOUNCE) { pool[n.to_u64()] = BALL_BOUNCE; n += 1 }
+        if has_feat(g.plan, F_WET) { pool[n.to_u64()] = BALL_WET; n += 1 }
+        if has_feat(g.plan, F_TWO) && n == 0 {
+            // Bowler 0 favours fast/bouncer/toe, Bowler 1 favours slow/spin.
+            kind = if g.bowler_id == 0 {
+                if g.head.chance(1, 2) { BALL_BOUNCE } else { BALL_TOE }
+            } else {
+                if g.head.chance(1, 2) { BALL_SLOW } else { BALL_SPIN }
+            }
+        } else {
+            if n > 0 {
+                kind = pool[g.head.below(n).to_u64()]
+                // Two Bowlers bias their delivery selection by over.
+                if has_feat(g.plan, F_TWO) {
+                    if g.bowler_id == 1 && has_feat(g.plan, F_SLOW) && g.head.chance(1, 2) { kind = BALL_SLOW }
+                    if g.bowler_id == 1 && has_feat(g.plan, F_SPIN) && g.head.chance(1, 2) { kind = BALL_SPIN }
+                }
+            }
+        }
+    }
+    g.ball_kind = kind
+
+    // Speed and run-up length.
+    let vz: i32 = g.plan.speed + g.head.below(g.plan.spread + 1)
+    if has_feat(g.plan, F_TWO) && g.bowler_id == 0 { vz += 18 }
+    if kind == BALL_SLOW { vz = kit.max(vz * 62 / 100, 130) }
+    if kind == BALL_SPIN { vz = kit.max(vz * 82 / 100, 155) }
+    g.base_vz = vz
+    g.ball_vz = vz
+    g.runup_len = if kind == BALL_SLOW { 20 } else { 26 + g.head.below(8) }
+
+    // Arm side: mirrored for Left-Arm or Bowler 1 in Two Bowlers.
+    g.bowler_arm = if has_feat(g.plan, F_LEFT) || (has_feat(g.plan, F_TWO) && g.bowler_id == 1) { 1 } else { -1 }
+    g.start_x = g.bowler_arm * 22
+
+    // Bounce distance and heights.
+    g.bounce_z = match kind {
+        BALL_TOE => 8500
+        BALL_BOUNCE => 3700
+        BALL_SLOW => 6200
+        BALL_WET => 5400
+        _ => 5500 + g.head.between(-400, 500)
+    }
+    g.release_h = if kind == BALL_SLOW { 135 } else { 105 }
+    g.loft_h = if kind == BALL_SLOW { 52 } else { if kind == BALL_TOE { 18 } else { 22 } }
+    g.end_h = match kind {
+        BALL_TOE => 14
+        BALL_BOUNCE => 156
+        BALL_WET => 42
+        _ => 72 + g.head.between(-10, 14)
+    }
+
+    // Target line at the stumps. First two balls of match 1 are gentle sighters just outside off stump so nobody loses
+    // anything in the first ten seconds even if they do nothing, while still easy to hit for four or six.
+    let safe_sighter: bool = g.match_num == 1 && g.head.time < 520
+    let at_stumps: bool = !safe_sighter && g.head.below(100) < g.plan.stump_pct
+    let target_x: i32 = if at_stumps {
+        g.head.between(-20, 20)
+    } else {
+        let side: i32 = if safe_sighter { 1 } else { if g.head.chance(1, 2) { 1 } else { -1 } }
+        side * g.head.between(34, 48)
+    }
+
+    g.spin_dir = 0
+    if kind == BALL_SPIN {
+        g.spin_dir = if g.head.chance(1, 2) { 1 } else { -1 }
+        g.end_x = target_x
+        // Bounce offset opposite to spin turn so it visibly breaks onto target_x.
+        g.bounce_x = kit.clamp(target_x - g.spin_dir * 38, -62, 62)
+    } else {
+        g.end_x = target_x + g.wind * 6
+        g.bounce_x = g.start_x + (g.end_x - g.start_x) * g.bounce_z / SWEET_Z
+    }
+    g.ball_x = g.start_x
+    g.ball_h = g.release_h
+
+    // Precompute exact ideal step when ball_z reaches SWEET_Z.
+    let sim_z: i32 = 0
+    let sim_vz: i32 = g.base_vz
+    let sim_b: i32 = 0
+    let steps: i32 = 0
+    while sim_z < SWEET_Z && steps < 140 {
+        sim_z += sim_vz
+        if sim_b == 0 && sim_z >= g.bounce_z {
+            sim_b = 1
+            if kind == BALL_WET { sim_vz = sim_vz * 135 / 100 }
+        }
+        steps += 1
+    }
+    g.ideal_step = steps
+}
+
+fn step_ready(mut g: Game) {
+    g.mode_t += 1
+    // Allow a lively practice tap of the bat before the bowler starts.
+    if g.swing_t == 0 && read_shot(g) != SHOT_NONE { g.swing_t = 10 }
+    if g.mode_t >= g.mode_len {
+        g.mode = MODE_RUNUP
+        g.mode_t = 0
+    }
+}
+
+fn step_runup(mut g: Game) {
+    g.mode_t += 1
+    if g.swing_t == 0 && read_shot(g) != SHOT_NONE { g.swing_t = 10 }
+    if g.mode_t >= g.runup_len {
+        g.mode = MODE_FLIGHT
+        g.mode_t = 0
+        g.flight_step = 0
+        g.ball_z = 0
+        g.ball_vz = g.base_vz
+        g.bounced = 0
+        g.head.say(kit.SWISH, if g.ball_kind == BALL_SLOW { 55 } else { 64 })
+    }
+}
+
+fn step_flight(mut g: Game) {
+    g.flight_step += 1
+    g.ball_z += g.ball_vz
+
+    if g.bounced == 0 && g.ball_z >= g.bounce_z {
+        g.bounced = 1
+        if g.ball_kind == BALL_WET { g.ball_vz = g.ball_vz * 135 / 100 }
+        let b_note: i32 = match g.ball_kind {
+            BALL_BOUNCE => 62
+            BALL_WET => 48
+            BALL_TOE => 44
+            _ => 54
+        }
+        g.head.say(kit.BOUNCE, b_note)
+        let spot: (i32, i32) = pitch_pos(g.bounce_x, g.bounce_z)
+        let dust_c: u8 = if g.ball_kind == BALL_WET { 'C' } else { 'Y' }
+        g.sparks.burst(mut g.head, spot.0, spot.1, 6, 180, dust_c)
+    }
+
+    // Update lateral position and height.
+    if g.ball_z < g.bounce_z {
+        let p: i32 = kit.clamp(g.ball_z * 256 / kit.max(g.bounce_z, 1), 0, 256)
+        g.ball_x = g.start_x + (g.bounce_x - g.start_x) * p / 256
+        g.ball_h = g.release_h * (256 - p) / 256 + g.loft_h * p * (256 - p) / 16384
+    } else {
+        let post_len: i32 = kit.max(SWEET_Z - g.bounce_z, 800)
+        let p: i32 = kit.clamp((g.ball_z - g.bounce_z) * 256 / post_len, 0, 320)
+        g.ball_x = g.bounce_x + (g.end_x - g.bounce_x) * p / 256
+        g.ball_h = g.end_h * p * (384 - p / 2) / 65536
+    }
+
+    let err: i32 = g.flight_step - g.ideal_step
+    let shot: i32 = read_shot(g)
+    if g.shot_done == 0 && shot != SHOT_NONE {
+        // Early shadow swing far away resets quickly so the player isn't locked out before the ball arrives.
+        if err < -15 {
+            if g.swing_t == 0 {
+                g.swing_t = 12
+                g.shot_dir = shot
+                g.head.say(kit.SWISH, 52)
+            }
+        } else {
+            g.shot_done = 1
+            g.shot_dir = shot
+            g.shot_err = err
+            g.swing_t = 22
+            resolve_shot(mut g, shot, err)
+            return
+        }
+    }
+
+    // Ball passes the stumps untouched.
+    if err > 13 || g.ball_z > STUMP_Z + 1800 {
+        resolve_leave(mut g)
+    }
+}
+
+fn resolve_leave(mut g: Game) {
+    let hit_stumps: bool = kit.abs(g.end_x) <= 25 && g.end_h < 130
+    if hit_stumps {
+        g.stumps_hit = 42
+        g.shake_t = 10
+        g.streak = 0
+        g.shot_runs = 0
+        g.shot_out = 1
+        g.word = WORD_OUT
+        g.word_t = 44
+        g.head.say(kit.THUD, 42)
+        g.head.say(kit.BAD, 52)
+        g.sparks.burst(mut g.head, 96, 118, 14, 320, 'R')
+        if g.seen_sticks == 0 {
+            g.seen_sticks = 1
+            g.sticks_hint = 150
+        }
+        finish_ball(mut g, 0, true)
+    } else {
+        g.shot_runs = 0
+        g.shot_out = 0
+        g.word = WORD_SAFE
+        g.word_t = 34
+        g.head.say(kit.KNOCK, 58)
+        finish_ball(mut g, 0, false)
+    }
+}
+
+fn resolve_shot(mut g: Game, shot: i32, err: i32) {
+    g.timing_err = kit.clamp(err, -14, 14)
+    g.timing_t = 70
+
+    // Ducking a bouncer with DOWN is always safe.
+    if g.ball_kind == BALL_BOUNCE && shot == SHOT_DIG {
+        g.word = WORD_SAFE
+        g.word_t = 34
+        g.head.say(kit.SWISH, 54)
+        finish_ball(mut g, 0, false)
+        return
+    }
+
+    // Effective timing error adjusted for special deliveries.
+    let eff: i32 = err
+    if g.ball_kind == BALL_TOE {
+        if shot == SHOT_DIG {
+            eff = err
+        } else {
+            if shot == SHOT_HIGH {
+                // High swing goes right over a toe ball.
+                eff = 20
+            } else {
+                // A late ground press digs out a toe ball cleanly.
+                eff = err - 4
+            }
+        }
+    }
+
+    // Bouncer hit with a flat ground swing top-edges easily.
+    let bad_bouncer: bool = g.ball_kind == BALL_BOUNCE && (shot == SHOT_LEFT || shot == SHOT_RIGHT)
+
+    // The first matches forgive a little more.
+    let ease: i32 = if g.match_num <= 8 { 3 } else { if g.match_num <= 24 { 1 } else { 0 } }
+    let abs_e: i32 = kit.max(kit.abs(eff) - ease, 0)
+    let is_late_cut: bool = eff > 9 && eff <= 12 && shot != SHOT_HIGH && !bad_bouncer
+    let missed: bool = (abs_e > 9 && !is_late_cut) || (bad_bouncer && abs_e > 5)
+
+    if missed {
+        g.timing_t = 70
+        // Swung and missed: if the ball was going to hit the stumps, bowled!
+        let hit_stumps: bool = kit.abs(g.end_x) <= 25 && g.end_h < 130
+        if hit_stumps {
+            g.stumps_hit = 42
+            g.shake_t = 10
+            g.streak = 0
+            g.word = WORD_OUT
+            g.word_t = 44
+            g.head.say(kit.THUD, 42)
+            g.head.say(kit.BAD, 50)
+            g.sparks.burst(mut g.head, 96, 118, 14, 320, 'R')
+            if g.seen_sticks == 0 {
+                g.seen_sticks = 1
+                g.sticks_hint = 150
+            }
+            finish_ball(mut g, 0, true)
+        } else {
+            g.word = WORD_MISSED
+            g.word_t = 36
+            g.head.say(kit.SWISH, 46)
+            finish_ball(mut g, 0, false)
+        }
+        return
+    }
+
+    // Choose landing sector (1 left, 2 straight, 3 right).
+    let sec: i32 = if shot == SHOT_LEFT {
+        1
+    } else {
+        if shot == SHOT_RIGHT {
+            3
+        } else {
+            if shot == SHOT_DIG {
+                // Dig goes toward the side with fewer fielders.
+                if sector_count(g, 1) <= sector_count(g, 3) && g.wall_sector != 1 { 1 } else { 3 }
+            } else {
+                2
+            }
+        }
+    }
+    // Wind drifts high shots sideways!
+    if shot == SHOT_HIGH && g.wind != 0 {
+        sec = kit.clamp(sec + g.wind, 1, 3)
+    }
+
+    let f_count: i32 = sector_count(g, sec)
+    let hit_wall: bool = g.wall_sector == sec && (shot != SHOT_HIGH || abs_e > 2)
+
+    let runs: i32 = 0
+    let caught: bool = false
+    let word: i32 = WORD_TOK
+
+    if bad_bouncer {
+        if abs_e <= 2 {
+            runs = 1
+            word = WORD_TOK
+        } else {
+            caught = true
+            word = WORD_OUT
+        }
+    } else {
+        if hit_wall {
+            // The Wall catches anything hit straight to his side!
+            caught = true
+            word = WORD_OUT
+        } else {
+            if abs_e <= 2 {
+                // PERFECT timing!
+                if shot == SHOT_HIGH {
+                    runs = 6
+                    word = WORD_SIX
+                } else {
+                    if shot == SHOT_DIG {
+                        runs = if g.ball_kind == BALL_TOE { if f_count <= 1 { 4 } else { 2 } } else { 2 }
+                        word = if g.ball_kind == BALL_TOE { WORD_DIG } else { WORD_TOK }
+                    } else {
+                        runs = if f_count <= 1 { 4 } else { if f_count == 2 { 3 } else { 2 } }
+                        word = if runs >= 4 { WORD_FOUR } else { WORD_CRACK }
+                    }
+                }
+            } else {
+                if abs_e <= 5 {
+                    // GOOD timing!
+                    if shot == SHOT_HIGH {
+                        if g.ball_kind == BALL_BOUNCE {
+                            runs = 4
+                            word = WORD_FOUR
+                        } else {
+                            runs = if f_count == 0 { 4 } else { if f_count == 1 { 2 } else { 1 } }
+                            word = if runs >= 4 { WORD_FOUR } else { WORD_CRACK }
+                        }
+                    } else {
+                        if shot == SHOT_DIG {
+                            runs = if g.ball_kind == BALL_TOE { 2 } else { 1 }
+                            word = if g.ball_kind == BALL_TOE { WORD_DIG } else { WORD_TOK }
+                        } else {
+                            runs = if f_count <= 1 { 4 } else { if f_count == 2 { 2 } else { 1 } }
+                            word = if runs >= 4 { WORD_FOUR } else { WORD_CRACK }
+                        }
+                    }
+                } else {
+                    // POOR timing (6..9 or late-cut 10..12).
+                    if shot == SHOT_HIGH {
+                        if f_count >= 1 {
+                            caught = true
+                            word = WORD_OUT
+                        } else {
+                            runs = 1
+                            word = WORD_TOK
+                        }
+                    } else {
+                        if f_count >= 2 {
+                            caught = true
+                            word = WORD_OUT
+                        } else {
+                            runs = 1
+                            word = WORD_TOK
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Target board bonus on good/perfect hits to the target sector!
+    let smashed_target: bool = !caught && g.target_sector == sec && g.target_hit == 0 && abs_e <= 5 && runs >= 2
+    if smashed_target {
+        g.target_hit = 1
+        runs += 2
+        word = WORD_TARGET
+        g.head.score += 100
+    }
+
+    // Surprise kite bonus if a high shot sails up while the kite is over the field!
+    if !caught && shot == SHOT_HIGH && g.kite_active == 1 && g.kite_x > 24 && g.kite_x < 168 {
+        g.kite_active = 0
+        g.head.score += 250
+        g.points.show(g.kite_x, g.kite_y, 250, 'Y')
+        g.sparks.burst(mut g.head, g.kite_x, g.kite_y, 14, 280, 'R')
+        word = WORD_KITE
+        g.head.say(kit.FANFARE, 76)
+    }
+
+    g.shot_runs = runs
+    g.shot_out = if caught { 1 } else { 0 }
+    g.hit_caught = if caught { 1 } else { 0 }
+    g.hit_sector = sec
+    g.word = word
+    g.word_t = 42
+
+    // Launch ball visual into the outfield.
+    g.hit_x = 96 * 16
+    g.hit_y = 108 * 16
+    g.hit_vx = if sec == 1 { -26 } else { if sec == 3 { 26 } else { g.wind * 8 } }
+    g.hit_vy = if shot == SHOT_HIGH { -22 } else { -18 }
+    g.hit_h = 12 * 16
+    g.hit_vh = if shot == SHOT_HIGH { 28 } else { if caught { 22 } else { 10 } }
+
+    if caught {
+        g.shake_t = 7
+        g.streak = 0
+        g.head.say(kit.KNOCK, 52)
+        g.head.say(kit.BAD, 48)
+    } else {
+        g.streak += 1
+        let note: i32 = kit.clamp(60 + runs * 3 + kit.min(g.streak, 6), 60, 88)
+        g.head.say(if runs >= 4 { kit.GOOD } else { kit.PICK }, note)
+        if runs >= 4 {
+            g.shake_t = if runs >= 6 { 8 } else { 4 }
+            g.sparks.burst(mut g.head, 96, 106, if runs >= 6 { 18 } else { 12 }, 320, if runs >= 6 { 'Y' } else { 'R' })
+        } else {
+            g.sparks.burst(mut g.head, 96, 106, 6, 200, 'l')
+        }
+    }
+
+    g.mode = MODE_HIT
+    g.mode_t = 0
+    g.mode_len = if caught { 44 } else { if runs >= 6 { 48 } else { 38 } }
+}
+
+fn step_hit(mut g: Game) {
+    g.mode_t += 1
+    g.hit_x += g.hit_vx
+    g.hit_y += g.hit_vy
+    g.hit_h = kit.max(g.hit_h + g.hit_vh, 0)
+    g.hit_vh -= 2
+    if g.hit_h == 0 && g.hit_vh < -4 { g.hit_vh = -g.hit_vh / 2 }
+
+    if g.mode_t >= g.mode_len {
+        // Trigger the Dog chase on a ground/outfield hit when the Dog feature is active!
+        let can_dog: bool = has_feat(g.plan, F_DOG) && g.hit_caught == 0 && g.shot_runs >= 2 && g.shot_runs <= 4
+            && g.dog_used < 2 && (g.dog_used == 0 || g.head.chance(1, 2))
+        if can_dog {
+            g.dog_used += 1
+            g.dog_x = kit.clamp(g.hit_x >> 4, 24, 168)
+            g.dog_y = 76
+            g.dog_vx = if g.dog_x < 96 { 2 } else { -2 }
+            g.dog_runs = 0
+            g.dog_cool = 0
+            g.word = WORD_DOG
+            g.word_t = 55
+            g.mode = MODE_DOG
+            g.mode_t = 0
+            g.mode_len = 105
+            g.head.say(kit.PICK, 74)
+            return
+        }
+        finish_ball(mut g, g.shot_runs, g.shot_out == 1)
+    }
+}
+
+fn step_dog(mut g: Game) {
+    g.mode_t += 1
+    g.dog_x += g.dog_vx
+    if g.dog_x < 20 || g.dog_x > 170 { g.dog_vx = -g.dog_vx }
+    if g.dog_cool > 0 { g.dog_cool -= 1 }
+
+    // Tap to run extra singles while the dog keeps the ball!
+    if g.dog_cool == 0 && g.dog_runs < 3 && any_press(g) {
+        g.dog_runs += 1
+        g.dog_cool = 14
+        g.head.say(kit.PICK, 68 + g.dog_runs * 4)
+        g.points.show(96, 92, 10, 'Y')
+        g.sparks.burst(mut g.head, g.dog_x, g.dog_y, 6, 180, 'Y')
+    }
+
+    if g.mode_t >= g.mode_len {
+        // Even if the player just laughs and watches, they get 1 bonus run from the dog chaos.
+        let extra: i32 = kit.max(g.dog_runs, 1)
+        finish_ball(mut g, g.shot_runs + extra, false)
+    }
+}
+
+fn finish_ball(mut g: Game, runs: i32, is_out: bool) {
+    if runs > 0 {
+        g.runs += runs
+        g.total_runs += runs
+        let pts: i32 = runs * 10 + (if g.streak >= 3 { (g.streak - 2) * 5 } else { 0 })
+        g.head.score += pts.to_u32()
+        g.points.show(96, 86, pts, if runs >= 4 { 'Y' } else { 'l' })
+        check_extra_wicket(mut g)
+    }
+    g.head.mark = g.total_runs.to_u32()
+
+    if is_out { g.wickets = kit.max(g.wickets - 1, 0) }
+    g.balls_left = kit.max(g.balls_left - 1, 0)
+    g.ball_in_over += 1
+
+    // Check match victory first: level increments the instant the match is won!
+    if g.runs >= g.plan.target {
+        let won_lv: i32 = g.head.level.to_i32()
+        g.head.level = kit.min(won_lv + 1, 9999).to_u32()
+        g.head.score += 100
+        check_extra_wicket(mut g)
+        g.head.say(kit.FANFARE, 72)
+        g.bonus_stage = 0
+        g.bonus_total = 100
+        g.mode = MODE_BONUS
+        g.mode_t = 0
+        g.mode_len = 80
+        return
+    }
+
+    // Check loss: all out or no balls left.
+    if g.wickets == 0 || g.balls_left == 0 {
+        g.mode = MODE_LOST
+        g.mode_t = 0
+        g.mode_len = if g.replays > 0 { 100 } else { 65 }
+        g.head.say(kit.BAD, 45)
+        return
+    }
+
+    // End of over: move fielders, swap bowler if Two Bowlers, show matchbox between-overs label!
+    if g.ball_in_over >= 6 {
+        g.ball_in_over = 0
+        g.over_num += 1
+        if has_feat(g.plan, F_TWO) { g.bowler_id = 1 - g.bowler_id }
+        if has_feat(g.plan, F_WIND) { g.wind = if g.head.chance(1, 2) { 1 } else { -1 } }
+        setup_field(mut g)
+        g.mode = MODE_OVER
+        g.mode_t = 0
+        g.mode_len = 75
+        g.head.say(kit.NOTE, 67)
+        return
+    }
+
+    prepare_ball(mut g)
+}
+
+fn check_extra_wicket(mut g: Game) {
+    if g.extra_given == 0 && g.head.score >= EXTRA_AT {
+        g.extra_given = 1
+        g.max_wickets = WICKETS + 1
+        g.wickets = kit.min(g.wickets + 1, g.max_wickets)
+        g.word = WORD_EXTRA
+        g.word_t = 55
+        g.head.say(kit.FANFARE, 79)
+    }
+}
+
+fn step_bonus(mut g: Game) {
+    g.mode_t += 1
+    // Count up bonuses in plain sight with ticks.
+    if g.mode_t == 15 {
+        let b_pts: i32 = g.balls_left * 15
+        g.head.score += b_pts.to_u32()
+        g.bonus_total += b_pts
+        g.bonus_stage = 1
+        if b_pts > 0 { g.head.say(kit.TICK, 72) }
+    }
+    if g.mode_t == 30 {
+        let w_pts: i32 = g.wickets * 25 + (if g.wickets == g.max_wickets { 50 } else { 0 })
+        g.head.score += w_pts.to_u32()
+        g.bonus_total += w_pts
+        g.bonus_stage = 2
+        g.head.say(kit.GOOD, 76)
+        check_extra_wicket(mut g)
+    }
+    if g.mode_t >= g.mode_len || (g.mode_t >= 40 && any_press(g)) {
+        if g.match_num == kit.LEVELS {
+            g.mode = MODE_FINALE
+            g.mode_t = 0
+            g.mode_len = 420
+            g.head.say(kit.FANFARE, 72)
+        } else {
+            start_match(mut g, g.head.level.to_i32())
+        }
+    }
+}
+
+fn step_finale(mut g: Game) {
+    g.mode_t += 1
+    if g.mode_t == 60 || g.mode_t == 180 {
+        g.sparks.burst(mut g.head, 96, 54, 18, 280, 'Y')
+        g.head.say(kit.GOOD, 76)
+    }
+    if g.mode_t >= g.mode_len || (g.mode_t >= 90 && any_press(g)) {
+        start_match(mut g, g.head.level.to_i32())
+    }
+}
+
+fn step_lost(mut g: Game) {
+    g.mode_t += 1
+    // The crowd claps kindly before the match ends.
+    if g.mode_t == 12 || g.mode_t == 22 || g.mode_t == 32 || g.mode_t == 42 {
+        g.head.say(kit.KNOCK, 56 + (g.mode_t & 4))
+    }
+    if g.mode_t < g.mode_len { return }
+    // Twice in a game a lost match may be played again.
+    if g.replays > 0 {
+        g.replays -= 1
+        start_match(mut g, g.head.level.to_i32())
+    } else {
+        g.head.over = 1
+    }
+}
+
+/// Projects a point on the pitch (`px` in -100..100, `pz` in 0..11000) to screen dots.
+fn pitch_pos(px: i32, pz: i32) -> (i32, i32) {
+    // Horizon pitch top is at y=58 (half-width 11), batter crease is at y=126 (half-width 42).
+    let t: i32 = kit.clamp(pz * 256 / SWEET_Z, 0, 290)
+    // Perspective curve so balls grow faster as they approach.
+    let persp: i32 = (t * t / 256 + t) / 2
+    let sy: i32 = 58 + persp * 66 / 256
+    let half_w: i32 = 10 + persp * 34 / 256
+    let sx: i32 = 96 + px * half_w / 100
+    (sx, sy)
+}
