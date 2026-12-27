@@ -1,8 +1,8 @@
 // Collects what the page needs to know about the games: built/games.json with their words, their colours and sizes and
-// the letters for their titles, and built/covers.png with a small picture of each, one below the other. Run it after a
-// game or its about.json has changed.
+// the letters for the numbers, built/covers.png with a small picture of each, one below the other, and built/share.png,
+// the picture that a link to the page shows. Run it after a game or its about.json has changed.
 //
-//   node arcade/tools/list.mjs
+//   node tools/list.mjs
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { contrast, wordsOn } from "../page/arcade.js";
@@ -67,8 +67,41 @@ const list = names.map((name, at) => {
   return { name, ...about, cover: [seed, steps], bytes: facts(name).bytes };
 });
 
+/** All covers in four rows of six, with the name of the page in the middle of them. */
+function sharePicture() {
+  const wide = 600;
+  const picture = new Uint8Array(wide * 315).fill("i".charCodeAt(0));
+  let at = 0;
+  for (let cell = 0; cell < 24; cell++) {
+    const [col, row] = [cell % 6, Math.floor(cell / 6)];
+    if ((col === 2 || col === 3) && (row === 1 || row === 2)) continue;
+    if (at < names.length) {
+      for (let y = 0; y < COVER_HIGH; y++) {
+        const from = (at * COVER_HIGH + y) * COVER_WIDE;
+        picture.set(covers.subarray(from, from + COVER_WIDE), (7 + row * (COVER_HIGH + 4) + y) * wide + 2 + col * (COVER_WIDE + 4));
+      }
+    }
+    at++;
+  }
+  const write = (words, top, size, colour) => {
+    const left = Math.round((wide - (words.length * 6 - 1) * size) / 2);
+    [...words].forEach((sign, n) => (LETTERS[sign] ?? []).forEach((bits, col) => {
+      for (let y = 0; y < 7 * size; y++) {
+        if (!((bits >> Math.floor(y / size)) & 1)) continue;
+        const from = (top + y) * wide + left + (n * 6 + col) * size;
+        picture.fill(colour.charCodeAt(0), from, from + size);
+      }
+    }));
+  };
+  write("BLOOD", 98, 6, "l");
+  write("GAMES", 150, 6, "l");
+  write("20 ARCADE GAMES", 208, 2, "a");
+  return picture;
+}
+
 for (const one of faults) console.log(`FAULT ${one}`);
 if (faults.length) process.exit(1);
 writeFileSync(new URL("built/games.json", HERE), `${JSON.stringify({ colours: COLOURS, letters: LETTERS, games: list })}\n`);
 writeFileSync(new URL("built/covers.png", HERE), png(covers, COVER_WIDE, COVER_HIGH * names.length));
+writeFileSync(new URL("built/share.png", HERE), png(sharePicture(), 600, 315, 2));
 console.log(`${list.length} games, ${list.reduce((sum, one) => sum + facts(one.name).packed, 0)} bytes packed`);
