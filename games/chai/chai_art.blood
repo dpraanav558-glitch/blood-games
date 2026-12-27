@@ -1,0 +1,446 @@
+// What Cutting Chai looks like: a printed board game, seen from straight above.
+//
+// This file prints the board: a frame with an ornament, paths with small stones, numbered tables, and the stall. The
+// pieces that stand on it are in chai_pawns.blood, and the cards in chai_cards.blood.
+
+namespace chai
+
+/// The boards of the 13 chapters. In each: the ground, the paths, the flat tint of the lawns, the ink, the shadows, the
+/// frame, its ornament, and the dark table on which the board lies.
+const LOOKS: [[u8; 8]; 13] = [
+    b"lzjdeoru", b"zlatSsiu", b"jzhfhlvu", b"clsisbwn", b"qzPmpwrF", b"azyEyEzu", b"ewcxgmzk", b"NlhUhIlu", b"ZlAVAVyQ",
+    b"wcsiciwn", b"zPymSryF", b"SzautElu", b"lyPVeMYQ",
+]
+/// The ornament on their frames, and the two pictures in their corners.
+const FRAMES: [i32; 13] = [0, 1, 2, 3, 4, 5, 1, 0, 3, 4, 2, 3, 5]
+const MOTIFS: [i32; 13] = [0, 1, 2, 3, 1, 4, 1, 0, 4, 3, 2, 0, 2]
+
+// The places in a look.
+const GROUND: u64 = 0
+const PATH: u64 = 1
+const LAWN: u64 = 2
+const INK: u64 = 3
+const SHADE: u64 = 4
+const EDGE: u64 = 5
+const ORNAMENT: u64 = 6
+const WOOD: u64 = 7
+
+/// The board lies on the table from here on.
+const TOP: i32 = 13
+
+/// The chapter whose look a day has. After the last day they come again, in another order.
+fn look_of(day: i32) -> u64 {
+    if day <= kit.LEVELS { kit.chapter(day).to_u64() } else { (kit.hash(day / 4) % 13).to_u64() }
+}
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    let at: u64 = look_of(g.day)
+    let look: [u8; 8] = LOOKS[at]
+    let time: i32 = g.head.time.to_i32()
+    paint_board(g, mut pic, look, at)
+    if g.phase == SCENE {
+        paint_scene(g, mut pic, look, time)
+        paint_line(g, mut pic, look)
+        return
+    }
+    paint_puddles(g, mut pic)
+    for i in 0i32..PLACES { if is_laid(g, i) { paint_table(g, mut pic, look, i) } }
+    paint_stall(g, mut pic, look, time)
+    paint_pieces(g, mut pic, look, time)
+    if g.plan.has(RAIN) { paint_rain(g, mut pic, time) }
+    if g.dark == 1 && g.phase == PLAY { paint_night(g, mut pic) }
+    if g.plan.has(FESTIVAL) || g.plan.has(WEDDING) { paint_garland(mut pic, time, g.head.calm == 1) }
+    if g.phase == PLAY { paint_wishes(g, mut pic, time) }
+    g.sparks.paint(mut pic)
+    paint_tags(g, mut pic)
+    paint_line(g, mut pic, look)
+    match g.phase {
+        CARD => paint_card(g, mut pic, look)
+        COUNT => paint_count(g, mut pic, look)
+        CLOSED => paint_closed(g, mut pic, look)
+        _ => {}
+    }
+}
+
+fn paint_board(g: Game, mut pic: [u8], look: [u8], at: u64) {
+    kit.fill(mut pic, 0, TOP, kit.WIDE, kit.HIGH - TOP, look[WOOD])
+    // The board has an edge that throws a shadow, and a frame.
+    kit.fill(mut pic, 2, TOP + 1, 189, 130, 'k')
+    kit.fill(mut pic, 1, TOP, 189, 129, look[EDGE])
+    paint_frame(mut pic, look, FRAMES[at])
+    kit.fill(mut pic, 6, TOP + 5, 179, 119, look[INK])
+    kit.fill(mut pic, 7, TOP + 6, 177, 117, look[GROUND])
+
+    // The lawns around the tables.
+    for i in 0i32..TABLES {
+        if is_laid(g, i) {
+            let one: Table = g.tables[i.to_u64()]
+            kit.disc(mut pic, one.x, one.y, 19, look[LAWN])
+            for k in 0i32..32 {
+                if k % 2 == 0 { kit.dot(mut pic, one.x + kit.cos(k * 8) * 19 / 256, one.y + kit.sin(k * 8) * 19 / 256, look[INK]) }
+            }
+        }
+    }
+    // The lane goes down and the way goes across, and both are paved with small stones.
+    let lane: i32 = g.side(LANE)
+    let left: i32 = if g.is_turned == 1 { 7 } else { 30 }
+    kit.fill(mut pic, lane - 8, TOP + 6, 17, 117, look[PATH])
+    kit.fill(mut pic, left, MIDDLE - 9, 154, 19, look[PATH])
+    for i in 0i32..15 { stone(mut pic, lane - 7 + i % 2 * 8, TOP + 8 + i * 8, i, look) }
+    for i in 0i32..19 { stone(mut pic, left + 1 + i * 8, MIDDLE - 7 + i % 2 * 9, i + 40, look) }
+    for i in 0i32..2 {
+        kit.fill(mut pic, lane - 9 + i * 18, TOP + 6, 1, 117, look[INK])
+        kit.fill(mut pic, left, MIDDLE - 10 + i * 20, 154, 1, look[INK])
+    }
+    kit.fill(mut pic, lane - 8, MIDDLE - 10, 17, 21, look[PATH])
+    star(mut pic, lane, MIDDLE, look)
+
+    // Printed pictures where nothing stands.
+    let kind: i32 = MOTIFS[at]
+    motif(mut pic, g.side(21), 33, kind, look)
+    motif(mut pic, g.side(21), 122, kind + 1, look)
+    if g.plan.tables < TABLES {
+        for i in g.plan.tables..TABLES {
+            motif(mut pic, g.tables[i.to_u64()].x, g.tables[i.to_u64()].y, (kind + i) % 5, look)
+        }
+    }
+}
+
+/// The ornament of the frame, one little sign after the other all around.
+fn paint_frame(mut pic: [u8], look: [u8], kind: i32) {
+    for i in 0i32..31 {
+        ornament(mut pic, 4 + i * 6, TOP + 2, kind, i, look[ORNAMENT])
+        ornament(mut pic, 4 + i * 6, TOP + 126, kind, i, look[ORNAMENT])
+    }
+    for i in 1i32..21 {
+        ornament(mut pic, 3, TOP + 2 + i * 6, kind, i, look[ORNAMENT])
+        ornament(mut pic, 187, TOP + 2 + i * 6, kind, i, look[ORNAMENT])
+    }
+}
+
+fn ornament(mut pic: [u8], x: i32, y: i32, kind: i32, i: i32, c: u8) {
+    match kind {
+        // Diamonds, waves, dots and dashes, a chess board, crosses, and triangles.
+        0 => {
+            kit.fill(mut pic, x - 1, y, 3, 1, c)
+            kit.fill(mut pic, x, y - 1, 1, 3, c)
+        }
+        1 => {
+            kit.fill(mut pic, x - 2, y + 1, 2, 1, c)
+            kit.dot(mut pic, x, y, c)
+            kit.fill(mut pic, x + 1, y - 1, 2, 1, c)
+        }
+        2 => if i & 1 == 0 { kit.fill(mut pic, x - 1, y - 1, 3, 3, c) } else { kit.dot(mut pic, x, y, c) }
+        3 => {
+            kit.fill(mut pic, x - 2, y - 2, 3, 2, c)
+            kit.fill(mut pic, x + 1, y, 3, 2, c)
+        }
+        4 => for k in -1i32..2 {
+            kit.dot(mut pic, x + k, y + k, c)
+            kit.dot(mut pic, x + k, y - k, c)
+        }
+        _ => for k in 0i32..3 { kit.fill(mut pic, x - k, y - 1 + k, k * 2 + 1, 1, c) }
+    }
+}
+
+/// One stone of a path, a thin round line.
+fn stone(mut pic: [u8], x: i32, y: i32, i: i32, look: [u8]) {
+    let bits: i32 = kit.hash(i).to_i32()
+    let w: i32 = 4 + bits % 3
+    let h: i32 = 3 + bits / 4 % 2
+    let at: i32 = x + bits / 16 % 2
+    kit.fill(mut pic, at + 1, y, w - 2, 1, look[SHADE])
+    kit.fill(mut pic, at + 1, y + h, w - 2, 1, look[SHADE])
+    kit.fill(mut pic, at, y + 1, 1, h - 1, look[SHADE])
+    kit.fill(mut pic, at + w - 1, y + 1, 1, h - 1, look[SHADE])
+}
+
+/// A star with eight points, like the one that shows north on an old map.
+fn star(mut pic: [u8], x: i32, y: i32, look: [u8]) {
+    kit.disc(mut pic, x, y, 14, look[INK])
+    kit.disc(mut pic, x, y, 13, look[GROUND])
+    kit.ring(mut pic, x, y, 11, look[SHADE])
+    for dy in -13i32..14 {
+        for dx in -13i32..14 {
+            let a: i32 = kit.abs(dx)
+            let b: i32 = kit.abs(dy)
+            let is_long: bool = kit.min(a, b) * 4 + kit.max(a, b) <= 13
+            let is_short: bool = kit.min(kit.abs(dx + dy), kit.abs(dx - dy)) * 4 + kit.max(kit.abs(dx + dy), kit.abs(dx - dy)) <= 15
+            if is_short { kit.dot(mut pic, x + dx, y + dy, look[LAWN]) }
+            // Each point is light on one side and dark on the other.
+            if is_long { kit.dot(mut pic, x + dx, y + dy, if (dx * dy > 0) == (a > b) { look[EDGE] } else { look[INK] }) }
+        }
+    }
+}
+
+/// A small printed picture: a tree, flowers, a pond, a parasol, or crates.
+fn motif(mut pic: [u8], x: i32, y: i32, kind: i32, look: [u8]) {
+    match kind {
+        0 => {
+            for k in 0i32..7 {
+                let a: i32 = k * 256 / 7
+                kit.disc(mut pic, x + kit.cos(a) * 7 / 256, y + kit.sin(a) * 7 / 256, 4, look[INK])
+            }
+            for k in 0i32..7 {
+                let a: i32 = k * 256 / 7
+                kit.disc(mut pic, x + kit.cos(a) * 7 / 256, y + kit.sin(a) * 7 / 256, 3, look[LAWN])
+            }
+            kit.disc(mut pic, x, y, 6, look[LAWN])
+            for k in 0i32..5 { kit.disc(mut pic, x + kit.cos(k * 51) * 5 / 256, y + kit.sin(k * 51) * 5 / 256, 1, look[INK]) }
+        }
+        1 => {
+            for k in 0i32..5 {
+                let fx: i32 = x + kit.cos(k * 51) * 8 / 256
+                let fy: i32 = y + kit.sin(k * 51) * 8 / 256
+                kit.fill(mut pic, fx - 2, fy, 5, 1, look[ORNAMENT])
+                kit.fill(mut pic, fx, fy - 2, 1, 5, look[ORNAMENT])
+                kit.fill(mut pic, fx - 1, fy - 1, 3, 3, look[EDGE])
+                kit.dot(mut pic, fx, fy, look[INK])
+            }
+        }
+        2 => {
+            kit.disc(mut pic, x, y, 10, look[INK])
+            kit.disc(mut pic, x, y, 9, 's')
+            kit.ring(mut pic, x, y, 6, 'c')
+            kit.ring(mut pic, x - 1, y + 1, 3, 'c')
+            kit.disc(mut pic, x + 4, y - 3, 2, 'v')
+            kit.dot(mut pic, x + 4, y - 3, 'P')
+        }
+        3 => {
+            wheel(mut pic, x, y, 10, look[EDGE], look[GROUND], look[INK])
+        }
+        _ => {
+            for k in 0i32..2 {
+                let bx: i32 = x - 10 + k * 8
+                let by: i32 = y - 9 + k * 7
+                kit.fill(mut pic, bx, by, 12, 11, look[LAWN])
+                kit.line(mut pic, bx, by, bx + 11, by + 10, look[INK])
+                kit.line(mut pic, bx + 11, by, bx, by + 10, look[INK])
+                kit.frame(mut pic, bx, by, 12, 11, look[INK])
+            }
+        }
+    }
+}
+
+/// A round cloth of eight pieces in two colours, seen from above: a parasol, or the roof of a stand.
+fn wheel(mut pic: [u8], x: i32, y: i32, r: i32, one: u8, other: u8, edge: u8) {
+    kit.disc(mut pic, x, y, r, edge)
+    for dy in -r..r + 1 {
+        let half: i32 = kit.root((r - 1) * (r - 1) + (r - 1) / 2 - dy * dy)
+        if kit.abs(dy) < r {
+            for dx in -half..half + 1 {
+                let is_one: bool = ((dx > 0) == (dy > 0)) == (kit.abs(dx) > kit.abs(dy))
+                kit.dot(mut pic, x + dx, y + dy, if is_one { one } else { other })
+            }
+        }
+    }
+    kit.fill(mut pic, x - 1, y - 1, 3, 3, edge)
+}
+
+/// A table is a circle with its number, and around it are the places for the pawns.
+fn paint_table(g: Game, mut pic: [u8], look: [u8], i: i32) {
+    let one: Table = g.tables[i.to_u64()]
+    if i > GATE {
+        kit.ring(mut pic, one.x, one.y, 8, look[INK])
+        return
+    }
+    if i == GATE {
+        // An opening in the frame, with two posts.
+        let edge: i32 = g.side(187) - 3
+        kit.fill(mut pic, edge, one.y - 10, 8, 21, look[PATH])
+        kit.fill(mut pic, edge, one.y - 12, 8, 3, 'k')
+        kit.fill(mut pic, edge, one.y + 10, 8, 3, 'k')
+        kit.ring(mut pic, one.x, one.y, 8, look[INK])
+        return
+    }
+    for seat in 0i32..3 {
+        let at: (i32, i32) = seat_at(one, i, seat)
+        kit.disc(mut pic, at.0, at.1, 5, look[GROUND])
+        kit.ring(mut pic, at.0, at.1, 5, look[INK])
+    }
+    kit.disc(mut pic, one.x + 2, one.y + 2, 12, look[SHADE])
+    if g.plan.has(RAIN) {
+        wheel(mut pic, one.x, one.y, 12, 'c', 'w', 'i')
+    } else {
+        kit.disc(mut pic, one.x, one.y, 12, 'u')
+        kit.disc(mut pic, one.x, one.y, 11, if g.plan.has(WEDDING) { 'P' } else { 'T' })
+        kit.disc(mut pic, one.x, one.y, 8, if g.plan.has(WEDDING) { 'W' } else { 'S' })
+    }
+    // The number of the table, and it blinks when its regular waits for it.
+    let is_wanted: bool = g.visit.phase == WAITING && g.visit.table == i
+    if one.full + one.empty == 0 || is_wanted {
+        kit.disc(mut pic, one.x, one.y, 5, if is_wanted { 'Y' } else { 'w' })
+        kit.number_mid(mut pic, one.x, one.y - 3, i + 1, 'k')
+    }
+}
+
+/// The counter with the kettle, the tub, and the clean glasses in a row.
+fn paint_stall(g: Game, mut pic: [u8], look: [u8], time: i32) {
+    let has_ginger: bool = g.plan.has(GINGER)
+    let top: i32 = if has_ginger { 46 } else { 64 }
+    let left: i32 = if g.is_turned == 1 { 161 } else { 7 }
+    kit.fill(mut pic, left + 2, top + 2, 24, 111 - top, look[SHADE])
+    kit.fill(mut pic, left, top, 24, 110 - top, 'u')
+    kit.fill(mut pic, left + 1, top + 1, 22, 108 - top, 'T')
+    for y in top..108 { if y % 9 == 0 { kit.fill(mut pic, left + 1, y, 22, 1, 't') } }
+    kit.fill(mut pic, left + 1, top + 1, 22, 1, 'S')
+
+    // The places where one works are printed on the board like the fields of a game.
+    let x: i32 = g.side(STALL_X)
+    field(mut pic, x, KETTLE_Y, "TEA", look)
+    field(mut pic, x, TUB_Y, "TUB", look)
+    if has_ginger {
+        field(mut pic, x, GINGER_Y, "", look)
+        kit.fill(mut pic, x - 2, GINGER_Y, 5, 1, 'v')
+        kit.fill(mut pic, x, GINGER_Y - 2, 1, 5, 'v')
+        paint_kettle(g, mut pic, GINGER_Y, 'v', 'f', g.job == SPICE, time)
+        kit.fill(mut pic, g.side(21) - 2, GINGER_Y, 5, 1, 'W')
+        kit.fill(mut pic, g.side(21), GINGER_Y - 2, 1, 5, 'W')
+    }
+    paint_kettle(g, mut pic, KETTLE_Y, 'r', 'm', g.job == FILL, time)
+
+    // The tub, with bubbles as long as somebody washes.
+    let tub: i32 = g.side(21)
+    kit.disc(mut pic, tub, TUB_Y, 8, 'u')
+    kit.disc(mut pic, tub, TUB_Y, 7, 'S')
+    kit.disc(mut pic, tub, TUB_Y, 5, 'B')
+    kit.ring(mut pic, tub, TUB_Y, 4, 's')
+    let is_washing: bool = g.job == WASH || g.helper.has > 0
+    for k in 0i32..4 {
+        let a: i32 = k * 64 + (if is_washing { time * 6 } else { 20 })
+        kit.fill(mut pic, tub + kit.cos(a) * 3 / 256, TUB_Y + kit.sin(a) * 3 / 256, if is_washing { 2 } else { 1 }, 1, 'W')
+    }
+
+    // Every clean glass can be counted.
+    for k in 0i32..GLASSES {
+        let y: i32 = 67 + k * 6
+        let at: i32 = g.side(10) - 2
+        kit.fill(mut pic, at + 1, y + 1, 3, 3, 't')
+        if k < g.clean { kit.draw(mut pic, at, y, CLEAN_ART) }
+    }
+
+    if g.plan.has(BISCUITS) {
+        let jar: i32 = g.side(178)
+        kit.disc(mut pic, jar + 1, JAR_Y + 2, 8, look[SHADE])
+        kit.disc(mut pic, jar, JAR_Y, 8, 'k')
+        kit.disc(mut pic, jar, JAR_Y, 7, 'c')
+        for k in 0i32..4 { kit.draw(mut pic, jar - 5 + k % 2 * 5 + k / 2, JAR_Y - 5 + k / 2 * 5, BISCUIT_ART) }
+        kit.fill(mut pic, jar - 5, JAR_Y - 4, 1, 3, 'W')
+        kit.fill(mut pic, jar - 4, JAR_Y - 5, 2, 1, 'W')
+    }
+}
+
+/// A round field to stand on.
+fn field(mut pic: [u8], x: i32, y: i32, words: str, look: [u8]) {
+    kit.disc(mut pic, x, y, 7, look[INK])
+    kit.disc(mut pic, x, y, 6, 'w')
+    kit.small_mid(mut pic, x, y - 2, words, 'k')
+}
+
+/// A round wooden kettle on its fire. The spout points to who fetches the tea.
+fn paint_kettle(g: Game, mut pic: [u8], y: i32, c: u8, dark: u8, is_busy: bool, time: i32) {
+    let x: i32 = g.side(21)
+    let way: i32 = if g.is_turned == 1 { -1 } else { 1 }
+    for k in 0i32..8 {
+        let flame: u8 = if (k + time / 8) & 1 == 0 { 'O' } else { 'Y' }
+        kit.disc(mut pic, x + kit.cos(k * 32) * 7 / 256, y + kit.sin(k * 32) * 7 / 256, 1, flame)
+    }
+    kit.fill(mut pic, x + way * 8 - 2, y - 1, 5, 3, dark)
+    kit.disc(mut pic, x, y, 7, dark)
+    kit.disc(mut pic, x, y, 6, c)
+    kit.ring(mut pic, x, y, 4, dark)
+    kit.disc(mut pic, x, y, 1, 'Y')
+    kit.fill(mut pic, x - 4, y - 4, 3, 1, 'W')
+    kit.fill(mut pic, x - 5, y - 3, 1, 2, 'W')
+    if is_busy {
+        // How much of the next glass is full.
+        kit.bar(mut pic, x - 7, y - 11, 15, 3, g.work, job_long(FILL), 'O', 'u')
+    }
+}
+
+/// Puddles are flat and blue, with a line of light.
+fn paint_puddles(g: Game, mut pic: [u8]) {
+    if !g.plan.has(RAIN) { return }
+    for i in 0..4 {
+        let x: i32 = g.puddles[i * 2]
+        let y: i32 = g.puddles[i * 2 + 1]
+        for dy in -8i32..9 {
+            let half: i32 = kit.root(150 - dy * dy * 9 / 4) + (dy + 9 + i.to_i32() * 2) % 3 - 1
+            kit.fill(mut pic, x - half, y + dy, half * 2 + 1, 1, if kit.abs(dy) == 8 { 'i' } else { 'b' })
+            kit.dot(mut pic, x - half, y + dy, 'i')
+            kit.dot(mut pic, x + half, y + dy, 'i')
+        }
+        kit.fill(mut pic, x - 7, y - 4, 7, 1, 'c')
+        kit.fill(mut pic, x + 1, y + 3, 6, 1, 's')
+    }
+}
+
+/// Blue wooden drops, and a ring where one has landed.
+fn paint_rain(g: Game, mut pic: [u8], time: i32) {
+    for i in 0i32..16 {
+        let t: i32 = time + i * 11
+        let round: i32 = t / 44
+        let far: i32 = t % 44
+        let x: i32 = 10 + (kit.hash(round * 31 + i) % 172).to_i32()
+        let y: i32 = 24 + (kit.hash(round * 17 + i * 5) % 108).to_i32()
+        if far < 24 {
+            let high: i32 = if g.head.calm == 1 { 0 } else { (24 - far) / 2 }
+            kit.draw(mut pic, x - 1, y - high - 3, DROP_ART)
+        } else {
+            if far < 36 { kit.ring(mut pic, x, y, (far - 20) / 4, 'b') }
+        }
+    }
+}
+
+/// What a colour turns into when the light is out: the whole board is printed in two blues.
+fn at_night(c: u8) -> u8 {
+    match c {
+        'l' | 'w' | 'W' | 'z' | 'c' | 'e' | 'Z' | 'N' | 'j' | 'q' | 'a' | 'y' | 'S' | 'Y' => 'i'
+        'k' | 'u' | 'V' | 'x' | 'd' | 'm' | 'U' | 'f' | 'E' | 't' | 'K' => 'b'
+        _ => 'n'
+    }
+}
+
+/// Only the lamps on the tables give light, the fire of the stall, and the one that the player carries.
+fn paint_night(g: Game, mut pic: [u8]) {
+    for y in TOP..kit.HIGH {
+        let is_lit: [bool; 192] = [false; 192]
+        for i in 0i32..PLACES + 2 {
+            let at: (i32, i32, i32) = match i {
+                9 => (g.x >> 8, g.y >> 8, 25)
+                10 => (g.side(24), 82, 30)
+                _ => (g.tables[i.to_u64()].x, g.tables[i.to_u64()].y, if is_laid(g, i) { 27 } else { 0 })
+            }
+            let rest: i32 = at.2 * at.2 - (y - at.1) * (y - at.1)
+            if rest > 0 {
+                let half: i32 = kit.root(rest)
+                for x in kit.max(at.0 - half, 0)..kit.min(at.0 + half + 1, kit.WIDE) { is_lit[x.to_u64()] = true }
+            }
+        }
+        for x in 0i32..kit.WIDE {
+            if !is_lit[x.to_u64()] {
+                let k: u64 = (y * kit.WIDE + x).to_u64()
+                pic[k] = at_night(pic[k])
+            }
+        }
+    }
+}
+
+/// Small flags on a string along the top and the bottom of the board.
+fn paint_garland(mut pic: [u8], time: i32, is_calm: bool) {
+    let colours: [u8; 5] = b"RYBGM"
+    for i in 0i32..22 {
+        let x: i32 = 10 + i * 8
+        let sway: i32 = if is_calm { 0 } else { kit.sin(time * 2 + i * 40) / 200 }
+        for row in 0i32..2 {
+            let y: i32 = if row == 0 { TOP + 6 + kit.sin(i * 32) / 128 } else { 136 }
+            kit.fill(mut pic, x - 4, y, 8, 1, 'k')
+            if row == 0 {
+                for k in 0i32..5 {
+                    let at: i32 = x - 2 + k / 2 + (if k > 2 { sway } else { 0 })
+                    kit.fill(mut pic, at, y + 1 + k, 5 - k / 2 * 2, 1, colours[(i % 5).to_u64()])
+                }
+            }
+        }
+    }
+}

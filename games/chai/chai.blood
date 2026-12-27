@@ -1,0 +1,442 @@
+// Cutting Chai: one tea stall, six glasses, and a whole yard that wants tea at the same time.
+//
+// You carry a wire frame with room for six glasses. There are only six in the whole yard: they stand clean in the stall,
+// full or empty in the frame, or on the tables. At the kettle they get filled, at the tub they get washed, and nobody new
+// sits down at a table with empty ones. A guest who leaves without tea costs a heart. A level is a day, there are a
+// hundred of them, and every eighth one has something new.
+//
+// Places of the player are in 1/256 of a dot, all others in dots. Every second chapter the board lies the other way
+// round, with the stall on the right. Places are written down for the stall on the left, and `Game.side` turns them.
+//
+// The rules are here. chai_plan.blood says what a day is, chai_guests.blood has the tables, chai_yard.blood everything
+// else that happens in the yard, and chai_way.blood finds the way between it. What it looks like is in chai_art.blood,
+// chai_pawns.blood and chai_cards.blood.
+
+namespace chai
+
+/// There are only six glasses.
+const GLASSES: i32 = 6
+const TABLES: i32 = 6
+/// The gate, where somebody fetches an order, and two places where guests stand when there is a festival.
+const GATE: i32 = 6
+const PLACES: i32 = 9
+const HEARTS: i32 = 3
+/// The points that bring another heart, once.
+const GIFT: u32 = 3000
+/// How far one walks in a step, in 1/256 of a dot.
+const FAST: i32 = 320
+/// The middle of the yard: the lane goes down here, and the way from the stall goes across.
+const LANE: i32 = 94
+const MIDDLE: i32 = 77
+/// Where one stands to work: next to the stall, and at the other side.
+const STALL_X: i32 = 40
+const FAR_X: i32 = 170
+const KETTLE_Y: i32 = 77
+const TUB_Y: i32 = 96
+const GINGER_Y: i32 = 57
+const JAR_Y: i32 = 63
+/// How near one has to be to a table.
+const REACH: i32 = 28
+/// Steps in which the next table has to be served for the row to go on.
+const ROW: i32 = 480
+
+// What the game does.
+const CARD: i32 = 0
+const PLAY: i32 = 1
+const COUNT: i32 = 2
+const SCENE: i32 = 3
+const CLOSED: i32 = 4
+
+/// How long the scene after the last day is.
+const SCENE_LONG: i32 = 540
+const COUNT_LONG: i32 = 90
+const CLOSED_LONG: i32 = 80
+
+// What a place in the frame has.
+const NOTHING: i32 = 0
+const TEA: i32 = 1
+const SPICY: i32 = 2
+const EMPTY: i32 = 3
+
+// What one is doing. A table adds its number.
+const IDLE: i32 = 0
+const FILL: i32 = 1
+const SPICE: i32 = 2
+const WASH: i32 = 3
+const TAKE: i32 = 4
+const TREAT: i32 = 5
+const SERVE: i32 = 10
+const FETCH: i32 = 20
+
+// What the small card on top tells, besides the new things.
+const RUSH: i32 = 13
+const GIFT_NEWS: i32 = 14
+const GONE: i32 = 15
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    /// Points that float up from where they were earned.
+    tags: [Tag; 4] = [no_tag(); 4]
+    plan: Plan
+    phase: i32
+    /// Steps since this phase began.
+    t: i32
+    /// The day that is on the board. `head.level` is already the next one when it is won.
+    day: i32
+    /// 1 when the stall is on the right.
+    is_turned: i32
+    x: i32
+    y: i32
+    /// The side on which one carries the frame, and how many steps one has walked.
+    face: i32
+    steps: i32
+    /// Where a finger wants one to go.
+    goal: i32
+    goal_x: i32
+    goal_y: i32
+    frame: [i32; 6] = [0; 6]
+    biscuits: i32
+    clean: i32
+    /// What one is doing, and for how many steps.
+    job: i32
+    work: i32
+    hearts: i32
+    has_gift: i32
+    /// Tables served quickly one after the other, and the steps left for the next one.
+    row: i32
+    row_left: i32
+    tables: [Table; 9] = [no_table(); 9]
+    /// Glasses that are still to come, steps until the next party, and parties of a rush that are still to come.
+    to_come: i32
+    next: i32
+    wave: i32
+    has_rushed: i32
+    lost: i32
+    served: i32
+    /// Steps since the day began.
+    clock: i32
+    order_in: i32
+    visit: Visit
+    visit_in: i32
+    bike: Bike
+    dog: Dog
+    puddles: [i32; 8] = [0; 8]
+    helper: Helper
+    loose: [Loose; 6] = [no_loose(); 6]
+    gust: i32
+    /// Steps until the light goes out, or comes back.
+    dark: i32
+    dark_in: i32
+    coin: Coin
+    news: i32
+    news_left: i32
+    stunned: i32
+    extra: i32
+}
+
+/// A small tag with points on it.
+@derive(Copy, Default)
+@repr(C)
+struct Tag {
+    x: i32
+    y: i32
+    n: i32
+    left: i32
+}
+
+fn no_tag() -> Tag { Tag.default() }
+
+/// Turns a column over to the other side when the board lies the other way round.
+fn Game.side(g: Game, x: i32) -> i32 { if g.is_turned == 1 { kit.WIDE - 1 - x } else { x } }
+
+/// How many places of the frame have this in them.
+fn Game.has(g: Game, what: i32) -> i32 {
+    let count: i32 = 0
+    for one in g.frame { if one == what { count += 1 } }
+    count
+}
+
+fn put(mut g: Game, what: i32) {
+    for i in 0..6 {
+        if g.frame[i] == NOTHING {
+            g.frame[i] = what
+            return
+        }
+    }
+}
+
+/// Changes one thing in the frame into another. False when it is not there.
+fn swap(mut g: Game, from: i32, to: i32) -> bool {
+    for i in 0..6 {
+        if g.frame[i] == from {
+            g.frame[i] = to
+            return true
+        }
+    }
+    false
+}
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(8)
+    g.hearts = HEARTS
+    g.has_gift = 0
+    make_day(mut g)
+}
+
+/// Lays out the board for the day `head.level`.
+fn make_day(mut g: Game) {
+    g.day = g.head.level.to_i32()
+    let p: Plan = plan(g.day)
+    g.plan = p
+    g.phase = CARD
+    g.t = 0
+    g.is_turned = kit.chapter(g.day) & 1
+    g.x = g.side(STALL_X + 12) * 256
+    g.y = MIDDLE * 256
+    g.face = if g.is_turned == 1 { -1 } else { 1 }
+    g.steps = 0
+    g.goal = 0
+    g.goal_x = 0
+    g.goal_y = 0
+    g.frame = [0; 6]
+    g.biscuits = 0
+    g.clean = GLASSES
+    g.job = IDLE
+    g.work = 0
+    g.row = 0
+    g.row_left = 0
+    g.to_come = p.glasses
+    g.next = 200
+    g.wave = 0
+    g.has_rushed = 0
+    g.lost = 0
+    g.served = 0
+    g.clock = 0
+    g.extra = 0
+    g.news = 0
+    g.news_left = 0
+    g.stunned = 0
+    g.tags = [no_tag(); 4]
+    lay_tables(mut g)
+    lay_yard(mut g)
+    // Two parties sit there already, so that there is something to do at once.
+    let first: i32 = g.head.below(3)
+    for k in 0i32..2 {
+        let at: i32 = (first + k) % 3
+        sit(mut g, at, 2 - k, PLAIN)
+        g.tables[at.to_u64()].phase = WAITING
+        g.tables[at.to_u64()].t = 0
+    }
+}
+
+/// How long the card of a day stays.
+fn card_long(day: i32) -> i32 { if kit.is_new(day) { 150 } else { if day == 1 { 50 } else { 64 } } }
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    if g.head.over == 1 { return }
+    g.t += 1
+    g.sparks.step()
+    for one in mut g.tags { one.left = kit.max(one.left - 1, 0) }
+    g.news_left = kit.max(g.news_left - 1, 0)
+    g.head.tempo = 100
+    let is_skipped: bool = g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH) || g.head.is_pressed(kit.ALT)
+    match g.phase {
+        CARD => {
+            if g.t > card_long(g.day) || (is_skipped && g.t > 12) {
+                g.phase = PLAY
+                g.t = 0
+                g.head.say(kit.NOTE, 72)
+            }
+        }
+        PLAY => play(mut g)
+        COUNT => count_up(mut g)
+        SCENE => {
+            if g.t == 150 || g.t == 330 { g.head.say(kit.FANFARE, 67) }
+            if g.t > SCENE_LONG || (is_skipped && g.t > 90) { make_day(mut g) }
+        }
+        _ => {
+            if g.t > CLOSED_LONG { g.head.over = 1 }
+        }
+    }
+}
+
+fn play(mut g: Game) {
+    g.clock += 1
+    g.row_left = kit.max(g.row_left - 1, 0)
+    if g.row_left == 0 { g.row = 0 }
+    walk(mut g)
+    do_job(mut g)
+    for i in 0..PLACES.to_u64() { table_step(mut g, i) }
+    guests_come(mut g)
+    yard_step(mut g)
+    if is_tight(g) { g.head.tempo = 118 }
+    if g.has_gift == 0 && g.head.score >= GIFT {
+        g.has_gift = 1
+        g.hearts += 1
+        g.head.say(kit.FANFARE, 72)
+        tell(mut g, GIFT_NEWS)
+    }
+    if g.hearts <= 0 {
+        g.hearts = 0
+        g.phase = CLOSED
+        g.t = 0
+        return
+    }
+    if is_day_over(g) {
+        g.phase = COUNT
+        g.t = 0
+        g.head.level = kit.min(g.day + 1, 9999).to_u32()
+        g.head.say(kit.FANFARE, 60)
+        // Who was quick, and who let nobody go, gets more.
+        let quick: i32 = kit.max(g.plan.glasses * 130 + 600 - g.clock, 0) / 60 * 5
+        g.extra = quick + g.hearts * 10 + (if g.lost == 0 { 50 } else { 0 })
+    }
+}
+
+/// Whether somebody is about to leave.
+fn is_tight(g: Game) -> bool {
+    for one in g.tables { if one.phase == WAITING && one.left * 5 < one.most { return true } }
+    g.visit.phase == WAITING && g.visit.left * 5 < g.visit.most
+}
+
+/// The extra points are counted up, and then the next day begins.
+fn count_up(mut g: Game) {
+    if g.t <= 60 {
+        g.head.score += (g.extra * g.t / 60 - g.extra * (g.t - 1) / 60).to_u32()
+        if g.t % 6 == 0 { g.head.say(kit.TICK, 60) }
+        if g.t == 60 && g.lost == 0 && g.hearts < HEARTS {
+            g.hearts += 1
+            g.head.say(kit.GOOD, 72)
+        }
+    }
+    if g.t > COUNT_LONG {
+        if g.day == kit.LEVELS {
+            g.phase = SCENE
+            g.t = 0
+        } else {
+            make_day(mut g)
+        }
+    }
+}
+
+/// Turns over the small card on top.
+fn tell(mut g: Game, what: i32) {
+    g.news = what
+    g.news_left = 110
+}
+
+fn win(mut g: Game, points: i32, x: i32, y: i32) {
+    g.head.score += points.to_u32()
+    // The oldest one makes room.
+    let oldest: u64 = 0
+    for i in 0..4 { if g.tags[i].left < g.tags[oldest].left { oldest = i } }
+    g.tags[oldest] = Tag { x: kit.clamp(x, 16, kit.WIDE - 17), y: kit.max(y, 24), n: points, left: 45 }
+}
+
+/// What one can do where one stands. Tea for a guest comes before empty glasses.
+fn job_here(g: Game) -> i32 {
+    let x: i32 = g.side(g.x >> 8)
+    let y: i32 = g.y >> 8
+    for i in 0i32..PLACES {
+        let one: Table = g.tables[i.to_u64()]
+        if one.phase == WAITING && kit.length(one.x - (g.x >> 8), one.y - y) <= REACH && can_serve(g, one) { return SERVE + i }
+    }
+    for i in 0i32..PLACES {
+        let one: Table = g.tables[i.to_u64()]
+        if one.empty > 0 && kit.length(one.x - (g.x >> 8), one.y - y) <= REACH { return FETCH + i }
+    }
+    if g.helper.phase == TIRED && g.has(TEA) > 0 && kit.length(g.helper.x / 256 - (g.x >> 8), g.helper.y / 256 - y) < 24 { return TREAT }
+    if x < STALL_X + 9 {
+        if kit.abs(y - TUB_Y) < 10 && g.has(EMPTY) > 0 { return WASH }
+        if kit.abs(y - KETTLE_Y) < 10 && (g.clean > 0 || is_wrong(g, SPICY)) { return FILL }
+        if g.plan.has(GINGER) && kit.abs(y - GINGER_Y) < 10 && (g.clean > 0 || is_wrong(g, TEA)) { return SPICE }
+    }
+    if g.plan.has(BISCUITS) && x > FAR_X - 9 && kit.abs(y - JAR_Y) < 12 && g.biscuits < 3 { return TAKE }
+    IDLE
+}
+
+/// Whether one carries too much of `what`, and too little of the other kind of tea: then a kettle changes it.
+fn is_wrong(g: Game, what: i32) -> bool {
+    if !g.plan.has(GINGER) { return false }
+    let tea: i32 = 0
+    let spicy: i32 = 0
+    for one in g.tables {
+        if one.phase == WAITING {
+            tea += one.tea
+            spicy += one.spicy
+        }
+    }
+    if what == TEA { g.has(TEA) > tea && g.has(SPICY) < spicy } else { g.has(SPICY) > spicy && g.has(TEA) < tea }
+}
+
+/// How many steps each piece of work takes.
+fn job_long(job: i32) -> i32 {
+    match job {
+        FILL | SPICE => 14
+        TAKE => 12
+        WASH | TREAT => 8
+        _ => if job >= FETCH { 6 } else { 8 }
+    }
+}
+
+/// Work goes on by itself as long as one stands there.
+fn do_job(mut g: Game) {
+    let job: i32 = if g.stunned > 0 { IDLE } else { job_here(g) }
+    if job != g.job {
+        g.job = job
+        g.work = 0
+    }
+    if job == IDLE { return }
+    g.work += 1
+    if g.work < job_long(job) { return }
+    g.work = 0
+    let x: i32 = g.x >> 8
+    let y: i32 = g.y >> 8
+    match job {
+        FILL | SPICE => {
+            let kind: i32 = if job == FILL { TEA } else { SPICY }
+            if g.clean > 0 {
+                g.clean -= 1
+                put(mut g, kind)
+            } else {
+                let _: bool = swap(mut g, TEA + SPICY - kind, kind)
+            }
+            g.head.say(kit.PICK, 60 + (g.has(TEA) + g.has(SPICY)) * 2)
+        }
+        WASH => {
+            if swap(mut g, EMPTY, NOTHING) { g.clean += 1 }
+            g.head.say(kit.BOUNCE, 76 + g.clean)
+            g.sparks.burst(mut g.head, g.side(24), TUB_Y - 2, 3, 160, 'B')
+        }
+        TAKE => {
+            g.biscuits += 1
+            g.head.say(kit.PICK, 69 + g.biscuits)
+        }
+        TREAT => {
+            // She drinks it at once, and washes the glass herself.
+            if swap(mut g, TEA, NOTHING) { g.clean += 1 }
+            g.helper.phase = AT_HOME
+            g.helper.trips = 0
+            g.helper.t = 0
+            win(mut g, 20, x, y - 14)
+            g.head.say(kit.GOOD, 67)
+        }
+        _ => {
+            if job >= FETCH {
+                let at: u64 = (job - FETCH).to_u64()
+                g.tables[at].empty -= 1
+                put(mut g, EMPTY)
+                g.head.say(kit.KNOCK, 67)
+            } else {
+                serve(mut g, (job - SERVE).to_u64())
+            }
+        }
+    }
+}

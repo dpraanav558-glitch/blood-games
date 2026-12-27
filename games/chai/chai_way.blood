@@ -1,0 +1,186 @@
+// What stands in the way, and how one walks around it.
+
+namespace chai
+
+/// The things that nobody walks through: six tables, the dog, and two stands.
+const SOLIDS: i32 = 9
+const STANDS: [i32; 4] = [118, 77, 158, 77]
+/// The yard is laid out in squares of 6 dots to look for a way.
+const COLS: i32 = 32
+const ROWS: i32 = 24
+const SQUARE: i32 = 6
+
+/// Middle and radius of one of them, with room for the feet of the player. The radius is 0 when it is not there.
+fn solid(g: Game, i: i32) -> (i32, i32, i32) {
+    if i < TABLES {
+        let one: Table = g.tables[i.to_u64()]
+        return (one.x, one.y, if is_laid(g, i) { 17 } else { 0 })
+    }
+    if i == TABLES { return (g.dog.x >> 8, g.dog.y >> 8, if g.dog.is_here == 1 && g.dog.left > 0 { 12 } else { 0 }) }
+    let at: u64 = ((i - TABLES - 1) * 2).to_u64()
+    (g.side(STANDS[at]), STANDS[at + 1], if g.plan.has(FESTIVAL) { 12 } else { 0 })
+}
+
+/// Keeps a place in 1/256 of a dot inside of the yard and out of everything that stands there.
+fn push_out(g: Game, from_x: i32, from_y: i32) -> (i32, i32) {
+    let x: i32 = from_x
+    let y: i32 = from_y
+    for i in 0i32..SOLIDS {
+        let it: (i32, i32, i32) = solid(g, i)
+        // In 1/16 of a dot, so that the squares stay small.
+        let dx: i32 = (x - it.0 * 256) / 16
+        let dy: i32 = (y - it.1 * 256) / 16
+        let r: i32 = it.2 * 16
+        if kit.abs(dx) < r && kit.abs(dy) < r {
+            let away: i32 = kit.length(dx, dy)
+            if away < 1 {
+                y += r * 16
+            } else {
+                if away < r {
+                    x = it.0 * 256 + dx * r / away * 16
+                    y = it.1 * 256 + dy * r / away * 16
+                }
+            }
+        }
+    }
+    let left: i32 = g.side(if g.is_turned == 1 { FAR_X + 2 } else { STALL_X - 2 })
+    let right: i32 = g.side(if g.is_turned == 1 { STALL_X - 2 } else { FAR_X + 2 })
+    (kit.clamp(x, left * 256, right * 256), kit.clamp(y, 24 * 256, 130 * 256))
+}
+
+/// Whether one can stand at a place in dots.
+fn is_open(g: Game, x: i32, y: i32) -> bool {
+    let turned: i32 = g.side(x)
+    if turned < STALL_X - 2 || turned > FAR_X + 2 || y < 24 || y > 130 { return false }
+    for i in 0i32..SOLIDS {
+        let it: (i32, i32, i32) = solid(g, i)
+        if it.2 > 0 && kit.length(it.0 - x, it.1 - y) < it.2 - 1 { return false }
+    }
+    true
+}
+
+/// Moves the player: with the arrows, or towards the place that a finger has shown.
+fn walk(mut g: Game) {
+    if g.stunned > 0 { return }
+    let dx: i32 = g.head.across()
+    let dy: i32 = g.head.along()
+    if g.head.is_held(kit.TOUCH) {
+        let to: (i32, i32) = open_near(g, g.head.x, g.head.y)
+        g.goal = 1
+        g.goal_x = to.0
+        g.goal_y = to.1
+    }
+    let fast: i32 = if is_wet(g, g.x, g.y) { FAST * 9 / 16 } else { FAST }
+    let vx: i32 = 0
+    let vy: i32 = 0
+    if dx != 0 || dy != 0 {
+        g.goal = 0
+        if dx != 0 && dy != 0 { fast = fast * 181 / 256 }
+        vx = dx * fast
+        vy = dy * fast
+    } else {
+        if g.goal == 1 {
+            let next: (i32, i32) = next_on_way(g, g.goal_x, g.goal_y)
+            let to_x: i32 = next.0 * 16 - g.x / 16
+            let to_y: i32 = next.1 * 16 - g.y / 16
+            let far: i32 = kit.length(to_x, to_y)
+            if far < 24 {
+                g.goal = 0
+            } else {
+                vx = to_x * fast / far
+                vy = to_y * fast / far
+            }
+        }
+    }
+    if vx == 0 && vy == 0 {
+        g.steps = 0
+        return
+    }
+    g.steps += 1
+    if kit.abs(vx) > 80 { g.face = kit.sign(vx) }
+    let to: (i32, i32) = push_out(g, g.x + vx, g.y + vy)
+    g.x = to.0
+    g.y = to.1
+}
+
+/// The nearest place to (`x`, `y`) where one can stand, on the side of the player.
+fn open_near(g: Game, x: i32, y: i32) -> (i32, i32) {
+    if is_open(g, x, y) { return (x, y) }
+    for ring in 1i32..20 {
+        let best: (i32, i32) = (x, y)
+        let least: i32 = 9999
+        for k in 0i32..24 {
+            let at_x: i32 = x + kit.cos(k * 32 / 3) * ring * 3 / 256
+            let at_y: i32 = y + kit.sin(k * 32 / 3) * ring * 3 / 256
+            let away: i32 = kit.length(at_x - (g.x >> 8), at_y - (g.y >> 8))
+            if away < least && is_open(g, at_x, at_y) {
+                least = away
+                best = (at_x, at_y)
+            }
+        }
+        if least < 9999 { return best }
+    }
+    (g.x >> 8, g.y >> 8)
+}
+
+/// Whether nothing stands between two places.
+fn is_clear(g: Game, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
+    let parts: i32 = kit.max(kit.length(x1 - x0, y1 - y0) / 4, 1)
+    for k in 1i32..parts + 1 {
+        if !is_open(g, x0 + (x1 - x0) * k / parts, y0 + (y1 - y0) * k / parts) { return false }
+    }
+    true
+}
+
+/// Where the player should walk to now to get to a place: straight to it, or to the last corner of the shortest way
+/// around that he can see.
+fn next_on_way(g: Game, to_x: i32, to_y: i32) -> (i32, i32) {
+    let x: i32 = g.x >> 8
+    let y: i32 = g.y >> 8
+    if is_clear(g, x, y, to_x, to_y) { return (to_x, to_y) }
+
+    // How many squares every square is away from the goal. 255 is not known yet, 254 is closed.
+    let far: [u8; 768] = [255; 768]
+    for at in 0i32..COLS * ROWS {
+        if !is_open(g, at % COLS * SQUARE + 3, at / COLS * SQUARE + 3) { far[at.to_u64()] = 254 }
+    }
+    let list: [i32; 768] = [0; 768]
+    let first: i32 = kit.clamp(to_y / SQUARE, 1, ROWS - 2) * COLS + kit.clamp(to_x / SQUARE, 1, COLS - 2)
+    let start: i32 = kit.clamp(y / SQUARE, 1, ROWS - 2) * COLS + kit.clamp(x / SQUARE, 1, COLS - 2)
+    far[first.to_u64()] = 0
+    far[start.to_u64()] = 255
+    if first == start { return (to_x, to_y) }
+    list[0] = first
+    let done: i32 = 0
+    let known: i32 = 1
+    while done < known && far[start.to_u64()] == 255 {
+        let at: i32 = list[done.to_u64()]
+        done += 1
+        // The squares at the edge are always closed, so nothing sticks out here.
+        for by in [1i32, -1, COLS, -COLS] {
+            let next: i32 = at + by
+            if next >= 0 && next < COLS * ROWS && far[next.to_u64()] == 255 {
+                far[next.to_u64()] = kit.min(far[at.to_u64()].to_i32() + 1, 253).to_u8()
+                list[known.to_u64()] = next
+                known += 1
+            }
+        }
+    }
+    if far[start.to_u64()] == 255 { return (to_x, to_y) }
+
+    // Follow the numbers down, and keep the furthest square that can be seen.
+    let at: i32 = start
+    let best: (i32, i32) = (x, y)
+    for k in 0i32..14 {
+        let lower: i32 = at
+        for by in [1i32, -1, COLS, -COLS] {
+            let next: i32 = at + by
+            if next >= 0 && next < COLS * ROWS && far[next.to_u64()] < far[lower.to_u64()] { lower = next }
+        }
+        if lower == at { return best }
+        at = lower
+        let here: (i32, i32) = (at % COLS * SQUARE + 3, at / COLS * SQUARE + 3)
+        if k == 0 || is_clear(g, x, y, here.0, here.1) { best = here }
+    }
+    best
+}

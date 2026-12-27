@@ -1,0 +1,368 @@
+// Everything else that happens in the yard: the bicycle, the dog, puddles, the helper, the wind, the power cut, and a
+// coin that somebody has lost.
+
+namespace chai
+
+/// A cyclist rides through the lane. Before that his bell rings for a while.
+@derive(Copy, Default)
+@repr(C)
+struct Bike {
+    /// Steps until the next bell.
+    wait: i32
+    /// Steps that the bell still rings.
+    bell: i32
+    /// 1 on the way down, -1 on the way up, 0 when there is none.
+    way: i32
+    /// In 1/256 of a dot.
+    y: i32
+    /// 1 when he has met you already.
+    is_met: i32
+}
+
+const BELL: i32 = 100
+const BIKE_FAST: i32 = 500
+
+@derive(Copy, Default)
+@repr(C)
+struct Dog {
+    is_here: i32
+    /// The place where it lies, or where it goes.
+    place: i32
+    /// In 1/256 of a dot.
+    x: i32
+    y: i32
+    /// Steps until it looks for another place. It walks while this is 0.
+    left: i32
+    way: i32
+}
+
+const BEDS: [i32; 12] = [70, 77, 94, 58, 116, 77, 94, 96, 144, 77, 94, 114]
+
+// What the helper does.
+const AT_HOME: i32 = 0
+const GOING: i32 = 1
+const BACK: i32 = 2
+const TIRED: i32 = 3
+
+@derive(Copy, Default)
+@repr(C)
+struct Helper {
+    is_here: i32
+    phase: i32
+    t: i32
+    table: i32
+    /// Empty glasses that she carries.
+    has: i32
+    trips: i32
+    /// In 1/256 of a dot.
+    x: i32
+    y: i32
+}
+
+const HOME_X: i32 = 44
+const HOME_Y: i32 = 103
+/// Trips to the tables that she makes for one tea.
+const TRIPS: i32 = 2
+
+/// An empty glass that rolls over the ground.
+@derive(Copy, Default)
+@repr(C)
+struct Loose {
+    is_here: i32
+    /// In 1/256 of a dot.
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    left: i32
+}
+
+fn no_loose() -> Loose { Loose.default() }
+
+/// The lost coin rolls once a day right across the yard.
+@derive(Copy, Default)
+@repr(C)
+struct Coin {
+    wait: i32
+    is_here: i32
+    x: i32
+    way: i32
+}
+
+/// How long the wind blows.
+const GUST: i32 = 90
+/// Steps that empty glasses stand safely on a table.
+const SAFE: i32 = 240
+
+/// Everything in the yard for a new day.
+fn lay_yard(mut g: Game) {
+    let p: Plan = g.plan
+    let is_first: bool = kit.is_new(g.day)
+    g.order_in = 420
+    g.visit_in = if is_first { 420 } else { g.head.between(300, 700) }
+    g.bike = Bike.default()
+    g.bike.wait = if is_first { 330 } else { g.head.between(260, 600) }
+    g.dog = Dog.default()
+    if p.has(DOG) {
+        g.dog.is_here = 1
+        g.dog.place = 2
+        g.dog.x = g.side(BEDS[4]) * 256
+        g.dog.y = BEDS[5] * 256
+        g.dog.left = p.pause
+        g.dog.way = 1
+    }
+    let places: [i32; 8] = [112, 78, 66, 74, 146, 74, 94, 100]
+    for i in 0i32..4 {
+        let at: u64 = (i * 2).to_u64()
+        g.puddles[at] = g.side(places[at] + (kit.hash(g.day * 9 + i) % 9).to_i32() - 4)
+        g.puddles[at + 1] = places[at + 1] + (kit.hash(g.day * 5 + i) % 7).to_i32() - 3
+    }
+    g.helper = Helper.default()
+    g.helper.is_here = if p.has(HELPER) { 1 } else { 0 }
+    g.helper.x = g.side(HOME_X) * 256
+    g.helper.y = HOME_Y * 256
+    g.loose = [no_loose(); 6]
+    g.gust = p.pause
+    g.dark = 0
+    g.dark_in = 240
+    g.coin = Coin.default()
+    g.coin.wait = g.head.between(350, 800)
+    g.coin.way = if g.head.chance(1, 2) { 1 } else { -1 }
+}
+
+fn yard_step(mut g: Game) {
+    g.stunned = kit.max(g.stunned - 1, 0)
+    if g.plan.has(BICYCLE) { bike_step(mut g) }
+    if g.dog.is_here == 1 { dog_step(mut g) }
+    if g.helper.is_here == 1 { helper_step(mut g) }
+    if g.plan.has(WIND) { wind_step(mut g) }
+    if g.plan.has(POWER_CUT) {
+        g.dark_in -= 1
+        if g.dark_in <= 0 {
+            g.dark = 1 - g.dark
+            g.dark_in = if g.dark == 1 { 660 } else { 420 }
+            g.head.say(if g.dark == 1 { kit.THUD } else { kit.GOOD }, 60)
+            if g.dark == 1 { tell(mut g, POWER_CUT) }
+        }
+    }
+    for i in 0..6 { loose_step(mut g, i) }
+    coin_step(mut g)
+}
+
+fn bike_step(mut g: Game) {
+    let b: Bike = g.bike
+    if b.way == 0 {
+        b.wait -= 1
+        if b.wait <= 0 {
+            b.way = if g.head.chance(1, 2) { 1 } else { -1 }
+            b.bell = BELL
+            b.y = if b.way == 1 { 0 } else { kit.HIGH * 256 }
+            b.is_met = 0
+            tell(mut g, BICYCLE)
+        }
+    } else {
+        if b.bell > 0 {
+            // The bell rings twice, and twice again.
+            if b.bell == BELL || b.bell == BELL - 10 || b.bell == 40 || b.bell == 30 { g.head.say(kit.NOTE, 88) }
+            b.bell -= 1
+        } else {
+            b.y += b.way * BIKE_FAST
+            let is_near: bool = kit.abs((g.x >> 8) - g.side(LANE)) < 11 && kit.abs((g.y >> 8) - (b.y >> 8)) < 13
+            if is_near && b.is_met == 0 {
+                b.is_met = 1
+                bump(mut g)
+            }
+            if b.y < -12 * 256 || b.y > (kit.HIGH + 12) * 256 {
+                b.way = 0
+                b.wait = g.plan.pause
+            }
+        }
+    }
+    g.bike = b
+}
+
+/// One stands still for a moment and spills a glass.
+fn bump(mut g: Game) {
+    g.stunned = 45
+    g.goal = 0
+    let has_spilled: bool = swap(mut g, TEA, EMPTY) || swap(mut g, SPICY, EMPTY)
+    g.head.say(kit.BAD, 62)
+    if has_spilled { g.sparks.burst(mut g.head, g.x >> 8, g.y >> 8, 14, 330, 'o') }
+}
+
+fn dog_step(mut g: Game) {
+    let d: Dog = g.dog
+    if d.left > 0 {
+        d.left -= 1
+        if d.left == 0 {
+            d.place = (d.place + g.head.between(1, 5)) % 6
+            g.head.say(kit.KNOCK, 55)
+        }
+    } else {
+        let to_x: i32 = g.side(BEDS[(d.place * 2).to_u64()]) * 256
+        let to_y: i32 = BEDS[(d.place * 2 + 1).to_u64()] * 256
+        if to_x != d.x { d.way = kit.sign(to_x - d.x) }
+        d.x = kit.toward(d.x, to_x, 200)
+        d.y = kit.toward(d.y, to_y, 200)
+        // It lies down only where nobody stands.
+        let is_taken: bool = kit.length((g.x - to_x) / 256, (g.y - to_y) / 256) < 16
+        if d.x == to_x && d.y == to_y && !is_taken { d.left = g.plan.pause }
+    }
+    g.dog = d
+}
+
+/// She fetches empty glasses and washes them, and after a few trips she wants a tea herself.
+fn helper_step(mut g: Game) {
+    let h: Helper = g.helper
+    h.t += 1
+    let home_x: i32 = g.side(HOME_X)
+    match h.phase {
+        AT_HOME => {
+            if h.has > 0 {
+                if h.t >= 20 {
+                    h.t = 0
+                    h.has -= 1
+                    g.clean += 1
+                    g.head.say(kit.BOUNCE, 72)
+                }
+            } else {
+                if h.trips >= TRIPS {
+                    h.phase = TIRED
+                    h.t = 0
+                    tell(mut g, HELPER)
+                    g.head.say(kit.NOTE, 65)
+                } else {
+                    for i in 0i32..PLACES {
+                        if h.phase == AT_HOME && h.t > 30 && g.tables[i.to_u64()].empty > 0 {
+                            h.phase = GOING
+                            h.table = i
+                        }
+                    }
+                }
+            }
+        }
+        GOING => {
+            let i: u64 = h.table.to_u64()
+            let one: Table = g.tables[i]
+            let front: i32 = if one.y < MIDDLE { 18 } else { -18 }
+            if one.empty == 0 {
+                h.phase = BACK
+            } else {
+                if walk_to(mut h, one.x, one.y + front) && h.t % 12 == 0 {
+                    g.tables[i].empty -= 1
+                    h.has += 1
+                    if h.has == 2 || g.tables[i].empty == 0 { h.phase = BACK }
+                }
+            }
+        }
+        BACK => {
+            if walk_to(mut h, home_x, HOME_Y) {
+                h.phase = AT_HOME
+                h.t = 0
+                h.trips += if h.has > 0 { 1 } else { 0 }
+            }
+        }
+        _ => {}
+    }
+    g.helper = h
+}
+
+/// True when she is there.
+fn walk_to(mut h: Helper, x: i32, y: i32) -> bool {
+    h.x = kit.toward(h.x, x * 256, 210)
+    h.y = kit.toward(h.y, y * 256, 210)
+    h.x == x * 256 && h.y == y * 256
+}
+
+/// The wind takes glasses that have been standing on a table for a while.
+fn wind_step(mut g: Game) {
+    g.gust -= 1
+    if g.gust == 0 {
+        g.head.say(kit.SWISH, 60)
+        tell(mut g, WIND)
+    }
+    if g.gust < 0 && g.gust % 15 == 0 {
+        for i in 0..PLACES.to_u64() {
+            let one: Table = g.tables[i]
+            if one.empty > 0 && one.age > SAFE {
+                g.tables[i].empty -= 1
+                drop_glass(mut g, one.x, one.y, g.head.between(200, 330) * (if g.is_turned == 1 { -1 } else { 1 }))
+                g.head.say(kit.BOUNCE, 80)
+            }
+        }
+    }
+    if g.gust < -GUST { g.gust = g.plan.pause }
+}
+
+/// An empty glass lands on the ground, and rolls when it is pushed.
+fn drop_glass(mut g: Game, x: i32, y: i32, push: i32) {
+    for i in 0..6 {
+        if g.loose[i].is_here == 0 {
+            let to_middle: i32 = if y < MIDDLE { 1 } else { -1 }
+            let vy: i32 = if push == 0 { g.head.between(-60, 60) } else { g.head.between(100, 200) * to_middle }
+            let vx: i32 = if push == 0 { g.head.between(-60, 60) } else { push }
+            g.loose[i] = Loose { is_here: 1, x: x * 256, y: y * 256, vx, vy, left: 60 }
+            return
+        }
+    }
+}
+
+fn loose_step(mut g: Game, i: u64) {
+    let one: Loose = g.loose[i]
+    if one.is_here == 0 { return }
+    if one.left > 0 {
+        one.left -= 1
+        one.x += one.vx
+        one.y += one.vy
+    } else {
+        // It has to lie where one can get it.
+        let at: (i32, i32) = push_out(g, one.x, one.y)
+        one.x = at.0
+        one.y = at.1
+    }
+    if one.x < 44 * 256 || one.x > 148 * 256 { one.vx = -one.vx }
+    if one.y < 28 * 256 || one.y > 126 * 256 { one.vy = -one.vy }
+    one.x = kit.clamp(one.x, 43 * 256, 149 * 256)
+    one.y = kit.clamp(one.y, 27 * 256, 127 * 256)
+    g.loose[i] = one
+    if one.left < 40 && g.stunned == 0 && kit.length((g.x - one.x) / 256, (g.y - one.y) / 256) < 14 {
+        g.loose[i].is_here = 0
+        put(mut g, EMPTY)
+        g.head.say(kit.KNOCK, 69)
+    }
+}
+
+/// Where the coin is when it has rolled to this column.
+fn coin_y(x: i32) -> i32 { MIDDLE + kit.sin(x * 3) * 17 / 256 }
+
+fn coin_step(mut g: Game) {
+    let c: Coin = g.coin
+    if c.is_here == 0 {
+        c.wait -= 1
+        if c.wait == 0 {
+            c.is_here = 1
+            c.x = if c.way == 1 { 0 } else { kit.WIDE }
+            g.head.say(kit.NOTE, 91)
+        }
+    } else {
+        // It rolls two dots in three steps.
+        if g.clock % 3 != 0 { c.x += c.way }
+        if c.x < -6 || c.x > kit.WIDE + 6 { c.is_here = 0 }
+        if kit.length((g.x >> 8) - c.x, (g.y >> 8) - coin_y(c.x)) < 14 {
+            c.is_here = 0
+            win(mut g, 100, c.x, coin_y(c.x) - 10)
+            g.sparks.burst(mut g.head, c.x, coin_y(c.x), 14, 300, 'Y')
+            g.head.say(kit.GOOD, 76)
+        }
+    }
+    g.coin = c
+}
+
+/// Whether a place, in 1/256 of a dot, lies in a puddle.
+fn is_wet(g: Game, x: i32, y: i32) -> bool {
+    if !g.plan.has(RAIN) { return false }
+    for i in 0..4 {
+        if kit.length((x >> 8) - g.puddles[i * 2], ((y >> 8) - g.puddles[i * 2 + 1]) * 3 / 2) < 13 { return true }
+    }
+    false
+}

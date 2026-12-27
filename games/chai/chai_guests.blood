@@ -1,0 +1,402 @@
+// The tables and the guests: they come down the lane, sit down, wait, drink, pay and leave.
+
+namespace chai
+
+// What a table is doing.
+const FREE: i32 = 0
+const COMING: i32 = 1
+const WAITING: i32 = 2
+const DRINKING: i32 = 3
+const LEAVING: i32 = 4
+const ANGRY: i32 = 5
+
+// Who sits there.
+const PLAIN: i32 = 0
+const REGULAR: i32 = 1
+const PARTY: i32 = 2
+const MESSENGER: i32 = 3
+
+/// Steps that it takes to drink a glass of tea.
+const DRINK: i32 = 150
+
+/// A table, the gate, or a place where guests stand.
+@derive(Copy, Default)
+@repr(C)
+struct Table {
+    x: i32
+    y: i32
+    phase: i32
+    /// Steps since the phase began.
+    t: i32
+    kind: i32
+    guests: i32
+    /// What they still want.
+    tea: i32
+    spicy: i32
+    biscuits: i32
+    /// The glasses on the table.
+    full: i32
+    empty: i32
+    /// Steps that they will still wait, and that they waited in the beginning.
+    left: i32
+    most: i32
+    /// Steps that the empty glasses have been there, for the wind.
+    age: i32
+    colour: i32
+}
+
+fn no_table() -> Table { Table.default() }
+
+/// A regular who waits until his own table is clean.
+@derive(Copy, Default)
+@repr(C)
+struct Visit {
+    phase: i32
+    table: i32
+    t: i32
+    left: i32
+    most: i32
+}
+
+const SPOTS: [i32; 18] = [63, 41, 124, 113, 63, 113, 124, 41, 164, 41, 164, 113, 179, 93, 68, 77, 138, 77]
+
+fn lay_tables(mut g: Game) {
+    for i in 0i32..PLACES {
+        let one: Table = Table.default()
+        one.x = SPOTS[(i * 2).to_u64()]
+        one.y = SPOTS[(i * 2 + 1).to_u64()]
+        if i < TABLES && !g.plan.has(FESTIVAL) {
+            // No two yards are quite the same.
+            one.x += (kit.hash(g.day * 50 + i) % 3).to_i32() - 1
+            one.y += (kit.hash(g.day * 70 + i) % 7).to_i32() - 3
+        }
+        one.x = g.side(one.x)
+        g.tables[i.to_u64()] = one
+    }
+    g.visit = Visit.default()
+}
+
+/// Whether a table is there on this day.
+fn is_laid(g: Game, i: i32) -> bool {
+    if i < TABLES { return i < g.plan.tables }
+    if i == GATE { g.plan.has(ORDER) } else { g.plan.has(FESTIVAL) }
+}
+
+fn guests_come(mut g: Game) {
+    visit_step(mut g)
+    if g.to_come <= 0 { return }
+    if g.plan.has(ORDER) {
+        g.order_in = kit.max(g.order_in - 1, 0)
+        if g.order_in == 0 && g.to_come >= 4 && g.tables[GATE.to_u64()].phase == FREE {
+            // One order a day is enough.
+            g.order_in = 999_999
+            sit(mut g, GATE, 4, MESSENGER)
+            tell(mut g, ORDER)
+            g.head.say(kit.NOTE, 64)
+        }
+    }
+    g.next = kit.max(g.next - 1, 0)
+    // When nobody waits for tea, the next ones come sooner.
+    if g.next > 40 && is_quiet(g) { g.next -= 1 }
+    if g.next > 0 { return }
+    if g.has_rushed == 0 && g.plan.rush > 0 && g.to_come * 2 <= g.plan.glasses {
+        g.has_rushed = 1
+        g.wave = g.plan.rush
+        if g.plan.has(WEDDING) { g.wave = TABLES }
+        tell(mut g, if g.plan.has(WEDDING) { WEDDING } else { RUSH })
+        g.head.say(kit.NOTE, 76)
+    }
+    let at: i32 = free_table(mut g)
+    if at < 0 { return }
+    let is_party: bool = g.wave > 0 && g.plan.has(WEDDING)
+    let size: i32 = if is_party { g.head.between(1, 2) } else { g.head.between(1, g.plan.party) }
+    sit(mut g, at, size, if is_party { PARTY } else { PLAIN })
+    if g.wave > 0 {
+        g.wave -= 1
+        g.next = if g.wave > 0 { 12 } else { g.plan.gap * 3 / 2 }
+    } else {
+        g.next = g.plan.gap
+        if g.plan.has(RAIN) && !g.plan.has(WEDDING) {
+            // Rain drives them in together, and then there is a pause.
+            g.wave = 1
+            g.next = 12
+        }
+    }
+}
+
+/// Whether nobody waits for tea.
+fn is_quiet(g: Game) -> bool {
+    for one in g.tables { if one.phase == COMING || one.phase == WAITING { return false } }
+    true
+}
+
+/// A free and clean table, or -1.
+fn free_table(mut g: Game) -> i32 {
+    let first: i32 = g.head.below(PLACES)
+    for k in 0i32..PLACES {
+        let i: i32 = (first + k) % PLACES
+        let one: Table = g.tables[i.to_u64()]
+        let is_taken: bool = g.visit.phase != FREE && g.visit.table == i
+        if i != GATE && is_laid(g, i) && one.phase == FREE && one.empty == 0 && !is_taken { return i }
+    }
+    -1
+}
+
+/// A party of up to `size` comes to a table.
+fn sit(mut g: Game, at: i32, size: i32, kind: i32) {
+    let i: u64 = at.to_u64()
+    let one: Table = g.tables[i]
+    one.guests = kit.clamp(size, 1, kit.max(g.to_come, 1))
+    if at > GATE { one.guests = 1 }
+    g.to_come = kit.max(g.to_come - one.guests, 0)
+    one.kind = kind
+    one.phase = COMING
+    one.t = 0
+    one.spicy = 0
+    one.biscuits = 0
+    one.full = 0
+    if kind != MESSENGER {
+        for _ in 0..one.guests {
+            if g.plan.has(GINGER) && g.head.chance(2, 5) { one.spicy += 1 }
+            if g.plan.has(BISCUITS) && one.biscuits < 2 && g.head.chance(2, 5) { one.biscuits += 1 }
+        }
+    }
+    one.tea = one.guests - one.spicy
+    one.most = g.plan.patience + one.guests * 60 + one.biscuits * 150 + one.spicy * 60
+    // Everybody at a wedding knows that it takes a while.
+    if kind == PARTY { one.most = one.most * 3 / 2 }
+    if kind == MESSENGER { one.most += 500 }
+    one.left = one.most
+    one.colour = g.head.below(6)
+    g.tables[i] = one
+}
+
+/// The way of the guests: down the lane, along the middle, and to their place. Its corners, as x and y.
+fn way_in(g: Game, i: i32, seat: i32) -> [i32; 8] {
+    let one: Table = g.tables[i.to_u64()]
+    let at: (i32, i32) = seat_at(one, i, seat)
+    if i == GATE {
+        let out: i32 = g.side(kit.WIDE + 8)
+        return [out, at.1, out, at.1, out, at.1, at.0, at.1]
+    }
+    let from: i32 = if one.y < MIDDLE { -8 } else { kit.HIGH + 8 }
+    [g.side(LANE), from, g.side(LANE), MIDDLE, at.0, MIDDLE, at.0, at.1]
+}
+
+fn way_long(way: [i32]) -> i32 {
+    let long: i32 = 0
+    for k in 0..3 { long += kit.length(way[k * 2 + 2] - way[k * 2], way[k * 2 + 3] - way[k * 2 + 1]) }
+    long
+}
+
+/// The place that lies `far` dots along a way.
+fn along_way(way: [i32], far: i32) -> (i32, i32) {
+    let rest: i32 = kit.max(far, 0)
+    for k in 0..3 {
+        let dx: i32 = way[k * 2 + 2] - way[k * 2]
+        let dy: i32 = way[k * 2 + 3] - way[k * 2 + 1]
+        let long: i32 = kit.length(dx, dy)
+        if rest < long { return (way[k * 2] + dx * rest / long, way[k * 2 + 1] + dy * rest / long) }
+        rest -= long
+    }
+    (way[6], way[7])
+}
+
+/// Where a guest sits: left, right, and then at the side of the middle.
+fn seat_at(one: Table, i: i32, seat: i32) -> (i32, i32) {
+    if i >= GATE { return (one.x, one.y) }
+    let front: i32 = if one.y < MIDDLE { 1 } else { -1 }
+    match seat {
+        0 => (one.x - 16, one.y + front * 6)
+        1 => (one.x + 16, one.y + front * 6)
+        _ => (one.x, one.y + front * 19)
+    }
+}
+
+/// Dots that a guest has walked after `t` steps.
+fn walked(t: i32) -> i32 { t * 8 / 5 }
+
+fn table_step(mut g: Game, i: u64) {
+    let one: Table = g.tables[i]
+    one.t += 1
+    one.age = if one.empty > 0 { one.age + 1 } else { 0 }
+    match one.phase {
+        COMING => {
+            let way: [i32; 8] = way_in(g, i.to_i32(), 0)
+            if walked(one.t) >= way_long(way) + (one.guests - 1) * 8 {
+                one.phase = WAITING
+                one.t = 0
+                g.head.say(kit.KNOCK, 62)
+            }
+        }
+        WAITING => {
+            one.left -= 1
+            if one.left <= 0 {
+                one.phase = ANGRY
+                one.t = 0
+                one.empty += one.full
+                one.full = 0
+                lose_guest(mut g, one.x, one.y)
+            }
+        }
+        DRINKING => {
+            if one.t >= DRINK {
+                one.phase = LEAVING
+                one.t = 0
+                one.empty += one.full
+                one.full = 0
+                g.head.say(kit.BOUNCE, 64)
+            }
+        }
+        LEAVING | ANGRY => {
+            let way: [i32; 8] = way_in(g, i.to_i32(), 0)
+            if walked(one.t) >= way_long(way) {
+                one.phase = FREE
+                one.t = 0
+                one.guests = 0
+                // Who stood in the yard puts his glass on the ground.
+                if i.to_i32() > GATE {
+                    for _ in 0..one.empty { drop_glass(mut g, one.x, one.y, 0) }
+                    one.empty = 0
+                }
+            }
+        }
+        _ => {}
+    }
+    g.tables[i] = one
+}
+
+/// Somebody leaves without tea.
+fn lose_guest(mut g: Game, x: i32, y: i32) {
+    g.hearts -= 1
+    g.lost += 1
+    g.row = 0
+    g.row_left = 0
+    g.head.say(kit.BAD, 60)
+    g.sparks.burst(mut g.head, x, y, 14, 300, 'R')
+    tell(mut g, GONE)
+}
+
+/// Whether the frame has something that a table wants.
+fn can_serve(g: Game, one: Table) -> bool {
+    (one.tea > 0 && g.has(TEA) > 0) || (one.spicy > 0 && g.has(SPICY) > 0) || (one.biscuits > 0 && g.biscuits > 0)
+}
+
+/// Puts one thing on a table.
+fn serve(mut g: Game, i: u64) {
+    let one: Table = g.tables[i]
+    let points: i32 = 10
+    // The messenger has a can of his own, and gives the glass back at once.
+    let is_can: bool = one.kind == MESSENGER
+    let after: i32 = if is_can { EMPTY } else { NOTHING }
+    if one.tea > 0 && swap(mut g, TEA, after) {
+        one.tea -= 1
+        one.full += if is_can { 0 } else { 1 }
+        g.served += 1
+        g.head.mark += 1
+    } else {
+        if one.spicy > 0 && swap(mut g, SPICY, after) {
+            one.spicy -= 1
+            one.full += 1
+            g.served += 1
+            g.head.mark += 1
+        } else {
+            if one.biscuits > 0 && g.biscuits > 0 {
+                g.biscuits -= 1
+                one.biscuits -= 1
+            }
+        }
+    }
+    if one.left * 2 > one.most { points += 5 }
+    if one.kind != PLAIN { points *= 2 }
+    g.head.say(kit.PICK, 67 + kit.min(g.row, 6) * 2)
+    // Who sees that something comes waits a little longer.
+    one.left = kit.min(one.left + 90, one.most)
+    if one.tea + one.spicy + one.biscuits == 0 {
+        one.phase = if is_can { LEAVING } else { DRINKING }
+        one.t = 0
+        g.row = if g.row_left > 0 { g.row + 1 } else { 1 }
+        g.row_left = ROW
+        points += kit.min(g.row - 1, 8) * 5
+        g.sparks.burst(mut g.head, one.x, one.y, 10, 260, 'Y')
+        g.head.say(kit.NOTE, 72 + kit.min(g.row, 8) * 2)
+    }
+    g.tables[i] = one
+    win(mut g, points, one.x, one.y - 16)
+}
+
+/// A regular comes in, stands before his table, and sits down when it is clean.
+fn visit_step(mut g: Game) {
+    if !g.plan.has(REGULARS) { return }
+    let v: Visit = g.visit
+    v.t += 1
+    let at: Table = g.tables[v.table.to_u64()]
+    match v.phase {
+        FREE => {
+            g.visit_in = kit.max(g.visit_in - 1, 0)
+            if g.visit_in > 0 || g.to_come < 2 { return }
+            v.table = wanted_table(g)
+            v.phase = WAITING
+            v.t = 0
+            v.most = g.plan.patience + 300
+            v.left = v.most
+            g.visit_in = g.plan.gap * 4
+            g.head.say(kit.NOTE, 69)
+            tell(mut g, REGULARS)
+        }
+        WAITING => {
+            v.left -= 1
+            let is_there: bool = walked(v.t) > way_long(way_of_visit(g))
+            if is_there && at.phase == FREE && at.empty == 0 {
+                v.phase = FREE
+                g.visit = v
+                sit(mut g, v.table, g.head.between(1, 2), REGULAR)
+                g.tables[v.table.to_u64()].phase = WAITING
+                g.head.say(kit.GOOD, 64)
+                return
+            }
+            if v.left <= 0 {
+                v.phase = ANGRY
+                v.t = 0
+                g.to_come = kit.max(g.to_come - 1, 0)
+                lose_guest(mut g, at.x, MIDDLE)
+            }
+        }
+        _ => {
+            if walked(v.t) >= way_long(way_of_visit(g)) { v.phase = FREE }
+        }
+    }
+    g.visit = v
+}
+
+/// The table of a regular is one that is not clean, if there is one: it was always his.
+fn wanted_table(g: Game) -> i32 {
+    let best: i32 = 0
+    let most: i32 = -1
+    for i in 0i32..g.plan.tables {
+        let one: Table = g.tables[i.to_u64()]
+        let worth: i32 = match one.phase {
+            FREE => one.empty * 10 + 1
+            DRINKING => 9
+            LEAVING => 8
+            _ => 0
+        }
+        if worth > most {
+            most = worth
+            best = i
+        }
+    }
+    best
+}
+
+/// A regular stands between his table and the middle.
+fn way_of_visit(g: Game) -> [i32; 8] {
+    let one: Table = g.tables[g.visit.table.to_u64()]
+    let lane: i32 = g.side(LANE)
+    let from: i32 = if one.y < MIDDLE { -8 } else { kit.HIGH + 8 }
+    let to: i32 = if one.y < MIDDLE { one.y + 24 } else { one.y - 24 }
+    [lane, from, lane, MIDDLE, one.x, MIDDLE, one.x, to]
+}
+
+/// The day is over when everybody has come, and nobody waits any more.
+fn is_day_over(g: Game) -> bool { g.to_come <= 0 && is_quiet(g) && g.visit.phase != WAITING }

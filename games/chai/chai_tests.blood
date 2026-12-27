@@ -1,0 +1,106 @@
+// Tests of Cutting Chai: whether every day can be served, whatever the seed.
+
+namespace chai
+
+/// Everything that makes a day hard, in one number.
+priv fn weight(p: Plan) -> i32 {
+    p.glasses * 4 + p.party * 20 + p.tables * 20 + p.rush * 10 + p.count - (p.gap + p.patience + p.pause) * 2
+}
+
+test "every day is harder than the one before" {
+    for level in 1i32..100 { assert weight(plan(level + 1)) > weight(plan(level)) }
+    assert weight(plan(101)) == weight(plan(100))
+}
+
+test "what is new is there, and alone" {
+    for new in 1i32..13 {
+        let p: Plan = plan(new * 8 + 1)
+        assert p.has(new) && p.count == 1 && p.mix == 1 << new.to_u32()
+    }
+    // Later every day mixes a few of them, and never one that has not come yet.
+    for level in 1i32..200 {
+        let p: Plan = plan(level)
+        let found: i32 = 0
+        for what in 1i32..13 {
+            if p.has(what) {
+                found += 1
+                assert what <= kit.chapter(level)
+            }
+        }
+        assert found == p.count
+    }
+}
+
+/// All glasses in the yard, wherever they are.
+priv fn glasses(g: Game) -> i32 {
+    let count: i32 = g.clean + g.helper.has + 6 - g.has(NOTHING)
+    for one in g.tables { count += one.full + one.empty }
+    for one in g.loose { count += one.is_here }
+    count
+}
+
+test "there are always six glasses" (seed: u64) {
+    let g: Game = Game.default()
+    for k in 0i32..12 {
+        let level: i32 = k * 8 + 10 + (seed % 7).to_i32()
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        for step in 0..2400 {
+            // Now and then a wrong step, so that more goes wrong.
+            let press: u32 = if step % 90 < 20 { 1 << (step / 90 % 4).to_u32() } else { g_robot(g) & 255 }
+            g_step(mut g, press, 0, 0)
+            assert g.phase == SCENE || glasses(g) == GLASSES
+        }
+    }
+}
+
+test "one can walk to every table and every place of work" (seed: u64) {
+    let g: Game = Game.default()
+    for k in 0i32..9 {
+        let level: i32 = k * 11 + 1 + (seed % 11).to_i32()
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        g.phase = PLAY
+        for i in 0i32..11 {
+            let wanted: (i32, i32) = match i {
+                9 => (g.side(STALL_X), TUB_Y)
+                10 => (g.side(FAR_X), JAR_Y)
+                _ => place_of(g, i)
+            }
+            let to: (i32, i32) = open_near(g, wanted.0, wanted.1)
+            assert kit.length(to.0 - wanted.0, to.1 - wanted.1) < 14
+            g.goal = 1
+            g.goal_x = to.0
+            g.goal_y = to.1
+            for _ in 0..420 { if g.goal == 1 { walk(mut g) } }
+            assert kit.length((g.x >> 8) - to.0, (g.y >> 8) - to.1) < 5
+        }
+    }
+}
+
+test "nobody can lose in the first ten seconds" (seed: u64) {
+    let g: Game = Game.default()
+    for level in [1i32, 9, 33, 57, 81, 100, 140] {
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        for _ in 0..600 { g_step(mut g, 0, 0, 0) }
+        assert g.hearts == HEARTS && g.head.over == 0
+    }
+}
+
+test "the robot gets through the first days" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..7200 { if g.day < 4 { g_step(mut g, g_robot(g) & 255, 0, 0) } }
+    assert g.day == 4 && g.hearts == HEARTS && g.head.mark == 36
+}
+
+test "a finger alone gets through the first day" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for step in 0i32..5400 {
+        if g.day == 1 {
+            // It taps twice in a second, and lets go in between.
+            let to: (i32, i32) = goal_of(g)
+            g_step(mut g, kit.NEAR | (if step % 30 < 6 { kit.TOUCH } else { 0 }), to.0, to.1)
+        }
+    }
+    assert g.day == 2 && g.hearts == HEARTS
+}

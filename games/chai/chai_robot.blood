@@ -1,0 +1,170 @@
+// What a careful waiter would do: serve who is waited for the longest, bring the empties back, and stay out of the lane when
+// the bell rings.
+
+namespace chai
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+    if g.phase != PLAY || g.stunned > 0 { return 0 }
+    let goal: (i32, i32) = goal_of(g)
+    let to: (i32, i32) = open_near(g, goal.0, goal.1)
+    let x: i32 = g.x >> 8
+    let y: i32 = g.y >> 8
+    if kit.length(to.0 - x, to.1 - y) < 3 { return 0 }
+    let next: (i32, i32) = next_on_way(g, to.0, to.1)
+    let dx: i32 = next.0 - x
+    let dy: i32 = next.1 - y
+    let press: u32 = 0
+    if kit.abs(dx) > 1 && kit.abs(dx) * 5 > kit.abs(dy) * 2 { press |= if dx > 0 { kit.RIGHT } else { kit.LEFT } }
+    if kit.abs(dy) > 1 && kit.abs(dy) * 5 > kit.abs(dx) * 2 { press |= if dy > 0 { kit.DOWN } else { kit.UP } }
+    if waits_for_bike(g, dx) { return 0 }
+    press
+}
+
+/// Whether the next steps would lead under the bicycle.
+fn waits_for_bike(g: Game, dx: i32) -> bool {
+    if g.bike.way == 0 || g.bike.bell > 30 { return false }
+    let off: i32 = (g.x >> 8) - g.side(LANE)
+    // Who is in the lane already goes on, and he who has passed is no danger any more.
+    let ahead: i32 = ((g.y >> 8) - (g.bike.y >> 8)) * g.bike.way
+    kit.abs(off) >= 12 && kit.abs(off) < 20 && off * dx < 0 && ahead > -14
+}
+
+/// What the waiting guests want together, and what is still missing in the frame.
+@derive(Copy, Default)
+@repr(C)
+struct Wish {
+    tea: i32
+    spicy: i32
+    biscuits: i32
+}
+
+fn wishes(g: Game) -> Wish {
+    let w: Wish = Wish.default()
+    for one in g.tables {
+        if one.phase == WAITING || one.phase == COMING {
+            w.tea += one.tea
+            w.spicy += one.spicy
+            w.biscuits += one.biscuits
+        }
+    }
+    if g.helper.phase == TIRED { w.tea += 1 }
+    w
+}
+
+fn goal_of(g: Game) -> (i32, i32) {
+    let w: Wish = wishes(g)
+    let tea: i32 = g.has(TEA)
+    let spicy: i32 = g.has(SPICY)
+    let empty: i32 = g.has(EMPTY)
+    let kettle: (i32, i32) = (g.side(STALL_X), KETTLE_Y)
+    let spice: (i32, i32) = (g.side(STALL_X), GINGER_Y)
+    let tub: (i32, i32) = (g.side(STALL_X), TUB_Y)
+    let here: (i32, i32) = (g.x >> 8, g.y >> 8)
+    let hurry: i32 = best_table(g, true)
+
+    // Work that has begun goes on, unless somebody is about to leave.
+    let is_late: bool = hurry >= 0 && is_urgent(g, hurry)
+    if !is_late {
+        match g.job {
+            WASH => return tub
+            FILL => { if tea < w.tea || !g.plan.has(GINGER) || (tea < 2 && spicy >= w.spicy) { return kettle } }
+            SPICE => { if spicy < w.spicy { return spice } }
+            TAKE => { if g.biscuits < kit.min(w.biscuits, 3) { return (g.side(FAR_X), JAR_Y) } }
+            _ => { if g.job >= FETCH && g.work > 0 { return here } }
+        }
+    }
+    if g.job >= SERVE && g.job < FETCH { return here }
+
+    let lacks_tea: bool = tea < w.tea && tea + spicy < 6
+    let lacks_spice: bool = spicy < w.spicy
+    let is_at_stall: bool = g.side(here.0) < STALL_X + 8
+    if !is_late && is_at_stall && g.clean > 0 {
+        if lacks_spice { return spice }
+        if lacks_tea { return kettle }
+    }
+    // Biscuits first, so that a table is served in one go.
+    if g.biscuits < kit.min(w.biscuits, 3) && !is_late && (g.side(here.0) > 112 || (hurry < 0 && best_table(g, false) >= 0)) {
+        return (g.side(FAR_X), JAR_Y)
+    }
+    if hurry >= 0 { return place_of(g, hurry) }
+    if g.helper.phase == TIRED && tea > 0 { return (g.side(HOME_X), HOME_Y - 6) }
+    let some: i32 = best_table(g, false)
+    let left: i32 = nearest_empty(g)
+    if some >= 0 && (g.clean + empty == 0 || is_urgent(g, some)) { return place_of(g, some) }
+    // One brings as many back as one can, but not while somebody waits for the ones one has.
+    let is_waited: bool = w.tea + w.spicy > 0 && g.clean + empty >= kit.min(w.tea + w.spicy, 3)
+    if left >= 0 && !is_waited { return place_of(g, left) }
+    let one: i32 = nearest_loose(g)
+    if one >= 0 && (!is_waited || is_close(g, one)) { return (g.loose[one.to_u64()].x >> 8, g.loose[one.to_u64()].y >> 8) }
+    if empty > 0 { return tub }
+    if some >= 0 { return place_of(g, some) }
+    if lacks_spice { return spice }
+    kettle
+}
+
+fn is_urgent(g: Game, i: i32) -> bool { g.tables[i.to_u64()].left < away(g, i) + 260 }
+
+/// The steps to a table, more or less.
+fn away(g: Game, i: i32) -> i32 {
+    let one: Table = g.tables[i.to_u64()]
+    kit.length(one.x - (g.x >> 8), one.y - (g.y >> 8)) * 256 / FAST
+}
+
+/// Next to a table, on the side of the middle.
+fn place_of(g: Game, i: i32) -> (i32, i32) {
+    let one: Table = g.tables[i.to_u64()]
+    if i == GATE { return (g.side(FAR_X - 4), one.y - 4) }
+    if i > GATE { return (one.x, one.y) }
+    (one.x, one.y + (if one.y < MIDDLE { 19 } else { -19 }))
+}
+
+/// The table to serve next, or -1. With `is_whole` only one that gets everything it wants.
+fn best_table(g: Game, is_whole: bool) -> i32 {
+    let best: i32 = -1
+    let least: i32 = 99999
+    for i in 0i32..PLACES {
+        let one: Table = g.tables[i.to_u64()]
+        if one.phase == WAITING && can_serve(g, one) {
+            let is_done: bool = one.tea <= g.has(TEA) && one.spicy <= g.has(SPICY) && one.biscuits <= g.biscuits
+            let worth: i32 = one.left + away(g, i) * 5
+            if worth < least && (is_done || !is_whole) {
+                least = worth
+                best = i
+            }
+        }
+    }
+    best
+}
+
+/// A table with empties, or -1. The one that a regular waits for comes first.
+fn nearest_empty(g: Game) -> i32 {
+    let best: i32 = -1
+    let least: i32 = 99999
+    for i in 0i32..PLACES {
+        let worth: i32 = away(g, i) - (if g.visit.phase == WAITING && g.visit.table == i { 300 } else { 0 })
+        if g.tables[i.to_u64()].empty > 0 && worth < least {
+            least = worth
+            best = i
+        }
+    }
+    best
+}
+
+fn nearest_loose(g: Game) -> i32 {
+    let best: i32 = -1
+    let least: i32 = 99999
+    for i in 0i32..6 {
+        let one: Loose = g.loose[i.to_u64()]
+        let far: i32 = kit.length((one.x - g.x) / 256, (one.y - g.y) / 256)
+        if one.is_here == 1 && far < least {
+            least = far
+            best = i
+        }
+    }
+    best
+}
+
+fn is_close(g: Game, i: i32) -> bool {
+    let one: Loose = g.loose[i.to_u64()]
+    kit.length((one.x - g.x) / 256, (one.y - g.y) / 256) < 40
+}
