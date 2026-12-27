@@ -1,0 +1,118 @@
+// The row of calls: how it is made, and in which order it is answered.
+
+namespace birds
+
+// The kinds of calls.
+const PLAIN: i32 = 0
+const TOGETHER: i32 = 1
+const MYNAH: i32 = 2
+const LONG: i32 = 3
+const TWICE: i32 = 4
+/// Somebody talks in his sleep. Nobody has to answer.
+const SLEEPY: i32 = 5
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Call {
+    /// One bit for each bird or hat that calls. Only TOGETHER has two.
+    who: i32
+    kind: i32
+}
+
+fn no_call() -> Call { Call.default() }
+
+fn make_row(mut g: Game) {
+    let p: Plan = g.plan
+    let birds: i32 = if p.has_owl == 1 { 5 } else { 4 }
+    g.sleeper = if p.sleepy > 0 { g.head.below(birds) } else { NOBODY }
+    for i in 0..16 { g.row[i] = no_call() }
+    let long: i32 = p.calls + p.late
+    for i in 0i32..long {
+        let who: i32 = 0
+        let is_dull: bool = true
+        // Not the same bird three times, and in a short row not even twice.
+        for _ in 0..12 {
+            if is_dull {
+                who = g.head.below(birds)
+                let is_again: bool = i > 0 && g.row[(i - 1).to_u64()].who == bit(who)
+                is_dull = who == g.sleeper || (is_again && (p.calls < 4 || i < 2 || g.row[(i - 2).to_u64()].who == bit(who)))
+            }
+        }
+        if who == g.sleeper { who = (who + 1) % birds }
+        g.row[i.to_u64()] = Call { who: bit(who), kind: PLAIN }
+    }
+    g.row_long = long
+    mark_calls(mut g, TOGETHER, p.togethers)
+    mark_calls(mut g, MYNAH, p.mynahs)
+    mark_calls(mut g, LONG, p.longs)
+    mark_calls(mut g, TWICE, p.twices)
+    for i in 0i32..p.sleepy {
+        // The first one can be heard in the first round.
+        let place: i32 = g.head.below(if i == 0 { p.first } else { g.row_long })
+        for k in 0i32..g.row_long - place { g.row[(g.row_long - k).to_u64()] = g.row[(g.row_long - k - 1).to_u64()] }
+        g.row[place.to_u64()] = Call { who: bit(g.sleeper), kind: SLEEPY }
+        g.row_long += 1
+    }
+}
+
+/// Turns some plain calls into another kind. The first of them can be heard in the first round.
+fn mark_calls(mut g: Game, kind: i32, count: i32) {
+    for i in 0i32..count {
+        let at: i32 = g.head.below(if i == 0 { g.plan.first } else { g.row_long })
+        for _ in 0..g.row_long { if g.row[at.to_u64()].kind != PLAIN { at = (at + 1) % g.row_long } }
+        if g.row[at.to_u64()].kind == PLAIN {
+            g.row[at.to_u64()].kind = kind
+            if kind == TOGETHER {
+                let other: i32 = g.head.below(4)
+                for _ in 0..4 {
+                    if g.row[at.to_u64()].who == bit(other) || other == g.sleeper { other = (other + 1) % 4 }
+                }
+                g.row[at.to_u64()].who |= bit(other)
+            }
+        }
+    }
+}
+
+/// How many calls of a part of the row have to be answered.
+fn calls_in(g: Game, from: i32, upto: i32) -> i32 {
+    let count: i32 = 0
+    for i in from..upto { if g.row[i.to_u64()].kind != SLEEPY { count += 1 } }
+    count
+}
+
+/// Where the part of the row ends that has so many calls to answer.
+fn part_with(g: Game, count: i32) -> i32 {
+    let rest: i32 = count
+    for i in 0i32..g.row_long {
+        if g.row[i.to_u64()].kind != SLEEPY { rest -= 1 }
+        if rest <= 0 { return i + 1 }
+    }
+    g.row_long
+}
+
+/// The place in the row of the call number `n` of the part that is answered now.
+fn nth(g: Game, n: i32) -> i32 {
+    let rest: i32 = n
+    for i in g.from..g.upto {
+        if g.row[i.to_u64()].kind != SLEEPY {
+            if rest <= 0 { return i }
+            rest -= 1
+        }
+    }
+    kit.max(g.upto - 1, 0)
+}
+
+/// How many calls of this part are answered in the order in which they were heard.
+fn forwards(g: Game) -> i32 {
+    let count: i32 = calls_in(g, g.from, g.upto)
+    if g.plan.is_back == 1 { 0 } else { if g.plan.is_half == 1 { (count + 1) / 2 } else { count } }
+}
+
+/// Which call the answer number `n` belongs to.
+fn turned(g: Game, n: i32) -> i32 {
+    let front: i32 = forwards(g)
+    if n < front { n } else { calls_in(g, g.from, g.upto) - 1 - (n - front) }
+}
+
+/// The bit that stands for a bird or a hat.
+fn bit(who: i32) -> i32 { (1 << kit.clamp(who, 0, 4).to_u32()).to_i32() }

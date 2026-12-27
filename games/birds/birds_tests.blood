@@ -1,0 +1,130 @@
+// Tests of Four Birds: whether every row can be heard and answered, whatever the seed.
+
+namespace birds
+
+/// Everything that makes a morning hard, in one number. Something new counts as much as the mixture that comes after it.
+priv fn weight(p: Plan) -> i32 {
+    let tricks: i32 = if p.is_fresh == 1 { kit.min(p.newest, 1 + (p.newest + 3) / 4) } else { p.mix }
+    p.calls * 20 + (900 - p.patience) + (56 - p.beat) * 3 + tricks * 6
+}
+
+test "every morning is harder than the one before" {
+    for level in 1i32..100 { assert weight(plan(level + 1)) > weight(plan(level)) }
+    assert weight(plan(101)) == weight(plan(100)) && weight(plan(100)) > weight(plan(1)) * 4
+}
+
+/// Whether a morning has a trick.
+priv fn has_trick(p: Plan, what: i32) -> bool {
+    match what {
+        SWAPS => p.swaps > 0
+        BACKWARDS => p.is_back == 1
+        OWL => p.has_owl == 1
+        TOGETHERS => p.togethers > 0
+        SLEEPER => p.sleepy > 0
+        HATS => p.hats > 0
+        MYNAHS => p.mynahs > 0
+        LONGS => p.longs > 0
+        TWICES => p.twices > 0
+        RAIN => p.has_rain == 1
+        HALVES => p.is_half == 1
+        _ => p.late > 0
+    }
+}
+
+test "what is new comes alone, and after the last morning everything is mixed" {
+    for new in 1i32..13 {
+        let p: Plan = plan(new * 8 + 1)
+        for what in 1i32..13 {
+            // Rain needs a bird that flies away from it.
+            assert has_trick(p, what) == (what == new) || (new == RAIN && what == SWAPS)
+        }
+    }
+    let seen: [i32; 13] = [0; 13]
+    for level in 101i32..161 {
+        for what in 1i32..13 { if has_trick(plan(level), what) { seen[what.to_u64()] += 1 } }
+    }
+    for what in 1..13 { assert seen[what] > 3 }
+}
+
+test "every row can be answered" (seed: u64) {
+    let g: Game = Game.default()
+    for level in 1i32..131 {
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        assert g.row_long <= 16 && calls_in(g, 0, g.row_long) == g.plan.calls + g.plan.late
+        for i in 0i32..g.row_long {
+            let now: Call = g.row[i.to_u64()]
+            let birds: i32 = 0
+            for who in 0i32..5 {
+                if now.who & bit(who) != 0 {
+                    birds += 1
+                    // Whoever calls is on the wires, and only the sleeper calls for nothing.
+                    assert who_at(g, place_of(g, who)) == who
+                    assert (who == g.sleeper) == (now.kind == SLEEPY)
+                }
+            }
+            assert birds == (if now.kind == TOGETHER { 2 } else { 1 })
+        }
+        // Every answer belongs to another call.
+        g.from = 0
+        g.upto = g.row_long
+        let used: [bool; 16] = [false; 16]
+        for n in 0i32..calls_in(g, 0, g.row_long) {
+            let at: u64 = nth(g, turned(g, n)).to_u64()
+            assert !used[at] && g.row[at].kind != SLEEPY
+            used[at] = true
+        }
+    }
+}
+
+test "the five places never share a bird or a hat" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 100 * 256)
+    for _ in 0..9000 {
+        g_step(mut g, g_robot(g) & 255, 0, 0)
+        for a in 0..5 {
+            for b in 0..a {
+                assert g.birds[a] != g.birds[b]
+                assert g.hats[a] != g.hats[b] || g.hats[a] == NOBODY
+            }
+        }
+    }
+}
+
+test "a player who does nothing loses nothing for a while" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..1800 { g_step(mut g, 0, 0, 0) }
+    assert g.feathers == FEATHERS && g.head.over == 0 && g.head.score == 0
+}
+
+test "one call too many costs one feather, and three end the game" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 2 * 256)
+    let steps: i32 = 0
+    let last: i32 = FEATHERS
+    while g.head.over == 0 && steps < 5000 {
+        // Always a bird that did not call.
+        let wrong: u32 = if g.phase == TURN && g.tick % 20 == 10 {
+            KEYS[((place_of(g, lowest(wanted(g).who)) + 1) % 4).to_u64()]
+        } else { 0 }
+        g_step(mut g, wrong, 0, 0)
+        assert g.feathers == last || g.feathers == last - 1
+        last = g.feathers
+        steps += 1
+    }
+    assert g.head.over == 1 && g.feathers == 0 && g.mistakes == 3
+}
+
+test "the robot gets through the first mornings and through the last one" (seed: u64) {
+    let g: Game = Game.default()
+    for start in 0u32..2 {
+        let from: u32 = 1 + start * 99
+        g_new(mut g, seed.to_u32(), from * 256)
+        let steps: i32 = 0
+        while g.head.level < from + 2 && steps < 9000 {
+            g_step(mut g, g_robot(g) & 255, 0, 0)
+            steps += 1
+        }
+        assert g.head.level == from + 2 && g.feathers >= FEATHERS && g.head.score > 200
+    }
+}

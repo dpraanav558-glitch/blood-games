@@ -1,0 +1,662 @@
+// Four Birds: the birds on the wires call one after the other, and you answer them in the same order.
+//
+// A level is a morning, and has a row of calls of its own. It is heard three times, and every time it is longer. The row
+// belongs to the birds and not to their places, and birds do not sit still. Every eighth morning brings a new trick.
+//
+// The places are numbered up, right, down, left and middle, as the arrow buttons and FIRE. A bird, or a hat when they
+// wear some, is a number from 0 to 4. "Who" is always such a number, or one bit for each of them.
+//
+// The rules are here. birds_plan.blood says how hard a morning is, and birds_row.blood makes the row. The picture is in
+// birds_art.blood, with the birds in birds_shapes.blood, the printed scenes in birds_scene.blood and the words in
+// birds_cards.blood.
+
+namespace birds
+
+const FEATHERS: i32 = 3
+/// With the extra one.
+const MOST_FEATHERS: i32 = 4
+const EXTRA_AT: u32 = 5000
+const NOBODY: i32 = -1
+/// How many steps one has to hold a long call, and after how many a short one is too long.
+const HOLD: i32 = 24
+const TOO_LONG: i32 = 42
+/// An answer within so many steps after the last one is a quick one.
+const QUICK: i32 = 50
+/// How long the picture stays after a mistake, after the last feather, after a round and after a morning.
+const SHOWN: i32 = 110
+const LEAVES: i32 = 70
+const PAUSE: i32 = 80
+const COUNTS: i32 = 90
+/// The bird with the note shows itself at these steps after a mistake.
+const SHOWS_FIRST: i32 = 40
+const SHOWS_AGAIN: i32 = 74
+/// One note of the concert after the last morning, and how long all of it is.
+const SINGS: i32 = 18
+const CONCERT_LONG: i32 = 600
+/// The fly sits so long on a place, and changes it so often.
+const FLY_SITS: i32 = 55
+const FLY_JUMPS: i32 = 7
+
+// What happens now.
+const CARD: i32 = 0
+const CALL: i32 = 1
+const SWAPPING: i32 = 2
+const TURN: i32 = 3
+const DONE: i32 = 4
+const COUNTING: i32 = 5
+const SHOW: i32 = 6
+const LEAVING: i32 = 7
+const CONCERT: i32 = 8
+
+const MIDDLE: i32 = 4
+const KEYS: [u32; 5] = [kit.UP, kit.RIGHT, kit.DOWN, kit.LEFT, kit.FIRE]
+/// The middle of each place, and the top of the bird on it.
+const PLACE_X: [i32; 5] = [96, 154, 96, 38, 96]
+const PLACE_Y: [i32; 5] = [25, 58, 91, 58, 58]
+/// The voices of the crow, the sparrow, the parakeet, the kingfisher and the owl.
+const NOTES: [i32; 5] = [55, 74, 67, 62, 50]
+
+/// Two places that change their birds, or only their hats.
+@derive(Copy, Default)
+@repr(C)
+pub struct Swap {
+    a: i32
+    b: i32
+    only_hats: i32
+}
+
+fn no_swap() -> Swap { Swap.default() }
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    plan: Plan
+    /// The morning on the glass. When it is won, `head.level` is one ahead of it.
+    morning: i32
+    phase: i32
+    tick: i32
+    feathers: i32
+    has_extra: i32
+    /// Who sits on the five places, and which hats they wear.
+    birds: [i32; 5] = [0; 5]
+    hats: [i32; 5] = [0; 5]
+    /// Steps that a bird on a place still has its beak open.
+    beaks: [i32; 5] = [0; 5]
+    row: [Call; 16] = [no_call(); 16]
+    row_long: i32
+    /// The bird that sleeps, or nobody.
+    sleeper: i32
+    round: i32
+    /// 1 when the row grows while one answers, and these are the calls that came late.
+    is_late: i32
+    /// The part of the row that is heard and answered now.
+    from: i32
+    upto: i32
+    /// The call that is heard now, and how many steps are left of it.
+    at: i32
+    left: i32
+    /// Steps that every call takes longer after a mistake.
+    slower: i32
+    /// The place in the rain, or nobody.
+    rain: i32
+    /// Steps that the mynah has its beak open, and who it copies.
+    mynah: i32
+    copied: i32
+    swaps: [Swap; 4] = [no_swap(); 4]
+    swaps_long: i32
+    swap_at: i32
+    /// How many calls are answered, and what is given of the next one.
+    answered: i32
+    given: i32
+    times: i32
+    /// The place that is held down, or nobody, and how long already.
+    held_at: i32
+    held: i32
+    /// Steps since the last answer, and until the alarm rings.
+    since: i32
+    patience: i32
+    /// A press that came too early, for some steps.
+    early: i32
+    early_left: i32
+    /// Right answers without a mistake, and mistakes and alarms of this morning.
+    chain: i32
+    mistakes: i32
+    alarms: i32
+    /// The place that was wrong, or nobody when it was the alarm. And whether that cost a feather.
+    wrong: i32
+    is_free: i32
+    fly: i32
+    fly_left: i32
+    fly_round: i32
+    points: i32
+    points_left: i32
+    bonus: i32
+    extra_left: i32
+    /// Steps since the music began again, and the half bar that it began with.
+    music: i32
+    music_bar: i32
+}
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.feathers = FEATHERS
+    g.has_extra = 0
+    g.chain = 0
+    g.points = 0
+    g.points_left = 0
+    g.bonus = 0
+    g.extra_left = 0
+    g.early = NOBODY
+    g.early_left = 0
+    g.music = 0
+    g.music_bar = 0
+    g.wrong = NOBODY
+    g.is_free = 0
+    g.copied = 0
+    g.left = 0
+    g.since = 0
+    g.patience = 1
+    g.answered = 0
+    g.given = 0
+    g.times = 0
+    g.swap_at = 0
+    g.at = 0
+    begin_morning(mut g)
+}
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    if g.head.over == 1 { return }
+    g.tick += 1
+    for place in 0..5 { g.beaks[place] = kit.max(g.beaks[place] - 1, 0) }
+    g.mynah = kit.max(g.mynah - 1, 0)
+    g.points_left = kit.max(g.points_left - 1, 0)
+    g.extra_left = kit.max(g.extra_left - 1, 0)
+    g.early_left = kit.max(g.early_left - 1, 0)
+    count_music(mut g)
+    match g.phase {
+        CARD => {
+            let is_skipped: bool = g.tick > 12 && (g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH))
+            if g.tick >= card_long(g) || is_skipped { begin_round(mut g) }
+        }
+        CALL => call(mut g)
+        SWAPPING => swap(mut g)
+        TURN => turn(mut g)
+        DONE => {
+            if g.tick >= PAUSE {
+                g.round += 1
+                if g.round < ROUNDS { begin_round(mut g) } else { win_morning(mut g) }
+            }
+        }
+        COUNTING => count(mut g)
+        SHOW => show(mut g)
+        LEAVING => { if g.tick >= LEAVES { g.head.over = 1 } }
+        _ => conduct(mut g)
+    }
+    if g.has_extra == 0 && g.head.score >= EXTRA_AT {
+        g.has_extra = 1
+        g.feathers = kit.min(g.feathers + 1, MOST_FEATHERS)
+        g.extra_left = 120
+        g.head.say(kit.FANFARE, 72)
+    }
+}
+
+fn card_long(g: Game) -> i32 { if g.plan.is_fresh == 1 { 150 } else { if g.morning == 1 { 50 } else { 70 } } }
+
+fn enter(mut g: Game, phase: i32) {
+    g.phase = phase
+    g.tick = 0
+}
+
+/// Whether it is time for music. The birds and the answers are never disturbed.
+fn has_music(g: Game) -> bool { g.phase == CARD || g.phase == DONE || g.phase == COUNTING }
+
+/// The tune waits while the birds call, and then goes on where it was.
+fn count_music(mut g: Game) {
+    if has_music(g) {
+        g.music += 1
+    } else {
+        let half_bar: i32 = sixteenth(g) * 8
+        if g.music > 0 { g.music_bar = (g.music_bar + (g.music + half_bar / 2) / half_bar) & 1023 }
+        g.music = 0
+        // With the last feather the tune hurries, but never in the middle of it.
+        g.head.tempo = if g.feathers == 1 { 125 } else { 100 }
+    }
+}
+
+fn begin_morning(mut g: Game) {
+    g.morning = g.head.level.to_i32()
+    g.plan = plan(g.morning)
+    g.round = 0
+    g.is_late = 0
+    g.mistakes = 0
+    g.alarms = 0
+    g.slower = 0
+    g.rain = NOBODY
+    g.mynah = 0
+    g.fly = NOBODY
+    g.fly_left = 0
+    g.fly_round = g.head.between(1, 2)
+    g.from = 0
+    g.upto = 0
+    g.held_at = NOBODY
+    g.held = 0
+    g.swaps_long = 0
+    let birds: [i32; 4] = [0i32, 1, 2, 3]
+    // The first picture always shows them in the same order, so that everybody can learn who is who.
+    if g.morning > 1 { g.head.mix(mut birds) }
+    for i in 0..4 { g.birds[i] = birds[i] }
+    g.birds[4] = if g.plan.has_owl == 1 { 4 } else { NOBODY }
+    let hats: [i32; 5] = [0i32, 1, 2, 3, 4]
+    // Without an owl nobody needs the fifth hat.
+    if g.plan.has_owl == 1 {
+        g.head.mix(mut hats)
+    } else {
+        let four: [i32; 4] = [0i32, 1, 2, 3]
+        g.head.mix(mut four)
+        for i in 0..4 { hats[i] = four[i] }
+        hats[4] = NOBODY
+    }
+    for i in 0..5 {
+        g.hats[i] = if g.plan.hats > 0 { hats[i] } else { NOBODY }
+        g.beaks[i] = 0
+        if i < 4 { g.swaps[i] = Swap.default() }
+    }
+    make_row(mut g)
+    enter(mut g, CARD)
+}
+
+fn begin_round(mut g: Game) {
+    g.from = 0
+    g.is_late = 0
+    g.upto = part_with(g, g.plan.first + g.round * g.plan.grows)
+    g.fly = NOBODY
+    g.fly_left = 0
+    if g.plan.has_rain == 1 {
+        let place: i32 = g.head.below(4)
+        // The one who sleeps stays dry, because it is hard enough to see what it does.
+        g.rain = if g.birds[place.to_u64()] == g.sleeper { (place + 1) % 4 } else { place }
+    }
+    begin_calls(mut g)
+}
+
+fn begin_calls(mut g: Game) {
+    g.at = g.from
+    g.answered = 0
+    g.given = 0
+    g.times = 0
+    g.held_at = NOBODY
+    g.held = 0
+    g.early_left = 0
+    // A moment to look, and longer when a cloud is on its way.
+    g.left = if g.is_late == 1 { -28 } else { if g.rain != NOBODY { -64 } else { -44 } }
+    enter(mut g, CALL)
+}
+
+/// Whether the cloud hides its place now.
+fn is_raining(g: Game) -> bool { g.rain != NOBODY && g.phase == CALL && g.is_late == 0 && g.left >= -20 }
+
+/// The hat or the bird that counts on a place.
+fn who_at(g: Game, place: i32) -> i32 { if g.plan.hats > 0 { g.hats[place.to_u64()] } else { g.birds[place.to_u64()] } }
+
+/// Where somebody is, or where a hat is.
+fn place_of(g: Game, who: i32) -> i32 {
+    for place in 0i32..5 { if who_at(g, place) == who { return place } }
+    0
+}
+
+/// How long a call takes, with the gap after it.
+fn call_long(g: Game, kind: i32) -> i32 {
+    let long: i32 = g.plan.beat + g.slower
+    if kind == LONG { long + 24 } else { if kind == TWICE { long + 14 } else { long } }
+}
+
+/// The birds call. `left` counts up to 0 before the first call, and from then on it counts the steps of each one.
+fn call(mut g: Game) {
+    keep_early(mut g)
+    g.left += 1
+    if g.left <= 0 { return }
+    let now: Call = g.row[g.at.to_u64()]
+    let long: i32 = call_long(g, now.kind)
+    let is_open: i32 = long - 8 - g.plan.beat / 8
+    if g.left == 1 {
+        if now.kind == TWICE { open(mut g, now, long / 2 - 5) } else { open(mut g, now, is_open) }
+    }
+    if now.kind == TWICE && g.left == long / 2 { open(mut g, now, is_open - long / 2) }
+    if g.left < long { return }
+    g.left = 0
+    g.at += 1
+    if g.at < g.upto { return }
+    make_swaps(mut g)
+    if g.swaps_long > 0 { enter(mut g, SWAPPING) } else { begin_turn(mut g) }
+}
+
+/// Everybody who belongs to a call opens the beak.
+fn open(mut g: Game, now: Call, steps: i32) {
+    for who in 0i32..5 {
+        if now.who & bit(who) != 0 {
+            g.head.say(kit.NOTE, NOTES[who.to_u64()])
+            if now.kind == LONG { g.head.say(kit.NOTE, NOTES[who.to_u64()] - 12) }
+            if now.kind == MYNAH {
+                g.mynah = steps
+                g.copied = who
+            } else {
+                g.beaks[place_of(g, who).to_u64()] = steps
+            }
+        }
+    }
+}
+
+/// Birds never fly while late calls are answered.
+fn make_swaps(mut g: Game) {
+    g.swaps_long = 0
+    g.swap_at = 0
+    if g.is_late == 1 { return }
+    let places: i32 = if g.plan.has_owl == 1 { 5 } else { 4 }
+    for i in 0i32..g.plan.swaps + g.plan.hats {
+        if g.swaps_long < 4 {
+            let a: i32 = g.head.below(places)
+            // Whoever was in the rain is the first who flies.
+            if i == 0 && g.rain != NOBODY { a = g.rain }
+            let b: i32 = (a + g.head.between(1, places - 1)) % places
+            if g.swaps_long > 0 {
+                // Not the same two again.
+                let last: Swap = g.swaps[(g.swaps_long - 1).to_u64()]
+                if (a == last.a && b == last.b) || (a == last.b && b == last.a) { b = (b + 1) % places }
+                if a == b { b = (b + 1) % places }
+            }
+            g.swaps[g.swaps_long.to_u64()] = Swap { a, b, only_hats: if i >= g.plan.swaps { 1 } else { 0 } }
+            g.swaps_long += 1
+        }
+    }
+}
+
+/// How far a swap is: 0 when they get ready, then three jumps.
+fn jump_of(g: Game) -> i32 { kit.min(g.tick / g.plan.flutter, 3) }
+
+fn swap(mut g: Game) {
+    keep_early(mut g)
+    if g.tick % g.plan.flutter == 0 && g.tick < g.plan.flutter * 4 { g.head.say(kit.KNOCK, 60) }
+    if g.tick < g.plan.flutter * 4 { return }
+    let now: Swap = g.swaps[g.swap_at.to_u64()]
+    let a: u64 = now.a.to_u64()
+    let b: u64 = now.b.to_u64()
+    let hat: i32 = g.hats[a]
+    g.hats[a] = g.hats[b]
+    g.hats[b] = hat
+    if now.only_hats == 0 {
+        let bird: i32 = g.birds[a]
+        g.birds[a] = g.birds[b]
+        g.birds[b] = bird
+    }
+    g.swap_at += 1
+    g.tick = 0
+    if g.swap_at >= g.swaps_long { begin_turn(mut g) }
+}
+
+fn begin_turn(mut g: Game) {
+    g.since = 0
+    g.patience = g.plan.patience
+    g.head.say(kit.TICK, 60)
+    enter(mut g, TURN)
+    if g.early_left > 0 {
+        g.early_left = 0
+        press(mut g, g.early)
+    }
+}
+
+/// The place that a pointer means, or nobody.
+fn touched(g: Game) -> i32 {
+    for place in 0i32..5 {
+        let dx: i32 = kit.abs(g.head.x - PLACE_X[place.to_u64()])
+        let dy: i32 = kit.abs(g.head.y - PLACE_Y[place.to_u64()] - 12)
+        if g.birds[place.to_u64()] != NOBODY && dx < 28 && dy < 17 { return place }
+    }
+    NOBODY
+}
+
+fn is_down(g: Game, place: i32) -> bool { g.head.is_held(KEYS[place.to_u64()]) || g.head.is_held(kit.TOUCH) }
+
+/// Presses that come a little too early still count when it is time.
+fn keep_early(mut g: Game) {
+    for place in 0i32..5 {
+        if g.head.is_pressed(KEYS[place.to_u64()]) || (g.head.is_pressed(kit.TOUCH) && touched(g) == place) {
+            g.early = place
+            g.early_left = 12
+        }
+    }
+}
+
+fn turn(mut g: Game) {
+    g.since += 1
+    g.patience -= 1
+    fly_about(mut g)
+    if g.held_at != NOBODY { hold(mut g) }
+    for place in 0i32..5 {
+        let is_meant: bool = g.head.is_pressed(KEYS[place.to_u64()]) || (g.head.is_pressed(kit.TOUCH) && touched(g) == place)
+        // One answer can end the turn.
+        if is_meant && g.phase == TURN { press(mut g, place) }
+    }
+    if g.phase == TURN && g.patience <= 0 { ring_alarm(mut g) }
+}
+
+/// The call that has to be answered now.
+fn wanted(g: Game) -> Call { g.row[nth(g, turned(g, g.answered)).to_u64()] }
+
+fn press(mut g: Game, place: i32) {
+    let who: i32 = who_at(g, place)
+    if who == NOBODY { return }
+    // Whoever is already pressing is let go first.
+    if g.held_at != NOBODY {
+        release(mut g)
+        if g.phase != TURN { return }
+    }
+    let now: Call = wanted(g)
+    let mine: i32 = bit(who)
+    // The first of two that call together may be pressed again.
+    if g.given & mine != 0 && now.kind == TOGETHER { return }
+    if now.who & mine == 0 {
+        mistake(mut g, place)
+        return
+    }
+    g.beaks[place.to_u64()] = 14
+    g.head.say(kit.NOTE, NOTES[who.to_u64()])
+    if g.plan.longs > 0 && (now.kind == LONG || now.kind == PLAIN || now.kind == MYNAH) {
+        // Only letting go tells whether it was a short one.
+        g.held_at = place
+        g.held = 0
+    } else {
+        accept(mut g, place, mine)
+    }
+}
+
+/// A bird is held: long calls are right after a while, and short ones are wrong after a longer while.
+fn hold(mut g: Game) {
+    let place: i32 = g.held_at
+    if !is_down(g, place) {
+        release(mut g)
+        return
+    }
+    g.held += 1
+    g.beaks[place.to_u64()] = 6
+    let is_long: bool = wanted(g).kind == LONG
+    if is_long && g.held % 6 == 0 { g.head.say(kit.TICK, 60) }
+    if is_long && g.held >= HOLD {
+        g.held_at = NOBODY
+        accept(mut g, place, bit(who_at(g, place)))
+    } else {
+        if !is_long && g.held >= TOO_LONG {
+            g.held_at = NOBODY
+            mistake(mut g, place)
+        }
+    }
+}
+
+fn release(mut g: Game) {
+    let place: i32 = g.held_at
+    g.held_at = NOBODY
+    if wanted(g).kind == LONG { mistake(mut g, place) } else { accept(mut g, place, bit(who_at(g, place))) }
+}
+
+/// A right answer.
+fn accept(mut g: Game, place: i32, bit: i32) {
+    let now: Call = wanted(g)
+    g.patience = g.plan.patience
+    if now.kind == TWICE && g.times == 0 {
+        g.times = 1
+        return
+    }
+    g.given |= bit
+    if g.given != now.who { return }
+    g.given = 0
+    g.times = 0
+    g.chain += 1
+    let points: i32 = 10 + 2 * kit.min(g.chain, 20) + kit.chapter(g.morning)
+    if g.since < QUICK { points += points / 2 }
+    g.since = 0
+    if g.fly == place {
+        points += 100
+        g.fly = NOBODY
+        g.fly_left = 0
+        g.head.say(kit.PICK, 79)
+    }
+    win(mut g, points)
+    g.answered += 1
+    if g.answered < calls_in(g, g.from, g.upto) { return }
+
+    let all: i32 = calls_in(g, 0, g.upto)
+    if all.to_u32() > g.head.mark { g.head.mark = all.to_u32() }
+    if g.plan.late > 0 && g.is_late == 0 {
+        g.is_late = 1
+        g.from = g.upto
+        g.upto = part_with(g, all + g.plan.late)
+        g.fly = NOBODY
+        begin_calls(mut g)
+        return
+    }
+    g.fly = NOBODY
+    g.slower = 0
+    win(mut g, points + all * 10)
+    g.head.say(kit.GOOD, 72)
+    enter(mut g, DONE)
+}
+
+fn win(mut g: Game, points: i32) {
+    g.head.score += points.to_u32()
+    g.points = kit.min(points, 999)
+    g.points_left = 60
+}
+
+/// Wrong bird, or too long, or too short.
+fn mistake(mut g: Game, place: i32) {
+    // The first two rounds of the first morning are for trying out.
+    g.is_free = if g.morning == 1 && g.round < 2 { 1 } else { 0 }
+    g.mistakes += 1
+    lose(mut g, place)
+}
+
+/// Nobody has answered for a long time. The birds say it again, and only the first time for nothing.
+fn ring_alarm(mut g: Game) {
+    g.is_free = if g.alarms == 0 { 1 } else { 0 }
+    g.alarms += 1
+    lose(mut g, NOBODY)
+}
+
+fn lose(mut g: Game, place: i32) {
+    g.wrong = place
+    g.chain = 0
+    g.fly = NOBODY
+    if g.is_free == 0 { g.feathers = kit.max(g.feathers - 1, 0) }
+    g.head.say(kit.BAD, 60)
+    enter(mut g, SHOW)
+}
+
+/// The right bird shows itself. Then the same row again, a little slower.
+fn show(mut g: Game) {
+    if g.tick == SHOWS_FIRST || g.tick == SHOWS_AGAIN {
+        let now: Call = wanted(g)
+        let rest: Call = Call { who: now.who - (now.who & g.given), kind: if now.kind == LONG { LONG } else { PLAIN } }
+        open(mut g, rest, 24)
+    }
+    if g.tick < SHOWN { return }
+    if g.feathers == 0 {
+        enter(mut g, LEAVING)
+        return
+    }
+    g.slower = kit.min(g.slower + 8, 16)
+    g.from = 0
+    g.is_late = 0
+    g.upto = part_with(g, g.plan.first + g.round * g.plan.grows)
+    begin_calls(mut g)
+}
+
+/// Once in a morning a fat fly visits the places. The bird that is answered while it sits there gets it.
+fn fly_about(mut g: Game) {
+    if g.round != g.fly_round || g.is_late == 1 { return }
+    if g.since == 0 && g.fly == NOBODY { return }
+    if g.fly == NOBODY {
+        if g.tick != 20 || g.mistakes > 0 { return }
+        g.fly_left = FLY_SITS * FLY_JUMPS
+        g.fly = g.head.below(4)
+        g.head.say(kit.TICK, 60)
+        return
+    }
+    g.fly_left -= 1
+    if g.fly_left <= 0 {
+        g.fly = NOBODY
+    } else {
+        if g.fly_left % FLY_SITS == 0 { g.fly = (g.fly + g.head.between(1, 3)) % 4 }
+    }
+}
+
+fn win_morning(mut g: Game) {
+    g.head.level = kit.min(g.morning + 1, 9999).to_u32()
+    g.bonus = g.feathers * 50 + (if g.mistakes == 0 { 100 } else { 0 }) + 10 * kit.min(g.morning, kit.LEVELS)
+    // A morning without a mistake brings a lost feather back.
+    if g.mistakes == 0 { g.feathers = kit.max(g.feathers, kit.min(g.feathers + 1, FEATHERS)) }
+    g.head.say(kit.GOOD, 72)
+    enter(mut g, COUNTING)
+}
+
+/// How much of the bonus is counted already.
+fn counted(g: Game) -> i32 { g.bonus * kit.clamp(g.tick - 10, 0, 50) / 50 }
+
+fn count(mut g: Game) {
+    let before: i32 = g.bonus * kit.clamp(g.tick - 11, 0, 50) / 50
+    g.head.score += (counted(g) - before).to_u32()
+    if g.tick > 10 && g.tick < 60 && g.tick % 6 == 0 { g.head.say(kit.TICK, 60) }
+    if g.tick < COUNTS { return }
+    if g.morning == kit.LEVELS { enter(mut g, CONCERT) } else { begin_morning(mut g) }
+}
+
+/// The song that all the birds of the town sing after the hundredth morning.
+const SONG: [i32; 28] = [
+    67, 71, 74, 71, 69, 72, 76, 0, 74, 71, 67, 71, 69, 66, 62, 0,
+    67, 71, 74, 79, 76, 72, 76, 74, 71, 69, 67, 0,
+]
+
+/// Which note of the song sounds now, or -1.
+fn song_at(g: Game) -> i32 {
+    let at: i32 = (g.tick - 40) / SINGS
+    if g.tick < 40 || at >= 28 { -1 } else { at }
+}
+
+/// Every wave of the baton makes them hop, and is worth something.
+fn conduct(mut g: Game) {
+    let at: i32 = song_at(g)
+    if at >= 0 && (g.tick - 40) % SINGS == 0 && SONG[at.to_u64()] > 0 {
+        g.head.say(kit.NOTE, SONG[at.to_u64()])
+        g.head.say(kit.NOTE, SONG[at.to_u64()] - 12)
+    }
+    if g.tick == 40 + 28 * SINGS { g.head.say(kit.FANFARE, 72) }
+    g.since += 1
+    let is_waved: bool = g.head.pressed & 127 != 0
+    if is_waved && g.since > 8 && g.tick < 40 + 28 * SINGS {
+        g.since = 0
+        win(mut g, 10)
+    }
+    if g.tick >= CONCERT_LONG { begin_morning(mut g) }
+}

@@ -1,0 +1,111 @@
+// The music of the birds: a tiny speaker that knows one tone at a time. It is silent while they call and while one
+// answers. In between it always plays the next bit of the tune, so the tune comes together piece by piece, and after the
+// last morning the whole town sings it at once.
+//
+// Four parts of eight bars, A A B A. Every half bar is a small jingle of its own.
+
+namespace birds
+
+const TUNE: str = """
+    g4..b4..d5..b4..a4..c5..e5......
+    d5..b4..g4..b4..a4..F4..d4......
+    g4..b4..d5..g5..e5..c5..e5..d5..
+    b4..a4..g4..........d4..g4......
+    b4..d5..g5..d5..c5..e5..a5......
+    g5..e5..c5..e5..d5..b4..g4......
+    a4..b4..c5..a4..b4..d5..b4......
+    a4..F4..a4..F4..g4......g4......
+    """
+const TUNE_AGAIN: str = """
+    g4..b4..d5..b4..a4..c5..e5......
+    d5..b4..g4..b4..a4..F4..d4......
+    g4..b4..d5..g5..e5..c5..e5..d5..
+    b4..a4..g4..........d4..g4......
+    e5..e5..d5..b4..c5..c5..a4......
+    b4..d5..g4..b4..a4..F4..d4......
+    e4..F4..g4..a4..b4..c5..d5......
+    c5..a4..F4..d4..g4......g4......
+    """
+/// The middle part looks at the clouds.
+const CLOUDS: str = """
+    e4..g4..b4..g4..F4..a4..b4......
+    g4..b4..e5..b4..d5..b4..F4......
+    c5..b4..a4..g4..a4..b4..c5......
+    b4......F4......b4..............
+    e5..d5..b4..g4..c5..b4..g4......
+    a4..c5..e5..c5..d5..c5..a4......
+    g4..b4..d5......F4..a4..d5......
+    d4..e4..F4..a4..c5..b4..a4......
+    """
+/// A second tune, that swings on the wire.
+const SWING: str = """
+    d5....b4....g4..e5....c5....g4..
+    d5....b4....a4..g4..............
+    e4....g4....b4..c5....a4....F4..
+    a4....F4....d4..........d4..F4..
+    g4....b4....d5..e5....d5....b4..
+    c5....a4....e4..F4..............
+    b4....g4....e4..a4....F4....d4..
+    g4..........d4..g4..............
+    """
+
+/// The low tones only fill the gaps of the tune.
+const BASS: str = """
+    ............................a2..
+    ............................d3..
+    ................................
+    ............g2......g2..........
+    ............................a2..
+    ............................g2..
+    ............................g2..
+    ....................d3......g2..
+    """
+const BASS_MIDDLE: str = """
+    ............................b2..
+    ............................b2..
+    ............................a2..
+    ....b2......F2......b2..F2..b2..
+    ............................c3..
+    ............................a2..
+    ............g2..............d3..
+    ............................d3..
+    """
+const BASS_SWING: str = """
+    ................................
+    ....................g2......g2..
+    ................................
+    ..................d3............
+    ................................
+    ....................d3..F2..a2..
+    ................................
+    ......g2..............g2....g2..
+    """
+
+/// How many steps a sixteenth takes. The tempo in about.json is 90, and a hurry makes it 125 percent of that.
+fn sixteenth(g: Game) -> i32 { 1000 / kit.clamp(g.head.tempo.to_i32(), 50, 200) }
+
+@export("g_music") pub fn g_music(g: Game, beat: u32) -> u32 {
+    if !has_music(g) { return kit.four(kit.STOP, kit.STOP, kit.STOP, kit.REST) }
+    // The tune goes on where it was, whatever `beat` says.
+    let at: u32 = (g.music_bar * 8 + kit.max(g.music - 1, 0) / sixteenth(g)).to_u32()
+    let part: u32 = at / 128 % 4
+    let chapter: i32 = kit.chapter(g.morning)
+    let key: i32 = [0i32, 2, -2, 3, 0, -3, 5, 1, -1, 4, -4, 2, 0][chapter.to_u64()]
+    let is_middle: bool = part == 2
+    let is_swing: bool = !is_middle && chapter & 1 == 1
+    let lead: str = if is_middle { CLOUDS } else { if is_swing { SWING } else { if part == 1 { TUNE_AGAIN } else { TUNE } } }
+    let low: str = if is_middle { BASS_MIDDLE } else { if is_swing { BASS_SWING } else { BASS } }
+    let tune: u32 = kit.note(lead, at)
+    let bass: u32 = kit.note(low, at)
+    // Every tone is a short beep. From the fourth trick on something ticks in the gaps.
+    let is_new: bool = tune > kit.STOP || bass > kit.STOP
+    let tick: u32 = if chapter > 3 && !is_new && at % 4 == 3 { kit.HAT } else { kit.REST }
+    let was_new: bool = g.music > sixteenth(g) && (kit.note(lead, at - 1) > kit.STOP || kit.note(low, at - 1) > kit.STOP)
+    if !is_new && was_new { return kit.four(kit.REST, kit.STOP, kit.REST, tick) }
+    kit.four(
+        if tune > kit.STOP { kit.shifted(tune, key) } else { kit.STOP },
+        kit.STOP,
+        if bass > kit.STOP && tune <= kit.STOP { kit.shifted(bass, key) } else { kit.STOP },
+        tick,
+    )
+}
