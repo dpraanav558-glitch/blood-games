@@ -35,7 +35,7 @@ if (value("--at")) {
 
 // The file itself.
 const about = facts(name);
-const WANTED = ["g_new", "g_robot", "g_size", "g_step"];
+const WANTED = ["g_new", "g_paint", "g_robot", "g_size", "g_step"];
 const own = about.exports.filter((one) => one.startsWith("g_"));
 if (about.imports.length) fault(`it asks the page for ${about.imports.join(", ")}`);
 if (own.sort().join() !== WANTED.join()) fault(`it offers ${own.join(", ")} instead of ${WANTED.join(", ")}`);
@@ -52,6 +52,20 @@ function chance(seed) {
 }
 const PLAYERS = {
   robot: () => (play) => play.robot(),
+  // The robot with the hands of a person: it reacts a fifth of a second late, and now and then it does something else.
+  person(seed) {
+    const roll = chance(seed + 31);
+    const seen = [];
+    let [slip, wrong] = [0, 0];
+    return (play) => {
+      seen.push(play.robot());
+      const act = seen.length > 12 ? seen.shift() : [0, 0, 0];
+      if (slip === 0 && roll(150) === 0) [slip, wrong] = [6 + roll(14), 1 << roll(5)];
+      if (slip === 0) return act;
+      slip -= 1;
+      return [wrong | (act[0] & 128), act[1], act[2]];
+    };
+  },
   nobody: () => () => [0, 0, 0],
   // Changes a button now and then, as somebody does who tries what the keys do.
   child(seed) {
@@ -94,8 +108,10 @@ function game(who, seed, most, options = {}) {
         if (one >>> 8 > 11) fault(`${who}, seed ${seed}: sound ${one >>> 8} does not exist`);
       }
       if (play.steps % 97 === 1 || play.steps === 2) {
+        const before = play.memory();
         const strange = play.image().find((letter) => !known.has(letter));
         if (strange !== undefined) fault(`${who}, seed ${seed}, step ${play.steps}: ${strange} is not a colour`);
+        if (Buffer.compare(before, play.memory())) fault(`${who}, seed ${seed}: painting changes the game`);
       }
     }
     const end = { ...play.head(), steps: play.steps };
@@ -119,7 +135,8 @@ const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length 
 const row = (cells) => console.log(cells.map((cell, i) => String(cell)[i ? "padStart" : "padEnd"](i ? 13 : 8)).join(""));
 row(["player", "games", "ended", "shortest", "middle", "longest", "low score", "middle", "high", "mark"]);
 for (const [who, count, most] of [
-  ["robot", isQuick ? 6 : 24, 4 * MINUTE],
+  ["robot", isQuick ? 8 : 40, 5 * MINUTE],
+  ["person", isQuick ? 15 : 60, 5 * MINUTE],
   ["nobody", isQuick ? 2 : 6, 3 * MINUTE],
   ["child", isQuick ? 6 : 30, 1.5 * MINUTE],
   ["storm", isQuick ? 6 : 30, MINUTE],
@@ -147,21 +164,22 @@ for (const who of ["robot", "storm"]) {
 // The calm version works too.
 game("robot", 3, isQuick ? 900 : 3600, { calm: 1 });
 
-// How long a step takes.
+// How long it takes. A slow phone needs about six times as long, and has 16 ms for both together.
 {
   const play = new Play(name, 9);
-  let [all, longest] = [0, 0];
-  for (let i = 0; i < 1800 && !play.head().over; i++) {
+  const took = { step: [], paint: [] };
+  while (play.steps < 1500 && !play.head().over) {
     const buttons = play.robot();
-    const before = performance.now();
+    const start = performance.now();
     play.step(...buttons);
-    const took = performance.now() - before;
-    all += took;
-    if (i > 200) longest = Math.max(longest, took);
+    const between = performance.now();
+    play.paint();
+    took.step.push(between - start);
+    took.paint.push(performance.now() - between);
   }
-  const each = all / play.steps;
-  console.log(`a step takes ${each.toFixed(2)} ms, the longest one ${longest.toFixed(1)} ms`);
-  if (each > 2.5) fault(`a step takes ${each.toFixed(1)} ms`);
+  const [step, paint] = [took.step, took.paint].map((list) => list.slice(200).reduce((a, b) => a + b, 0) / (list.length - 200));
+  console.log(`a step takes ${step.toFixed(3)} ms, and painting ${paint.toFixed(2)} ms`);
+  if (step + paint > 1.5) fault(`a step and its picture take ${(step + paint).toFixed(1)} ms, and 1.5 is the limit`);
 }
 
 // Pictures of a game of the robot.

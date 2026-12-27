@@ -8,13 +8,14 @@ They are written in [Blood](https://github.com/anomalyco/blood), a young program
 
 A game knows nothing about the page around it, and asks it for nothing. The page keeps the memory of the game, says which buttons are down, and gets a picture back, 60 times a second. Everything else belongs to the page: the title, the help, the sounds, the best score and the pause.
 
-Every file offers the same four functions:
+Every file offers the same five functions:
 
 | Function | What it does |
 |---|---|
 | `g_size()` | How many bytes of memory a game needs |
 | `g_new(game, seed, calm)` | Starts a game. The same seed always gives the same game. `calm` is 1 for visitors who want less movement |
-| `g_step(game, picture, bytes, buttons, x, y)` | One step of 1/60 of a second. `x` and `y` are where the mouse or the finger is |
+| `g_step(game, buttons, x, y)` | One step of 1/60 of a second. `x` and `y` are where the mouse or the finger is |
+| `g_paint(game, picture, bytes)` | Paints the picture. It never changes the game, so a slow computer can leave a picture out |
 | `g_robot(game)` | What a careful player would press now. The page uses it to show a game before somebody starts it, and the tests use it to see that a game can be played |
 
 **The picture** is 192 by 144 dots, with one letter for each dot. The letter is the colour, so a small picture in the code looks like what it shows. This one is a lamp:
@@ -36,6 +37,14 @@ A dot lets the ground show through. The 30 colours are in [`colours.json`](colou
 
 **The first words of the memory** are the same in every game: the score, whether it is over, and which sounds to play now. They are in [`kit/head.blood`](kit/head.blood).
 
+## The games
+
+| | |
+|---|---|
+| **Down to the Source** | Somebody wrote down a number. Follow it down through the archive, from copy to copy, to the page it came from. A lamp, a blotter, and ink that moves in the dark |
+
+More are on the way.
+
 ## What is where
 
 | Folder | What is in it |
@@ -55,6 +64,20 @@ node tools/play.mjs NAME
 ```
 
 The first line checks, tests and builds all games. The second one plays a finished file: the robot plays, nobody plays, somebody presses everything at once, and a finger goes around the picture. It stops at a fault, such as a game that goes on after its end, and it leaves a sheet of pictures in `out`.
+
+## Add a game
+
+Make a folder in `games` with these files:
+
+| File | What is in it |
+|---|---|
+| `package.blood` | The name of the game, and that it uses the kit |
+| `NAME.blood` | The rules: `g_size`, `g_new`, `g_step` and `g_robot` |
+| `NAME_art.blood` | What it looks like: `g_paint` and the small pictures |
+| `NAME_tests.blood` | What must be true whatever the seed, such as that every level can be won |
+| `about.json` | Its title, its help, the names of its buttons, and the moment for its cover |
+
+`games/source` is a good one to learn from. Then `node tools/list.mjs` puts it into the list for the page.
 
 ## Rules for a game
 

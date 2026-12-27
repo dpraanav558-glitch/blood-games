@@ -57,8 +57,12 @@ export class Play {
   }
 
   step(buttons = 0, x = 0, y = 0) {
-    this.game.g_step(this.state, this.picture, WIDE * HIGH, buttons, x, y);
+    this.game.g_step(this.state, buttons, x, y);
     this.steps += 1;
+  }
+
+  paint() {
+    this.game.g_paint(this.state, this.picture, WIDE * HIGH);
   }
 
   /** What a careful player would do now. */
@@ -77,6 +81,7 @@ export class Play {
   }
 
   image() {
+    this.paint();
     return this.bytes().slice(this.picture, this.picture + WIDE * HIGH);
   }
 

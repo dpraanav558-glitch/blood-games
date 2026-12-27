@@ -1,0 +1,98 @@
+// Tests of Down to the Source: whether an archive can be walked through, whatever the seed.
+
+namespace source
+
+/// How many steps from square to square it takes to get from one square of a room to each of the others.
+priv fn squares_from(room: Room, first: i32) -> [i32; 96] {
+    let far: [i32; 96] = [999; 96]
+    far[first.to_u64()] = 0
+    for _ in 0..60 {
+        for at in 0i32..96 {
+            if square(room, at % 12, at / 12) == '.' {
+                for bit in 0u32..4 {
+                    let cx: i32 = at % 12 + across(1 << bit)
+                    let cy: i32 = at / 12 + along(1 << bit)
+                    if cx >= 0 && cx < 12 && cy >= 0 && cy < 8 {
+                        let next: u64 = (cy * 12 + cx).to_u64()
+                        far[at.to_u64()] = kit.min(far[at.to_u64()], far[next] + 1)
+                    }
+                }
+            }
+        }
+    }
+    far
+}
+
+test "every square of every layout can be reached" {
+    let lost: i32 = 0
+    for layout in 0i32..8 {
+        for turn in 0i32..4 {
+            let room: Room = Room.default()
+            room.layout = layout + turn * 16
+            room.doors = 15
+            let far: [i32; 96] = squares_from(room, 3 * 12)
+            for at in 0i32..96 {
+                if square(room, at % 12, at / 12) == '.' && far[at.to_u64()] > 40 { lost += 1 }
+            }
+        }
+    }
+    assert lost == 0
+}
+
+test "the thread of every room leads to the source" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for floor in 1i32..16 {
+        g.floor = floor
+        make_floor(mut g)
+        let rooms: i32 = 0
+        let sources: i32 = 0
+        let cans: i32 = 0
+        for i in 0i32..9 {
+            let room: Room = g.rooms[i.to_u64()]
+            if room.is_there == 1 {
+                rooms += 1
+                let at: i32 = i
+                for _ in 0..9 {
+                    let thread: u32 = g.rooms[at.to_u64()].thread
+                    if thread != 0 {
+                        // The door is there, and it is there from the other side, too.
+                        assert g.rooms[at.to_u64()].doors & thread != 0
+                        at = beside(at, thread)
+                        assert g.rooms[at.to_u64()].doors & back(thread) != 0
+                    }
+                }
+                assert g.rooms[at.to_u64()].thing == LID
+                if room.thread == 0 { sources += 1 }
+                if room.thing == OIL { cans += 1 }
+                assert room.has_page == 1
+                assert square(room, room.page % 12, room.page / 12) == '.'
+                assert square(room, room.thing_at % 12, room.thing_at / 12) == '.'
+                assert room.page != room.thing_at
+            }
+        }
+        assert sources == 1 && cans > 0
+        assert rooms == kit.min(floor + 3, 8)
+        // The first room is a safe one.
+        assert g.rooms[g.here.to_u64()].blots == 0 && g.rooms[g.here.to_u64()].thread != 0
+    }
+}
+
+test "a player who does nothing loses nothing in the first room" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..900 { g_step(mut g, 0, 0, 0) }
+    assert g.hearts == HEARTS && g.head.over == 0 && g.head.score == 0
+}
+
+test "the robot finds the source of the first floor" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    let steps: i32 = 0
+    while g.floor == 1 && steps < 5400 {
+        let press: u32 = g_robot(g)
+        g_step(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+    assert g.floor == 2 && g.head.score > 200
+}

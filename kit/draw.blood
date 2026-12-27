@@ -29,12 +29,44 @@ pub fn fill(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) {
     }
 }
 
+/// A bar that shows how much there is: `part` of `whole` in the colour `c`, and the rest in `ground`.
+pub fn bar(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, part: i32, whole: i32, c: u8, ground: u8) {
+    // Something that is not empty shows at least one dot.
+    let long: i32 = if part < 1 { 0 } else { clamp(w * part / max(whole, 1), 1, w) }
+    fill(mut pic, x, y, w, h, ground)
+    fill(mut pic, x, y, long, h, c)
+}
+
 /// The four sides of a box.
 pub fn frame(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) {
     fill(mut pic, x, y, w, 1, c)
     fill(mut pic, x, y + h - 1, w, 1, c)
     fill(mut pic, x, y, 1, h, c)
     fill(mut pic, x + w - 1, y, 1, h, c)
+}
+
+/// A box with an edge and round corners: a card, a sign, a button.
+pub fn panel(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8, edge: u8) {
+    fill(mut pic, x + 1, y + 1, w - 2, h - 2, c)
+    fill(mut pic, x + 1, y, w - 2, 1, edge)
+    fill(mut pic, x + 1, y + h - 1, w - 2, 1, edge)
+    fill(mut pic, x, y + 1, 1, h - 2, edge)
+    fill(mut pic, x + w - 1, y + 1, 1, h - 2, edge)
+}
+
+/// How early each dot of a square of 4 by 4 changes its colour.
+const EARLY: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// A box that goes over from one colour on top to another one below, for skies and for water. Several of them on top of
+/// each other make a sunset.
+pub fn blend(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, above: u8, below: u8) {
+    for row in max(y, 0)..min(y + h, HIGH) {
+        let far: i32 = ((row - y) * 2 + 1) * 8 / max(h, 1)
+        for col in max(x, 0)..min(x + w, WIDE) {
+            let early: i32 = EARLY[((row & 3) * 4 + (col & 3)).to_u64()].to_i32()
+            pic[(row * WIDE + col).to_u64()] = if early < far { below } else { above }
+        }
+    }
 }
 
 /// A box of which every second dot is painted, like a chess board. Good for shadows and for things one can see through.
@@ -136,6 +168,25 @@ priv fn paint(mut pic: [u8], x: i32, y: i32, art: str, way: i32, from: u8, to: u
         } else {
             if c != '.' { dot(mut pic, col, row, if to != 0 && (from == 0 || c == from) { to } else { c }) }
             col += way
+        }
+    }
+}
+
+/// A small picture made to fit into a box of `w` by `h` dots, and made darker `dark` times: things that are far away, or
+/// that come nearer. All rows of `art` must be equally long.
+pub fn fit(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, art: str, dark: i32) {
+    if w < 1 || h < 1 { return }
+    let letters: [u8] = art
+    let across: i32 = wide(art)
+    let down: i32 = (letters.len().to_i32() + 1) / (across + 1)
+    for row in max(y, 0)..min(y + h, HIGH) {
+        let from: i32 = (row - y) * down / h * (across + 1)
+        for col in max(x, 0)..min(x + w, WIDE) {
+            let c: u8 = letters[(from + (col - x) * across / w).to_u64()]
+            if c != '.' {
+                for _ in 0..dark { c = darker(c) }
+                pic[(row * WIDE + col).to_u64()] = c
+            }
         }
     }
 }

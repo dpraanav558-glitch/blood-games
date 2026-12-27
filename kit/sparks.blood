@@ -2,7 +2,7 @@
 
 namespace kit
 
-@derive(Copy)
+@derive(Copy, Default)
 @repr(C)
 pub struct Spark {
     /// In 1/256 of a dot.
@@ -16,18 +16,21 @@ pub struct Spark {
 }
 
 /// Room for 32 sparks. When it is full, the oldest one makes room.
+@derive(Default)
 @repr(C)
 pub struct Sparks {
     next: i32
     /// How much faster they fall with every step, in 1/256 of a dot. 0 lets them float.
     pub weight: i32
-    list: [Spark; 32]
+    list: [Spark; 32] = [no_spark(); 32]
 }
+
+fn no_spark() -> Spark { Spark.default() }
 
 pub fn Sparks.start(mut s: Sparks, weight: i32) {
     s.next = 0
     s.weight = weight
-    for one in mut s.list { one = Spark { x: 0, y: 0, vx: 0, vy: 0, left: 0, colour: 0 } }
+    for one in mut s.list { one = Spark.default() }
 }
 
 /// `count` sparks fly off in all directions from a place in dots. `speed` is in 1/256 of a dot: 256 is lively.
@@ -47,8 +50,8 @@ pub fn Sparks.burst(mut s: Sparks, mut h: Head, x: i32, y: i32, count: i32, spee
     }
 }
 
-/// Moves the sparks and paints them.
-pub fn Sparks.fly(mut s: Sparks, mut pic: [u8]) {
+/// Moves the sparks. For `g_step`.
+pub fn Sparks.step(mut s: Sparks) {
     let weight: i32 = s.weight
     for one in mut s.list {
         if one.left > 0 {
@@ -56,6 +59,13 @@ pub fn Sparks.fly(mut s: Sparks, mut pic: [u8]) {
             one.x += one.vx
             one.y += one.vy
             one.vy += weight
+        }
+    }
+}
+
+pub fn Sparks.paint(s: Sparks, mut pic: [u8]) {
+    for one in s.list {
+        if one.left > 0 {
             let size: i32 = if one.left > 12 { 2 } else { 1 }
             fill(mut pic, one.x >> 8, one.y >> 8, size, size, one.colour.to_u8())
         }
@@ -63,7 +73,7 @@ pub fn Sparks.fly(mut s: Sparks, mut pic: [u8]) {
 }
 
 /// A number that floats up from where the points were won. The newest one takes the place of the one before.
-@derive(Copy)
+@derive(Copy, Default)
 @repr(C)
 pub struct Floating {
     x: i32
@@ -73,16 +83,22 @@ pub struct Floating {
     colour: u32
 }
 
-pub fn Floating.start(mut f: Floating) { f.left = 0 }
+pub fn Floating.start(mut f: Floating) { f = Floating.default() }
 
 pub fn Floating.show(mut f: Floating, x: i32, y: i32, n: i32, colour: u8) {
     f = Floating { x: clamp(x, 10, WIDE - 11), y, n, left: 45, colour: colour.to_u32() }
 }
 
-pub fn Floating.fly(mut f: Floating, mut pic: [u8]) {
+/// For `g_step`.
+pub fn Floating.step(mut f: Floating) {
     if f.left > 0 {
         f.left -= 1
         if f.left & 1 == 0 { f.y -= 1 }
+    }
+}
+
+pub fn Floating.paint(f: Floating, mut pic: [u8]) {
+    if f.left > 0 {
         // A dark edge, so that it can be read on every ground.
         small_number_mid(mut pic, f.x + 1, f.y + 1, f.n, 'k')
         small_number_mid(mut pic, f.x, f.y, f.n, f.colour.to_u8())
