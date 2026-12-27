@@ -1,0 +1,283 @@
+// How the langur swings and flies. The game, its generator and the robot all use the same steps, so the robot can look
+// ahead, and a grove is only made of ways that can be flown.
+
+namespace roots
+
+/// Places and speeds are in 1/256 of a dot.
+const ONE: i32 = 256
+const PULL: i32 = 14
+/// Where the river begins, and the shortest and the longest that he holds a root, in dots.
+const WATER: i32 = 122
+const SHORT: i32 = 26
+const LONG: i32 = 60
+/// From his hands to the middle of him.
+const MIDDLE: i32 = 7
+/// How far a boat goes to and fro, and how big a wheel is.
+const DRIFT: i32 = 14
+const SPOKE: i32 = 18
+/// Steps that a warning takes, and a gust.
+const WARNS: i32 = 70
+const BLOWS: i32 = 90
+
+// What can happen in a step.
+const CAUGHT: i32 = 1
+const LET_GO: i32 = 2
+const TORN: i32 = 3
+const STUNG: i32 = 4
+const BUMPED: i32 = 5
+const PUSHED: i32 = 6
+const FELL: i32 = 7
+
+/// The langur. (`x`, `y`) is where his hands are.
+@derive(Copy, Default)
+@repr(C)
+pub struct Body {
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    /// The root in his hand, or -1, and the one before. A wheel has three roots, and `spoke` says which.
+    held: i32
+    last: i32
+    spoke: i32
+    /// How much of the root is above his hands, and how long he has had it.
+    long: i32
+    worn: i32
+    /// Steps in which he cannot take a root, and steps since he let go.
+    dazed: i32
+    flown: i32
+    /// What he flew into.
+    hit: i32
+}
+
+/// A wave that goes on evenly. A whole turn is 65536, and the answer goes from -256 to 256.
+fn wave(angle: i32) -> i32 {
+    let at: i32 = (angle >> 8) & 255
+    let part: i32 = angle & 255
+    (kit.sin(at) * (256 - part) + kit.sin(at + 1) * part) >> 8
+}
+
+/// Where a root grows, now.
+fn anchor(g: Game, i: i32, spoke: i32, time: i32) -> (i32, i32) {
+    let r: Root = g.roots[i.to_u64()]
+    if r.kind == BOATS { return (r.x * ONE + wave(r.phase + time * 260) * DRIFT, r.y * ONE + wave(time * 700)) }
+    if r.kind == WHEELS {
+        let turn: i32 = r.phase + time * 230 + spoke * 21845
+        return (r.x * ONE + wave(turn) * SPOKE, r.y * ONE + wave(turn + 16384) * SPOKE)
+    }
+    (r.x * ONE, r.y * ONE)
+}
+
+/// The wind: below 0 to the left, above 0 to the right. Before it blows, the leaves show its direction.
+fn wind(g: Game, time: i32) -> i32 {
+    if !g.plan.has(GUSTS) { return 0 }
+    let whole: i32 = g.plan.still + WARNS + BLOWS
+    if time % whole < g.plan.still + WARNS { 0 } else { gust_way(g, time) * g.plan.gust }
+}
+
+/// The way of the gust that blows or comes next.
+fn gust_way(g: Game, time: i32) -> i32 {
+    if kit.hash(time / (g.plan.still + WARNS + BLOWS) * 7 + g.level()) % 5 < 2 { 1 } else { -1 }
+}
+
+/// One step. `holds` is whether he wants a root in his hand. The answer is what happened.
+fn swing_on(g: Game, mut b: Body, holds: bool, time: i32) -> i32 {
+    let what: i32 = glide(g, mut b, holds, time)
+    if what == FELL { return FELL }
+    let hit: i32 = bump(g, mut b, time)
+    if hit > 0 { hit } else { what }
+}
+
+/// The same in an empty grove, for the generator.
+fn glide(g: Game, mut b: Body, holds: bool, time: i32) -> i32 {
+    let what: i32 = if b.held >= 0 { swing(g, mut b, holds, time) } else { fly(g, mut b, holds, time) }
+    if b.y <= WATER * ONE { return what }
+    b.held = -1
+    FELL
+}
+
+fn swing(g: Game, mut b: Body, holds: bool, time: i32) -> i32 {
+    let root: Root = g.roots[b.held.to_u64()]
+    b.worn += 1
+    if !holds { return let_go(mut b, LET_GO) }
+    if root.kind == THIN && b.worn > g.plan.wear { return let_go(mut b, TORN) }
+    let top: (i32, i32) = anchor(g, b.held, b.spoke, time)
+    // He climbs until he hangs well. After that wet hands slip down again.
+    if b.long > LONG * ONE && (b.worn < 80 || !g.plan.has(RAIN)) {
+        b.long -= 128
+    } else {
+        if g.plan.has(RAIN) { b.long += g.plan.slip }
+        // On a short root he would hardly swing, so he lets himself down a little.
+        if b.long < 44 * ONE { b.long += 90 }
+    }
+    b.vy += PULL
+    b.vx += wind(g, time) / 2
+    let dx: i32 = b.x + b.vx - top.0
+    let dy: i32 = b.y + b.vy - top.1
+    let far: i32 = kit.max(kit.length(dx, dy), ONE)
+    if root.kind == SPRINGY {
+        // It gives way to the weight, and pulls back the more the longer it gets.
+        let pull: i32 = kit.clamp(far - b.long, -8 * ONE, 20 * ONE) / 80
+        b.vx -= dx * pull / far + b.vx / 256
+        b.vy -= dy * pull / far + b.vy / 256
+        let most: i32 = b.long + 20 * ONE
+        b.x = top.0 + (if far > most { dx * most / far } else { dx })
+        b.y = top.1 + (if far > most { dy * most / far } else { dy })
+    } else {
+        let x: i32 = top.0 + dx * b.long / far
+        let y: i32 = top.1 + dy * b.long / far
+        b.vx = x - b.x
+        b.vy = y - b.y
+        b.x = x
+        b.y = y
+    }
+    // He swings his legs, so nobody ever hangs still, but only up to a certain height.
+    let speed: i32 = kit.length(b.vx, b.vy)
+    let have: i32 = speed * speed / 2 + PULL * (top.1 + b.long - b.y)
+    let wanted: i32 = PULL * b.long / 100 * 56
+    if have < wanted {
+        if speed > 30 {
+            b.vx += b.vx * 3 / speed
+            b.vy += b.vy * 3 / speed
+        } else {
+            b.vx += if b.x > top.0 { -3 } else { 3 }
+        }
+    } else {
+        if have > wanted + wanted / 3 {
+            b.vx -= b.vx / 64
+            b.vy -= b.vy / 64
+        }
+    }
+    slow_down(mut b)
+    0
+}
+
+fn slow_down(mut b: Body) {
+    b.vx = kit.clamp(b.vx, -900, 900)
+    b.vy = kit.clamp(b.vy, -900, 900)
+}
+
+fn let_go(mut b: Body, why: i32) -> i32 {
+    b.last = b.held
+    b.held = -1
+    b.flown = 0
+    // His hand needs a moment before it can take the next one.
+    b.dazed = 6
+    if why == LET_GO && b.vx > 0 && b.vy < 0 {
+        // A little hop for a good moment.
+        b.vy -= 30
+    }
+    why
+}
+
+fn fly(g: Game, mut b: Body, holds: bool, time: i32) -> i32 {
+    b.flown += 1
+    b.vy += PULL
+    b.vx += wind(g, time)
+    slow_down(mut b)
+    b.x += b.vx
+    b.y += b.vy
+    if b.y < 24 * ONE {
+        b.y = 24 * ONE
+        b.vy = kit.max(b.vy, 0)
+    }
+    if b.dazed > 0 {
+        b.dazed -= 1
+        return 0
+    }
+    if !holds { return 0 }
+    let next: (i32, i32) = in_reach(g, b, time)
+    if next.0 < 0 { return 0 }
+    b.held = next.0
+    b.last = next.0
+    b.spoke = next.1
+    b.worn = 0
+    let top: (i32, i32) = anchor(g, next.0, next.1, time)
+    let dx: i32 = b.x - top.0
+    let dy: i32 = b.y - top.1
+    let far: i32 = kit.max(kit.length(dx, dy), ONE)
+    b.long = kit.max(far, SHORT * ONE)
+    if g.roots[b.held.to_u64()].kind == SPRINGY { b.long = kit.max(b.long - 12 * ONE, SHORT * ONE) }
+    // Most of his speed goes into the swing.
+    let along: i32 = (b.vx * (dy / 16) - b.vy * (dx / 16)) / (far / 16)
+    let speed: i32 = kit.length(b.vx, b.vy) * 7 / 8
+    let fast: i32 = if kit.abs(along) > speed { along } else { if along < -120 { -speed } else { speed } }
+    b.vx = dy * fast / far
+    b.vy = -dx * fast / far
+    CAUGHT
+}
+
+/// The root that he would take now, and which one of a wheel. (-1, 0) when none is near enough.
+fn in_reach(g: Game, b: Body, time: i32) -> (i32, i32) {
+    let best: i32 = -1
+    let which: i32 = 0
+    let near: i32 = g.plan.reach * ONE + 1
+    for i in kit.max(b.last - 1, 0)..kit.min(b.last + 5, g.count) {
+        let r: Root = g.roots[i.to_u64()]
+        if r.torn == 0 {
+            for spoke in 0i32..(if r.kind == WHEELS { 3 } else { 1 }) {
+                let top: (i32, i32) = anchor(g, i, spoke, time)
+                let dx: i32 = b.x - top.0
+                let dy: i32 = b.y - top.1
+                if dx < 6 * ONE && dx > -100 * ONE && dy > 14 * ONE && top.1 + SHORT * ONE < WATER * ONE {
+                    let far: i32 = kit.length(dx, dy)
+                    if far < near {
+                        near = far
+                        best = i
+                        which = spoke
+                    }
+                }
+            }
+        }
+    }
+    (best, which)
+}
+
+/// Looks for something in his way, and says what it was.
+fn bump(g: Game, mut b: Body, time: i32) -> i32 {
+    let x: i32 = b.x / ONE
+    let y: i32 = b.y / ONE + MIDDLE
+    for i in kit.max(b.last - 1, 0)..kit.min(b.last + 4, g.count) {
+        let one: Gap = g.gaps[i.to_u64()]
+        if one.kind != 0 && one.awake == 0 && kit.abs(one.x - x) < 40 {
+            let at: i32 = trouble_x(g, i, time)
+            if from_trouble(one, at, x, y) < size_of(one.kind) {
+                b.hit = i
+                return meet(mut b, one, x - at, y - one.y)
+            }
+        }
+    }
+    0
+}
+
+fn meet(mut b: Body, one: Gap, dx: i32, dy: i32) -> i32 {
+    if one.kind == BRANCHES {
+        // It throws him back, but his hand stays where it is.
+        let is_end: bool = kit.abs(dx) < 7 && (if one.is_low == 1 { dy < 0 } else { dy > 0 })
+        if is_end && b.held < 0 {
+            // From the top of a stump he hops on.
+            b.vy = if one.is_low == 1 { -kit.abs(b.vy) / 2 - 170 } else { kit.abs(b.vy) / 2 + 40 }
+        } else {
+            let away: i32 = if dx < 0 { -1 } else { 1 }
+            b.vx = away * (kit.abs(b.vx) / 2 + 60)
+            if b.held >= 0 { b.vy = b.vy / 2 }
+            if b.held < 0 { b.dazed = 10 }
+        }
+        b.x += b.vx
+        return BUMPED
+    }
+    b.held = -1
+    b.flown = 0
+    if one.kind == HIVES {
+        b.vx = -b.vx / 4
+        b.vy = 60
+        b.dazed = 24
+        return STUNG
+    }
+    // An owl pushes him away from itself.
+    let far: i32 = kit.max(kit.length(dx, dy), 1)
+    b.vx = dx * 380 / far
+    b.vy = dy * 300 / far
+    b.dazed = 16
+    PUSHED
+}

@@ -1,0 +1,517 @@
+// What Root to Root looks like: a shadow theatre. A lamp burns behind a cloth, and everything in front of it is cut from
+// dark leather, with holes and slits through which the light shines.
+//
+// The cloth and the scenery are here. roots_puppets.blood has the figures, roots_signs.blood the words.
+
+namespace roots
+
+/// Where the light of the lamp is brightest.
+const LAMP_X: i32 = 92
+const LAMP_Y: i32 = 70
+/// The height of the leather strip on top.
+const TOP: i32 = 12
+/// Where he sits in the fig tree: so far behind the goal, and so high.
+const SEAT_X: i32 = 24
+const SEAT_Y: i32 = 90
+
+/// A lamp for every eight groves: six rings of light from the middle to the edge, the far and the near scenery, the light
+/// in words and holes, a piece of coloured film, and the land far away.
+const LAMPS: [[u8; 11]; 13] = [
+    b"zzayOoEFzRF", b"wqqPpJJVqRV", b"wccsbbiQcYV", b"wjjhGvvfjYf", b"ZZAAJJVQZOb", b"zaapporuaYt", b"wNNsIIIUNOb",
+    b"wzYYyHHtzRt", b"lecegbbicOd", b"zaSSTTtuaRE", b"zYyOOErmYCm", b"WZcsBBiQZMV", b"WzzYaPJVzRV",
+]
+/// How far out the rings go. The last one fills the rest.
+const RINGS: [i32; 5] = [16, 32, 50, 68, 88]
+
+/// Everything that the painting of one picture needs to know.
+@derive(Copy, Default)
+@repr(C)
+pub struct Stage {
+    /// The left edge of the picture in the grove, in dots.
+    view: i32
+    time: i32
+    lamp: i32
+    /// 256 while the lamp burns, 0 when it is dark.
+    light: i32
+    /// The colour of the leather. In the dark one can only guess where it is.
+    ink: u8
+    far: u8
+    near: u8
+    lit: u8
+    film: u8
+    land: u8
+}
+
+/// The lamp of a grove. After the last one they come again, in another order.
+fn lamp_of(level: i32) -> i32 {
+    if level <= kit.LEVELS { kit.chapter(level) } else { (kit.hash(level) % 13).to_i32() }
+}
+
+fn stage(g: Game) -> Stage {
+    let lamp: i32 = lamp_of(g.grove)
+    let look: [u8; 11] = LAMPS[lamp.to_u64()]
+    let light: i32 = light(g)
+    Stage {
+        view: g.view >> 8
+        time: g.head.time.to_i32() & 0xFFFFFF
+        lamp
+        light
+        ink: if light == 0 { 'x' } else { 'K' }
+        far: look[6]
+        near: look[7]
+        lit: look[8]
+        film: look[9]
+        land: look[10]
+    }
+}
+
+/// How bright the lamp is. A flickering one goes out now and then, and comes back.
+fn light(g: Game) -> i32 {
+    if !g.plan.has(FLICKER) || g.phase != SWINGING { return 256 }
+    let t: i32 = g.time % (g.plan.dark + 280) - 240
+    let shade: i32 = if t < 0 { 256 } else { if t < 16 { 256 - t * 16 } else { kit.clamp((t - 16 - g.plan.dark) * 13, 0, 256) } }
+    // Nothing goes dark at once for somebody who wants it calm.
+    if g.head.calm == 1 { kit.max(shade, 150) } else { shade }
+}
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    let s: Stage = stage(g)
+    if g.phase == SCENE {
+        paint_scene(g, mut pic, s)
+        return
+    }
+    paint_cloth(mut pic, s)
+    if g.goal - s.view < 230 { paint_shine(mut pic, s, g.goal + 46 - s.view, 56, 40) }
+    if s.light > 0 {
+        paint_far(mut pic, s)
+        paint_pillars(mut pic, s)
+    }
+    if g.plan.has(GUSTS) { paint_wind(g, mut pic, s) }
+    paint_tree(g, mut pic, s)
+    paint_roots(g, mut pic, s)
+    paint_crown(g, mut pic, s)
+    paint_river(mut pic, s, 0)
+    for i in 0i32..g.count {
+        let one: Gap = g.gaps[i.to_u64()]
+        if one.kind != 0 && kit.abs(one.x - s.view - 96) < 130 { paint_trouble(g, mut pic, s, i) }
+    }
+    paint_figs(g, mut pic, s)
+    if g.moth == 1 { paint_moth(mut pic, (g.moth_x >> 8) - s.view, moth_y(g), s.time) }
+    if g.plan.has(ARMS) { paint_friend(g, mut pic, s) }
+    paint_hero(g, mut pic, s)
+    paint_river(mut pic, s, 1)
+    paint_river(mut pic, s, 2)
+    if g.plan.has(RAIN) { paint_rain(mut pic, s) }
+    if s.lamp == 2 || s.lamp == 11 { paint_fireflies(mut pic, s) }
+    paint_ring(g, mut pic, s)
+    g.sparks.paint(mut pic)
+    // On the way back the whole stage is turned around.
+    if g.plan.has(BACK) { turn_around(mut pic) }
+    if g.shaking > 0 && g.head.calm == 0 { kit.shake(mut pic, kit.cos(s.time * 90) / 110, 0) }
+    paint_signs(g, mut pic, s)
+}
+
+fn turn_around(mut pic: [u8]) {
+    for row in 0..144 {
+        for col in 0..96 {
+            let a: u64 = row * 192 + col
+            let b: u64 = row * 192 + 191 - col
+            let c: u8 = pic[a]
+            pic[a] = pic[b]
+            pic[b] = c
+        }
+    }
+}
+
+/// The light on the cloth, in clean rings.
+fn paint_cloth(mut pic: [u8], s: Stage) {
+    let look: [u8; 11] = LAMPS[s.lamp.to_u64()]
+    for y in 0i32..kit.HIGH {
+        kit.fill(mut pic, 0, y, kit.WIDE, 1, if s.light < 140 { 'K' } else { look[5] })
+        for i in 0i32..5 {
+            let k: i32 = 4 - i
+            let r: i32 = RINGS[k.to_u64()] * s.light / 256
+            let rest: i32 = r * r + r / 2 - (y - LAMP_Y) * (y - LAMP_Y)
+            if rest > 0 {
+                let half: i32 = kit.root(rest * 25 / 16)
+                kit.fill(mut pic, LAMP_X - half, y, half * 2 + 1, 1, look[k.to_u64()])
+            }
+        }
+    }
+}
+
+const PALM: str = """
+    ....###....###....
+    ..#######.#####...
+    .###..#######.###.
+    ##...########...##
+    #...###.##.###...#
+    ...##...##...##...
+    ..##....##....##..
+    ..#.....##.....#..
+    .......##.........
+    .......##.........
+    .......##.........
+    ......##..........
+    ......##..........
+    ......##..........
+    ......##..........
+    ......###.........
+    ......###.........
+    .....####.........
+    .....####.........
+    """
+
+const ROUND_TREE: str = """
+    ......#####......
+    ....####.####....
+    ...##.#####.##...
+    ..#####.#.#####..
+    .###.#######.###.
+    .#######.#######.
+    ###.###...###.###
+    ####.#######.####
+    ######.###.######
+    .###.#######.###.
+    ..####.###.####..
+    ....###.#.###....
+    .......###.......
+    .......###.......
+    .......###.......
+    .......###.......
+    ......#####......
+    """
+
+const HUT: str = """
+    .........##.........
+    .......######.......
+    .....##########.....
+    ...######..######...
+    .######..##..######.
+    ####################
+    ..################..
+    ..###..#####..####..
+    ..###..#####..####..
+    ..##########..####..
+    ..##########..####..
+    .##################.
+    ..##...##...##...#..
+    ..##...##...##...#..
+    ..##...##...##...#..
+    ..##...##...##...#..
+    """
+
+const REED: str = """
+    ....#......
+    ...###.....
+    ...###..#..
+    ...###.###.
+    .#..#..###.
+    ###.#..###.
+    ###.#...#..
+    ###.#...#.#
+    .#..#..##.#
+    .##.##.#.##
+    ..#..#.#.#.
+    ..#..#.#.#.
+    ..##.#.###.
+    ...#.###...
+    """
+
+const CRANE: str = """
+    ..........###..
+    .........#..###
+    .........#.....
+    ....######.....
+    ..########.....
+    ####.####......
+    .###..##.......
+    ....#.#........
+    ....#.#........
+    ....#..#.......
+    ....#...#......
+    ....#..........
+    ....#..........
+    """
+
+const MILL: str = """
+    ##.......##
+    .##.....##.
+    ..##...##..
+    ...##.##...
+    ....###....
+    ...##.##...
+    ..#######..
+    .##.###.##.
+    ##..###..##
+    ...#####...
+    ...##.##...
+    ...##.##...
+    ..#######..
+    ..###.###..
+    ..###.###..
+    ..#######..
+    """
+
+const LANTERN: str = """
+    ....#....
+    ....#....
+    ...###...
+    .#######.
+    ##.#.#.##
+    ##.#.#.##
+    ##.#.#.##
+    ##.#.#.##
+    .#######.
+    ...###...
+    ..#.#.#..
+    ..#.#.#..
+    """
+
+const CLOUD: str = """
+    .........######...........
+    ......###......###........
+    ....##...####.....##.###..
+    ..##...##....##....##...#.
+    .#....#........#.......#.#
+    #.....#...##...#........#.
+    #......###..###.........#.
+    .########################.
+    """
+
+/// How high the land behind the river is at a place.
+fn land(lamp: i32, x: i32) -> i32 {
+    match lamp {
+        4 | 11 => {
+            // Peaks, one behind the other.
+            let a: i32 = kit.abs(kit.around(x, 96) - 48)
+            let b: i32 = kit.abs(kit.around(x + 30, 62) - 31)
+            kit.max(52 - a, 34 - b)
+        }
+        3 | 5 | 8 => 8 + kit.sin(x) / 90
+        _ => 16 + kit.sin(x * 2) / 34 + kit.sin(x * 3 + 60) / 60
+    }
+}
+
+/// Land far away, with what stands on it. It goes by slowly.
+fn paint_far(mut pic: [u8], s: Stage) {
+    let at: i32 = s.view / 5
+    if s.lamp == 2 || s.lamp == 11 {
+        // A moon, cut in two halves.
+        let x: i32 = 132 - at / 8
+        kit.disc(mut pic, x, 44, 13, s.lit)
+        for i in 0i32..4 { kit.fill(mut pic, x - 9 + i * 3, 36 + i * 5, 12, 1, s.land) }
+    }
+    for x in 0i32..kit.WIDE {
+        let high: i32 = land(s.lamp, x + at)
+        kit.fill(mut pic, x, WATER - high, 1, high + 4, s.land)
+        // A slit along the ridge, so that one sees that it is cut from leather.
+        if (x + at) % 7 < 5 { kit.dot(mut pic, x, WATER - high + 4, s.lit) }
+    }
+    let art: str = match s.lamp {
+        0 | 7 => PALM
+        1 | 4 | 12 => ROUND_TREE
+        2 | 6 => HUT
+        3 | 8 => CLOUD
+        5 => REED
+        9 => MILL
+        10 => LANTERN
+        _ => PALM
+    }
+    let step: i32 = if s.lamp == 5 || s.lamp == 10 { 34 } else { 58 }
+    let first: i32 = at / step
+    for i in first..first + 8 {
+        let x: i32 = i * step - at + (kit.hash(i * 3 + 1) % 16).to_i32()
+        let ground: i32 = WATER - land(s.lamp, x + at + 8)
+        match s.lamp {
+            3 => {
+                // Bamboo, with a gap at every knot.
+                for k in 0i32..3 {
+                    let stem: i32 = x + k * 9 + (kit.hash(i * 5 + k) % 5).to_i32()
+                    for j in 0i32..10 { kit.fill(mut pic, stem, WATER - 4 - j * 11, 2 + (k & 1), 10, s.land) }
+                    for j in 0i32..4 { kit.line(mut pic, stem, 40 + j * 14 + k * 5, stem + 8 - (j & 1) * 15, 36 + j * 14 + k * 5, s.land) }
+                }
+            }
+            8 => kit.shape(mut pic, x, 26 + (kit.hash(i) % 22).to_i32(), CLOUD, 1, s.land)
+            10 => {
+                kit.shape(mut pic, x, ground - 12, REED, 1, s.land)
+                kit.shape(mut pic, x + 14, 40 + (kit.hash(i) % 20).to_i32(), LANTERN, 1, s.land)
+            }
+            11 => {}
+            _ => {
+                kit.shape(mut pic, x, ground - rows_of(art) + 2, art, if kit.hash(i) & 1 == 0 { 1 } else { -1 }, s.land)
+                if s.lamp == 5 && i % 3 == 0 { kit.shape(mut pic, x + 14, ground - 11, CRANE, 1, s.land) }
+            }
+        }
+    }
+}
+
+/// How many rows a small picture has.
+fn rows_of(art: str) -> i32 { (art.len().to_i32() + 1) / (kit.wide(art) + 1) }
+
+/// The pillars of the old tree, nearer than the land: grown together from many roots, with long slits between them.
+fn paint_pillars(mut pic: [u8], s: Stage) {
+    let at: i32 = s.view / 2
+    let first: i32 = at / 92
+    for i in first - 1..first + 4 {
+        let seed: i32 = (kit.hash(i * 11 + 5) % 97).to_i32()
+        let mid: i32 = i * 92 + seed % 40 - at
+        let wide: i32 = 5 + seed % 4
+        for y in TOP..WATER + 2 {
+            // Wide at the foot and at the crown.
+            let foot: i32 = kit.max(y - 96, 0) / 3 + kit.max(40 - y, 0) / 3
+            let bend: i32 = kit.sin(y + seed) / 100
+            for x in mid - wide - foot + bend..mid + wide + foot + bend + 1 {
+                let slit: i32 = kit.around(x - mid - bend, 5)
+                let is_cut: bool = slit == 2 && (y + (x - mid) * 7 + seed) % 23 < 15
+                if !is_cut { kit.dot(mut pic, x, y, s.far) }
+            }
+        }
+    }
+}
+
+/// How deep the crown hangs at a place: the branch goes from root to root.
+fn crown_y(g: Game, x: i32) -> i32 {
+    let left_x: i32 = -40
+    let left_y: i32 = 24
+    for i in 0i32..g.count + 1 {
+        let is_end: bool = i == g.count
+        let r: Root = if is_end { no_root() } else { g.roots[i.to_u64()] }
+        let right_x: i32 = if is_end { g.goal + 60 } else { r.x }
+        let right_y: i32 = if is_end || is_moving(r.kind) { 18 } else { r.y }
+        if x <= right_x {
+            let part: i32 = (x - left_x) * 128 / kit.max(right_x - left_x, 1)
+            // Slowly away from one root and slowly on to the next.
+            return left_y + (right_y - left_y) * (256 - kit.cos(part)) / 512
+        }
+        left_x = right_x
+        left_y = right_y
+    }
+    left_y
+}
+
+/// Leaves cut out of the crown, in pairs, each with its rib.
+const CUT_LEAVES: [[u8; 22]; 9] = [
+    b"##....################",
+    b"##.#...#########...###",
+    b"##..#...######...#.###",
+    b"##...#...####...#..###",
+    b"###...#..####..#...###",
+    b"####...#.####.#...####",
+    b"#####....####....#####",
+    b"#######.######.#######",
+    b"######################",
+]
+
+/// Whether a place in the crown is leather. Through the leaves that are cut out of it the light shines.
+fn is_leather(x: i32, y: i32) -> bool {
+    let row: i32 = kit.around(y, 18)
+    CUT_LEAVES[(row % 9).to_u64()][kit.around(x + row / 9 * 11, 22).to_u64()] == '#'
+}
+
+/// Half the width of a leaf that hangs, in each of its rows.
+const LEAF: [i32; 8] = [1, 3, 4, 4, 3, 2, 1, 0]
+
+/// The crown of the banyan, from which the roots hang.
+fn paint_crown(g: Game, mut pic: [u8], s: Stage) {
+    for x in 0i32..kit.WIDE {
+        let at: i32 = x + s.view
+        let deep: i32 = crown_y(g, at)
+        // Only whole leaves are cut out, so the edge of the crown stays strong.
+        let last: i32 = crown_y(g, at - kit.around(at, 11) + 5) - 12
+        for y in TOP..deep - 2 {
+            if y - kit.around(y, 9) > last || is_leather(at, y) { kit.dot(mut pic, x, y, s.ink) }
+        }
+        kit.fill(mut pic, x, deep - 3, 1, 4 + (kit.sin(at * 9) >> 7), s.ink)
+    }
+    // Single leaves hang down from it.
+    for i in s.view / 13..s.view / 13 + 16 {
+        let seed: i32 = (kit.hash(i) % 64).to_i32()
+        let x: i32 = i * 13 + seed % 6
+        if seed > 14 {
+            let y: i32 = crown_y(g, x) + 1
+            for row in 0i32..8 {
+                let half: i32 = LEAF[row.to_u64()] - (seed & 1)
+                if half >= 0 { kit.fill(mut pic, x - s.view - half + (seed >> 4 & 1) * row / 3, y + row, half * 2 + 1, 1, s.ink) }
+            }
+        }
+    }
+}
+
+/// Three rows of waves that slide past each other. Each wave is a disc with two rings cut out of it.
+fn paint_river(mut pic: [u8], s: Stage, row: i32) {
+    let c: u8 = if s.light == 0 { if row == 2 { 'x' } else { 'K' } } else { if row == 0 { s.far } else { if row == 1 { s.near } else { 'K' } } }
+    let r: i32 = 9 + row
+    let base: i32 = WATER - 1 + row * 7
+    let slide: i32 = s.view * (2 + row) / 3 + (if row == 1 { -s.time / 5 } else { s.time / (9 - row) })
+    let bob: i32 = kit.sin(s.time * (2 + row) + row * 80) / 200
+    let light: u8 = if s.light < 140 { 'x' } else { if row == 2 { s.near } else { s.lit } }
+    for y in base..kit.min(base + r + 4, kit.HIGH) {
+        for x in 0i32..kit.WIDE {
+            let dx: i32 = kit.around(x + slide, r * 2) - r
+            let dy: i32 = y - base - r + bob
+            let far: i32 = dx * dx + dy * dy
+            if far <= r * r || dy > 0 {
+                let is_cut: bool = (far > (r - 4) * (r - 4) && far <= (r - 3) * (r - 3)) || (far > (r - 7) * (r - 7) && far <= (r - 6) * (r - 6))
+                kit.dot(mut pic, x, y, if is_cut && dy <= 0 { light } else { c })
+            }
+        }
+    }
+}
+
+/// Fireflies: points of light that come and go.
+fn paint_fireflies(mut pic: [u8], s: Stage) {
+    for i in 0i32..9 {
+        let t: i32 = s.time + i * 71
+        let x: i32 = kit.around(i * 47 + kit.sin(t / 3 + i * 30) / 14 - s.view / 3, 200) - 4
+        let y: i32 = 50 + (i * 29) % 62 + kit.sin(t / 2) / 32
+        if kit.sin(t * 2) > -60 {
+            kit.dot(mut pic, x, y, 'Y')
+            if kit.sin(t * 2) > 120 {
+                kit.fill(mut pic, x - 1, y, 3, 1, 'Y')
+                kit.fill(mut pic, x, y - 1, 1, 3, 'Y')
+            }
+        }
+    }
+}
+
+/// Before a gust its leaves come by slowly, and then they fly.
+fn paint_wind(g: Game, mut pic: [u8], s: Stage) {
+    let whole: i32 = g.plan.still + WARNS + BLOWS
+    let t: i32 = g.time % whole - g.plan.still
+    if t < 0 || g.phase != SWINGING { return }
+    let way: i32 = gust_way(g, g.time)
+    let is_strong: bool = t >= WARNS
+    // The way they have gone: one dot in a step, and later three.
+    let gone: i32 = if is_strong { WARNS + (t - WARNS) * 3 } else { t }
+    for i in 0i32..(if is_strong { 14 } else { 7 }) {
+        let x: i32 = kit.around(i * 61 + way * gone, 212) - 10
+        let y: i32 = 42 + (i * 29) % 73 + kit.sin(gone * 3 + i * 40) / 60
+        kit.facing(mut pic, x, y, if (gone / 6 + i) & 1 == 0 { LEAF_FLAT } else { LEAF_UP }, way)
+        if is_strong { kit.fill(mut pic, if way > 0 { x - 12 } else { x + 9 }, y + 2, 9, 1, s.near) }
+    }
+}
+
+const LEAF_FLAT: str = """
+    ..KKK..
+    KKKKKK.
+    KK..KKK
+    .KKKK..
+    """
+const LEAF_UP: str = """
+    ..KK..
+    .KKK..
+    .K.K..
+    .KKK..
+    ..K...
+    """
+
+/// Rain, cut as thin slanting slits.
+fn paint_rain(mut pic: [u8], s: Stage) {
+    let fall: i32 = if s.light < 140 { 0 } else { s.time * 4 }
+    for i in 0i32..34 {
+        let y: i32 = kit.around(i * 41 + fall, 120) + TOP
+        let x: i32 = kit.around(i * 59 - y / 3 - s.view, 200) - 4
+        for k in 0i32..7 { kit.dot(mut pic, x - k / 3, y + k, if i % 3 == 0 { s.lit } else { s.near }) }
+    }
+}

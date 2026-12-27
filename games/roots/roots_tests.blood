@@ -1,0 +1,98 @@
+// Tests of Root to Root: whether every grove can be swung through, whatever the seed.
+
+namespace roots
+
+/// Everything that makes a grove hard, in one number. Which of the new things it has is not in it: they take turns.
+priv fn weight(p: Plan) -> i32 {
+    p.metres + p.gap * 3 + p.spread * 2 - p.reach * 3 + p.odd + p.trouble - p.room * 2 + p.sway * 2 - p.wear
+        + p.gust * 4 - p.still + p.slip + p.dark
+}
+
+test "every grove is harder than the one before" {
+    for level in 1i32..100 { assert weight(plan(level + 1)) > weight(plan(level)) }
+    assert weight(plan(101)) == weight(plan(100))
+}
+
+test "every eighth grove has something new, and nothing else" {
+    for what in THIN..BACK + 1 {
+        assert plan(what * 8 + 1).things == 1 << what.to_u32()
+        assert !plan(what * 8).has(what)
+    }
+    // The last one mixes most of them.
+    let many: i32 = 0
+    for what in THIN..BACK + 1 { if plan(kit.LEVELS).has(what) { many += 1 } }
+    assert many > 5
+}
+
+test "what is new can be met in its first grove" (seed: u64) {
+    let g: Game = Game.default()
+    for what in [THIN, HIVES, BRANCHES, SPRINGY, OWLS, BOATS, WHEELS] {
+        let found: i32 = 0
+        // By chance there may be none in one grove, but not in four of them.
+        for i in 0u32..4 {
+            g_new(mut g, seed.to_u32().wrapping_add(i * 977), (what * 8 + 1).to_u32() * 256)
+            for r in g.roots { if r.kind == what { found += 1 } }
+            for one in g.gaps { if one.kind == what { found += 1 } }
+        }
+        assert found > 0
+    }
+}
+
+test "the next root is always near enough, and the tree is where the roots end" (seed: u64) {
+    let g: Game = Game.default()
+    for level in 1i32..101 {
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        assert g.count > 12 && g.count <= MOST_ROOTS
+        for i in 1i32..g.count {
+            let far: i32 = g.roots[i.to_u64()].x - g.roots[(i - 1).to_u64()].x
+            assert far > 15 && far < 95
+            // Two roots that go around on their own never come one after the other.
+            assert !is_moving(g.roots[i.to_u64()].kind) || !is_moving(g.roots[(i - 1).to_u64()].kind)
+        }
+        assert g.goal == g.roots[(g.count - 1).to_u64()].x + LAST_GAP
+        assert g.gaps[0].kind == 0 && g.roots[0].kind == 0
+    }
+}
+
+test "somebody who does nothing stays dry" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..900 { g_step(mut g, 0, 0, 0) }
+    assert g.hearts == HEARTS && g.head.over == 0 && g.head.score == 0 && g.head.mark == 0
+}
+
+test "somebody who only holds on never falls" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..1800 { g_step(mut g, kit.FIRE, 0, 0) }
+    assert g.hearts == HEARTS && g.falls == 0 && g.body.held >= 0
+}
+
+test "a splash costs one heart, and the turtle brings him back" (seed: u64) {
+    let g: Game = Game.default()
+    // Not in the first seconds, in which it costs nothing.
+    g_new(mut g, seed.to_u32(), 0)
+    g.head.time = DRY
+    for _ in 0..80 { g_step(mut g, 0, 0, 0) }
+    for _ in 0..20 { g_step(mut g, kit.FIRE, 0, 0) }
+    let steps: i32 = 0
+    while g.phase != WET && steps < 300 {
+        g_step(mut g, 0, 0, 0)
+        steps += 1
+    }
+    assert g.phase == WET && g.hearts == HEARTS - 1
+    for _ in 0i32..CARRIED + 1 { g_step(mut g, 0, 0, 0) }
+    assert g.phase == SWINGING && g.sits == 1 && g.body.held >= 0
+}
+
+test "the robot reaches the first fig tree" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    let steps: i32 = 0
+    while g.level() == 1 && steps < 5400 {
+        let press: u32 = g_robot(g)
+        g_step(mut g, press, 0, 0)
+        steps += 1
+    }
+    assert g.level() == 2 && g.head.mark > 90
+}
