@@ -1,6 +1,6 @@
 # Blood games
 
-Small arcade games for the browser. Each one is a single WebAssembly file of a few kilobytes, smaller than most pictures on a website. They are made for the computer in [my portfolio](https://pranavdhabale.vercel.app), and they also work on their own.
+Small arcade games for the browser. There are twenty of them, each with its own story, look and music and a hundred levels. Each one is a single WebAssembly file of 50 to 90 kilobytes, about 25 packed, which is smaller than most pictures on a website. They are made for the computer in [my portfolio](https://pranavdhabale.vercel.app), and they also work on their own.
 
 They are written in [Blood](https://github.com/anomalyco/blood), a young programming language. I decide which games there are and how they should feel, and I test them. AI coding agents write most of the code.
 
@@ -42,11 +42,28 @@ A dot lets the ground show through. There are 52 colours, one for each small and
 
 ## The games
 
-| | |
-|---|---|
-| **Down to the Source** | A dungeon. Somebody wrote down a number. Follow it down through a hundred floors of an archive, from copy to copy, to the page it came from. A lamp, a blotter, and ink that moves in the dark |
-
-More are on the way.
+| | Kind | What one does |
+|---|---|---|
+| **Down to the Source** | Dungeon | Follow a number down through an archive to the page it came from. |
+| **Sea Face Taxi** | Road racer | Drive people home along the bay, as fast and as gently as you can. |
+| **Four Birds** | Memory | Listen to the birds on the wire, and answer them in the same order. |
+| **Soft Landing** | Lander | Bring a box to every flat place, and come down like a feather. |
+| **Flower Market** | Bubble shooter | Toss flowers onto hanging garlands and fill each customer's order. |
+| **Candle and Keys** | 3D maze | Find the keys, open the doors and reach the stairs before it is dark. |
+| **Three Overs** | Sport | Read the field, time your swing, and chase the runs in three overs. |
+| **Window by Window** | Bat and ball | Bounce a firefly off a leaf and light a dark street, window by window. |
+| **Cutting Chai** | Serving game | Carry six glasses of tea through a busy yard, and bring the empties back. |
+| **Month End** | Rows of invaders | Stamp alternating debits and credits before the pile reaches your desk. |
+| **Ledge by Ledge** | Jump up | Hop up a folded paper mountain to reach the best grass at the top. |
+| **Slow Local** | Train driving | Stop a long local train right at its board along a sunlit coastal line. |
+| **Mole and Metal** | Digging | Dig up the metals for a radio, and be home before the sun goes down. |
+| **Up the Scale** | Cave flyer | Sing through the windows of a palace, from the first note to the last. |
+| **Root to Root** | Rope swinging | Swing from root to root through an old banyan, and let go just in time. |
+| **One More Book** | Stacking | Stack one book on the next, up through a hundred storeys to the moon. |
+| **Down to Primes** | Rock shooter | Fly a paper plane, break the numbers into factors, and collect the primes. |
+| **Fill the Cloth** | Area filling | Print a cotton cloth with a wooden block, around five golden knots. |
+| **Lunch by One** | Maze delivery | Ride home-cooked lunch to the right doors while it is still hot. |
+| **Pin to Pin** | Growing line | Lead a red thread from pin to pin, and see what somebody has taken. |
 
 ## What is where
 

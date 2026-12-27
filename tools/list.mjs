@@ -11,7 +11,11 @@ import { LETTERS } from "./letters.mjs";
 import { INSTRUMENTS } from "./listen.mjs";
 
 /** The order on the page. Games that are not in it come last. */
-const ORDER = ["source"];
+const ORDER = [
+  "source", "taxi", "birds", "landing", "flowers", "candle", "overs",
+  "windows", "chai", "month", "ledges", "train", "mole", "scale",
+  "roots", "books", "primes", "cloth", "lunch", "pins",
+];
 
 /** A cover is a piece of the picture, half as wide and half as high. */
 const COVER_WIDE = 96;
