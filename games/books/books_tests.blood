@@ -1,0 +1,144 @@
+// Tests of One More Book: monotonic 100-storey difficulty, all 12 new rules, bookmarks, robot, music, and painting.
+
+namespace books
+
+/// Everything that makes a storey harder, in one number.
+priv fn weight(p: Plan) -> i32 {
+    p.speed + (MAX_W - p.shelf_w) * 4 + p.special + p.wind_power / 2 + p.sway_amp * 5 + p.slip_dist * 4 + p.hazards * 12
+}
+
+/// Waits out an intro card and drops the current book at `want_x` dots.
+priv fn drop_at(mut g: Game, want_x: i32) {
+    let safety: i32 = 0
+    while g.state == STATE_CARD && safety < 120 {
+        step_game(mut g, 0, 0, 0)
+        safety += 1
+    }
+    while g.state == STATE_SLIDING && safety < 700 {
+        let cur: i32 = (g.cur_x + 128) >> 8
+        let press: u32 = if kit.abs(cur - want_x) <= 1 && (g.head.held & kit.FIRE) == 0 { kit.FIRE } else { 0 }
+        step_game(mut g, press, 0, 0)
+        safety += 1
+    }
+    while (g.state == STATE_DROPPING || g.state == STATE_SLIPPING) && safety < 800 {
+        step_game(mut g, 0, 0, 0)
+        safety += 1
+    }
+}
+
+test "every storey is harder than the one before" {
+    for level in 1i32..100 { assert weight(plan(level + 1)) > weight(plan(level)) }
+    assert weight(plan(101)) == weight(plan(100))
+    assert weight(plan(100)) > weight(plan(1)) * 3
+}
+
+test "each of the twelve new things stands alone on its debut storey" {
+    for what in 1i32..13 {
+        let level: i32 = what * 8 + 1
+        let p: Plan = plan(level)
+        assert kit.is_new(level)
+        assert p.flags == feature_bit(what)
+    }
+    let finale: Plan = plan(100)
+    for what in 1i32..13 { assert finale.has(what) }
+}
+
+test "a player who does nothing is safe at first" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..900 { g_step(mut g, 0, 0, 0) }
+    assert g.head.over == 0 && g.bookmarks == START_BOOKMARKS && g.head.score == 0 && g.placed == 0
+}
+
+test "three perfect books widen the next and ten clear a storey" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    // Trim first book slightly so widening has room to show.
+    drop_at(mut g, g.target_x + 8)
+    let trimmed: i32 = g.top_w
+    assert trimmed == g.shelf_w - 8 && g.streak == 0
+
+    for k in 1i32..4 {
+        drop_at(mut g, g.target_x)
+        assert g.streak == k
+    }
+    assert g.cur_w == kit.min(trimmed + 6, MAX_W)
+
+    // Finish the remaining books of storey 1.
+    while g.level() == 1 && g.placed < 12 { drop_at(mut g, g.target_x) }
+    assert g.level() == 2 && g.state == STATE_TALLY && g.head.mark == 10
+}
+
+test "three misses spend all bookmarks and freeze the game" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    // The first one is only practice.
+    drop_at(mut g, g.min_x >> 8)
+    assert g.bookmarks == START_BOOKMARKS && g.state == STATE_RECOVER
+    while g.head.time < PRACTICE || g.state != STATE_SLIDING { g_step(mut g, 0, 0, 0) }
+    for miss in 1i32..4 {
+        drop_at(mut g, g.min_x >> 8)
+        assert g.bookmarks == START_BOOKMARKS - miss
+        if miss < 3 {
+            assert g.state == STATE_RECOVER
+            for _ in 0..RECOVER_STEPS + 2 { g_step(mut g, 0, 0, 0) }
+            assert g.state == STATE_SLIDING && g.head.over == 0
+        }
+    }
+    assert g.state == STATE_DYING
+    for _ in 0..OVER_STEPS { g_step(mut g, 0, 0, 0) }
+    assert g.head.over == 1
+    let frozen: u32 = g.head.time
+    for _ in 0..30 { g_step(mut g, kit.FIRE | kit.TOUCH, 96, 72) }
+    assert g.head.over == 1 && g.head.time == frozen
+}
+
+test "the robot clears storeys across chapters" (seed: u64) {
+    let g: Game = Game.default()
+    let sample: [i32; 7] = [1, 9, 25, 49, 65, 81, 97]
+    for level in sample {
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        assert g.level() == level
+        let steps: i32 = 0
+        while g.level() == level && g.head.over == 0 && steps < 4800 {
+            let press: u32 = g_robot(g)
+            g_step(mut g, press & 255, 0, 0)
+            steps += 1
+        }
+        assert g.level() == level + 1
+    }
+}
+
+test "music stays in range and changes on higher storeys" {
+    let g1: Game = Game.default()
+    let g58: Game = Game.default()
+    g_new(mut g1, 5, 256)
+    g_new(mut g58, 5, 58 * 256)
+    let diff: i32 = 0
+    for beat in 0u32..512 {
+        let a: u32 = g_music(g1, beat)
+        let b: u32 = g_music(g58, beat)
+        if a != b { diff += 1 }
+        assert (a >> 24) <= 6 && (b >> 24) <= 6
+    }
+    assert diff > 40
+}
+
+test "painting only writes valid colours across all thirteen chapters" (seed: u64) {
+    let g: Game = Game.default()
+    let pic: [u8; 27648] = ['k'; 27648]
+    for ch in 0i32..13 {
+        let level: i32 = ch * 8 + 1
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        // Paint intro card and active play.
+        g_paint(g, mut pic)
+        for _ in 0..100 { g_step(mut g, 0, 0, 0) }
+        g_paint(g, mut pic)
+        for c in pic { assert (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+    }
+    // Paint the level 100 finale scene too.
+    g.state = STATE_SCENE
+    g.scene = 260
+    g_paint(g, mut pic)
+    for c in pic { assert (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+}

@@ -1,0 +1,78 @@
+// The 100-storey plan for One More Book.
+//
+// One function, `plan(level)`, turns a storey number into every difficulty knob and which of the twelve new things are
+// active. Every eighth storey from 9 to 97 introduces one new thing alone and in peace; storeys after it mix older ones.
+
+namespace books
+
+// The twelve new things, in the order they arrive at storeys 9, 17, 25 ... 97.
+const NEW_THICK: i32 = 1
+const NEW_UNEVEN: i32 = 2
+const NEW_SLIP: i32 = 3
+const NEW_OPEN: i32 = 4
+const NEW_WIND: i32 = 5
+const NEW_CAT: i32 = 6
+const NEW_BUNDLE: i32 = 7
+const NEW_SMALL: i32 = 8
+const NEW_GROW: i32 = 9
+const NEW_BALLOON: i32 = 10
+const NEW_SWAY: i32 = 11
+const NEW_MOON: i32 = 12
+
+fn feature_bit(what: i32) -> u32 { 1 << what.to_u32() }
+
+/// Everything a storey number decides. All fields are 32-bit so there is no struct padding.
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    /// Base horizontal slide speed in 1/256 of a dot per step.
+    speed: i32
+    /// Starting width of the storey's shelf board in dots.
+    shelf_w: i32
+    /// Percent chance (0..100) that a book carries a special book trait.
+    special: i32
+    /// Wind push during fall in 1/256 of a dot per step (when NEW_WIND is active).
+    wind_power: i32
+    /// Top-of-pile sway amplitude in dots (when NEW_SWAY is active).
+    sway_amp: i32
+    /// Post-landing glide distance in dots for slippery covers (when NEW_SLIP is active).
+    slip_dist: i32
+    /// Number of unlocked chapters (0..12), used for difficulty progression.
+    hazards: i32
+    /// Bitmask of features enabled on this storey (bits 1..12).
+    flags: u32
+}
+
+fn Plan.has(p: Plan, what: i32) -> bool { (p.flags & feature_bit(what)) != 0 }
+
+/// Turns a storey number (1..100+) into its full difficulty and feature plan.
+fn plan(level: i32) -> Plan {
+    let ch: i32 = kit.chapter(level)
+    let flags: u32 = 0
+    if kit.is_new(level) {
+        // Introduce each new thing alone and in peace.
+        flags = feature_bit(ch)
+    } else {
+        if level >= 100 {
+            // The finale storey 100 and endless 101+ mix everything.
+            for what in 1i32..13 { flags |= feature_bit(what) }
+        } else {
+            for what in 1i32..13 {
+                // Keep mixes lively without piling all environmental hazards onto every early storey.
+                let share: i32 = if what == NEW_CAT || what == NEW_WIND || what == NEW_SWAY { 42 } else { 58 }
+                if kit.has(level, what, share) { flags |= feature_bit(what) }
+            }
+        }
+    }
+
+    Plan {
+        speed: kit.ramp(level, 215, 560)
+        shelf_w: kit.ramp(level, 72, 46)
+        special: if ch >= 1 { kit.ramp(level, 42, 92) } else { 0 }
+        wind_power: if ch >= NEW_WIND { kit.ramp(level, 42, 124) } else { 0 }
+        sway_amp: if ch >= NEW_SWAY { kit.ramp(level, 6, 14) } else { 0 }
+        slip_dist: if ch >= NEW_SLIP { kit.ramp(level, 6, 12) } else { 0 }
+        hazards: ch
+        flags
+    }
+}

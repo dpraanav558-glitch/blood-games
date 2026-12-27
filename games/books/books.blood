@@ -1,0 +1,1129 @@
+// One More Book: a hundred storeys of stacking books, from a cosy room to the highest shelf of the world.
+//
+// Each storey begins with a fresh shelf board and ends after ten books. A visitor has three bookmarks (tries), plus a
+// bonus bookmark at 5,000 points. Every eighth storey brings one of twelve new rules, first alone and then mixed in.
+//
+// Horizontal places and vertical world heights use 1/256 of a dot where noted. World height `wy` starts at 0 on the
+// floor of the storey and rises upward; screen row is `144 - wy + (cam_y >> 8)`.
+
+namespace books
+
+const TOP: i32 = 14
+const TABLE_Y: i32 = 34
+const MAX_W: i32 = 72
+const BOOK_H: i32 = 9
+const THICK_H: i32 = 16
+const BUNDLE_H: i32 = 15
+const PERFECT_GAP: i32 = 2
+const SWEEP_SPAN: i32 = 54
+const STOREY_GOAL: i32 = 10
+const START_BOOKMARKS: i32 = 3
+/// For so many steps after the start a missed book costs nothing, so that anybody can try what the button does.
+const PRACTICE: u32 = 1200
+const MAX_BOOKMARKS: i32 = 4
+const EXTRA_AT: u32 = 5000
+const OVER_STEPS: i32 = 56
+const CARD_STEPS: i32 = 62
+const NEW_CARD_STEPS: i32 = 90
+const TALLY_STEPS: i32 = 74
+const RECOVER_STEPS: i32 = 26
+const SCENE_STEPS: i32 = 420
+
+// Game states.
+const STATE_CARD: i32 = 0
+const STATE_SLIDING: i32 = 1
+const STATE_DROPPING: i32 = 2
+const STATE_SLIPPING: i32 = 3
+const STATE_RECOVER: i32 = 4
+const STATE_TALLY: i32 = 5
+const STATE_DYING: i32 = 6
+const STATE_SCENE: i32 = 7
+
+// Per-book trait kinds.
+const BOOK_NORMAL: i32 = 0
+const BOOK_THICK: i32 = 1
+const BOOK_SLIP: i32 = 2
+const BOOK_OPEN: i32 = 3
+const BOOK_BUNDLE: i32 = 4
+const BOOK_SMALL: i32 = 5
+const BOOK_GROW: i32 = 6
+const BOOK_BALLOON: i32 = 7
+
+// Cat states on top of the pile.
+const CAT_AWAY: i32 = 0
+const CAT_IN: i32 = 1
+const CAT_SIT: i32 = 2
+const CAT_OUT: i32 = 3
+const CAT_LEAP: i32 = 4
+
+// Landing feedback flash kinds.
+const FLASH_NONE: i32 = 0
+const FLASH_PERFECT: i32 = 1
+const FLASH_WIDER: i32 = 2
+const FLASH_THICK: i32 = 3
+const FLASH_CUT: i32 = 4
+const FLASH_CAT: i32 = 5
+const FLASH_FREE: i32 = 7
+const FLASH_BUNDLE: i32 = 6
+
+/// Major pentatonic notes that climb with consecutive perfect drops.
+const SCALE: [i32; 14] = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84, 86, 88, 91]
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Book {
+    /// Pile-local left edge and width in dots.
+    x: i32
+    w: i32
+    /// Bottom world height and height in dots.
+    wy: i32
+    h: i32
+    colour: i32
+    style: i32
+    /// Book kind (BOOK_NORMAL, BOOK_THICK, BOOK_SLIP, BOOK_OPEN, BOOK_BUNDLE, ...).
+    kind: i32
+    /// -1 if trimmed on the left, 1 on the right, 0 if clean.
+    cut: i32
+}
+
+@derive(Copy, Default)
+@repr(C)
+pub struct CutPiece {
+    active: i32
+    x: i32
+    wy: i32
+    vx: i32
+    vy: i32
+    w: i32
+    h: i32
+    colour: i32
+    style: i32
+    kind: i32
+    age: i32
+}
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Page {
+    life: i32
+    x: i32
+    wy: i32
+    vx: i32
+    vy: i32
+    phase: i32
+}
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+    /// Ring buffer of the top 32 books placed on the current storey.
+    pile: [Book; 32] = [no_book(); 32]
+    cuts: [CutPiece; 3] = [no_cut(); 3]
+    pages: [Page; 10] = [no_page(); 10]
+    /// Physical books placed on the current storey, and books counted toward the 10-book goal.
+    placed: i32
+    storey_books: i32
+    storey_spawns: i32
+    pile_next: i32
+    cut_next: i32
+    page_next: i32
+    /// Starting shelf board left edge and width in dots.
+    shelf_x: i32
+    shelf_w: i32
+    /// Pile-local top surface left edge, width, and world height in dots.
+    top_x: i32
+    top_w: i32
+    top_wy: i32
+    state: i32
+    state_timer: i32
+    /// Active sliding/dropping book.
+    cur_x: i32
+    cur_wy: i32
+    cur_vy: i32
+    cur_w: i32
+    cur_base_w: i32
+    cur_h: i32
+    cur_colour: i32
+    cur_style: i32
+    cur_kind: i32
+    cur_dir: i32
+    cur_speed: i32
+    cur_uneven: i32
+    cur_wide: i32
+    cur_phase: i32
+    target_x: i32
+    min_x: i32
+    max_x: i32
+    /// Second mini book when BOOK_SMALL is active (stage 1 = two flying, 2 = second flying).
+    small_stage: i32
+    s2_x: i32
+    s2_dir: i32
+    s2_min_x: i32
+    s2_max_x: i32
+    s2_colour: i32
+    s2_style: i32
+    s1_left: i32
+    s1_right: i32
+    /// Post-landing slippery glide state.
+    slip_steps: i32
+    slip_vx: i32
+    /// Detached balloon floating away after cutting the string.
+    bal_life: i32
+    bal_x: i32
+    bal_wy: i32
+    bal_colour: i32
+    /// Storey wind direction (-1 or 1) and strength in 1/256 dots/step.
+    wind_dir: i32
+    wind_power: i32
+    /// The cat walking and sitting on the pile (pile-local `cat_x` in 1/256 dots).
+    cat_state: i32
+    cat_x: i32
+    cat_dir: i32
+    cat_timer: i32
+    /// Bookmarks (lives) and one-time 5,000-point bonus bookmark.
+    bookmarks: i32
+    extra_given: i32
+    extra_banner: i32
+    /// Tally countdown values at the end of a storey.
+    tally_width: i32
+    tally_marks: i32
+    tally_left: i32
+    tally_done: i32
+    /// Streaks, camera, flashes, and game-over animation.
+    streak: i32
+    best_streak: i32
+    cam_y: i32
+    flash: i32
+    flash_kind: i32
+    flash_wy: i32
+    flash_x: i32
+    flash_w: i32
+    settle: i32
+    shaking: i32
+    dying: i32
+    sway_dir: i32
+    scene: i32
+}
+
+fn no_book() -> Book { Book.default() }
+
+fn no_cut() -> CutPiece { CutPiece.default() }
+
+fn no_page() -> Page { Page.default() }
+
+fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
+
+/// Screen row for a world height `wy`.
+fn screen_y(cam_y: i32, wy: i32) -> i32 { kit.HIGH - wy + (cam_y >> 8) }
+
+/// Horizontal sway of the top of the pile at a given step `t`, in dots.
+fn pile_sway_at(g: Game, t: i32) -> i32 {
+    if !g.plan.has(NEW_SWAY) || g.placed == 0 { return 0 }
+    kit.sin(t * 3) * g.plan.sway_amp / 256
+}
+
+/// Gravity downward per step (positive number subtracted from `cur_vy`) for a book kind.
+fn drop_gravity(g: Game, kind: i32) -> i32 {
+    if kind == BOOK_OPEN { return 22 }
+    if g.plan.has(NEW_MOON) { return 34 }
+    140
+}
+
+/// Initial downward velocity (negative) when a book begins dropping.
+fn drop_init_vy(g: Game, kind: i32) -> i32 {
+    if kind == BOOK_OPEN { return -70 }
+    if g.plan.has(NEW_MOON) { return -115 }
+    -420
+}
+
+/// Horizontal drift per step (in 1/256 dots) while a book falls.
+fn drop_drift_vx(g: Game, kind: i32, dir: i32) -> i32 {
+    let is_slow: bool = kind == BOOK_OPEN || g.plan.has(NEW_MOON)
+    let wind: i32 = if g.wind_power > 0 {
+        if is_slow { g.wind_dir * g.wind_power * 2 / 5 } else { g.wind_dir * g.wind_power }
+    } else {
+        0
+    }
+    let flutter: i32 = if kind == BOOK_OPEN { dir * 42 } else { 0 }
+    wind + flutter
+}
+
+/// Safe glide distance for a slippery cover so dropping early always touches the pile first.
+fn effective_slip(g: Game) -> i32 { kit.min(g.plan.slip_dist, kit.max(g.top_w - 4, 2)) }
+
+/// Width of a growing book at step `t`.
+fn grow_width_at(base_w: i32, phase: i32, t: i32) -> i32 {
+    kit.clamp(base_w + kit.sin(t * 5 + phase) * 12 / 256, 16, MAX_W)
+}
+
+/// Horizontal step in 1/256 of a dot for a sliding book.
+fn slide_vx_for(cur_x: i32, min_x: i32, max_x: i32, dir: i32, speed: i32, uneven: i32) -> i32 {
+    let fast: i32 = speed
+    if uneven == 1 {
+        let mid: i32 = (min_x + max_x) / 2
+        let half: i32 = kit.max((max_x - min_x) / 2, 256)
+        let dist: i32 = kit.abs(cur_x - mid)
+        let t: i32 = kit.clamp(dist * 256 / half, 0, 256)
+        // Slow near turning edges (~0.52x), brisk across the middle (~1.46x).
+        let mult: i32 = 132 + kit.cos(t / 4) * 242 / 256
+        fast = fast * mult / 256
+    }
+    dir * kit.max(fast, 96)
+}
+
+fn slide_vx(g: Game) -> i32 {
+    slide_vx_for(g.cur_x, g.min_x, g.max_x, g.cur_dir, g.cur_speed, g.cur_uneven)
+}
+
+fn add_score(mut g: Game, pts: i32) {
+    if pts <= 0 { return }
+    g.head.score += pts.to_u32()
+    if g.extra_given == 0 && g.head.score >= EXTRA_AT {
+        g.extra_given = 1
+        g.bookmarks = kit.min(g.bookmarks + 1, MAX_BOOKMARKS)
+        g.extra_banner = 96
+        g.head.say(kit.FANFARE, 76)
+    }
+}
+
+/// Starts the current storey (`g.head.level`) with a fresh wide shelf board and intro card.
+fn start_storey(mut g: Game) {
+    let level: i32 = g.level()
+    g.plan = plan(level)
+    for b in mut g.pile { b = no_book() }
+    for c in mut g.cuts { c = no_cut() }
+    for p in mut g.pages { p = no_page() }
+    g.placed = 0
+    g.storey_books = 0
+    g.storey_spawns = 0
+    g.pile_next = 0
+    g.cut_next = 0
+    g.page_next = 0
+
+    g.shelf_w = g.plan.shelf_w
+    g.shelf_x = (kit.WIDE - g.shelf_w) / 2
+    g.top_x = g.shelf_x
+    g.top_w = g.shelf_w
+    g.top_wy = TABLE_Y
+
+    g.cam_y = 0
+    g.flash = 0
+    g.flash_kind = FLASH_NONE
+    g.settle = 0
+    g.shaking = 0
+    g.small_stage = 0
+    g.slip_steps = 0
+    g.slip_vx = 0
+    g.bal_life = 0
+
+    // Set storey wind if enabled.
+    if g.plan.has(NEW_WIND) {
+        g.wind_power = g.plan.wind_power
+        g.wind_dir = if g.head.chance(1, 2) { 1 } else { -1 }
+    } else {
+        g.wind_power = 0
+        g.wind_dir = 1
+    }
+
+    // Schedule the cat if enabled. On her debut storey (49) she visits quickly.
+    g.cat_state = CAT_AWAY
+    g.cat_x = 0
+    g.cat_dir = 1
+    g.cat_timer = if g.plan.has(NEW_CAT) {
+        if kit.is_new(level) { 45 } else { g.head.between(100, 190) }
+    } else {
+        0
+    }
+
+    spawn_book(mut g, false, false)
+    g.state = STATE_CARD
+    g.state_timer = if kit.is_new(level) { NEW_CARD_STEPS } else { CARD_STEPS }
+}
+
+/// Chooses the special book kind for the next book on this storey.
+fn pick_book_kind(mut g: Game) -> (i32, i32) {
+    let level: i32 = g.level()
+    let ch: i32 = kit.chapter(level)
+    let p: Plan = g.plan
+    let n: i32 = g.storey_spawns
+
+    // On a debut storey (9, 17, 25 ...), guarantee the new thing appears early and often.
+    if kit.is_new(level) {
+        let on_cue: bool = n == 0 || n == 2 || n == 4 || g.head.chance(65, 100)
+        if !on_cue { return (BOOK_NORMAL, 0) }
+        return match ch {
+            NEW_THICK => (BOOK_THICK, 0)
+            NEW_UNEVEN => (BOOK_NORMAL, 1)
+            NEW_SLIP => (BOOK_SLIP, 0)
+            NEW_OPEN => (BOOK_OPEN, 0)
+            NEW_BUNDLE => (BOOK_BUNDLE, 0)
+            NEW_SMALL => (if g.top_w >= 26 { BOOK_SMALL } else { BOOK_NORMAL }, 0)
+            NEW_GROW => (BOOK_GROW, 0)
+            NEW_BALLOON => (BOOK_BALLOON, 0)
+            _ => (BOOK_NORMAL, 0)
+        }
+    }
+
+    // Normal mixed storey: decide uneven slide independently, then pick a book trait if rolled.
+    let uneven: i32 = if p.has(NEW_UNEVEN) && g.head.chance(38, 100) { 1 } else { 0 }
+    if !g.head.chance(p.special, 100) { return (BOOK_NORMAL, uneven) }
+
+    // Collect enabled per-book traits into a tiny pool and draw one uniformly.
+    let pool: [i32; 7] = [0; 7]
+    let count: i32 = 0
+    if p.has(NEW_THICK) {
+        pool[count.to_u64()] = BOOK_THICK
+        count += 1
+    }
+    if p.has(NEW_SLIP) {
+        pool[count.to_u64()] = BOOK_SLIP
+        count += 1
+    }
+    if p.has(NEW_OPEN) {
+        pool[count.to_u64()] = BOOK_OPEN
+        count += 1
+    }
+    if p.has(NEW_BUNDLE) && g.top_w >= 24 {
+        pool[count.to_u64()] = BOOK_BUNDLE
+        count += 1
+    }
+    if p.has(NEW_SMALL) && g.top_w >= 28 && g.storey_books <= STOREY_GOAL - 2 {
+        pool[count.to_u64()] = BOOK_SMALL
+        count += 1
+    }
+    if p.has(NEW_GROW) {
+        pool[count.to_u64()] = BOOK_GROW
+        count += 1
+    }
+    if p.has(NEW_BALLOON) {
+        pool[count.to_u64()] = BOOK_BALLOON
+        count += 1
+    }
+    if count == 0 { return (BOOK_NORMAL, uneven) }
+    let chosen: i32 = pool[g.head.below(count).to_u64()]
+    // Balloon books have their own pendulum sway, so clear horizontal uneven flag.
+    (chosen, if chosen == BOOK_BALLOON { 0 } else { uneven })
+}
+
+priv fn spawn_book(mut g: Game, widen: bool, kind_width: bool) {
+    let picked: (i32, i32) = pick_book_kind(mut g)
+    let kind: i32 = picked.0
+    let uneven: i32 = picked.1
+    g.storey_spawns += 1
+    g.state = STATE_SLIDING
+    g.cur_kind = kind
+    g.cur_uneven = uneven
+    g.small_stage = 0
+    g.slip_steps = 0
+    g.slip_vx = 0
+
+    g.cur_h = match kind {
+        BOOK_THICK => THICK_H
+        BOOK_BUNDLE => BUNDLE_H
+        _ => BOOK_H
+    }
+
+    // Determine width: after a lost bookmark grant a kind recovery width; after 3 perfects widen by 6 up to 72.
+    let base_w: i32 = g.top_w
+    if kind_width {
+        base_w = kit.clamp(kit.max(g.top_w + 16, g.shelf_w * 3 / 4), 28, g.shelf_w)
+    } else {
+        if widen { base_w = kit.min(g.top_w + 6, MAX_W) }
+    }
+    g.cur_wide = if widen && !kind_width && g.top_w < MAX_W { 1 } else { 0 }
+
+    if kind == BOOK_SMALL {
+        let sw: i32 = kit.clamp(base_w * 46 / 100, 14, 34)
+        g.cur_w = sw
+        g.cur_base_w = sw
+        g.small_stage = 1
+        g.target_x = g.top_x
+        g.cur_dir = 1
+        let lo1: i32 = kit.max(4, g.target_x - 42)
+        let hi1: i32 = kit.min(kit.WIDE - 4 - sw, g.target_x + 42)
+        g.min_x = lo1 * 256
+        g.max_x = kit.max(lo1 + 4, hi1) * 256
+        g.cur_x = g.min_x
+
+        // Second mini book slides slightly higher on the right half.
+        let tgt2: i32 = g.top_x + g.top_w - sw
+        let lo2: i32 = kit.max(4, tgt2 - 42)
+        let hi2: i32 = kit.min(kit.WIDE - 4 - sw, tgt2 + 42)
+        g.s2_min_x = lo2 * 256
+        g.s2_max_x = kit.max(lo2 + 4, hi2) * 256
+        g.s2_dir = -1
+        g.s2_x = g.s2_max_x
+        g.s2_colour = (g.cur_colour + 2 + g.head.below(4)) % 6
+        g.s2_style = g.head.below(4)
+    } else {
+        g.cur_w = base_w
+        g.cur_base_w = base_w
+        let grow: i32 = base_w - g.top_w
+        g.target_x = kit.clamp(g.top_x - grow / 2, 16, kit.WIDE - 16 - base_w)
+        g.cur_dir = if g.storey_spawns & 1 == 1 { 1 } else { -1 }
+        let span: i32 = kit.max(SWEEP_SPAN, base_w + 4)
+        let lo: i32 = kit.max(-18, g.target_x - span)
+        let hi: i32 = kit.min(kit.WIDE + 18 - base_w, g.target_x + span)
+        g.min_x = lo * 256
+        g.max_x = kit.max(lo + 4, hi) * 256
+        g.cur_x = if g.cur_dir > 0 { g.min_x } else { g.max_x }
+    }
+
+    // Starting height above the pile: balloons descend from high above.
+    let gap: i32 = if kind == BOOK_BALLOON { 44 } else { if g.cur_h >= BUNDLE_H { 16 } else { 18 } }
+    g.cur_wy = (g.top_wy + gap) * 256
+    g.cur_vy = 0
+    g.cur_phase = g.head.below(256)
+    g.cur_speed = kit.min(g.plan.speed + g.placed * 5, 620)
+
+    if kind == BOOK_BALLOON {
+        // Start balloon gently offset from the centre so it swings nicely across the pile.
+        let side: i32 = if g.cur_dir > 0 { -28 } else { 28 }
+        g.cur_x = kit.clamp((g.target_x + side) * 256, g.min_x, g.max_x)
+    }
+
+    let pick: i32 = g.head.below(6)
+    if g.placed > 0 && pick == g.cur_colour { pick = (pick + 1 + g.head.below(5)) % 6 }
+    g.cur_colour = pick
+    g.cur_style = g.head.below(4)
+}
+
+fn spawn_cut(mut g: Game, x: i32, wy: i32, w: i32, h: i32, side: i32, vx_mag: i32, vy_init: i32) {
+    let i: u64 = g.cut_next.to_u64()
+    g.cuts[i] = CutPiece {
+        active: 1
+        x: x * 256
+        wy: wy * 256
+        vx: side * vx_mag
+        vy: vy_init
+        w
+        h
+        colour: g.cur_colour
+        style: g.cur_style
+        kind: g.cur_kind
+        age: 0
+    }
+    g.cut_next = (g.cut_next + 1) % 3
+}
+
+fn spawn_pages(mut g: Game, x: i32, wy: i32, count: i32, side: i32) {
+    for _ in 0..count {
+        let i: u64 = g.page_next.to_u64()
+        g.pages[i] = Page {
+            life: g.head.between(36, 60)
+            x: (x + g.head.between(-3, 3)) * 256
+            wy: (wy + g.head.between(0, g.cur_h)) * 256
+            vx: side * g.head.between(60, 165) + g.head.between(-35, 35)
+            vy: g.head.between(30, 105)
+            phase: g.head.below(256)
+        }
+        g.page_next = (g.page_next + 1) % 10
+    }
+}
+
+fn push_book(mut g: Game, x: i32, w: i32, wy: i32, h: i32, kind: i32, cut: i32) {
+    g.pile[g.pile_next.to_u64()] = Book {
+        x
+        w
+        wy
+        h
+        colour: g.cur_colour
+        style: g.cur_style
+        kind
+        cut
+    }
+    g.pile_next = (g.pile_next + 1) & 31
+}
+
+// ---- The rules ----
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(10)
+    g.points.start()
+    g.plan = Plan.default()
+    g.bookmarks = START_BOOKMARKS
+    g.extra_given = 0
+    g.extra_banner = 0
+    g.tally_width = 0
+    g.tally_marks = 0
+    g.tally_left = 0
+    g.tally_done = 0
+    g.streak = 0
+    g.best_streak = 0
+    g.cur_colour = 0
+    g.cur_style = 0
+    g.cur_kind = BOOK_NORMAL
+    g.cur_dir = 1
+    g.cur_speed = 215
+    g.cur_uneven = 0
+    g.cur_wide = 0
+    g.cur_phase = 0
+    g.cur_x = 0
+    g.cur_wy = 0
+    g.cur_vy = 0
+    g.cur_w = 72
+    g.cur_base_w = 72
+    g.cur_h = BOOK_H
+    g.target_x = 60
+    g.min_x = 0
+    g.max_x = 0
+    g.s2_x = 0
+    g.s2_dir = -1
+    g.s2_min_x = 0
+    g.s2_max_x = 0
+    g.s2_colour = 0
+    g.s2_style = 0
+    g.s1_left = 0
+    g.s1_right = 0
+    g.bal_x = 0
+    g.bal_wy = 0
+    g.bal_colour = 0
+    g.flash_wy = TABLE_Y
+    g.flash_x = 60
+    g.flash_w = 72
+    g.dying = 0
+    g.sway_dir = 1
+    g.scene = 0
+    start_storey(mut g)
+}
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    step_game(mut g, buttons, x, y)
+}
+
+fn step_game(mut g: Game, buttons: u32, x: i32, y: i32) {
+    if g.head.over == 1 { return }
+    g.head.step(buttons, x, y)
+    g.sparks.step()
+    g.points.step()
+    step_debris(mut g)
+    step_camera(mut g)
+
+    g.flash = kit.max(g.flash - 1, 0)
+    g.settle = kit.max(g.settle - 1, 0)
+    g.shaking = kit.max(g.shaking - 1, 0)
+    g.extra_banner = kit.max(g.extra_banner - 1, 0)
+
+    // Music speeds up gently when on the last bookmark or a very narrow stack.
+    let is_tight: bool = g.bookmarks == 1 || (g.top_w < 22 && g.placed > 0)
+    g.head.tempo = if g.state == STATE_SCENE { 92 } else { if is_tight && g.state == STATE_SLIDING { 112 } else { 100 } }
+
+    let tap: bool = g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH)
+
+    if g.state == STATE_SCENE {
+        g.scene += 1
+        if g.scene == 110 {
+            g.head.say(kit.FANFARE, 72)
+            g.sparks.burst(mut g.head, 96, 62, 18, 280, 'y')
+            g.sparks.burst(mut g.head, 96, 62, 12, 220, 'z')
+        }
+        if (g.scene > 90 && tap) || g.scene >= SCENE_STEPS {
+            g.scene = 0
+            start_storey(mut g)
+        }
+        return
+    }
+
+    if g.state == STATE_DYING {
+        g.dying = kit.min(g.dying + 1, OVER_STEPS)
+        if g.dying == OVER_STEPS { g.head.over = 1 }
+        return
+    }
+
+    if g.state == STATE_CARD {
+        g.state_timer -= 1
+        let min_show: i32 = if kit.is_new(g.level()) { 44 } else { 18 }
+        let shown: i32 = (if kit.is_new(g.level()) { NEW_CARD_STEPS } else { CARD_STEPS }) - g.state_timer
+        if g.state_timer <= 0 || (shown >= min_show && tap) { g.state = STATE_SLIDING }
+        return
+    }
+
+    if g.state == STATE_TALLY {
+        step_tally(mut g, tap)
+        return
+    }
+
+    if g.state == STATE_RECOVER {
+        step_cat(mut g)
+        g.state_timer -= 1
+        if g.state_timer <= 0 { spawn_book(mut g, false, true) }
+        return
+    }
+
+    step_cat(mut g)
+    step_small_second(mut g)
+
+    if g.state == STATE_SLIPPING {
+        g.cur_x += g.slip_vx
+        g.slip_steps -= 1
+        // Smooth friction deceleration to a stop.
+        g.slip_vx = g.slip_vx * g.slip_steps / kit.max(g.slip_steps + 1, 1)
+        if g.slip_steps <= 0 { finalize_land(mut g) }
+        return
+    }
+
+    if g.state == STATE_SLIDING {
+        step_sliding(mut g, tap)
+        return
+    }
+
+    // STATE_DROPPING: fall toward the pile, affected by gravity and wind/flutter.
+    let grav: i32 = drop_gravity(g, g.cur_kind)
+    let term: i32 = if g.cur_kind == BOOK_OPEN { -145 } else { if g.plan.has(NEW_MOON) { -380 } else { -1200 } }
+    g.cur_vy = kit.max(g.cur_vy - grav, term)
+    g.cur_wy += g.cur_vy
+    g.cur_x += drop_drift_vx(g, g.cur_kind, g.cur_dir)
+    if g.cur_wy <= g.top_wy * 256 {
+        g.cur_wy = g.top_wy * 256
+        on_touchdown(mut g)
+    }
+}
+
+fn step_sliding(mut g: Game, tap: bool) {
+    // Growing books smoothly breathe wider and narrower while keeping their centre steady.
+    if g.cur_kind == BOOK_GROW {
+        let new_w: i32 = grow_width_at(g.cur_base_w, g.cur_phase, g.head.time.to_i32())
+        if new_w != g.cur_w {
+            g.cur_x -= (new_w - g.cur_w) * 128
+            g.cur_w = new_w
+            let grow: i32 = new_w - g.top_w
+            g.target_x = kit.clamp(g.top_x - grow / 2, 16, kit.WIDE - 16 - new_w)
+        }
+    }
+
+    if g.cur_kind == BOOK_BALLOON {
+        // Descends steadily while swaying horizontally beneath its balloon.
+        let vx: i32 = g.cur_dir * kit.clamp(g.cur_speed * 3 / 4, 180, 420)
+        g.cur_x += vx
+        if g.cur_x <= g.min_x {
+            g.cur_x = g.min_x
+            g.cur_dir = 1
+        }
+        if g.cur_x >= g.max_x {
+            g.cur_x = g.max_x
+            g.cur_dir = -1
+        }
+        g.cur_wy -= 52
+        // If a balloon approaches the cat, she trots out of the way so no miss is unfair.
+        if (g.cat_state == CAT_IN || g.cat_state == CAT_SIT) && g.cur_wy < (g.top_wy + 28) * 256 {
+            g.cat_state = CAT_OUT
+        }
+        if tap {
+            // Cut the string! The balloon floats away and the book drops.
+            g.bal_life = 45
+            g.bal_x = g.cur_x + g.cur_w * 128
+            g.bal_wy = g.cur_wy + (g.cur_h + 14) * 256
+            g.bal_colour = g.cur_colour
+            let cut_sy: i32 = kit.clamp(screen_y(g.cam_y, (g.cur_wy >> 8) + g.cur_h + 4), TOP + 2, kit.HIGH - 6)
+            g.sparks.burst(mut g.head, (g.cur_x >> 8) + g.cur_w / 2, cut_sy, 7, 190, 'z')
+            g.state = STATE_DROPPING
+            g.cur_vy = drop_init_vy(g, BOOK_NORMAL)
+            g.head.say(kit.SWISH, 72)
+            return
+        }
+        if g.cur_wy <= g.top_wy * 256 {
+            g.cur_wy = g.top_wy * 256
+            on_touchdown(mut g)
+        }
+        return
+    }
+
+    let vx: i32 = slide_vx(g)
+    g.cur_x += vx
+    if g.cur_x <= g.min_x {
+        g.cur_x = g.min_x
+        g.cur_dir = 1
+    }
+    if g.cur_x >= g.max_x {
+        g.cur_x = g.max_x
+        g.cur_dir = -1
+    }
+    if tap {
+        g.state = STATE_DROPPING
+        g.cur_vy = drop_init_vy(g, g.cur_kind)
+        g.head.say(kit.SWISH, if g.cur_kind == BOOK_OPEN { 72 } else { 66 })
+    }
+}
+
+fn step_small_second(mut g: Game) {
+    if g.small_stage != 1 { return }
+    let vx: i32 = slide_vx_for(g.s2_x, g.s2_min_x, g.s2_max_x, g.s2_dir, g.cur_speed, g.cur_uneven)
+    g.s2_x += vx
+    if g.s2_x <= g.s2_min_x {
+        g.s2_x = g.s2_min_x
+        g.s2_dir = 1
+    }
+    if g.s2_x >= g.s2_max_x {
+        g.s2_x = g.s2_max_x
+        g.s2_dir = -1
+    }
+}
+
+fn step_cat(mut g: Game) {
+    if !g.plan.has(NEW_CAT) { return }
+    if g.cat_state == CAT_LEAP {
+        g.cat_x += g.cat_dir * 340
+        g.cat_timer -= 1
+        if g.cat_timer <= 0 {
+            g.cat_state = CAT_AWAY
+            g.cat_timer = 190
+        }
+        return
+    }
+    if g.cat_state == CAT_AWAY {
+        if g.placed >= 1 && g.state == STATE_SLIDING && g.small_stage != 2 {
+            g.cat_timer -= 1
+            if g.cat_timer <= 0 {
+                g.cat_state = CAT_IN
+                g.cat_dir = if g.head.chance(1, 2) { 1 } else { -1 }
+                g.cat_x = (if g.cat_dir > 0 { g.top_x - 16 } else { g.top_x + g.top_w + 16 }) * 256
+            }
+        }
+        return
+    }
+    if g.cat_state == CAT_IN {
+        let mid: i32 = (g.top_x + g.top_w / 2) * 256
+        g.cat_x = kit.toward(g.cat_x, mid, 110)
+        if g.cat_x == mid {
+            g.cat_state = CAT_SIT
+            g.cat_timer = 86
+        }
+        return
+    }
+    if g.cat_state == CAT_SIT {
+        g.cat_timer -= 1
+        if g.cat_timer <= 0 { g.cat_state = CAT_OUT }
+        return
+    }
+    // CAT_OUT: stroll cleanly past the far edge of the pile.
+    let goal: i32 = (if g.cat_dir > 0 { g.top_x + g.top_w + 22 } else { g.top_x - 22 }) * 256
+    g.cat_x = kit.toward(g.cat_x, goal, 125)
+    if g.cat_x == goal {
+        g.cat_state = CAT_AWAY
+        g.cat_timer = g.head.between(170, 260)
+    }
+}
+
+fn step_debris(mut g: Game) {
+    for c in mut g.cuts {
+        if c.active == 1 {
+            c.age += 1
+            c.x += c.vx
+            c.wy += c.vy
+            c.vy -= 48
+            if c.age > 90 || c.wy < g.cam_y - 40 * 256 { c.active = 0 }
+        }
+    }
+    for p in mut g.pages {
+        if p.life > 0 {
+            p.life -= 1
+            let sway: i32 = kit.sin(p.phase + p.life * 7) * 85 / 256
+            p.x += p.vx + sway
+            p.wy += p.vy
+            p.vx = p.vx * 15 / 16
+            p.vy = kit.max(p.vy - 12, -165)
+        }
+    }
+    if g.bal_life > 0 {
+        g.bal_life -= 1
+        g.bal_wy += 260
+        g.bal_x += kit.sin(g.bal_life * 8) * 40 / 256
+    }
+}
+
+fn step_camera(mut g: Game) {
+    let want: i32 = kit.max(0, g.top_wy - 58) * 256
+    if g.head.calm == 1 {
+        g.cam_y = want
+    } else {
+        let diff: i32 = want - g.cam_y
+        if diff > 0 { g.cam_y += kit.max(diff / 14, kit.min(diff, 48)) }
+    }
+}
+
+fn step_tally(mut g: Game, tap: bool) {
+    g.state_timer -= 1
+    // Count bonus points up visibly into the score in plain sight.
+    if g.tally_left > 0 {
+        let chunk: i32 = if g.state_timer <= 18 { g.tally_left } else { kit.min(g.tally_left, 10) }
+        add_score(mut g, chunk)
+        g.tally_left -= chunk
+        g.tally_done += chunk
+        if (g.state_timer & 3) == 0 { g.head.say(kit.TICK, 72 + kit.min(g.tally_done / 20, 16)) }
+    }
+    let can_skip: bool = g.state_timer < TALLY_STEPS - 28 && tap
+    if g.state_timer <= 0 || can_skip {
+        if g.tally_left > 0 {
+            add_score(mut g, g.tally_left)
+            g.tally_done += g.tally_left
+            g.tally_left = 0
+        }
+        start_storey(mut g)
+    }
+}
+
+/// Called when a dropping book reaches `top_wy`. Slippery covers glide on before locking in.
+fn on_touchdown(mut g: Game) {
+    let sw: i32 = pile_sway_at(g, g.head.time.to_i32())
+    let land_x: i32 = (g.cur_x + 128) >> 8
+    let base_l: i32 = g.top_x + sw
+    let base_r: i32 = g.top_x + sw + g.top_w
+
+    // Check whether it hit the cat first.
+    if cat_hit(g, land_x, sw) {
+        on_cat_hit(mut g, land_x, sw)
+        return
+    }
+    // Complete miss on touchdown.
+    if land_x + g.cur_w <= base_l || land_x >= base_r {
+        on_miss(mut g, land_x, base_l, base_r)
+        return
+    }
+    // Slippery cover: slides onward in its direction before stopping.
+    if g.cur_kind == BOOK_SLIP && g.plan.slip_dist > 0 {
+        g.state = STATE_SLIPPING
+        g.slip_steps = 12
+        // Total distance over 12 decaying steps: sum_{k=1..12} k/12 = 6.5 -> initial vx = dist * 256 / 6.5.
+        g.slip_vx = g.cur_dir * effective_slip(g) * 512 / 13
+        let sy: i32 = kit.clamp(screen_y(g.cam_y, g.top_wy), 22, kit.HIGH - 12)
+        g.sparks.burst(mut g.head, kit.clamp(land_x + g.cur_w / 2, 10, kit.WIDE - 10), sy, 6, 170, 'c')
+        g.head.say(kit.TICK, 78)
+        return
+    }
+    finalize_land(mut g)
+}
+
+fn cat_hit(g: Game, land_x: i32, sw: i32) -> bool {
+    if g.cat_state != CAT_IN && g.cat_state != CAT_SIT && g.cat_state != CAT_OUT { return false }
+    let cx: i32 = (g.cat_x >> 8) + sw
+    land_x + g.cur_w > cx - 6 && land_x < cx + 6
+}
+
+fn on_cat_hit(mut g: Game, land_x: i32, sw: i32) {
+    let cx: i32 = (g.cat_x >> 8) + sw
+    g.cat_state = CAT_LEAP
+    g.cat_timer = 32
+    g.cat_dir = if land_x + g.cur_w / 2 < cx { 1 } else { -1 }
+    g.flash = 34
+    g.flash_kind = FLASH_CAT
+    g.flash_wy = g.top_wy
+    g.flash_x = cx - 10
+    g.flash_w = 20
+    on_miss(mut g, land_x, g.top_x + sw, g.top_x + sw + g.top_w)
+}
+
+fn on_miss(mut g: Game, land_x: i32, base_l: i32, base_r: i32) {
+    let sy: i32 = kit.clamp(screen_y(g.cam_y, g.top_wy), 22, kit.HIGH - 12)
+    let mid_book: i32 = land_x + g.cur_w / 2
+    let mid_pile: i32 = (base_l + base_r) / 2
+    g.sway_dir = if mid_book < mid_pile { -1 } else { 1 }
+    spawn_cut(mut g, land_x, g.top_wy, g.cur_w, g.cur_h, g.sway_dir, 220, 85)
+    spawn_pages(mut g, mid_book, g.top_wy, 6, g.sway_dir)
+    g.sparks.burst(mut g.head, kit.clamp(mid_book, 10, kit.WIDE - 10), sy, 10, 250, 'p')
+    g.shaking = 10
+    g.streak = 0
+    if g.head.time < PRACTICE {
+        g.flash = 34
+        g.flash_kind = FLASH_FREE
+        g.flash_wy = g.top_wy
+        g.flash_x = mid_pile - 10
+        g.flash_w = 20
+        g.head.say(kit.THUD, 48)
+    } else {
+        g.bookmarks = kit.max(g.bookmarks - 1, 0)
+        g.head.say(kit.BAD, 48)
+    }
+
+    // If the second half of a SMALL pair missed, keep the first half on the pile cleanly.
+    if g.small_stage == 2 {
+        g.top_wy += BOOK_H
+        g.small_stage = 0
+    } else {
+        g.small_stage = 0
+    }
+
+    if g.bookmarks == 0 {
+        g.state = STATE_DYING
+        g.dying = 1
+    } else {
+        g.state = STATE_RECOVER
+        g.state_timer = RECOVER_STEPS
+    }
+}
+
+/// Resolves trimming, snapping, scoring, special book effects, and storey completion.
+fn finalize_land(mut g: Game) {
+    let sw: i32 = pile_sway_at(g, g.head.time.to_i32())
+    let land_x: i32 = (g.cur_x + 128) >> 8
+    let land_right: i32 = land_x + g.cur_w
+    let base_left: i32 = g.top_x + sw
+    let base_right: i32 = g.top_x + sw + g.top_w
+    let sy: i32 = kit.clamp(screen_y(g.cam_y, g.top_wy), 22, kit.HIGH - 12)
+
+    if cat_hit(g, land_x, sw) {
+        on_cat_hit(mut g, land_x, sw)
+        return
+    }
+    if land_right <= base_left || land_x >= base_right {
+        on_miss(mut g, land_x, base_left, base_right)
+        return
+    }
+
+    let is_thick: bool = g.cur_kind == BOOK_THICK
+    let is_bundle: bool = g.cur_kind == BOOK_BUNDLE
+    let add_books: i32 = if is_thick { 2 } else { 1 }
+    let tgt_left: i32 = g.target_x + sw
+    let tgt_right: i32 = tgt_left + g.cur_w
+    let is_perfect: bool = kit.abs(land_x - tgt_left) <= PERFECT_GAP
+
+    let keep_left: i32 = if is_perfect { tgt_left } else { kit.max(land_x, tgt_left) }
+    let keep_right: i32 = if is_perfect { tgt_right } else { kit.min(land_right, tgt_right) }
+    let keep_w: i32 = kit.max(keep_right - keep_left, 1)
+    let cut_side: i32 = if is_perfect { 0 } else { if land_x < tgt_left { -1 } else { 1 } }
+
+    if !is_perfect {
+        g.streak = 0
+        let cut_x: i32 = if cut_side < 0 { land_x } else { tgt_right }
+        let cut_w: i32 = if cut_side < 0 { tgt_left - land_x } else { land_right - tgt_right }
+        let seam_x: i32 = if cut_side < 0 { keep_left } else { keep_right }
+        if cut_w > 0 {
+            spawn_cut(mut g, cut_x, g.top_wy, cut_w, g.cur_h, cut_side, 115, 50)
+            spawn_pages(mut g, seam_x, g.top_wy, kit.clamp(2 + cut_w / 6, 3, 5), cut_side)
+            g.sparks.burst(mut g.head, kit.clamp(seam_x, 8, kit.WIDE - 8), sy, 6, 180, 'l')
+        }
+    } else {
+        g.streak += 1
+        if g.streak > g.best_streak { g.best_streak = g.streak }
+    }
+
+    // Store book in pile-local coordinates so swaying piles move as one tower.
+    let local_x: i32 = keep_left - sw
+    push_book(mut g, local_x, keep_w, g.top_wy, g.cur_h, g.cur_kind, cut_side)
+    g.placed += 1
+    g.storey_books += add_books
+    g.head.mark += add_books.to_u32()
+
+    // Scoring and feedback.
+    let widen: bool = is_perfect && (g.streak % 3 == 0)
+    let pts: i32 = if is_perfect {
+        10 + kit.min(g.streak, 12) * 5 + (if is_thick { 10 } else { if is_bundle { 5 } else { 0 } })
+    } else {
+        if is_thick { 20 } else { if is_bundle { 15 } else { 10 } }
+    }
+    add_score(mut g, pts)
+    g.points.show(keep_left + keep_w / 2, sy - 8, pts, if is_perfect { 'z' } else { 'l' })
+
+    if is_perfect {
+        let note: i32 = SCALE[kit.min(g.streak - 1, 13).to_u64()]
+        g.head.say(kit.NOTE, note)
+        if widen {
+            g.head.say(kit.FANFARE, note)
+            g.flash_kind = FLASH_WIDER
+            g.sparks.burst(mut g.head, kit.clamp(keep_left, 8, kit.WIDE - 8), sy, 8, 250, 'y')
+            g.sparks.burst(mut g.head, kit.clamp(keep_right, 8, kit.WIDE - 8), sy, 8, 250, 'z')
+        } else {
+            if is_thick {
+                g.head.say(kit.THUD, 52)
+                g.flash_kind = FLASH_THICK
+            } else {
+                g.flash_kind = if is_bundle { FLASH_BUNDLE } else { FLASH_PERFECT }
+            }
+            g.sparks.burst(mut g.head, kit.clamp(keep_left + 2, 8, kit.WIDE - 8), sy, 5, 185, 'z')
+            g.sparks.burst(mut g.head, kit.clamp(keep_right - 2, 8, kit.WIDE - 8), sy, 5, 185, 'y')
+        }
+        g.flash = if widen { 34 } else { 22 }
+    } else {
+        if is_thick || is_bundle {
+            g.head.say(kit.THUD, 50)
+        } else {
+            g.head.say(kit.KNOCK, 58)
+        }
+        g.flash = 10
+        g.flash_kind = FLASH_CUT
+    }
+    g.flash_wy = g.top_wy
+    g.flash_x = keep_left
+    g.flash_w = keep_w
+    g.settle = if is_thick || is_bundle { 8 } else { 4 }
+    if is_thick { g.shaking = 4 }
+
+    // Update top surface, handling SMALL pair two-drop rows and narrower BUNDLE tops.
+    if g.small_stage == 1 {
+        g.s1_left = local_x
+        g.s1_right = local_x + keep_w
+        if g.storey_books >= STOREY_GOAL {
+            g.top_wy += BOOK_H
+            g.small_stage = 0
+            finish_storey(mut g)
+            return
+        }
+        // Promote second mini book to active drop on the same row.
+        g.small_stage = 2
+        g.state = STATE_SLIDING
+        g.cur_x = g.s2_x
+        g.cur_dir = g.s2_dir
+        g.min_x = g.s2_min_x
+        g.max_x = g.s2_max_x
+        g.target_x = g.top_x + g.top_w - g.cur_w
+        g.cur_wy = (g.top_wy + 20) * 256
+        g.cur_vy = 0
+        g.cur_colour = g.s2_colour
+        g.cur_style = g.s2_style
+        return
+    }
+
+    if g.small_stage == 2 {
+        let comb_l: i32 = kit.min(g.s1_left, local_x)
+        let comb_r: i32 = kit.max(g.s1_right, local_x + keep_w)
+        g.top_x = comb_l
+        g.top_w = kit.clamp(comb_r - comb_l, 14, MAX_W)
+        g.top_wy += BOOK_H
+        g.small_stage = 0
+    } else {
+        if is_bundle {
+            // Tied bundle is wider below than above: next book lands on its narrower upper tier.
+            let next_w: i32 = kit.max(keep_w - 8, 16)
+            g.top_x = local_x + (keep_w - next_w) / 2
+            g.top_w = next_w
+        } else {
+            g.top_x = local_x
+            g.top_w = keep_w
+        }
+        g.top_wy += g.cur_h
+    }
+
+    if g.storey_books >= STOREY_GOAL {
+        finish_storey(mut g)
+        return
+    }
+    spawn_book(mut g, widen, false)
+}
+
+/// Counts up `g.head.level` immediately when a storey is won and enters the tally or level 100 finale.
+fn finish_storey(mut g: Game) {
+    let won_level: i32 = g.level()
+    g.head.level += 1
+    g.head.say(kit.FANFARE, 72)
+
+    if won_level == kit.LEVELS {
+        // Level 100 finale: the last free place on the highest shelf of the world.
+        add_score(mut g, 500)
+        g.state = STATE_SCENE
+        g.scene = 1
+        return
+    }
+
+    g.tally_width = g.top_w * 2
+    g.tally_marks = g.bookmarks * 25
+    g.tally_left = g.tally_width + g.tally_marks
+    g.tally_done = 0
+    g.state = STATE_TALLY
+    g.state_timer = TALLY_STEPS
+}
