@@ -764,8 +764,7 @@ class Table {
       make("p", { class: "arcade-story" }, game.story),
       make("p", {}, game.how.join(" ")),
       this.#help(),
-      this.#levelSlider(),
-      this.#mainButton("Play", () => this.start()));
+      make("div", { class: "arcade-go" }, this.#levelSlider(), this.#mainButton("Play", () => this.start())));
     this.#stop();
     this.#stop = playByItself(this.machine, this.glass, game.cover, this.isCalm,
       (fault) => this.#showFault("The game stopped by itself. That should not happen.", fault));
@@ -801,7 +800,7 @@ class Table {
   #play() {
     this.#buttons.clear();
     this.#setState("playing");
-    this.card.querySelector(".arcade-main")?.remove();
+    this.card.querySelector(".arcade-go, .arcade-main")?.remove();
     this.canvas.focus({ preventScroll: true });
     this.#stop();
     this.#stop = run(() => this.#step(), () => {
@@ -857,8 +856,7 @@ class Table {
       heading("p", "arcade-result", points(score), this.letters),
       make("p", {}, this.game.end[Math.min(mark, 2)].replace("{mark}", points(mark))),
       make("p", { class: "arcade-kind" }, isRecord ? "That is your new best score." : `Your best score is ${points(this.kept.best)}.`),
-      this.#levelSlider(),
-      this.#mainButton("Play again", () => this.start()));
+      make("div", { class: "arcade-go" }, this.#levelSlider(), this.#mainButton("Play again", () => this.start())));
   }
 
   #showScore(score) {
