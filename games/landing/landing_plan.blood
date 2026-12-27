@@ -1,0 +1,116 @@
+// How hard a world is, and what there is in it. This is the only place that asks for the number of a world, apart from
+// colours, words and music.
+//
+// Every world has a budget of trouble, at least one point more than the one before. The things in it cost some of it, and
+// what is left goes evenly into a stronger pull, a lower limit, less fuel, higher rocks and smaller places. So every world
+// is a little harder than the last one, whatever is mixed in it.
+
+namespace landing
+
+// The new things, in the order in which they come: the first in world 9, and then one every eight worlds.
+const WIND: i32 = 1
+const TANKS: i32 = 2
+const RAFTS: i32 = 3
+const CAVES: i32 = 4
+const GEYSERS: i32 = 5
+const RADAR: i32 = 6
+const MAGNETS: i32 = 7
+const FRAGILE: i32 = 8
+const HOOK: i32 = 9
+const STARS: i32 = 10
+const WHEEL: i32 = 11
+const TIDE: i32 = 12
+
+/// How many points of trouble each of them costs, and what one more place costs.
+const COSTS: [i32; 13] = [0, 5, 5, 10, 16, 12, 14, 12, 36, 14, 18, 18, 18]
+const PLACE_COST: i32 = 5
+
+const EASY_PULL: i32 = 44
+const EASY_LIMIT: i32 = 1980
+const EASY_GAIN: i32 = 360
+const EASY_RELIEF: i32 = 40
+/// What one point takes away from the limit, and from the fuel of a landing.
+const LIMIT_STEP: i32 = 14
+const GAIN_STEP: i32 = 3
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    /// Gravity, in 1/4096 of a dot for each step.
+    pull: i32
+    /// The highest speed of a good landing.
+    limit: i32
+    /// How much of the tank a landing gives back, in thousandths.
+    gain: i32
+    /// How high the rocks are, in percent.
+    relief: i32
+    /// How much smaller the places are, in 1/10 of a dot on each side.
+    narrow: i32
+    places: i32
+    /// One bit for each of the things above.
+    things: u32
+}
+
+fn Plan.has(p: Plan, what: i32) -> bool { p.things & (1 << what.to_u32()) != 0 }
+
+/// The first two dozen worlds, in which one learns to fly, get harder more quickly than the others.
+fn budget(level: i32) -> i32 { kit.ramp(level, 0, 150) + kit.min(level - 1, 24) * 5 }
+
+fn plan(level: i32) -> Plan {
+    let p: Plan = Plan.default()
+    p.things = things_of(level)
+    p.places = places_of(level, p)
+    let spare: i32 = budget(level) - (p.places - 2) * PLACE_COST
+    for what in WIND..TIDE + 1 { if p.has(what) { spare -= COSTS[what.to_u64()] } }
+    p.pull = EASY_PULL + (spare + 4) / 5
+    p.limit = EASY_LIMIT - (spare + 3) / 5 * LIMIT_STEP
+    p.gain = EASY_GAIN - (spare + 2) / 5 * GAIN_STEP
+    p.relief = EASY_RELIEF + (spare + 1) / 5 * 2
+    p.narrow = spare / 5
+    p
+}
+
+fn places_of(level: i32, p: Plan) -> i32 {
+    if p.has(WHEEL) { return 4 }
+    if level < 4 { return 2 }
+    if level > 12 && !kit.is_new(level) && kit.hash(level) % 3 == 0 { 4 } else { 3 }
+}
+
+/// Which things a world mixes. A new one comes alone, and the last world before the way home has the most.
+fn things_of(level: i32) -> u32 {
+    let newest: i32 = kit.chapter(level)
+    if newest == 0 { return 0 }
+    let list: u32 = 1 << newest.to_u32()
+    if kit.is_new(level) { return list }
+    let left: i32 = if level == kit.LEVELS { 4 } else { kit.min(1 + level / 25, 3) }
+    // Begins with another one in every world, so that none of them comes too often.
+    let first: i32 = (kit.hash(level) % 12).to_i32()
+    for i in 0i32..12 {
+        let what: i32 = (first + i) % 12 + 1
+        if left > 0 && what < newest && kit.has(level, what, if level == kit.LEVELS { 100 } else { 60 }) {
+            let fits: bool = true
+            for other in WIND..TIDE + 1 {
+                if list & (1 << other.to_u32()) != 0 && clash(kit.min(what, other), kit.max(what, other)) { fits = false }
+            }
+            if fits {
+                list |= 1 << what.to_u32()
+                left -= 1
+            }
+        }
+    }
+    list
+}
+
+/// Things that do not go together, because they need the same place or because nobody could fly there. `a` is below `b`.
+fn clash(a: i32, b: i32) -> bool {
+    match b {
+        CAVES => a == RAFTS
+        GEYSERS => a == CAVES
+        MAGNETS => a == GEYSERS
+        HOOK => a == CAVES || a == FRAGILE
+        STARS => a == CAVES
+        WHEEL => a == RAFTS || a == CAVES || a == GEYSERS || a == MAGNETS || a == HOOK
+        TIDE => a == GEYSERS
+        _ => false
+    }
+}

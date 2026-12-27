@@ -1,0 +1,97 @@
+// Tests of Soft Landing: whether every world is harder than the one before, and can be finished whatever the seed.
+
+namespace landing
+
+/// Everything that makes a world hard, in points.
+priv fn weight(p: Plan) -> i32 {
+    let sum: i32 = (p.places - 2) * PLACE_COST
+    for what in WIND..TIDE + 1 { if p.has(what) { sum += COSTS[what.to_u64()] } }
+    sum + (p.pull - EASY_PULL) + (EASY_LIMIT - p.limit) / LIMIT_STEP + (EASY_GAIN - p.gain) / GAIN_STEP
+        + (p.relief - EASY_RELIEF) / 2 + p.narrow
+}
+
+test "every world is harder than the one before" {
+    for level in 2i32..101 {
+        assert weight(plan(level)) > weight(plan(level - 1))
+        // The things in it never cost more than there is.
+        assert plan(level).pull >= EASY_PULL && plan(level).narrow >= 0
+    }
+    assert weight(plan(101)) == weight(plan(100)) && weight(plan(5000)) == weight(plan(100))
+}
+
+test "a new thing comes every eight worlds, and first of all alone" {
+    for what in WIND..TIDE + 1 {
+        for level in 1i32..what * 8 + 1 { assert !plan(level).has(what) }
+        assert plan(what * 8 + 1).things == 1 << what.to_u32()
+        assert plan(what * 8 + 2).has(what)
+    }
+}
+
+test "every place is flat, wide enough, and free of the others" (seed: u64) {
+    let g: Game = Game.default()
+    for level in 1u32..101 {
+        g_new(mut g, seed.to_u32(), level * 256)
+        let last: i32 = 0
+        let count: i32 = 0
+        for p in g.pads {
+            if p.times > 0 {
+                count += 1
+                assert p.half > FOOT
+                if p.kind == STANDS {
+                    assert p.x - p.half > last
+                    last = p.x + p.half
+                    for x in p.x - p.half..last + 1 { assert g.land[x.to_u64()] == p.y }
+                }
+            }
+        }
+        assert last < kit.WIDE && count == g.plan.places
+    }
+}
+
+test "there is free air at the start, and room below the roof" (seed: u64) {
+    let g: Game = Game.default()
+    for level in 1u32..101 {
+        g_new(mut g, seed.to_u32(), level * 256)
+        assert !is_touching(g) && !is_at_roof(g)
+        for x in 0..192 { assert g.land[x] < kit.HIGH && g.land[x] - g.roof[x] > 36 }
+    }
+}
+
+test "a place that drifts or turns never jumps" {
+    let raft: Pad = Pad { kind: DRIFTS, x: 112, y: 60, half: 10, times: 5, sway: 40, is_built: 0, grown: 0 }
+    let rim: Pad = Pad { kind: TURNS, x: 0, y: 0, half: 10, times: 5, sway: 128, is_built: 0, grown: 0 }
+    let sea: i32 = kit.HIGH * ONE
+    for time in 0u32..2000 {
+        assert kit.abs(pad_x(raft, time + 1) - pad_x(raft, time)) <= DRIFT
+        assert kit.abs(pad_x(rim, time + 1) - pad_x(rim, time)) < 1200
+        assert kit.abs(pad_y(rim, time + 1, sea) - pad_y(rim, time, sea)) < 1200
+    }
+}
+
+test "nobody has to hurry at the start" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 256)
+    for _ in 0..1200 { g_step(mut g, 0, 0, 0) }
+    assert g.phase == HOVER && g.ships == SHIPS && g.head.over == 0
+}
+
+test "nothing breaks in the first ten seconds" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 256)
+    for i in 0u32..KIND_STEPS - 1 {
+        g_step(mut g, g.head.next() & 127, (i % 192).to_i32(), 90)
+        assert g.ships == SHIPS
+    }
+}
+
+test "the robot builds the first base without a scratch" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 256)
+    let steps: i32 = 0
+    while g.head.level == 1 && steps < 5400 {
+        let press: u32 = g_robot(g)
+        g_step(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+    assert g.head.level == 2 && g.ships == SHIPS && g.head.mark == 2
+}

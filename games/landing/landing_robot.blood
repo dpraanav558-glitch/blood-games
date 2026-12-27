@@ -1,0 +1,119 @@
+// What a careful pilot would do. The page shows it before somebody starts, and the tests use it to see that every world
+// can be finished.
+
+namespace landing
+
+/// Where the robot wants to go now.
+@derive(Copy, Default)
+pub struct Goal {
+    x: i32
+    y: i32
+    /// How fast it goes away itself.
+    vx: i32
+    vy: i32
+    /// How far one may be beside it and still come down. 0 for something in the air.
+    half: i32
+    is_way_out: bool
+}
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+    if g.phase == HOVER { return if g.clock > 40 { kit.DOWN } else { 0 } }
+    if g.phase == STAND { return if g.clock > UNLOAD { kit.UP } else { 0 } }
+    if g.phase != FLY { return 0 }
+    let goal: Goal = goal_of(g)
+    // What hangs below the lander has to come over the place, not the lander itself.
+    let is_hanging: bool = g.plan.has(HOOK) && places_left(g) > 0
+    let x: i32 = (g.x + (if is_hanging { g.swing } else { 0 })) / ONE
+    let y: i32 = g.y / ONE
+    let reach: i32 = FOOT + (if is_hanging { ROPE + 2 } else { 0 })
+    let dx: i32 = goal.x - x
+
+    // The highest rock and the lowest piece of roof on the way there.
+    let high: i32 = kit.HIGH
+    let roof: i32 = TOP
+    for col in kit.max(kit.min(x, goal.x) - 9, 0)..kit.min(kit.max(x, goal.x) + 10, kit.WIDE) {
+        high = kit.min(high, kit.min(g.land[col.to_u64()], g.sea / ONE))
+        roof = kit.max(roof, g.roof[col.to_u64()])
+    }
+    let cruise: i32 = kit.max(high - reach - 9, roof + 15)
+    // Over a place that goes around it waits above, and comes down as soon as it is there.
+    if goal.half > 0 { cruise = kit.min(cruise, kit.max(goal.y - reach - 10, TOP + 13)) }
+    let is_over: bool = goal.half > 0 && kit.abs(dx) + (if is_hanging { 4 } else { FOOT }) <= goal.half + 1
+
+    let wanted_x: i32 = kit.clamp(dx * (if is_hanging { 36 } else { 55 }), -2300, 2300) + goal.vx
+    let wanted_y: i32 = 0
+    if is_over && y < goal.y {
+        // As fast as the engine can still stop it, and very slowly at the end.
+        let brake: i32 = engine(g.plan) - g.plan.pull
+        let height: i32 = kit.max(goal.y - reach - 1 - y, 0)
+        let last: i32 = box_limit(g.plan) / 4
+        wanted_y = kit.min(last + kit.root(brake * kit.max(height - 2, 0) * ONE) * 9 / 16, 5000) + goal.vy
+    } else {
+        if goal.half == 0 {
+            if goal.is_way_out {
+                if kit.abs(dx) < 9 { cruise = -20 }
+            } else {
+                // Straight through a can, but never into the rocks.
+                cruise = kit.clamp(goal.y, roof + 13, kit.max(high - reach - 6, roof + 13))
+            }
+        }
+        wanted_y = kit.clamp((cruise - y) * 90, -2400, 2200)
+        if y > cruise + 5 && high - reach < y + 7 { wanted_x = goal.vx }
+    }
+    let side: i32 = wanted_x - g.vx
+    let away: i32 = from_star(g)
+    if away != 0 { side = away * 3000 }
+    let buttons: u32 = 0
+    if g.vy > wanted_y { buttons |= kit.UP }
+    if side > 180 { buttons |= kit.RIGHT }
+    if side < -180 { buttons |= kit.LEFT }
+    buttons
+}
+
+fn goal_of(g: Game) -> Goal {
+    let x: i32 = g.x / ONE
+    if places_left(g) == 0 {
+        // Up, and out of a cave through its shaft.
+        let out: i32 = if g.roof_count > 0 { g.start_x } else { x }
+        return Goal { x: out, y: 0, vx: 0, vy: 0, half: 0, is_way_out: true }
+    }
+    if g.fuel < FULL * 45 / 100 {
+        let best: Bend = Bend { x: 999, y: 0 }
+        for i in 0..2 {
+            let can: Bend = g.cans[i]
+            if can.x > 0 && g.can_wait[i] == 0 && kit.abs(can.x - x) < kit.abs(best.x - x) { best = can }
+        }
+        if best.x < 999 { return Goal { x: best.x, y: best.y, vx: 0, vy: 0, half: 0, is_way_out: false } }
+    }
+    // The nearest place without a building.
+    let time: u32 = g.head.time
+    let least: i32 = 9999
+    let best: Pad = no_place()
+    for p in g.pads {
+        // On a wheel the upper place is the better one.
+        let deep: i32 = if p.kind == TURNS { pad_y(p, time, g.sea) / ONE } else { 0 }
+        let far: i32 = kit.abs(pad_x(p, time) / ONE - x) + deep
+        if p.times > 0 && p.is_built == 0 && far < least {
+            least = far
+            best = p
+        }
+    }
+    Goal {
+        x: pad_x(best, time + 12) / ONE
+        y: pad_y(best, time, g.sea) / ONE
+        vx: pad_x(best, time + 1) - pad_x(best, time)
+        vy: pad_y(best, time + 1, g.sea) - pad_y(best, time, g.sea)
+        half: best.half
+        is_way_out: false
+    }
+}
+
+/// Which way to go when a star is about to come down here, or 0.
+fn from_star(g: Game) -> i32 {
+    if !g.plan.has(STARS) || g.star_wait > WARNING || g.star.y > g.y { return 0 }
+    let at: i32 = g.star.x + (g.y - g.star.y) / STAR_SPEED * g.star_vx
+    if kit.abs(at - g.x) > 15 * ONE { return 0 }
+    if g.x < 26 * ONE { return 1 }
+    if g.x > (kit.WIDE - 26) * ONE { return -1 }
+    if at < g.x { 1 } else { -1 }
+}

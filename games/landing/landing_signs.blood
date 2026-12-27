@@ -1,0 +1,316 @@
+// Everything that is written: the instruments, hints, cards and the way home.
+
+namespace landing
+
+/// The line on top. The line below it is the tank: its bright part is the fuel that is left.
+fn paint_instruments(g: Game, mut pic: [u8], time: i32) {
+    kit.fill(mut pic, 0, 0, kit.WIDE, TOP, 'K')
+    let part: i32 = g.fuel * 100 / FULL
+    if !is_low(g) || time / 15 & 1 == 0 { kit.small(mut pic, 4, 3, "FUEL", PLAIN) }
+    kit.small_number(mut pic, 22, 3, part, NODE)
+    kit.small(mut pic, 38, 3, "SPEED", PLAIN)
+    kit.small_number(mut pic, 60, 3, in_cm(kit.length(g.vx, g.vy)), NODE)
+    kit.small(mut pic, 73, 3, "HEIGHT", PLAIN)
+    let ground: i32 = kit.min(g.land[(g.x / ONE).to_u64()], g.sea / ONE) - FOOT - 1 - g.y / ONE
+    kit.small_number(mut pic, 99, 3, kit.max(ground, 0), NODE)
+    kit.small(mut pic, 118, 3, "WORLD", PLAIN)
+    kit.small_number(mut pic, 140, 3, g.world, NODE)
+    for i in 0i32..g.ships {
+        // One small lander for each that is left.
+        let x: i32 = 183 - i * 8
+        kit.ring(mut pic, x, 4, 2, BRIGHT)
+        kit.dot(mut pic, x - 2, 7, NODE)
+        kit.dot(mut pic, x + 2, 7, NODE)
+    }
+    kit.bar(mut pic, 0, TOP - 2, kit.WIDE, 1, g.fuel, FULL, BRIGHT, DIM)
+}
+
+/// Small words that nothing shows through.
+fn label(mut pic: [u8], x: i32, y: i32, words: str, c: u8) {
+    let half: i32 = words.len().to_i32() * 2
+    kit.fill(mut pic, x - half - 1, y - 1, half * 2 + 2, 7, 'K')
+    kit.small_mid(mut pic, x, y, words, c)
+}
+
+fn paint_signs(g: Game, mut pic: [u8], time: i32) {
+    if g.phase == CARD {
+        paint_card(g, mut pic, time)
+        return
+    }
+    if g.phase == COUNT {
+        paint_count(g, mut pic)
+        return
+    }
+    if g.phase == FLY || g.phase == HOVER { paint_speed(g, mut pic, time) }
+    if g.phase == HOVER && g.world == 1 && g.head.mark == 0 { paint_first_hint(g, mut pic, time) }
+    if places_left(g) == 0 && g.phase != BROKEN {
+        // The way up is open.
+        drawing(mut pic, 95, 42 + time / 10 % 3 * 2, ARROW_UP, 4, BRIGHT, NODE)
+        label(mut pic, 96, 60, "THE BASE STANDS. FLY OUT!", NODE)
+    }
+    if g.words_left > 0 { paint_words(g, mut pic) }
+}
+
+/// The speed next to the lander, and whether it could land like this.
+fn paint_speed(g: Game, mut pic: [u8], time: i32) {
+    let speed: i32 = kit.length(g.vx, g.vy)
+    let is_left: bool = g.x / ONE > kit.WIDE - 42
+    let x: i32 = g.x / ONE + (if is_left { -32 } else { 14 })
+    let y: i32 = g.y / ONE - 5
+    let is_good: bool = speed <= box_limit(g.plan)
+    kit.fill(mut pic, x - 1, y - 1, kit.long(in_cm(speed)) * 4 + 1, 7, 'K')
+    kit.fill(mut pic, x - 1, y + 6, if is_good { 9 } else { 17 }, 7, 'K')
+    kit.small_number(mut pic, x, y, in_cm(speed), if is_good { PLAIN } else { NODE })
+    if is_good {
+        kit.small(mut pic, x, y + 7, "OK", PLAIN)
+        return
+    }
+    if time / 6 % 3 > 0 {
+        // Too fast for the box is not yet too fast for the lander.
+        kit.small(mut pic, x, y + 7, if speed <= g.plan.limit { "BOX!" } else { "FAST" }, NODE)
+        for side in 0i32..2 { kit.line(mut pic, x + 14 + side * 4, y + 1, x + 16, y + 4, BRIGHT) }
+    }
+}
+
+/// Before the very first flight: where to go, and how.
+fn paint_first_hint(g: Game, mut pic: [u8], time: i32) {
+    let foot: i32 = g.pads[0].y - 4
+    let y: i32 = 46 + time / 4 % 6
+    while y < foot - 4 {
+        kit.fill(mut pic, 96, y, 1, 2, PLAIN)
+        y += 6
+    }
+    drawing(mut pic, 96, foot, ARROW_DOWN, 2, BRIGHT, NODE)
+    label(mut pic, 116, 72, "SOFTLY!", NODE)
+    label(mut pic, 48, 58, "HOLD UP", NODE)
+    label(mut pic, 48, 66, "TO BURN", PLAIN)
+}
+
+fn paint_words(g: Game, mut pic: [u8]) {
+    let words: str = match g.words {
+        FEATHER => "LIKE A FEATHER!"
+        SOFT => "SOFT LANDING"
+        LANDED => "LANDED"
+        BOUNCED => "TOO FAST. THE SPRINGS HELD"
+        TOO_FAST => "TOO FAST FOR THE LEGS"
+        HIT_ROCKS => "THAT WAS NOT A FLAT PLACE"
+        HIT_ROOF => "THAT WAS THE ROOF"
+        BOX_BROKE => "THE BOX BROKE. HERE IS ANOTHER"
+        HIT_STAR => "A STAR FELL ON IT"
+        HIT_SEA => "IT CANNOT SWIM"
+        NO_FUEL => "THE TANK WAS EMPTY"
+        HELLO => "IT SAYS HELLO AND SHARES ITS FUEL"
+        ONE_MORE => "ONE MORE LANDER FOR YOU!"
+        TAKEN => "THIS PLACE HAS A BUILDING"
+        BOX_FIRST => "THE BOX MUST LAND FIRST"
+        MORE_FUEL => "MORE FUEL"
+        _ => ""
+    }
+    label(mut pic, 96, 18, words, NODE)
+    if g.words >= FEATHER && g.words <= BOX_BROKE {
+        kit.fill(mut pic, 74, 25, if g.row > 1 && g.words <= SOFT { 95 } else { 40 }, 7, 'K')
+        kit.small_number_end(mut pic, 92, 26, g.touch, BRIGHT)
+        kit.small(mut pic, 97, 26, "CM/S", PLAIN)
+    }
+    if g.words <= SOFT && g.row > 1 {
+        kit.small_number_end(mut pic, 132, 26, g.row, NODE)
+        kit.small(mut pic, 136, 26, "IN A ROW", PLAIN)
+    }
+}
+
+fn paint_card(g: Game, mut pic: [u8], time: i32) {
+    kit.fill(mut pic, 12, 30, 168, 48, 'K')
+    big_title(mut pic, 34, g.world)
+    let name: str = match (if g.world > kit.LEVELS { g.world % 13 } else { kit.chapter(g.world) }) {
+        0 => "THE QUIET ROCKS"
+        1 => "THE WINDY SANDS"
+        2 => "THE HUNGRY ICE"
+        3 => "THE DRIFTING MOSS"
+        4 => "THE PINK CAVES"
+        5 => "THE BLUE STEAM"
+        6 => "THE DARK SIDE"
+        7 => "THE RED MAGNETS"
+        8 => "THE GLASS BOXES"
+        9 => "THE LONG ROPE"
+        10 => "THE FALLING SKY"
+        11 => "THE GREEN WHEELS"
+        _ => "THE HIGH TIDES"
+    }
+    kit.small_mid(mut pic, 96, 60, name, NODE)
+    let more: str = match g.world {
+        1 => "NOBODY HAS EVER BEEN HERE"
+        100 => "THE LAST ONE. THEN HOME"
+        _ => "GET READY"
+    }
+    if g.world == 1 || time / 12 & 1 == 0 { kit.small_mid(mut pic, 96, 70, more, PLAIN) }
+}
+
+/// WORLD and its number, in the middle.
+fn big_title(mut pic: [u8], y: i32, n: i32) {
+    let wide: i32 = 96 + kit.long(n) * 18
+    big_words(mut pic, 96 - wide / 2 + 45, y, "WORLD", 3)
+    let at: i32 = 96 + wide / 2 - 15
+    let rest: i32 = n
+    for _ in 0..kit.long(n) {
+        big_sign(mut pic, at, y, '0' + (rest % 10).to_u8(), 3)
+        rest /= 10
+        at -= 18
+    }
+}
+
+/// The card of a world that brings something new: what it looks like, its name, and a hint.
+fn paint_news(g: Game, mut pic: [u8], time: i32) {
+    kit.small(mut pic, 77, 8, "WORLD", PLAIN)
+    kit.small_number(mut pic, 101, 8, g.world, NODE)
+    let words: [str; 2] = match kit.chapter(g.world) {
+        WIND => ["WIND", "DUST SHOWS ITS WAY"]
+        TANKS => ["TANKS", "FLY THROUGH THEM FOR FUEL"]
+        RAFTS => ["RAFTS", "DRIFT ALONG, THEN LAND"]
+        CAVES => ["CAVES", "MIND THE ROOF"]
+        GEYSERS => ["GEYSERS", "THEY THROW YOU UP"]
+        RADAR => ["RADAR", "REMEMBER THE LAND"]
+        MAGNETS => ["MAGNET HILLS", "BURN TO BREAK FREE"]
+        FRAGILE => ["FRAGILE BOX", "HALF THE SPEED, TWICE THE POINTS"]
+        HOOK => ["HOOK", "THE BOX LANDS FIRST"]
+        STARS => ["FALLING STARS", "LEAVE THE DOTTED LINE"]
+        WHEEL => ["WHEELS IN SPACE", "LAND ON THE RIM"]
+        _ => ["TIDE", "BE QUICKER THAN THE SEA"]
+    }
+    kit.ring(mut pic, 96, 54, 32, DIM)
+    paint_new_thing(g, mut pic, kit.chapter(g.world), 96, 54, time)
+    big_words(mut pic, 96, 95, words[0], 2)
+    kit.small_mid(mut pic, 96, 116, words[1], PLAIN)
+    if time / 10 % 4 > 0 { kit.small_mid(mut pic, 96, 128, "NEW", NODE) }
+}
+
+fn paint_new_thing(g: Game, mut pic: [u8], what: i32, x: i32, y: i32, time: i32) {
+    let swing: i32 = kit.sin(time * 3) / 32
+    match what {
+        WIND => drawing(mut pic, x + swing / 2, y, GUST, 8, BRIGHT, NODE)
+        TANKS => {
+            big_drawing(mut pic, x, y + 2, CAN, 7, 2, 1, BRIGHT, NODE)
+            big_drawing(mut pic, x, y + 2, CAN_SIGN, 3, 2, 1, NODE, NODE)
+        }
+        RAFTS => {
+            let at: i32 = x + swing / 2
+            beam(mut pic, at - 22, y + 4, at + 22, y + 4, BRIGHT, NODE)
+            big_drawing(mut pic, at, y + 4, RAFT, 3, 2, 1, PLAIN, NODE)
+            big_drawing(mut pic, at, y + 3, DOME, 9, 2, 1, BRIGHT, NODE)
+        }
+        CAVES => {
+            drawing(mut pic, x, y, CAVE, 10, BRIGHT, NODE)
+            lander(mut pic, x, y - 6 + swing / 2, 0)
+            face(mut pic, x, y - 6 + swing / 2, 0, false, time)
+        }
+        GEYSERS => {
+            big_drawing(mut pic, x, y + 20, VENT, 2, 2, 1, BRIGHT, NODE)
+            for i in 0i32..24 {
+                let up: i32 = (time + i * 17) % 38
+                let at: i32 = x + (hash(i) % 5 - 2) * (6 + up) / 12
+                kit.line(mut pic, at, y + 16 - up, at, y + 14 - up, if i & 1 == 0 { PLAIN } else { NODE })
+            }
+        }
+        RADAR => {
+            for i in 1i32..4 { kit.ring(mut pic, x, y, i * 8, DIM) }
+            for i in 0i32..4 {
+                let angle: i32 = time * 3 - i * 5
+                let c: u8 = if i == 0 { BRIGHT } else { DIM }
+                kit.line(mut pic, x, y, x + kit.cos(angle) * 28 / 256, y + kit.sin(angle) * 28 / 256, c)
+            }
+        }
+        MAGNETS => {
+            big_drawing(mut pic, x, y + 7, MAGNET, 9, 2, 1, BRIGHT, NODE)
+            big_drawing(mut pic, x, y + 7, MAGNET_END, 4, 2, 1, NODE, NODE)
+        }
+        FRAGILE => {
+            big_drawing(mut pic, x, y + 9, BOX, 4, 6, 1, BRIGHT, NODE)
+            big_drawing(mut pic, x, y + 9, CRACK, 3, 6, 1, NODE, NODE)
+        }
+        HOOK => {
+            lander(mut pic, x, y - 14, 0)
+            face(mut pic, x, y - 14, kit.sign(swing), false, time)
+            kit.line(mut pic, x, y - 9, x + swing, y + 9, PLAIN)
+            big_drawing(mut pic, x + swing, y + 18, BOX, 4, 3, 1, BRIGHT, NODE)
+        }
+        STARS => {
+            star_at(mut pic, x - 8, y + 8, 12, time)
+            for i in 2i32..8 { kit.dot(mut pic, x - 8 + i * 4, y + 8 - i * 4, PLAIN) }
+        }
+        WHEEL => {
+            kit.ring(mut pic, x, y, 18, BRIGHT)
+            kit.ring(mut pic, x, y, 5, PLAIN)
+            for i in 0i32..8 {
+                let angle: i32 = time / 2 + i * 32
+                let to_x: i32 = x + kit.cos(angle) * 18 / 256
+                let to_y: i32 = y + kit.sin(angle) * 18 / 256
+                kit.line(mut pic, x + kit.cos(angle) * 5 / 256, y + kit.sin(angle) * 5 / 256, to_x, to_y, DIM)
+                if i & 3 == 0 { beam(mut pic, to_x - 7, to_y, to_x + 7, to_y, BRIGHT, NODE) }
+            }
+        }
+        _ => {
+            for row in 0i32..3 {
+                for i in 0i32..5 {
+                    let at: i32 = x - 20 + i * 8
+                    let up: i32 = (i + row + time / 20 & 1) * 4
+                    let c: u8 = if row == 0 { BRIGHT } else { PLAIN }
+                    beam(mut pic, at, y - 6 + row * 9 + up, at + 8, y - 2 + row * 9 - up, c, NODE)
+                }
+            }
+        }
+    }
+}
+
+/// What a finished world is worth, counted up in plain sight.
+fn paint_count(g: Game, mut pic: [u8]) {
+    kit.fill(mut pic, 34, 24, 124, 46, 'K')
+    big_words(mut pic, 96, 28, "BASE BUILT", 2)
+    kit.small(mut pic, 60, 52, "FUEL LEFT", PLAIN)
+    kit.small_number_end(mut pic, 134, 52, g.counted * 5, NODE)
+    if g.clock > 68 {
+        kit.small(mut pic, 60, 62, "NO SCRATCH", PLAIN)
+        kit.small_number_end(mut pic, 134, 62, if g.broken == 0 { 200 } else { 0 }, NODE)
+    }
+}
+
+/// The blue planet of the first sky. The lander comes home, and every base says hello.
+fn paint_home(g: Game, mut pic: [u8], time: i32) {
+    if g.clock < ARRIVING {
+        globe(mut pic, 96, 96, if g.head.calm == 1 { 44 } else { 14 + g.clock * g.clock / 260 })
+        lander(mut pic, 96, 42, 0)
+        face(mut pic, 96, 42, 0, false, time)
+        label(mut pic, 96, 14, "THE BLUE PLANET FROM THE FIRST SKY", NODE)
+        return
+    }
+    let clock: i32 = g.clock - ARRIVING
+    // One light in the sky for each world.
+    for i in 0i32..100 {
+        let x: i32 = 4 + i % 20 * 9 + hash(i) % 8
+        let y: i32 = 6 + i / 20 * 13 + hash(i * 3) % 11
+        let is_awake: bool = clock > 260 + i * 2
+        if is_awake && (time + i * 7) % 60 < 30 {
+            kit.line(mut pic, x - 1, y, x + 1, y, BRIGHT)
+            kit.line(mut pic, x, y - 1, x, y + 1, BRIGHT)
+            kit.dot(mut pic, x, y, NODE)
+        } else {
+            kit.dot(mut pic, x, y, if is_awake { BRIGHT } else { DIM })
+        }
+    }
+    // Soft hills, and a house with a light.
+    for x in 0i32..kit.WIDE {
+        kit.dot(mut pic, x, 126 + kit.sin(x * 2 + 40) * 4 / 256, PLAIN)
+        kit.dot(mut pic, x, 112 + kit.sin(x * 3) * 6 / 256, if x < 30 || x > 176 { DIM } else { 'K' })
+    }
+    beam(mut pic, 78, 122, 124, 122, BRIGHT, NODE)
+    drawing(mut pic, 150, 125, HOUSE, 13, BRIGHT, NODE)
+    drawing(mut pic, 36, 129, TREE, 7, PLAIN, NODE)
+    drawing(mut pic, 20, 128, TREE, 7, DIM, PLAIN)
+    let down: i32 = kit.max(240 - clock, 0)
+    let y: i32 = 114 - down * down / 620
+    lander(mut pic, 101, y, 0)
+    face(mut pic, 101, y, 0, false, time)
+    if down > 0 { flame(mut pic, 101, y, 6 + hash(time) % 5, time) }
+    if clock > 270 {
+        big_words(mut pic, 96, 74, "HOME", 3)
+        label(mut pic, 96, 100, "A HUNDRED BASES SAY HELLO", NODE)
+    }
+}

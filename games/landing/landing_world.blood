@@ -1,0 +1,238 @@
+// Making a world: the places to land on, the rough land between them, and what else the plan asks for.
+
+namespace landing
+
+/// For each kind of land: the highest and the lowest place, and how far the corners between them stick out.
+const SHAPES: [[i32; 4]; 6] = [
+    [114, 132, 8, 30], [84, 116, 14, 34], [104, 134, 18, 54], [82, 134, 4, 16], [116, 136, 24, 60], [128, 134, 2, 5],
+]
+const VALLEYS: i32 = 1
+const WELLS: i32 = 4
+const PLAIN_LAND: i32 = 5
+
+const SIGNS: [i32; 4] = [1, 2, 3, 5]
+
+/// Where the wheel turns, and how big it is.
+const WHEEL_X: i32 = 96
+const WHEEL_Y: i32 = 82
+const WHEEL_R: i32 = 27
+/// Half as wide as the shaft of a cave.
+const SHAFT: i32 = 19
+
+fn no_place() -> Pad { Pad.default() }
+
+/// The middle of a place, in 1/4096 of a dot.
+fn pad_x(p: Pad, time: u32) -> i32 {
+    match p.kind {
+        DRIFTS => {
+            let there: i32 = p.sway * 2 * ONE / DRIFT
+            let at: i32 = (time % (there * 2).to_u32()).to_i32()
+            (p.x - p.sway) * ONE + (if at < there { at } else { there * 2 - at }) * DRIFT
+        }
+        TURNS => WHEEL_X * ONE + WHEEL_R * smooth(p, time, 64)
+        _ => p.x * ONE
+    }
+}
+
+/// How high it is. Places on the ground swim when the tide comes.
+fn pad_y(p: Pad, time: u32, sea: i32) -> i32 {
+    match p.kind {
+        TURNS => WHEEL_Y * ONE + WHEEL_R * smooth(p, time, 0)
+        DRIFTS => p.y * ONE
+        _ => kit.min(p.y * ONE, sea - 3 * ONE)
+    }
+}
+
+/// The sine of where a place is on the wheel, from -4096 to 4096, without the steps of the table. `more` is 64 for the
+/// cosine.
+fn smooth(p: Pad, time: u32, more: i32) -> i32 {
+    let turn: i32 = ((time * 9 / 2).to_i32() + p.sway * 16) & 4095
+    let part: i32 = turn & 15
+    kit.sin(turn / 16 + more) * (16 - part) + kit.sin(turn / 16 + more + 1) * part
+}
+
+fn half_of(times: i32, plan: Plan) -> i32 {
+    let half: i32 = match times {
+        1 => 23
+        2 => 18
+        3 => 15
+        _ => 13
+    }
+    half - plan.narrow / 10
+}
+
+fn make_world(mut g: Game) {
+    let plan: Plan = g.plan
+    let shape: i32 = if g.world == 1 { 0 } else { (kit.hash(g.world * 5) % 5).to_i32() }
+    if plan.has(CAVES) { shape = WELLS }
+    if plan.has(WHEEL) { shape = PLAIN_LAND }
+    // The best places are the ones that go around.
+    let above: i32 = if plan.has(WHEEL) { 2 } else { if plan.has(RAFTS) { 1 } else { 0 } }
+    make_places(mut g, plan.places - above, SHAPES[shape.to_u64()])
+    make_land(mut g, plan.places - above, SHAPES[shape.to_u64()], shape == VALLEYS)
+    for i in plan.places - above..plan.places {
+        let times: i32 = SIGNS[i.to_u64()]
+        g.pads[i.to_u64()] = Pad {
+            kind: if plan.has(WHEEL) { TURNS } else { DRIFTS }
+            x: 112
+            y: 60
+            half: half_of(times, plan)
+            times
+            // Where it begins on the wheel, or how far it drifts.
+            sway: if plan.has(WHEEL) { (i & 1) * 128 } else { 40 }
+            is_built: 0
+            grown: 0
+        }
+    }
+
+    g.start_x = if above > 0 { 24 } else { kit.WIDE / 2 }
+    for y in mut g.roof { y = 0 }
+    g.roof_count = 0
+    if plan.has(CAVES) { make_roof(mut g) }
+    make_hills(mut g, plan.places - above)
+    for i in 0i32..2 { g.cans[i.to_u64()] = if plan.has(TANKS) { new_can(mut g, i) } else { no_bend() } }
+    for i in 0i32..2 { g.can_wait[i.to_u64()] = 0 }
+    // Where the radar sees each column of the land.
+    for x in 0i32..kit.WIDE { g.bearing[x.to_u64()] = kit.direction(x - RADAR_X, g.land[x.to_u64()] - RADAR_Y) }
+}
+
+fn make_places(mut g: Game, count: i32, shape: [i32; 4]) {
+    let signs: [i32; 4] = SIGNS
+    if g.world > 1 {
+        for i in 1i32..count {
+            let other: u64 = g.head.below(i + 1).to_u64()
+            let sign: i32 = signs[i.to_u64()]
+            signs[i.to_u64()] = signs[other]
+            signs[other] = sign
+        }
+    }
+    // What the places leave free is shared out between the gaps.
+    let rest: i32 = kit.WIDE - 9 * (count + 1)
+    for i in 0..count.to_u64() { rest -= half_of(signs[i], g.plan) * 2 + 1 }
+    let x: i32 = 0
+    for p in mut g.pads { p = no_place() }
+    for i in 0i32..count {
+        let gaps: i32 = count + 1 - i
+        // In the very first world the wide place lies right below, and under a wheel there is none.
+        let gap: i32 = if g.plan.has(WHEEL) || g.world == 1 {
+            if g.world == 1 { 64 - i * 40 } else { i * rest }
+        } else {
+            g.head.below(rest * 2 / gaps + 1)
+        }
+        gap = kit.min(gap, rest)
+        rest -= gap
+        x += 9 + gap
+        let half: i32 = half_of(signs[i.to_u64()], g.plan)
+        let y: i32 = g.head.between(shape[0], shape[1])
+        let times: i32 = signs[i.to_u64()]
+        g.pads[i.to_u64()] = Pad { kind: STANDS, x: x + half, y, half, times, sway: 0, is_built: 0, grown: 0 }
+        x += half * 2 + 1
+    }
+}
+
+fn make_land(mut g: Game, count: i32, shape: [i32; 4], is_valley: bool) {
+    g.bend_count = 0
+    let first: Pad = g.pads[0]
+    let last: Pad = g.pads[(count - 1).to_u64()]
+    let least: i32 = shape[2] * g.plan.relief / 100
+    let most: i32 = shape[3] * g.plan.relief / 100
+    // The land goes on to both sides of the picture.
+    let left: Pad = no_place()
+    left.y = first.y
+    bend(mut g, 0, first.y - g.head.between(least, most) / 2)
+    if first.x - first.half > 20 { corners(mut g, left, first, least, most, is_valley) }
+    for i in 0i32..count {
+        let p: Pad = g.pads[i.to_u64()]
+        bend(mut g, p.x - p.half, p.y)
+        bend(mut g, p.x + p.half, p.y)
+        if i < count - 1 { corners(mut g, p, g.pads[(i + 1).to_u64()], least, most, is_valley) }
+    }
+    let right: Pad = no_place()
+    right.x = kit.WIDE - 1
+    right.y = last.y
+    if last.x + last.half < kit.WIDE - 20 { corners(mut g, last, right, least, most, is_valley) }
+    bend(mut g, kit.WIDE - 1, last.y - g.head.between(least, most) / 2)
+    for i in 1i32..g.bend_count {
+        let a: Bend = g.bends[(i - 1).to_u64()]
+        let b: Bend = g.bends[i.to_u64()]
+        for x in a.x..b.x + 1 { g.land[x.to_u64()] = between(a, b, x) }
+    }
+}
+
+/// How high a line between two corners is at `x`.
+fn between(a: Bend, b: Bend, x: i32) -> i32 { a.y + (b.y - a.y) * (x - a.x) / kit.max(b.x - a.x, 1) }
+
+fn bend(mut g: Game, x: i32, y: i32) {
+    // Below the roof of a cave there must be room to fly.
+    let top: i32 = if g.plan.has(CAVES) { 92 } else { 74 }
+    g.bends[g.bend_count.to_u64()] = Bend { x, y: kit.clamp(y, top, 140) }
+    g.bend_count += 1
+}
+
+/// The rough land between two places: mountains, or valleys.
+fn corners(mut g: Game, p: Pad, next: Pad, least: i32, most: i32, is_valley: bool) {
+    let from: i32 = p.x + p.half
+    let wide: i32 = next.x - next.half - from
+    let count: i32 = if wide < 14 { 1 } else { if wide < 28 { 2 } else { kit.min(wide / 14, 6) } }
+    for i in 1i32..count + 1 {
+        let out: i32 = g.head.between(least, most)
+        // Every second corner is a smaller one.
+        if i & 1 == 0 { out /= 3 }
+        let y: i32 = if is_valley { kit.max(p.y, next.y) + out } else { kit.min(p.y, next.y) - out }
+        bend(mut g, from + wide * i / (count + 1) + g.head.between(-1, 1), y)
+    }
+}
+
+/// The roof of a cave, with one shaft that leads in and out.
+fn make_roof(mut g: Game) {
+    let shaft: i32 = g.head.between(44, kit.WIDE - 45)
+    g.start_x = shaft
+    hang(mut g, 0, shaft - SHAFT)
+    roof_bend(mut g, shaft - SHAFT, TOP)
+    roof_bend(mut g, shaft + SHAFT, TOP)
+    hang(mut g, shaft + SHAFT, kit.WIDE - 1)
+    for i in 1i32..g.roof_count {
+        let a: Bend = g.roof_bends[(i - 1).to_u64()]
+        let b: Bend = g.roof_bends[i.to_u64()]
+        if a.y > TOP && b.y > TOP { for x in a.x..b.x + 1 { g.roof[x.to_u64()] = between(a, b, x) } }
+    }
+}
+
+/// A piece of the roof, with every second corner hanging down.
+fn hang(mut g: Game, from: i32, to: i32) {
+    let x: i32 = from
+    let is_low: bool = false
+    while x < to {
+        roof_bend(mut g, x, 26 + g.head.below(5) + (if is_low { g.head.below(22) } else { 0 }))
+        is_low = !is_low
+        x += g.head.between(9, 17)
+        if x > to - 7 { x = to }
+    }
+    roof_bend(mut g, to, 26 + g.head.below(5))
+}
+
+fn roof_bend(mut g: Game, x: i32, y: i32) {
+    g.roof_bends[g.roof_count.to_u64()] = Bend { x, y }
+    g.roof_count += 1
+}
+
+/// Steam holes or magnets, in the middle between two places.
+fn make_hills(mut g: Game, count: i32) {
+    for i in 0i32..2 {
+        g.hills[i.to_u64()] = 0
+        if (g.plan.has(GEYSERS) || g.plan.has(MAGNETS)) && i < count - 1 {
+            let p: Pad = g.pads[i.to_u64()]
+            let next: Pad = g.pads[(i + 1).to_u64()]
+            g.hills[i.to_u64()] = (p.x + p.half + next.x - next.half) / 2
+        }
+    }
+}
+
+/// A can of fuel floats in the left half of the sky, and one in the right half.
+fn new_can(mut g: Game, side: i32) -> Bend {
+    let x: i32 = g.head.between(18, 74) + side * 82
+    let high: i32 = kit.HIGH
+    for col in x - 14..x + 15 { high = kit.min(high, g.land[col.to_u64()]) }
+    let top: i32 = if g.plan.has(CAVES) { 64 } else { 40 }
+    Bend { x, y: g.head.between(top, kit.max(high - 26, top)) }
+}
