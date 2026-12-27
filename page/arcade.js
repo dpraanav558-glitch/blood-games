@@ -561,6 +561,10 @@ function writePixels(drawing, words, letters, most = 99, isMiddle = false) {
   drawing.firstChild.setAttribute("d", path);
 }
 
+/** Words for the eyes and for a voice. */
+const heading = (tag, name, words, letters, most) =>
+  make(tag, { class: name }, make("span", { class: "arcade-aloud" }, words), pixelWords(words, letters, most));
+
 /** How well two colours can be told apart, from 1 to 21. Words need 4.5 at least. */
 export function contrast(one, other) {
   const [low, high] = [light(one), light(other)].sort((a, b) => a - b);
@@ -579,12 +583,13 @@ function light(colour) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-/** A game lights the dark room around its screen in its own colour, and in the colour of its ground when that is brighter. */
-export function lightLike(element, game, colours) {
-  const [ground, , accent] = [...game.paint].map((letter) => colours[letter]);
-  const colour = light(accent) > 0.03 ? accent : ground;
-  element.style.setProperty("--light", colour);
-  element.style.setProperty("--on-light", wordsOn(colour));
+/** Gives an element the three colours of a game: its ground, its words, and its button with words on it. */
+export function paintLike(element, game, colours) {
+  const [ground, words, accent] = [...game.paint].map((letter) => colours[letter]);
+  element.style.setProperty("--ground", ground);
+  element.style.setProperty("--words", words);
+  element.style.setProperty("--accent", accent);
+  element.style.setProperty("--on-accent", wordsOn(accent));
 }
 
 // ------------------------------------------------------------------------------------------------- The table of a game
@@ -656,7 +661,7 @@ class Table {
       make("div", { class: "arcade-room" },
         make("header", { class: "arcade-top" },
           make("button", { type: "button", class: "arcade-small arcade-back", onclick: () => this.onLeave() }, "All games"),
-          make("h2", { class: "arcade-title" }, game.title),
+          heading("h2", "arcade-title", game.title, letters),
           this.musicButton,
           this.soundButton,
           this.pauseButton),
@@ -664,7 +669,7 @@ class Table {
         make("div", { class: "arcade-numbers", "aria-hidden": "true" },
           make("div", {}, "Score", this.scoreWords), make("div", {}, "Best", this.bestWords)),
         this.card, this.pads));
-    lightLike(this.root, game, colours);
+    paintLike(this.root, game, colours);
     this.#setHands(matchMedia("(pointer: coarse)").matches ? "touch" : "mouse");
     this.#listen();
     this.setSound(sounds.isOn);
@@ -683,7 +688,7 @@ class Table {
     if (!this.isPlaying) return;
     this.#halt("paused");
     this.#showCard(
-      make("h3", { class: "arcade-word" }, "Paused"),
+      heading("h3", "arcade-word", "Paused", this.letters),
       this.#mainButton("Go on", () => this.#goOn()),
       this.#levelSlider(),
       make("button", { type: "button", class: "arcade-small", onclick: () => this.start() }, "Start again"));
@@ -754,7 +759,7 @@ class Table {
     const { game } = this;
     this.#setState("ready");
     this.#showCard(
-      make("div", { class: "arcade-name", "aria-hidden": "true" }, game.title),
+      make("div", { class: "arcade-name", "aria-hidden": "true" }, pixelWords(game.title, this.letters, 13)),
       make("p", { class: "arcade-kind" }, game.kind),
       make("p", { class: "arcade-story" }, game.story),
       make("p", {}, game.how.join(" ")),
@@ -769,7 +774,7 @@ class Table {
     console.error(fault);
     this.#halt("fault");
     this.#showCard(
-      make("h3", { class: "arcade-word" }, "Out of order"),
+      heading("h3", "arcade-word", "Out of order", this.letters, 7),
       make("p", {}, words),
       this.#mainButton("Try again", () => this.#load()));
   }
@@ -847,8 +852,8 @@ class Table {
     this.from = Math.min(level, this.kept.level);
     this.#quietUntil = performance.now() + BREATH;
     this.#showCard(
-      make("h3", { class: "arcade-word" }, "Game over"),
-      make("p", { class: "arcade-result" }, points(score)),
+      heading("h3", "arcade-word", "Game over", this.letters),
+      heading("p", "arcade-result", points(score), this.letters),
       make("p", {}, this.game.end[Math.min(mark, 2)].replace("{mark}", points(mark))),
       make("p", { class: "arcade-kind" }, isRecord ? "That is your new best score." : `Your best score is ${points(this.kept.best)}.`),
       make("div", { class: "arcade-go" }, this.#levelSlider(), this.#mainButton("Play again", () => this.start())));

@@ -70,7 +70,7 @@ const list = names.map((name, at) => {
 /** All covers in four rows of six, with the name of the page in the middle of them. */
 function sharePicture() {
   const wide = 600;
-  const picture = new Uint8Array(wide * 315).fill("i".charCodeAt(0));
+  const picture = new Uint8Array(wide * 315).fill("U".charCodeAt(0));
   let at = 0;
   for (let cell = 0; cell < 24; cell++) {
     const [col, row] = [cell % 6, Math.floor(cell / 6)];
@@ -83,19 +83,19 @@ function sharePicture() {
     }
     at++;
   }
-  const write = (words, top, size, colour) => {
+  const write = (words, top, size, colours) => {
     const left = Math.round((wide - (words.length * 6 - 1) * size) / 2);
     [...words].forEach((sign, n) => (LETTERS[sign] ?? []).forEach((bits, col) => {
       for (let y = 0; y < 7 * size; y++) {
         if (!((bits >> Math.floor(y / size)) & 1)) continue;
         const from = (top + y) * wide + left + (n * 6 + col) * size;
-        picture.fill(colour.charCodeAt(0), from, from + size);
+        picture.fill(colours.charCodeAt(n % colours.length), from, from + size);
       }
     }));
   };
-  write("BLOOD", 98, 6, "l");
-  write("GAMES", 150, 6, "l");
-  write("20 ARCADE GAMES", 208, 2, "a");
+  write("BLOOD", 98, 6, "YCPGO");
+  write("GAMES", 150, 6, "CYGPO");
+  write("20 ARCADE GAMES", 208, 2, "N");
   return picture;
 }
 

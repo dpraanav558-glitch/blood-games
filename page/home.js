@@ -1,13 +1,11 @@
-// The page of blood-games: a hall full of machines, one for each game, and the table of the game that is open. The address says which one,
+// The page of blood-games: a hall full of machines, and the table of the game that is open. The address says which one,
 // such as #source, so a game can be sent to somebody.
 
-import { lightLike, make, openGame, points, showDemo, Sounds, wantsCalm } from "./arcade.js";
+import { make, openGame, paintLike, pixelWords, points, showDemo, Sounds, wantsCalm } from "./arcade.js";
 
 const SAVED = "blood-games";
 const COVER = { wide: 96, high: 72 };
-/** The big machine shows this game first. */
-const FIRST = "taxi";
-/** A game plays by itself for so many milliseconds before the next one takes over. */
+/** A machine plays for so many milliseconds before the next one takes over. */
 const TURN = 12_000;
 
 const hall = document.querySelector("#hall");
@@ -15,7 +13,6 @@ const place = document.querySelector("#table");
 const list = document.querySelector("#games");
 const demos = document.querySelector("#demos");
 const chance = document.querySelector("#chance");
-const playing = document.querySelector("#playing");
 const title = document.title;
 const sounds = new Sounds();
 
@@ -56,61 +53,25 @@ function paintCover(canvas, covers, at) {
   brush.drawImage(covers, 0, at * COVER.high, COVER.wide, COVER.high, 0, 0, canvas.width, canvas.height);
 }
 
-function makeScreen() {
+function makeMachine(game, letters, colours) {
   const cover = make("canvas", { class: "cover", "aria-hidden": "true" });
   const live = make("canvas", { class: "live", "aria-hidden": "true" });
-  return { cover, live, screen: make("span", { class: "screen" }, cover, live) };
-}
-
-/** The machine of a game. */
-function makeMachine(game, colours) {
-  const { cover, live, screen } = makeScreen();
   const best = make("span", { class: "best" }, bestWords(game));
+  const screen = make("span", { class: "screen" }, cover, live);
   const link = make("a", { class: "machine", href: `#${game.name}` },
-    make("b", { class: "sign" }, game.title),
+    make("span", { class: "sign" }, make("span", { class: "arcade-aloud" }, `${game.title}. `), pixelWords(game.title, letters, 13, true)),
     make("span", { class: "case" }, screen),
     make("span", { class: "deck" }),
     make("span", { class: "front" }, make("span", { class: "kind" }, game.kind), make("span", { class: "line" }, game.line), best));
-  lightLike(link, game, colours);
+  paintLike(link, game, colours);
   return { game, link, screen, cover, live, best };
 }
 
-/** The big machine. It shows one game after the other, and a click on it opens the one that is there. */
-function makeMonitor(machines, colours) {
-  const { cover, live, screen } = makeScreen();
-  const link = document.querySelector("#monitor");
-  const sign = make("b", { class: "sign" });
-  link.replaceChildren(sign, screen);
-  link.hidden = playing.hidden = false;
-  const monitor = {
-    link, screen, cover, live,
-    game: null,
-    /** Puts a game on the glass. `paint` paints its cover, as soon as the covers are here. */
-    paint: () => {},
-    show(game) {
-      monitor.game = game;
-      link.href = `#${game.name}`;
-      link.setAttribute("aria-label", `Play ${game.title}, the game on the big machine`);
-      sign.textContent = game.title;
-      playing.textContent = `On the big machine: ${game.title}. Press it to play.`;
-      lightLike(link, game, colours);
-      monitor.paint(machines.findIndex((one) => one.game === game));
-    },
-    next() {
-      const at = machines.findIndex(({ game }) => game === monitor.game);
-      monitor.show(machines[(at + 1) % machines.length].game);
-    },
-  };
-  monitor.show((machines.find(({ game }) => game.name === FIRST) ?? machines[0]).game);
-  return monitor;
-}
-
 /**
- * One game at a time plays by itself: on the big machine while it is in sight, and further down on the machines of the row
- * that is nearest to the middle of the window. The one under the pointer or with the keyboard on it goes first. A button
- * stops them all.
+ * The machines take turns at playing by themselves, one at a time, along the row that is nearest to the middle of the
+ * window. The one under the pointer or with the keyboard on it goes first. A button stops them all.
  */
-function wakeMachines(machines, monitor, colours) {
+function wakeMachines(machines, colours) {
   let isOn = !wantsCalm();
   let awake = null;
   let stop = () => {};
@@ -140,25 +101,12 @@ function wakeMachines(machines, monitor, colours) {
     const least = Math.min(...far);
     return machines.filter((_, i) => far[i] < least + 2);
   };
-  /** Whether more than half of the big machine can be seen. */
-  const isBigInSight = () => {
-    const box = monitor.link.getBoundingClientRect();
-    return Math.min(box.bottom, innerHeight) - Math.max(box.top, 0) > box.height / 2;
-  };
   const wakeMiddle = () => {
-    if (isBigInSight()) return wake(monitor);
     const all = row();
     if (!all.includes(awake)) wake(all[0]);
   };
   const wakeNext = () => {
     if (awake?.link.matches(":hover, :focus-visible")) return wake(awake);
-    if (isBigInSight()) {
-      if (awake === monitor) {
-        sleep();
-        monitor.next();
-      }
-      return wake(monitor);
-    }
     const all = row();
     wake(all[(all.indexOf(awake) + 1) % all.length]);
   };
@@ -169,7 +117,7 @@ function wakeMachines(machines, monitor, colours) {
     waiting = setTimeout(wakeMiddle, 250);
   }, { passive: true });
   document.addEventListener("visibilitychange", () => (document.hidden ? sleep() : wakeMiddle()));
-  for (const machine of [monitor, ...machines]) {
+  for (const machine of machines) {
     machine.link.addEventListener("pointerenter", (event) => event.pointerType === "mouse" && wake(machine));
     machine.link.addEventListener("focus", () => machine.link.matches(":focus-visible") && wake(machine));
   }
@@ -205,45 +153,30 @@ async function begin() {
   const answer = await fetch("built/games.json");
   if (!answer.ok) throw new Error(`built/games.json answers ${answer.status}`);
   const { colours, letters, games } = await answer.json();
-  const machines = games.map((game) => makeMachine(game, colours));
+  const machines = games.map((game) => makeMachine(game, letters, colours));
   list.replaceChildren(...machines.map(({ link }) => make("li", {}, link)));
-  const monitor = makeMonitor(machines, colours);
 
   const covers = new Image();
   covers.src = "built/covers.png";
-  covers.decode().then(() => {
-    machines.forEach(({ cover }, at) => paintCover(cover, covers, at));
-    monitor.paint = (at) => paintCover(monitor.cover, covers, at);
-    monitor.show(monitor.game);
-  }, () => {});
-  const demo = wakeMachines(machines, monitor, colours);
+  covers.decode().then(() => machines.forEach(({ cover }, at) => paintCover(cover, covers, at)), () => {});
+  const demo = wakeMachines(machines, colours);
+
+  chance.hidden = false;
+  chance.addEventListener("click", () => (location.hash = games[Math.floor(Math.random() * games.length)].name));
 
   let table = null;
   let isFromHall = false;
-  /** Whether the game was opened on the big machine. Then the way back leads there too. */
-  let isOnMonitor = false;
-  monitor.link.addEventListener("click", () => (isOnMonitor = true));
-  chance.hidden = false;
-  chance.addEventListener("click", () => {
-    const others = games.filter((game) => game !== monitor.game);
-    isOnMonitor = true;
-    demo.sleep();
-    monitor.show(others[Math.floor(Math.random() * others.length)]);
-    location.hash = monitor.game.name;
-  });
 
-  /** Goes back to the hall. Returns the screen that the game came from. */
+  /** Goes back to the hall. Returns the screen of the machine. */
   const close = () => {
-    const machine = machines.find((one) => one.game === table.game);
-    const { link, screen } = isOnMonitor ? monitor : machine;
-    isOnMonitor = false;
+    const { game, link, screen, best } = machines.find((one) => one.game === table.game);
     table.close();
     table = null;
     place.hidden = true;
     hall.inert = false;
     document.documentElement.classList.remove("has-table");
     document.title = title;
-    machine.best.textContent = bestWords(machine.game);
+    best.textContent = bestWords(game);
     link.scrollIntoView({ block: "nearest" });
     link.focus({ preventScroll: true });
     demo.wakeMiddle();
@@ -273,8 +206,7 @@ async function begin() {
   /** Shows what the address says. */
   const show = () => {
     const machine = machines.find(({ game }) => game.name === location.hash.slice(1));
-    if (machine && machine.game !== monitor.game) isOnMonitor = false;
-    if (machine) grow(table ? null : (isOnMonitor ? monitor : machine).screen, () => open(machine));
+    if (machine) grow(table ? null : machine.screen, () => open(machine));
     else if (table) grow(table.canvas, close);
     else demo.wakeMiddle();
   };
