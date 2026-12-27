@@ -1,0 +1,130 @@
+// What a level is. Nothing else asks for its number, except the looks, the words and the music.
+
+namespace pins
+
+// The new things, in the order in which they come.
+const NOTES: i32 = 1
+const SLIDING: i32 = 2
+const SCISSORS: i32 = 3
+const TWO_THREADS: i32 = 4
+const TAPE: i32 = 5
+const HOLES: i32 = 6
+const FALSE_PINS: i32 = 7
+const LOOSE: i32 = 8
+const DARK: i32 = 9
+const MAGNET: i32 = 10
+const SECOND: i32 = 11
+const BACKWARDS: i32 = 12
+
+/// Steps that one square takes are 1024 divided by the speed.
+const SQUARE: i32 = 1024
+
+@derive(Default)
+@repr(C)
+struct Plan {
+    pins: i32
+    /// How far the needle goes in a step, in 1/1024 of a square.
+    speed: i32
+    /// Steps to turn away when something is in front of the needle.
+    grace: i32
+    notes: i32
+    sliding: i32
+    scissors: i32
+    /// How fast they walk, in 1/256 of a square.
+    walk: i32
+    spools: i32
+    tapes: i32
+    holes: i32
+    false_pins: i32
+    loose: i32
+    dark: i32
+    /// How far the torch shines, in dots.
+    torch: i32
+    magnets: i32
+    second: i32
+    backwards: i32
+    /// Something never seen before is hard by itself, so the needle takes its time.
+    unknown: i32
+}
+
+/// Every level has a little more to spend than the one before. It pays for its pins and for the things on the board, and
+/// what is left makes the needle faster.
+fn plan(level: i32) -> Plan {
+    let p: Plan = Plan.default()
+    let far: i32 = kit.clamp(level, 1, kit.LEVELS)
+    p.pins = if far < 4 { 4 } else { if far < 11 { 5 } else { if far < 21 { 6 } else { if far < 35 { 7 } else {
+        if far < 55 { 8 } else { if far < 80 { 9 } else { 10 } }
+    } } } }
+    let newest: i32 = kit.chapter(level)
+    let is_first: bool = kit.is_new(level)
+    let things: i32 = 0
+    // Not more than four or five things at once, or nobody finds the pins.
+    let most: i32 = kit.ramp(level, 2, 5)
+    for back in 0i32..newest {
+        let what: i32 = newest - back
+        if things < most && (back == 0 || !is_first) && kit.has(level, what, 42) && fits(p, what) {
+            things += 1
+            add(mut p, what, kit.ramp(level, 0, 9))
+        }
+    }
+    if is_first { p.unknown = 14 + newest * 2 }
+    // From the first notes on there are always some.
+    if newest > 0 && !is_first { p.notes = kit.max(p.notes, 1 + kit.ramp(level, 0, 2)) }
+    if p.second == 1 { p.pins = if far < 95 { 8 } else { 10 } }
+    p.speed = 2 * far + 97 - weight(p)
+    p.grace = kit.ramp(level, 20, 11) + (if far < 3 { 24 } else { 0 })
+    p.walk = kit.ramp(level, 14, 24)
+    p.torch = kit.ramp(level, 48, 36)
+    p
+}
+
+/// Two needles need a board that is the same on both sides, so some things stay away from them.
+fn fits(p: Plan, what: i32) -> bool {
+    if p.second == 0 { return true }
+    what != SLIDING && what != TWO_THREADS && what != HOLES && what != LOOSE && what != MAGNET
+}
+
+fn add(mut p: Plan, what: i32, more: i32) {
+    match what {
+        NOTES => p.notes = 3 + more / 2
+        SLIDING => p.sliding = 1 + more / 4
+        SCISSORS => p.scissors = 1 + more / 7
+        TWO_THREADS => p.spools = 1
+        TAPE => p.tapes = 2 + more / 5
+        HOLES => p.holes = 1
+        FALSE_PINS => p.false_pins = 2 + more / 6
+        LOOSE => p.loose = 2 + more / 5
+        DARK => p.dark = 1
+        MAGNET => p.magnets = 1 + more / 9
+        SECOND => {
+            p.second = 1
+            p.notes = 5
+        }
+        _ => p.backwards = 1
+    }
+}
+
+/// Everything that makes a level hard, in one number.
+fn weight(p: Plan) -> i32 {
+    p.pins * 8 - 32 + p.speed + p.notes * 2 + p.sliding * 4 + p.scissors * 7 + p.spools * 6 + p.tapes * 2 + p.holes * 8
+        + p.false_pins * 3 + p.loose * 3 + p.dark * 10 + p.magnets * 6 + p.second * 60 + p.backwards * 8 + p.unknown
+}
+
+/// Which case a clue belongs to, from 0, and which of its six clues it is, from 0.
+fn case_of(level: i32) -> i32 { (level - 1) / 6 }
+
+fn clue_of(level: i32) -> i32 { (level - 1) % 6 }
+
+/// What has vanished in this level. The next levels always miss something else. `shift` is another number in every game.
+fn drawing_of(level: i32, shift: i32) -> i32 {
+    if level == kit.LEVELS { return LAST_DRAWING }
+    let p: Plan = plan(level)
+    if p.second == 1 {
+        let from: i32 = if p.pins == 8 { 0 } else { 6 }
+        return TWINS[(from + (level + shift) % (if p.pins == 8 { 6 } else { 3 })).to_u64()]
+    }
+    let first: i32 = FIRST_WITH[(p.pins - 4).to_u64()]
+    let after: i32 = if p.pins == 10 { LAST_DRAWING } else { FIRST_WITH[(p.pins - 3).to_u64()] }
+    // The very first one is a kite.
+    first + (if level < 4 { level - 1 } else { level + shift }) % (after - first)
+}

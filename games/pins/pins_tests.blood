@@ -1,0 +1,137 @@
+// Tests of Pin to Pin: whether every board can be solved, whatever the seed.
+
+namespace pins
+
+test "every level is harder than the one before" {
+    for level in 1i32..100 { assert weight(plan(level + 1)) > weight(plan(level)) }
+    assert weight(plan(101)) == weight(plan(100)) && weight(plan(250)) == weight(plan(100))
+}
+
+test "the needle never gets too slow or too fast" {
+    for level in 1i32..300 {
+        let p: Plan = plan(level)
+        assert p.speed >= 60 && p.speed < 230
+        assert plan(level + 1).grace <= p.grace && plan(level + 1).walk >= p.walk && plan(level + 1).torch <= p.torch
+    }
+}
+
+test "the corners of every drawing are apart, and twins are the same on both sides" {
+    for d in 0i32..DRAWINGS {
+        let count: i32 = corners_of(d)
+        assert count >= 4 && count <= 10
+        for i in 0..count {
+            let a: (i32, i32) = corner(d, i)
+            assert a.0 >= 0 && a.0 < 21 && a.1 >= 0 && a.1 < 13
+            for k in 0..i {
+                let b: (i32, i32) = corner(d, k)
+                assert kit.max(kit.abs(a.0 - b.0), kit.abs(a.1 - b.1)) > 2
+            }
+        }
+    }
+    for d in TWINS {
+        let count: i32 = corners_of(d)
+        for i in 0..count / 2 {
+            let a: (i32, i32) = corner(d, i)
+            let b: (i32, i32) = corner(d, count - 1 - i)
+            assert a.0 < 10 && a.0 + b.0 == 20 && a.1 == b.1
+        }
+    }
+}
+
+test "every board can be solved, and nothing lies on a pin" (seed: u64) {
+    let g: Game = Game.default()
+    for level in 1i32..106 {
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        let wanted: Plan = plan(level)
+        // The whole plan is on the board, and there is a way that keeps off scissors and magnets.
+        assert g.par > 0 && g.plan.notes == wanted.notes && g.next == 1 && g.long == 1
+        assert g.stops == (if wanted.second == 1 { wanted.pins / 2 } else { wanted.pins }) + wanted.spools
+        assert (g.hole_a >= 0) == (wanted.holes == 1)
+        for i in 0..g.all_pins {
+            let p: Pin = g.pin(i)
+            assert g.lies(p.at) == FREE || g.lies(p.at) == STICKY
+            for k in 0..i { assert g.pin(k).at != p.at }
+        }
+    }
+}
+
+test "what is new is there, and alone" (seed: u64) {
+    let g: Game = Game.default()
+    for new in 1i32..13 {
+        g_new(mut g, seed.to_u32(), (new * 8 + 1).to_u32() * 256)
+        let p: Plan = plan(new * 8 + 1)
+        let kinds: i32 = 0
+        for n in [p.sliding, p.scissors, p.spools, p.tapes, p.holes, p.false_pins, p.loose, p.dark, p.magnets, p.second, p.backwards] {
+            if n > 0 { kinds += 1 }
+        }
+        assert kinds == (if new == NOTES { 0 } else { 1 })
+        let rails: i32 = 0
+        for i in 0..g.stops { rails += g.pin(i).rail_high - g.pin(i).rail_low }
+        let is_there: bool = match new {
+            NOTES => g.sheet_count > 1
+            SLIDING => rails > 2
+            SCISSORS => g.scissors[0].long > 4
+            TWO_THREADS => g.pin((g.stops - 1) / 2).kind == SPOOL
+            TAPE => g.tape_count > 0
+            HOLES => g.ruler > 0
+            FALSE_PINS => g.all_pins > g.stops
+            MAGNET => g.lies(g.magnets[0].at) == MAGNET_BODY
+            BACKWARDS => g.pin(0).label == g.stops && g.pin(g.stops - 1).label == 1
+            _ => true
+        }
+        assert is_there
+    }
+}
+
+test "a player who does nothing loses nothing" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..1200 { g_step(mut g, 0, 0, 0) }
+    assert g.hearts == HEARTS && g.head.over == 0 && g.head.score == 0
+}
+
+test "the frame costs a heart, and then it goes on from the last pin" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    let steps: i32 = 0
+    while g.hearts == HEARTS && steps < 1500 {
+        g_step(mut g, if g.phase == RUN && g.is_going == 0 { kit.UP } else { 0 }, 0, 0)
+        steps += 1
+    }
+    for _ in 0..90 { g_step(mut g, 0, 0, 0) }
+    assert g.hearts == HEARTS - 1 && g.phase == RUN && g.is_going == 0 && g.long == 1 && can_go_on(g)
+}
+
+test "the robot finds the first three clues" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    let steps: i32 = 0
+    while g.head.mark < 3 && steps < 5400 {
+        let press: u32 = g_robot(g)
+        g_step(mut g, press & 255, (press >> 8 & 255).to_i32(), (press >> 16 & 255).to_i32())
+        steps += 1
+    }
+    assert g.head.mark == 3 && g.hearts == HEARTS && g.head.score > 200
+}
+
+test "the arrows alone are enough" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    let steps: i32 = 0
+    while g.head.mark < 2 && steps < 5400 {
+        let press: u32 = 0
+        if g.phase == RUN && steps & 1 == 0 && (g.is_going == 0 || g.gone < g.plan.speed * 2) {
+            // One arrow for each corner, as soon as the needle is on its way to it.
+            let start: i32 = if g.is_going == 0 { g.here() } else { g.to }
+            let stop: i32 = if start == g.pin(g.next).at { g.next + 1 } else { g.next }
+            let whole: [i32; 345] = [0; 345]
+            if stop < g.stops && whole_way(g, start, stop, 0, true, mut whole) > 0 {
+                let way: i32 = way_to(start, whole[0])
+                if g.is_going == 0 || way != g.dir { press = button_of(way) }
+            }
+        }
+        g_step(mut g, press, 0, 0)
+        steps += 1
+    }
+    assert g.head.mark == 2
+}

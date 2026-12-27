@@ -1,0 +1,179 @@
+// Finding ways over the board: for making boards that can be solved, and for the robot.
+//
+// A map has one number for each square. In `shut` it is 1 where the needle cannot go.
+
+namespace pins
+
+const FAR: i32 = 99_999
+
+fn look(map: [i32], at: i32) -> i32 { map[at.to_u64()] }
+
+/// How a way is chosen. Careful ones keep off scissors and magnets.
+const MOODS: i32 = 4
+
+/// Marks every square that is closed now, also the ones of all pins.
+fn close(g: Game, is_careful: bool, mut shut: [i32]) {
+    for at in 0..345 {
+        let what: u8 = g.ground[at]
+        let is_shut: bool = g.thread[at] != 0 || what == NOTE || what == RULER || what == MAGNET_BODY
+            || (is_careful && (what == RAIL || what == BEAM))
+        shut[at] = if is_shut { 1 } else { 0 }
+    }
+    for i in 0..g.all_pins { shut[g.pin(i).at.to_u64()] = 1 }
+    if g.plan.second == 0 { return }
+    // What is closed for one needle is closed for the other.
+    for at in 0i32..CELLS {
+        if at % COLS == COLS / 2 { shut[at.to_u64()] = 1 }
+        if look(shut, at) == 1 { shut[mirror(at).to_u64()] = 1 }
+    }
+}
+
+/// What each square costs. The space around the pins that come later should stay free.
+fn price(g: Game, shut: [i32], from_stop: i32, mood: i32, mut cost: [i32]) {
+    let near_pin: i32 = [4i32, 9, 0, 3][mood.to_u64()]
+    let near_wall: i32 = [1i32, 0, 0, 3][mood.to_u64()]
+    for at in 0i32..CELLS {
+        let what: u8 = g.lies(at)
+        let sum: i32 = 4 + (if what == RAIL || what == BEAM { 16 } else { if what == STICKY { 2 } else { 0 } })
+        if near_wall > 0 {
+            for way in 0i32..4 {
+                let next: i32 = beside(at, way)
+                if next < 0 || look(shut, next) == 1 { sum += near_wall }
+            }
+        }
+        cost[at.to_u64()] = sum
+    }
+    if near_pin == 0 { return }
+    for i in from_stop..g.stops {
+        let at: i32 = g.pin(i).at
+        for dy in -1i32..2 {
+            for dx in -1i32..2 {
+                let col: i32 = at % COLS + dx
+                let row: i32 = at / COLS + dy
+                if col >= 0 && col < COLS && row >= 0 && row < ROWS {
+                    cost[(row * COLS + col).to_u64()] += near_pin
+                    if g.plan.second == 1 { cost[mirror(row * COLS + col).to_u64()] += near_pin }
+                }
+            }
+        }
+    }
+}
+
+/// The other end of a hole, or -1.
+fn other_hole(g: Game, at: i32) -> i32 {
+    if g.hole_a < 0 { return NOBODY }
+    if at == g.hole_a { g.hole_b } else { if at == g.hole_b { g.hole_a } else { NOBODY } }
+}
+
+/// The cheapest way from one square to another. `before` says for each square where one comes from. A square that is
+/// reached through a hole has the square in front of the hole there.
+fn find(g: Game, shut: [i32], cost: [i32], from: i32, goal: i32, mut before: [i32]) -> bool {
+    let far: [i32; 345] = [99_999; 345]
+    let is_waiting: [i32; 345] = [0; 345]
+    let queue: [i32; 512] = [0; 512]
+    let first: i32 = 0
+    let last: i32 = 1
+    queue[0] = from
+    far[from.to_u64()] = 0
+    while first != last {
+        let at: i32 = queue[(first & 511).to_u64()]
+        first += 1
+        is_waiting[at.to_u64()] = 0
+        // Nothing cheaper can come from here.
+        if look(far, at) < look(far, goal) && at != goal {
+            for way in 0i32..4 {
+                let next: i32 = beside(at, way)
+                if next >= 0 && look(shut, next) == 0 {
+                    let out: i32 = other_hole(g, next)
+                    if out >= 0 && look(shut, out) == 0 { next = out }
+                    let sum: i32 = look(far, at) + look(cost, next)
+                    if sum < look(far, next) {
+                        far[next.to_u64()] = sum
+                        before[next.to_u64()] = at
+                        if look(is_waiting, next) == 0 {
+                            is_waiting[next.to_u64()] = 1
+                            queue[(last & 511).to_u64()] = next
+                            last += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    look(far, goal) < FAR
+}
+
+/// The whole way from a square over all stops from `stop` on, square after square, into `whole`. The answer is its length,
+/// or 0 when there is none.
+fn whole_way(g: Game, start: i32, stop: i32, mood: i32, is_careful: bool, mut whole: [i32]) -> i32 {
+    let shut: [i32; 345] = [0; 345]
+    let cost: [i32; 345] = [0; 345]
+    let before: [i32; 345] = [0; 345]
+    close(g, is_careful, mut shut)
+    let from: i32 = start
+    let long: i32 = 0
+    shut[from.to_u64()] = 1
+    for k in stop..g.stops {
+        let goal: i32 = g.pin(k).at
+        shut[goal.to_u64()] = 0
+        price(g, shut, k + 1, mood, mut cost)
+        if !find(g, shut, cost, from, goal, mut before) { return 0 }
+        // From the goal back to the start, and then turned around.
+        let first: i32 = long
+        let at: i32 = goal
+        while at != from && long < 340 {
+            whole[long.to_u64()] = at
+            long += 1
+            shut[at.to_u64()] = 1
+            let out: i32 = other_hole(g, at)
+            if out >= 0 && at != goal && look(shut, out) == 0 {
+                whole[long.to_u64()] = out
+                long += 1
+                shut[out.to_u64()] = 1
+            }
+            if g.plan.second == 1 { shut[mirror(at).to_u64()] = 1 }
+            at = look(before, at)
+        }
+        let last: i32 = long - 1
+        while first < last {
+            let one: i32 = whole[first.to_u64()]
+            whole[first.to_u64()] = whole[last.to_u64()]
+            whole[last.to_u64()] = one
+            first += 1
+            last -= 1
+        }
+        from = goal
+    }
+    long
+}
+
+/// Whether the next stop can still be reached at all.
+fn can_go_on(g: Game) -> bool {
+    let shut: [i32; 345] = [0; 345]
+    let cost: [i32; 345] = [1; 345]
+    let before: [i32; 345] = [0; 345]
+    close(g, false, mut shut)
+    let goal: i32 = g.pin(g.next).at
+    shut[goal.to_u64()] = 0
+    if g.plan.second == 1 { shut[mirror(goal).to_u64()] = 0 }
+    find(g, shut, cost, g.here(), goal, mut before)
+}
+
+/// Where a loose pin lands: near the lower edge, and where the needle can still get to it.
+fn landing(g: Game, at: i32) -> i32 {
+    let shut: [i32; 345] = [0; 345]
+    let cost: [i32; 345] = [1; 345]
+    close(g, true, mut shut)
+    for step in 0i32..46 {
+        // First straight below, then further and further to the sides.
+        let aside: i32 = if step % 4 < 2 { (step + 2) / 4 } else { -(step + 2) / 4 }
+        let col: i32 = at % COLS + aside
+        let row: i32 = ROWS - 1 - (step & 1)
+        let to: i32 = row * COLS + col
+        if col >= 1 && col < COLS - 1 && row > at / COLS && look(shut, to) == 0 && g.lies(to) == FREE && to != g.to {
+            let before: [i32; 345] = [0; 345]
+            if find(g, shut, cost, g.to, to, mut before) { return to }
+        }
+    }
+    NOBODY
+}

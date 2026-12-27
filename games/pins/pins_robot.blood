@@ -1,0 +1,68 @@
+// What a careful player would do: look for a way over all the pins that are left, and point to where it leads.
+
+namespace pins
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+    if g.phase != RUN { return 0 }
+    // Once for each square is enough, because the needle remembers where the finger was.
+    let is_time: bool = if g.is_going == 0 { g.rest % 16 == 8 } else { if g.stuck > 0 { g.stuck % 5 == 1 } else { g.gone < g.plan.speed } }
+    if !is_time { return 0 }
+    let start: i32 = if g.is_going == 0 || g.stuck > 0 { g.here() } else { g.to }
+    let stop: i32 = g.next
+    if start == g.pin(stop).at { stop += 1 }
+    if stop >= g.stops { return 0 }
+    let out: i32 = other_hole(g, start)
+    if g.is_going == 1 && g.stuck == 0 && out >= 0 && blocks(g, out) == 0 { start = out }
+
+    let whole: [i32; 345] = [0; 345]
+    let long: i32 = 0
+    for try in 0i32..MOODS * 2 {
+        if long == 0 { long = whole_way(g, start, stop, try % MOODS, try < MOODS, mut whole) }
+    }
+    if long == 0 { long = one_leg(g, start, stop, mut whole) }
+    if long == 0 { return 0 }
+
+    // To the end of the first straight part, and when the needle goes that way already, around the corner behind it.
+    let first: i32 = way_to(start, whole[0])
+    let end: i32 = straight(g, whole, 0, long, first)
+    if g.is_going == 1 && first == g.dir && end + 1 < long && other_hole(g, whole[end.to_u64()]) < 0 {
+        let second: i32 = way_to(whole[end.to_u64()], whole[(end + 1).to_u64()])
+        end = straight(g, whole, end + 1, long, second)
+    }
+    let aim: i32 = whole[end.to_u64()]
+    kit.touch(x_of(aim), y_of(aim), true)
+}
+
+/// Only to the next stop, when there is no way over all of them any more.
+fn one_leg(g: Game, start: i32, stop: i32, mut whole: [i32]) -> i32 {
+    let shut: [i32; 345] = [0; 345]
+    let cost: [i32; 345] = [1; 345]
+    let before: [i32; 345] = [0; 345]
+    let goal: i32 = g.pin(stop).at
+    close(g, false, mut shut)
+    shut[goal.to_u64()] = 0
+    if !find(g, shut, cost, start, goal, mut before) { return 0 }
+    let at: i32 = goal
+    let long: i32 = 1
+    while before[at.to_u64()] != start && long < 340 {
+        at = before[at.to_u64()]
+        long += 1
+    }
+    let out: i32 = other_hole(g, at)
+    whole[0] = if out >= 0 && at != goal { out } else { at }
+    1
+}
+
+/// The way from one square to a neighbour.
+fn way_to(from: i32, to: i32) -> i32 {
+    if to == from + 1 { return 0 }
+    if to == from - 1 { return 2 }
+    if to > from { 1 } else { 3 }
+}
+
+/// The place in a list where a straight part ends that begins at `from`.
+fn straight(g: Game, whole: [i32], from: i32, long: i32, way: i32) -> i32 {
+    let at: i32 = from
+    while at + 1 < long && other_hole(g, whole[at.to_u64()]) < 0 && beside(whole[at.to_u64()], way) == whole[(at + 1).to_u64()] { at += 1 }
+    at
+}
