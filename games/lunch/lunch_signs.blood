@@ -1,0 +1,330 @@
+// The title strip of the map, the cards, short words, and the long table after the hundredth day.
+
+namespace lunch
+
+/// What is new, and what one has to know about it.
+const NEWS: [str; 13] = [
+    "", "COWS", "ROAD WORKS", "HAND CARTS", "HILLS", "RAIN", "A CANAL", "ONE WAY", "MARKET DAY", "EMPTY BOXES", "PARK GATES",
+    "CROWS", "THE OTHER SIDE",
+]
+const HINTS: [str; 13] = [
+    "", "WAIT, OR RIDE AROUND", "CLOSED ALL DAY", "NOBODY CAN OVERTAKE", "SLOW UP, QUICK DOWN", "TREES KEEP LUNCH WARM",
+    "BRIDGES LIFT FOR THE BOAT", "NOT IN AT THE RED SIGN", "STALLS CHANGE CORNERS", "BRING THEM ALL BACK",
+    "THE DOTS COUNT DOWN", "NEVER STAND STILL", "TWO STREETS LEAD THERE",
+]
+const NAMES: [str; 13] = [
+    "THE FIRST TOWN", "THE GREEN TOWN", "THE DUSTY TOWN", "THE PINK TOWN", "THE HILL TOWN", "THE RAINY TOWN",
+    "THE WATER TOWN", "THE TIDY TOWN", "THE MARKET TOWN", "THE VIOLET TOWN", "THE PARK TOWN", "THE WINDY TOWN",
+    "THE LAST TOWN",
+]
+
+/// The line on top is the title of the map: a compass, the day, the clock, and the three boxes on the bicycle.
+fn paint_title(g: Game, mut pic: [u8], paper: u8, me: Place) {
+    kit.fill(mut pic, 0, 0, kit.WIDE, TOP - 1, paper)
+    kit.fill(mut pic, 0, TOP - 3, kit.WIDE, 1, 'k')
+    kit.fill(mut pic, 0, TOP - 1, kit.WIDE, 1, 'k')
+    kit.fill(mut pic, 0, TOP - 2, kit.WIDE, 1, 'W')
+    paint_compass(mut pic, 11, 10)
+    kit.write(mut pic, 25, 2, "DAY", 'k')
+    kit.number(mut pic, 45, 2, g.day, 'k')
+    kit.row_of(mut pic, 25, 12, HEART_ART, g.hearts, kit.max(HEARTS, g.hearts), 'e')
+    paint_clock(g, mut pic, 80, 10)
+    let minutes: i32 = kit.min(g.time * 60 / kit.max(g.long, 1), 60)
+    let is_red: bool = g.phase == RIDE && is_late(g) && g.head.time / 16 & 1 == 0
+    paint_time(mut pic, 93, 2, minutes, if is_red { 'R' } else { 'k' })
+    // What is still missing today.
+    let left: i32 = g.wanted + g.empties
+    kit.small_number(mut pic, 93, 13, left, 'k')
+    kit.small(mut pic, 96 + kit.long(left) * 4, 13, "LEFT", 'd')
+    for slot in 0i32..3 { paint_slot(g, mut pic, 131 + slot * 20, 1, g.boxes[slot.to_u64()], me.side) }
+}
+
+fn paint_compass(mut pic: [u8], x: i32, y: i32) {
+    kit.disc(mut pic, x, y, 8, 'k')
+    kit.disc(mut pic, x, y, 7, 'W')
+    for i in 0i32..7 {
+        // The red half shows north.
+        kit.fill(mut pic, x - i / 3, y - 6 + i, i / 3 * 2 + 1, 1, 'R')
+        kit.fill(mut pic, x - i / 3, y + 6 - i, i / 3 * 2 + 1, 1, 'k')
+    }
+    kit.dot(mut pic, x - 5, y, 'k')
+    kit.dot(mut pic, x + 5, y, 'k')
+    kit.fill(mut pic, x - 2, y, 5, 1, 'W')
+}
+
+/// The long hand goes around once a day. What is left of the hour is a white piece of the disc.
+fn paint_clock(g: Game, mut pic: [u8], x: i32, y: i32) {
+    let part: i32 = kit.min(g.time * 256 / kit.max(g.long, 1), 256)
+    kit.disc(mut pic, x, y, 9, 'k')
+    kit.disc(mut pic, x, y, 8, 'W')
+    let is_tight: bool = is_late(g) && g.phase == RIDE
+    for row in y - 8..y + 9 {
+        for col in x - 8..x + 9 {
+            let dx: i32 = col - x
+            let dy: i32 = row - y
+            if dx * dx + dy * dy < 54 && (dx != 0 || dy != 0) {
+                let angle: i32 = (kit.direction(dx, dy) + 64) & 255
+                if angle >= part { kit.dot(mut pic, col, row, if is_tight { 'p' } else { 'z' }) }
+            }
+        }
+    }
+    let angle: i32 = part - 64
+    kit.line(mut pic, x, y, x + kit.cos(angle) * 7 / 256, y + kit.sin(angle) * 7 / 256, 'R')
+    kit.line(mut pic, x, y, x + kit.cos(part / 12 - 64) * 4 / 256, y + kit.sin(part / 12 - 64) * 4 / 256, 'k')
+    kit.dot(mut pic, x, y, 'k')
+}
+
+fn paint_time(mut pic: [u8], x: i32, y: i32, minutes: i32, c: u8) {
+    if minutes > 59 {
+        kit.write(mut pic, x, y, "1:00", c)
+        return
+    }
+    kit.write(mut pic, x, y, "12:", c)
+    kit.number(mut pic, x + 17, y, minutes / 10, c)
+    kit.number(mut pic, x + 23, y, minutes % 10, c)
+}
+
+/// One of the three places on the bicycle: the sign of the box, and how hot it still is.
+fn paint_slot(g: Game, mut pic: [u8], x: i32, y: i32, b: Box, side: i32) {
+    if b.kind == 0 {
+        for i in 0i32..4 {
+            kit.fill(mut pic, x + 1 + i * 5, y, 2, 1, 'g')
+            kit.fill(mut pic, x + 1 + i * 5, y + 18, 2, 1, 'g')
+            kit.fill(mut pic, x, y + 1 + i * 5, 1, 2, 'g')
+            kit.fill(mut pic, x + 17, y + 1 + i * 5, 1, 2, 'g')
+        }
+        return
+    }
+    if b.kind == EMPTY {
+        kit.panel(mut pic, x, y, 18, 19, 'W', 'k')
+        paint_empty(mut pic, x + 5, y + 6)
+        return
+    }
+    kit.panel(mut pic, x, y, 18, 19, ink_of(b.sign), 'k')
+    kit.dyed(mut pic, x + 6, y + 9, sign_art(b.sign), 1, 'W', if b.sign == 2 { 'k' } else { 'W' })
+    // The bar: three pieces for hot, two for warm, one for nearly cold.
+    let warm: i32 = warmth(g, b)
+    kit.fill(mut pic, x + 2, y + 2, 14, 5, 'k')
+    kit.fill(mut pic, x + 3, y + 3, 12, 3, 'd')
+    kit.fill(mut pic, x + 3, y + 3, kit.clamp(12 * b.heat / kit.max(g.plan.heat, 1), 1, 12), 3, if warm == 2 { 'O' } else { if warm == 1 { 'Y' } else { 'C' } })
+    // Its door is on the other side of the paper.
+    if g.doors[b.sign.to_u64()].street / SIDE != side { kit.write(mut pic, x + 1, y + 9, if side == 0 { ">" } else { "<" }, 'k') }
+}
+
+/// A slip of paper with an edge of ink.
+fn slip(mut pic: [u8], x: i32, y: i32, w: i32, h: i32) {
+    kit.fill(mut pic, x, y, w, h, 'k')
+    kit.fill(mut pic, x + 1, y + 1, w - 2, h - 2, 'W')
+    kit.frame(mut pic, x + 3, y + 3, w - 6, h - 6, 'R')
+}
+
+fn paint_words(g: Game, mut pic: [u8], me: Place, time: i32) {
+    match g.phase {
+        CARD => paint_card(g, mut pic, time)
+        COUNT => paint_count(g, mut pic)
+        BELL => paint_bell(g, mut pic)
+        _ => paint_line(g, mut pic, me)
+    }
+}
+
+/// Whether words in this row of the map would hide a door.
+fn hides_door(g: Game, side: i32, row: i32, half: i32) -> bool {
+    for i in 0i32..g.plan.doors {
+        let house: i32 = g.doors[i.to_u64()].house
+        if house / SIDE == side && house % SIDE / COLS == row && kit.abs(mid_x(house) - 96) < half + 7 { return true }
+    }
+    false
+}
+
+/// One line of small words on top of the map or at its foot, where neither the bicycle nor a door is.
+fn paint_line(g: Game, mut pic: [u8], me: Place) {
+    let words: str = match g.words {
+        ALL_HOT => "ALL THREE HOT: 50 MORE"
+        GONE_COLD => "COLD! THE KITCHEN MAKES IT AGAIN"
+        TAILWIND => "A TAILWIND!"
+        ONE_MORE => "ONE MORE HEART FOR YOU"
+        EMPTY_BACK => "BACK TO THE KITCHEN WITH IT"
+        BUMPED => "OOPS! THAT COSTS SOME WARMTH"
+        CROW_EATS => "A CROW IS AT THE LUNCH! RIDE ON"
+        _ => ""
+    }
+    let is_told: bool = g.words_left > 0
+    if !is_told {
+        if g.day > 1 || g.head.mark > 1 { return }
+        words = if count_of(g, FULL) == 0 { "RIDE PAST THE KITCHEN" } else { "NOW RIDE PAST THE SAME SIGN" }
+    }
+    let half: i32 = words.len().to_i32() * 2 + 4
+    let is_low: bool = me.y < 60 || (me.y < 116 && hides_door(g, me.side, 0, half) && !hides_door(g, me.side, 9, half))
+    let y: i32 = if is_low { 131 } else { TOP + 2 }
+    kit.panel(mut pic, 96 - half, y, half * 2 + 1, 11, 'W', 'k')
+    kit.small_mid(mut pic, 97, y + 3, words, 'k')
+}
+
+fn paint_card(g: Game, mut pic: [u8], time: i32) {
+    let what: i32 = kit.chapter(g.day)
+    if kit.is_new(g.day) {
+        slip(mut pic, 14, 48, 164, 66)
+        kit.write(mut pic, 22, 56, "DAY", 'k')
+        kit.number(mut pic, 42, 56, g.day, 'k')
+        kit.fill(mut pic, 140, 54, 30, 11, 'R')
+        kit.write(mut pic, 147, 56, "NEW", 'W')
+        paint_new(g, mut pic, 22, 70, what, time)
+        let name: str = NEWS[what.to_u64()]
+        kit.write(mut pic, 62, 76, name, 'B')
+        kit.small(mut pic, 62, 90, HINTS[what.to_u64()], 'k')
+        return
+    }
+    slip(mut pic, 36, 58, 120, 48)
+    let left: i32 = 96 - (4 + kit.long(g.day)) * kit.BIG
+    kit.huge_mid(mut pic, left + 18, 66, "DAY", 'B', 'c')
+    kit.huge_number_mid(mut pic, left + 48 + kit.long(g.day) * kit.BIG, 66, g.day, 'R', 'q')
+    let name: str = if g.day > kit.LEVELS { "ALL TOWNS AT ONCE" } else { if g.day == kit.LEVELS { "TODAY EVERYBODY IS HUNGRY" } else { NAMES[what.to_u64()] } }
+    kit.small_mid(mut pic, 97, 85, name, 'k')
+    if g.clock / 12 % 3 < 2 || g.head.calm == 1 { kit.small_mid(mut pic, 97, 94, if g.missing > 0 { "ONCE MORE" } else { "GET READY" }, 'd') }
+}
+
+/// The picture of something new, in a frame of 34 by 34 dots.
+fn paint_new(g: Game, mut pic: [u8], x: i32, y: i32, what: i32, time: i32) {
+    kit.fill(mut pic, x, y, 34, 34, 'k')
+    kit.fill(mut pic, x + 1, y + 1, 32, 32, 'z')
+    kit.fill(mut pic, x + 1, y + 11, 32, 14, 'W')
+    let step: bool = time / 12 & 1 == 0
+    match what {
+        COWS => kit.draw(mut pic, x + 8, y + 13, if time / 30 & 1 == 0 { COW_LIES } else { COW_WALKS })
+        WORKS => {
+            kit.hatch(mut pic, x + 1, y + 11, 32, 14, 1, 'o')
+            paint_barrier(mut pic, x + 11, y + 14, true)
+        }
+        CARTS => kit.draw(mut pic, x + 7, y + 12, if step { CART_ONE } else { CART_TWO })
+        HILLS => {
+            for i in 0i32..3 { kit.ring(mut pic, x + 17, y + 17, 5 + i * 4, 'E') }
+            kit.fill(mut pic, x + 16, y + 17, 3, 1, 'E')
+        }
+        RAIN => {
+            paint_tree(mut pic, x + 7, y + 8, 'h')
+            paint_tree(mut pic, x + 15, y + 8, 'h')
+            for i in 0i32..9 { kit.fill(mut pic, x + 4 + i * 3, y + 3 + (i * 11 + time / 2) % 26, 1, 4, 'b') }
+        }
+        CANAL => {
+            kit.fill(mut pic, x + 11, y + 1, 12, 32, 'c')
+            kit.draw(mut pic, x + 12, y + 10, BOAT)
+        }
+        ONE_WAY => {
+            paint_arrow(mut pic, x + 10, y + 17, kit.RIGHT, 'B')
+            paint_no_entry(mut pic, x + 25, y + 17)
+        }
+        MARKET => {
+            paint_stall(mut pic, x + 4, y + 12, 'R')
+            paint_stall(mut pic, x + 19, y + 12, 'I')
+        }
+        EMPTIES => {
+            paint_empty(mut pic, x + 5, y + 14)
+            paint_empty(mut pic, x + 20, y + 14)
+            paint_empty(mut pic, x + 12, y + 8 - (if step { 1 } else { 0 }))
+        }
+        GATES => {
+            for i in 0i32..6 { kit.fill(mut pic, x + 6 + i * 4, y + 10, 2, 15, 'f') }
+            kit.fill(mut pic, x + 4, y + 13, 26, 2, 'f')
+            for i in 0i32..3 { kit.fill(mut pic, x + 11 + i * 5, y + 27, 3, 3, 'R') }
+        }
+        CROWS => kit.fit(mut pic, x + 8, y + 10 + (if step { 2 } else { 0 }), 18, 14, CROW_SITS, 0)
+        _ => {
+            paint_arrow(mut pic, x + 26, y + 17, kit.RIGHT, 'B')
+            for i in 0i32..12 { kit.fill(mut pic, x + 1, y + 1 + i, 12 - i, 1, 'c') }
+            kit.line(mut pic, x + 1, y + 12, x + 12, y + 1, 'k')
+        }
+    }
+}
+
+/// The points of a day are counted while the clock runs on to one.
+fn paint_count(g: Game, mut pic: [u8]) {
+    slip(mut pic, 36, 56, 120, 54)
+    kit.huge_mid(mut pic, 96, 63, "ALL FED!", 'B', 'c')
+    kit.small(mut pic, 48, 83, "MINUTES LEFT", 'k')
+    kit.number_end(mut pic, 145, 82, g.bonus, 'R')
+    if g.is_hot_day == 1 {
+        kit.small(mut pic, 48, 94, "NOTHING GOT COLD", 'k')
+        kit.number_end(mut pic, 145, 93, 100, 'O')
+    } else {
+        kit.small_mid(mut pic, 97, 94, "THE TOWN SAYS THANK YOU", 'd')
+    }
+}
+
+/// One o'clock, and something is still missing.
+fn paint_bell(g: Game, mut pic: [u8]) {
+    slip(mut pic, 30, 56, 132, 54)
+    kit.huge_mid(mut pic, 96, 63, "ONE SHARP!", 'R', 'q')
+    let is_one: bool = g.missing == 1
+    kit.number_mid(mut pic, 52, 83, g.missing, 'k')
+    kit.small(mut pic, 62, 84, if is_one { "BOX CAME TOO LATE" } else { "BOXES CAME TOO LATE" }, 'k')
+    kit.small_mid(mut pic, 97, 96, if g.hearts == 0 { "TOMORROW IS ANOTHER LUNCH" } else { "TRY THIS DAY AGAIN" }, 'd')
+}
+
+/// After the hundredth day the whole town eats together, and one place is kept for you.
+fn paint_table(g: Game, mut pic: [u8]) {
+    let time: i32 = g.clock
+    kit.fill(mut pic, 0, 0, kit.WIDE, kit.HIGH, 'W')
+    // The square of the town, printed like the map.
+    let look: [u8; 13] = LOOKS[0]
+    for i in 0i32..16 {
+        let tint: u8 = look[(i / 3 % 5).to_u64()]
+        kit.fill(mut pic, i * DOTS, 0, DOTS, 26, tint)
+        kit.frame(mut pic, i * DOTS + 2, 3 + i % 2 * 2, DOTS - 4, 18, look[6])
+        kit.fill(mut pic, i * DOTS, 26, DOTS, 1, 'g')
+        if i / 3 != (i + 1) / 3 { kit.fill(mut pic, i * DOTS + 11, 0, 3, 27, 'W') }
+    }
+    // Little flags on a string, with the signs of all doors.
+    for i in 0i32..13 {
+        let x: i32 = 4 + i * 15
+        let y: i32 = 34 + kit.sin(i * 128 / 6 + 64) / 90
+        kit.line(mut pic, x - 4, y, x + 11, 34 + kit.sin((i + 1) * 128 / 6 + 64) / 90, 'k')
+        for k in 0i32..5 { kit.fill(mut pic, x - 4 + k, y + 1 + k, 9 - k * 2, 1, ink_of(i % 6)) }
+    }
+    paint_tree(mut pic, 10, 52, 'h')
+    paint_tree(mut pic, 182, 52, 'h')
+    for i in 0i32..9 { paint_guest(g, mut pic, 24 + i * 18, 62, i, true, time) }
+    // A long cloth, and on it the boxes from all hundred days.
+    kit.fill(mut pic, 14, 70, 164, 24, 'k')
+    kit.fill(mut pic, 15, 71, 162, 22, 'l')
+    for i in 0i32..41 {
+        kit.fill(mut pic, 15 + i * 4, 71 + i % 2 * 2, 2, 2, 'p')
+        kit.fill(mut pic, 15 + i * 4, 89 + i % 2 * 2, 2, 2, 'p')
+    }
+    for i in 0i32..9 { paint_sign(mut pic, 20 + i * 18, 77, 9, (i * 5 + 1) % 6) }
+    // The fifth place on this side is empty, until somebody gets off a bicycle.
+    for i in 0i32..9 { if i != 4 { paint_guest(g, mut pic, 24 + i * 18, 96, i + 9, false, time) } }
+    let ride: i32 = kit.min(time * 3 / 2, 126)
+    if ride < 126 || time < 100 {
+        kit.facing(mut pic, ride - 39, 104, if time / 7 & 1 == 0 { RIDE_ONE } else { RIDE_TWO }, 1)
+    } else {
+        paint_guest(g, mut pic, 96, 96, 18, false, time)
+        kit.draw(mut pic, 92, 82 - (time / 14 & 1), HEART_ART)
+    }
+    if time < 100 { wave(mut pic, 96, 92 + time / 9 % 2, 1, 'B') }
+    kit.fill(mut pic, 0, 122, kit.WIDE, 22, 'l')
+    kit.fill(mut pic, 0, 121, kit.WIDE, 1, 'k')
+    kit.write_mid(mut pic, 96, 125, "A HUNDRED DAYS OF LUNCH", 'B')
+    if time > 110 { kit.small_mid(mut pic, 97, 136, if time < 330 { "ONE PLACE WAS KEPT FOR YOU" } else { "TOMORROW THEY WILL BE HUNGRY AGAIN" }, 'k') }
+}
+
+/// Somebody at the long table, seen from the front or from behind. Number 18 is the one with the bicycle.
+fn paint_guest(g: Game, mut pic: [u8], x: i32, y: i32, i: i32, is_front: bool, time: i32) {
+    let hop: i32 = if g.head.calm == 0 && (time / 10 + i * 5) % 7 == 0 { 2 } else { 0 }
+    let skins: [u8; 7] = b"TStTSTt"
+    let hairs: [u8; 5] = b"kugke"
+    let shirts: [u8; 7] = b"rvyIAob"
+    let skin: u8 = skins[(kit.hash(i) % 7).to_u64()]
+    let hair: u8 = hairs[(kit.hash(i + 40) % 5).to_u64()]
+    let shirt: u8 = if i == 18 { 'B' } else { shirts[(i * 3 % 7).to_u64()] }
+    let top: i32 = y - hop
+    kit.disc(mut pic, x, top - 3, 5, 'k')
+    kit.disc(mut pic, x, top - 3, 4, if is_front { skin } else { if i == 18 { 'B' } else { hair } })
+    if is_front {
+        kit.fill(mut pic, x - 3, top - 7, 7, 3, hair)
+        kit.dot(mut pic, x - 2, top - 3, 'k')
+        kit.dot(mut pic, x + 2, top - 3, 'k')
+        kit.fill(mut pic, x - 1, top - 1, 3, 1, 'm')
+    }
+    kit.fill(mut pic, x - 6, top + 2, 13, if is_front { 6 + hop } else { 14 + hop }, 'k')
+    kit.fill(mut pic, x - 5, top + 3, 11, if is_front { 6 + hop } else { 12 + hop }, shirt)
+}

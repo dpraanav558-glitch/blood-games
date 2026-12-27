@@ -1,0 +1,112 @@
+// Tests of Lunch by One: whether every day can be done, whatever the seed.
+
+namespace lunch
+
+/// Everything that makes a day hard, in points: what is in the streets, and how fast the clock runs. More boxes are not
+/// in it, because they bring their own time.
+priv fn weight(p: Plan) -> i32 {
+    let sum: i32 = EASY_SLACK - p.slack
+    for what in COWS..OTHER_SIDE + 1 { if p.has(what) { sum += COSTS[what.to_u64()] } }
+    sum
+}
+
+test "every day is harder than the one before" {
+    for day in 2i32..101 {
+        assert weight(plan(day)) > weight(plan(day - 1))
+        assert plan(day).speed >= plan(day - 1).speed && plan(day).heat <= plan(day - 1).heat
+        // Nobody has to be quicker than the shortest way.
+        assert plan(day).slack > 100
+    }
+    assert weight(plan(100)) > weight(plan(50)) + 60 && weight(plan(101)) == weight(plan(100))
+}
+
+test "a new thing comes every eight days, and first of all alone" {
+    for what in COWS..OTHER_SIDE + 1 {
+        for day in 1i32..what * 8 + 1 { assert !plan(day).has(what) }
+        assert plan(what * 8 + 1).things == 1 << what.to_u32()
+        assert plan(what * 8 + 2).has(what)
+    }
+}
+
+test "every door can be reached, and stands free" (seed: u64) {
+    let g: Game = Game.default()
+    for day in 1u32..104 {
+        g_new(mut g, seed.to_u32(), day * 256)
+        assert is_whole(g)
+        for i in 0i32..g.plan.doors {
+            let d: Door = g.doors[i.to_u64()]
+            assert is_street(g, d.street) && !is_paved(square(g, d.house)) && beside(d.street, d.way) == d.house
+            for other in 0i32..i { assert apart(d.house, g.doors[other.to_u64()].house) > 2 }
+            for m in g.movers { assert m.kind == 0 || can_walk(g, m.at) }
+        }
+        for h in g.hatches { assert is_street(g, h) && square(g, beside(h, g.hatch_way)) == 'K' }
+        assert g.wanted == g.plan.boxes && g.long >= 2100
+    }
+}
+
+test "the streets stay whole when the stalls change corners" (seed: u64) {
+    let g: Game = Game.default()
+    for day in [65u32, 68, 72, 100, 101] {
+        g_new(mut g, seed.to_u32(), day * 256)
+        for _ in 0..2600 {
+            g_step(mut g, 0, 0, 0)
+            assert g.stall_time > 1 || is_whole(g)
+        }
+    }
+}
+
+test "nobody loses anything in the first half minute" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 256)
+    for _ in 0..1800 {
+        g_step(mut g, g.head.next() & 127, (g.head.seed & 255).to_i32(), 90)
+        assert g.hearts == HEARTS && g.head.over == 0
+    }
+}
+
+test "one bad day never ends a game" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 256)
+    let steps: i32 = 0
+    while g.phase != BELL && steps < 9000 {
+        g_step(mut g, 0, 0, 0)
+        steps += 1
+    }
+    assert g.phase == BELL && g.hearts == 1 && g.head.level == 1
+}
+
+test "boxes never get lost" (seed: u64) {
+    let g: Game = Game.default()
+    for day in [1u32, 44, 76, 92, 98] {
+        g_new(mut g, seed.to_u32(), day * 256)
+        for _ in 0..3000 {
+            // Somebody presses whatever he likes.
+            g_step(mut g, if g.head.time & 7 == 0 { g.head.next() & 15 } else { g.head.held }, 0, 0)
+            let there: i32 = (g.end - g.next).to_i32() + count_of(g, FULL)
+            for r in g.ready { if r >= 0 { there += 1 } }
+            assert there == g.wanted || g.phase != RIDE
+        }
+    }
+}
+
+test "a finger that taps a street gets the bicycle there" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 256)
+    while g.phase == CARD { g_step(mut g, 0, 0, 0) }
+    let goal: i32 = g.doors[1].street
+    g_step(mut g, kit.TOUCH | kit.NEAR, mid_x(goal), mid_y(goal))
+    for _ in 0..900 { if g.goal >= 0 { g_step(mut g, 0, 0, 0) } }
+    assert g.at == goal && g.gone == 0
+}
+
+test "the robot does the first days" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 256)
+    let steps: i32 = 0
+    while g.head.level < 3 && steps < 9000 {
+        let press: u32 = g_robot(g)
+        g_step(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+    assert g.head.level == 3 && g.hearts == HEARTS && g.head.mark == (g.plan.boxes * 2).to_u32()
+}

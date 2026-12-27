@@ -1,0 +1,292 @@
+// Everything else that is out in the streets at noon: cows, hand carts, stalls, the boat, the paper plane and a crow.
+
+namespace lunch
+
+const COW: i32 = 1
+const CART: i32 = 2
+
+/// A cow or a cart. It goes from square to square like the bicycle.
+@derive(Copy, Default)
+@repr(C)
+pub struct Mover {
+    kind: i32
+    at: i32
+    to: i32
+    way: u32
+    gone: i32
+    speed: i32
+    /// Steps that a cow still lies there.
+    wait: i32
+    /// Steps that something stands in its way, and how often it has turned around because of that.
+    stuck: i32
+    turns: i32
+    /// Steps that it stays at the edge of the street and lets everybody pass, so that nobody is ever locked in.
+    aside: i32
+}
+
+fn no_mover() -> Mover { Mover.default() }
+
+/// How near two of them come to each other, along the street and across it.
+const NOSE: i32 = 12
+const ELBOW: i32 = 8
+/// Steps until a cart or a cow turns around when nobody lets it pass.
+const PATIENCE: i32 = 36
+const ASIDE: i32 = 110
+/// How much sooner a cow gets up while somebody rings.
+const BELL_HELPS: i32 = 9
+/// How often the stalls go to the next corner, and how long before one sees where.
+const STALL_STEPS: i32 = 620
+const STALL_SIGN: i32 = 150
+
+fn place_crowd(mut g: Game) {
+    for m in mut g.movers { m = no_mover() }
+    for i in 0..MOVERS {
+        let is_cow: bool = i.to_i32() < g.plan.cows
+        let is_cart: bool = !is_cow && i.to_i32() < g.plan.cows + g.plan.carts
+        if is_cow || is_cart {
+            let at: i32 = random_square(mut g)
+            for _ in 0..200 {
+                if !is_good_place(g, at, is_cow) { at = random_square(mut g) }
+            }
+            if is_good_place(g, at, is_cow) {
+                g.movers[i] = Mover {
+                    kind: if is_cow { COW } else { CART }
+                    at
+                    to: at
+                    way: kit.RIGHT
+                    gone: 0
+                    speed: if is_cow { 100 } else { 96 }
+                    wait: if is_cow { g.head.between(500, 900) } else { 0 }
+                    stuck: 0
+                    turns: 0
+                    aside: 0
+                }
+            }
+        }
+    }
+    g.boat_x = -1
+    for at in 0i32..SIDE { if square(g, at) == 'b' { g.boat_x = mid_x(at) } }
+    g.boat_way = 1
+    g.boat_y = (TOP - 20) * 256
+    g.boat_wait = 200
+    // The plane flies along a street, somewhere in the middle of the day.
+    let row: i32 = 1
+    for _ in 0..20 {
+        let at: i32 = g.head.below(SIDE)
+        if is_street(g, at) && leads(g, at, kit.LEFT) >= 0 && leads(g, at, kit.RIGHT) >= 0 { row = at / COLS }
+    }
+    g.plane_y = mid_y(row * COLS)
+    g.plane_x = -10 * 256
+    g.plane_at = g.long * g.head.between(30, 55) / 100
+    g.is_plane_gone = 0
+}
+
+/// Cows lie on crossings, carts begin anywhere, and both away from the bicycle and from each other.
+fn is_good_place(g: Game, at: i32, is_cow: bool) -> bool {
+    if !can_walk(g, at) || apart(at, g.at) < 5 || (is_cow && ways_from(g, at) < 3) { return false }
+    for m in g.movers { if m.kind > 0 && apart(m.at, at) < 3 { return false } }
+    true
+}
+
+/// Where a cow or a cart may go. In front of the kitchen they would only be in the way.
+fn can_walk(g: Game, at: i32) -> bool {
+    if !is_street(g, at) || square(g, at) != '.' || at % COLS == 0 || at % COLS == COLS - 1 { return false }
+    for h in g.hatches { if h == at { return false } }
+    // Not into a street that ends at a stall.
+    ways_from(g, at) > 1
+}
+
+fn crowd_step(mut g: Game) {
+    for i in 0..MOVERS { if g.movers[i].kind > 0 { walk(mut g, i) } }
+    if g.plan.has(MARKET) { stalls_step(mut g) }
+    if g.boat_x >= 0 { boat_step(mut g) }
+    plane_step(mut g)
+    crow_step(mut g)
+}
+
+/// Who stands or goes right in front of a place on this way: the number of a cow or cart, 99 for the bicycle, or -1.
+/// `who` is the one who asks, -1 for the bicycle.
+fn ahead(g: Game, who: i32, from: Place, way: u32) -> i32 {
+    for i in 0i32..MOVERS.to_i32() {
+        let m: Mover = g.movers[i.to_u64()]
+        if m.kind > 0 && m.aside == 0 && i != who && is_before(from, way, place_of(m.at, m.to, m.way, m.gone)) { return i }
+    }
+    if who >= 0 && is_before(from, way, g.place()) { 99 } else { -1 }
+}
+
+fn is_before(from: Place, way: u32, other: Place) -> bool {
+    if from.side != other.side { return false }
+    let dx: i32 = other.x - from.x
+    let dy: i32 = other.y - from.y
+    let along_it: i32 = dx * across(way) + dy * along(way)
+    let beside_it: i32 = kit.abs(dx * along(way)) + kit.abs(dy * across(way))
+    along_it > 0 && along_it < NOSE && beside_it < ELBOW
+}
+
+fn walk(mut g: Game, i: u64) {
+    let m: Mover = g.movers[i]
+    m.aside = kit.max(m.aside - 1, 0)
+    if m.wait > 0 {
+        // The bell of a bicycle that waits in front of it helps a cow to get up.
+        let is_called: bool = g.still > 0 && ahead(g, -1, g.place(), g.way) == i.to_i32()
+        if is_called && g.still % 24 == 1 { g.head.say(kit.NOTE, 88) }
+        m.wait = kit.max(m.wait - (if is_called { BELL_HELPS } else { 1 }), 0)
+        // It walks away from whoever has called it.
+        if is_called && m.wait == 0 { m.way = g.way }
+        g.movers[i] = m
+        return
+    }
+    if m.gone == 0 {
+        let way: u32 = next_way(mut g, m)
+        if way == 0 {
+            // Locked in between works and stalls. It stays, but in nobody's way.
+            m.aside = ASIDE
+            g.movers[i] = m
+            return
+        }
+        m.way = way
+        m.to = beside(m.at, way)
+    }
+    // A stall may have come into its way.
+    let is_stopped: bool = m.aside == 0 && ahead(g, i.to_i32(), place_of(m.at, m.to, m.way, m.gone), m.way) >= 0
+    if is_stopped || !can_walk(g, m.to) {
+        m.stuck += 1
+        if m.stuck > PATIENCE {
+            m.stuck = 0
+            m.turns += 1
+            if m.turns > 1 {
+                m.turns = 0
+                m.aside = ASIDE
+            }
+            if m.gone > 0 {
+                let from: i32 = m.at
+                m.at = m.to
+                m.to = from
+                m.gone = SQUARE - m.gone
+            }
+            m.way = back(m.way)
+        }
+        g.movers[i] = m
+        return
+    }
+    m.stuck = 0
+    m.gone += m.speed
+    if m.gone >= SQUARE {
+        m.gone = 0
+        m.turns = 0
+        m.at = m.to
+        // A cow lies down again on the next crossing.
+        if m.kind == COW && ways_from(g, m.at) > 2 && !is_wanted(g, m.at) && g.head.chance(3, 4) { m.wait = g.head.between(300, 620) }
+    }
+    g.movers[i] = m
+}
+
+/// Where a cow or a cart goes next: straight on more often than not, and back only when there is nothing else.
+fn next_way(mut g: Game, m: Mover) -> u32 {
+    if can_go(g, m, m.way) && g.head.chance(3, 5) { return m.way }
+    let first: u32 = g.head.below(4).to_u32()
+    for i in 0u32..4 {
+        let way: u32 = 1 << ((first + i) & 3)
+        if way != back(m.way) && can_go(g, m, way) { return way }
+    }
+    if can_walk(g, beside(m.at, back(m.way))) { back(m.way) } else { 0 }
+}
+
+/// Arrows are for carts. Cows cannot read them.
+fn can_go(g: Game, m: Mover, way: u32) -> bool {
+    let to: i32 = beside(m.at, way)
+    can_walk(g, to) && (m.kind == COW || g.arrows[to.to_u64()] != back(way).to_u8())
+}
+
+/// The stalls go to their next corners, all at the same time.
+fn stalls_step(mut g: Game) {
+    g.stall_time += 1
+    if g.stall_time < STALL_STEPS { return }
+    g.stall_time = 0
+    let is_moved: bool = false
+    for i in 0..STALLS {
+        let to: i32 = g.next_stalls[i]
+        let old: i32 = g.stalls[i]
+        if to >= 0 && to != old && is_empty(g, to) {
+            g.stalls[i] = to
+            // The streets have changed since it looked for this place.
+            if is_whole(g) { is_moved = true } else { g.stalls[i] = old }
+        }
+    }
+    for i in 0..STALLS { if g.stalls[i] >= 0 { g.next_stalls[i] = free_stall(mut g, i) } }
+    if is_moved { g.head.say(kit.KNOCK, 55) }
+}
+
+/// Whether nobody is on a square or on the way to it.
+fn is_empty(g: Game, at: i32) -> bool {
+    for m in g.movers { if m.kind > 0 && (m.at == at || m.to == at) { return false } }
+    g.at != at && g.to != at
+}
+
+/// The boat goes up and down the canal, and waits when somebody is on a bridge.
+fn boat_step(mut g: Game) {
+    if g.boat_wait > 0 {
+        g.boat_wait -= 1
+        return
+    }
+    let y: i32 = g.boat_y / 256
+    let is_held_up: bool = false
+    for at in 0i32..SIDE {
+        if square(g, at) == 'b' && (g.at == at || (g.to == at && g.gone > 0)) {
+            let far: i32 = (mid_y(at) - y) * g.boat_way
+            if far > 0 && far < LIFTS + 3 { is_held_up = true }
+        }
+    }
+    if is_held_up { return }
+    g.boat_y += g.boat_way * 92
+    if y < TOP - 22 || y > kit.HIGH + 16 {
+        g.boat_way = -g.boat_way
+        g.boat_y += g.boat_way * 512
+        g.boat_wait = g.head.between(120, 300)
+    }
+}
+
+/// How near the boat is when a bridge lifts.
+const LIFTS: i32 = 17
+
+fn is_lifted(g: Game, at: i32) -> bool { g.boat_x >= 0 && kit.abs(g.boat_y / 256 - mid_y(at)) < LIFTS }
+
+/// Once a day a paper plane flies through a street. Whoever catches it rides with the wind for a while.
+fn plane_step(mut g: Game) {
+    if g.time < g.plane_at || g.is_plane_gone == 1 { return }
+    g.plane_x += 160
+    let x: i32 = g.plane_x / 256
+    if x > kit.WIDE + 10 { g.is_plane_gone = 1 }
+    let me: Place = g.place()
+    if me.side == 0 && kit.abs(me.x - x) < 12 && kit.abs(me.y - g.plane_y) < 10 {
+        g.is_plane_gone = 1
+        g.wind = WIND
+        win(mut g, me.x, me.y - 24, 100)
+        g.head.say(kit.SWISH, 72)
+        g.head.say(kit.GOOD, 76)
+        g.sparks.burst(mut g.head, me.x, me.y - 4, 12, 360, 'B')
+        tell(mut g, TAILWIND)
+    }
+}
+
+/// Steps that one can stand before a crow comes, and until it has landed.
+const CROW_WAITS: i32 = 45
+const CROW_LANDS: i32 = 30
+
+/// A crow lands on a bicycle that stands still, and pecks at the lunch until it moves on.
+fn crow_step(mut g: Game) {
+    if g.crow < 0 { g.crow += 1 }
+    if !g.plan.has(CROWS) || count_of(g, FULL) == 0 {
+        if g.crow > 0 { g.crow = -30 }
+        return
+    }
+    if g.crow == 0 && g.still > CROW_WAITS { g.crow = 1 }
+    if g.crow <= 0 { return }
+    g.crow = kit.min(g.crow + 1, 9999)
+    if g.crow > CROW_LANDS && g.crow % 24 == 0 {
+        let loss: i32 = g.plan.heat / 16
+        for b in mut g.boxes { if b.kind == FULL { b.heat = kit.max(b.heat - loss, 1) } }
+        g.head.say(kit.KNOCK, 76)
+        if g.crow < CROW_LANDS + 26 { tell(mut g, CROW_EATS) }
+    }
+}
