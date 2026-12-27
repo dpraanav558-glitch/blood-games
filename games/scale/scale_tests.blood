@@ -1,0 +1,122 @@
+// Tests of Up the Scale: difficulty rises every song, all openings are fair, a silent player is safe at first,
+// and the robot sings through songs cleanly.
+
+namespace scale
+
+/// Everything that makes a song hard, in one number. Must rise with every level from 1 to 100.
+priv fn weight(p: Plan) -> i32 {
+    p.speed * 2 + (50 - p.gap) * 6 + (80 - p.space) * 3 + p.notes * 8 + p.max_step * 10
+        + p.move_amp + p.blind_amp + p.wind_power + p.pond_max + p.special_share
+}
+
+test "every song is harder than the one before" {
+    for level in 1i32..100 {
+        assert weight(plan(level + 1)) > weight(plan(level))
+    }
+    assert weight(plan(101)) == weight(plan(100))
+    assert weight(plan(100)) > weight(plan(1)) * 2
+}
+
+test "each new thing appears alone on its first song" (seed: u64) {
+    let g: Game = Game.default()
+    for what in 1i32..13 {
+        let level: i32 = what * 8 + 1
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        assert g.plan.solo_new == what
+        let found: i32 = 0
+        if what == NEW_WIND {
+            assert g.wind != 0 && g.mirror == 0 && !g.plan.has(NEW_POND) && !g.plan.has(NEW_ECHO)
+            found = 1
+        } else {
+            if what == NEW_POND {
+                assert g.plan.has(NEW_POND) && g.wind == 0 && g.mirror == 0
+                found = 1
+            } else {
+                if what == NEW_MIRROR {
+                    assert g.mirror == 1 && g.wind == 0 && !g.plan.has(NEW_POND)
+                    found = 1
+                } else {
+                    if what == NEW_ECHO {
+                        assert g.plan.has(NEW_ECHO) && g.wind == 0 && g.mirror == 0
+                        found = 1
+                    } else {
+                        for i in 0..g.note_count.to_u64() {
+                            let k: i32 = g.notes[i].kind
+                            assert k == KIND_NORMAL || k == what
+                            if k == what { found += 1 }
+                        }
+                    }
+                }
+            }
+        }
+        assert found > 0
+    }
+}
+
+test "all openings stay inside the playfield and do not overlap" (seed: u64) {
+    let g: Game = Game.default()
+    for level in 1i32..101 {
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        assert g.note_count >= 8 && g.note_count <= MAX_NOTES
+        let prev_end: i32 = 0
+        for i in 0i32..g.note_count {
+            let n: Note = g.notes[i.to_u64()]
+            assert n.x > prev_end
+            assert n.w >= 14 && n.gap >= 26
+            assert n.swara >= 0 && n.swara <= 7
+            assert n.end_swara >= 0 && n.end_swara <= 7
+            let cy: i32 = opening_cy(n, 0, 0, BOTTOM)
+            assert cy >= TOP + 10 && cy <= BOTTOM - 10
+            prev_end = n.x + n.w
+        }
+        assert g.song_end > prev_end
+    }
+}
+
+test "nobody loses nothing in the first ten seconds" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    for _ in 0..600 { g_step(mut g, 0, 0, 0) }
+    assert g.breaths == HEARTS && g.head.over == 0 && g.head.score == 0
+}
+
+test "the robot sings through the first song" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    let steps: i32 = 0
+    while g.level() == 1 && steps < 3600 && g.head.over == 0 {
+        let press: u32 = g_robot(g)
+        g_step(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+    assert g.level() == 2 && g.head.score > 100 && g.head.mark >= 8
+}
+
+test "the robot survives a mirror song" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 81 * 256)
+    assert g.mirror == 1
+    let steps: i32 = 0
+    while g.level() == 81 && steps < 5400 && g.head.over == 0 {
+        let press: u32 = g_robot(g)
+        g_step(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+    assert g.level() == 82 && g.head.over == 0
+}
+
+test "music stays silent on voice 0 and plays drone on voices 1 and 2" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    let second_notes: i32 = 0
+    let bass_notes: i32 = 0
+    let drum_hits: i32 = 0
+    for b in 0u32..512 {
+        let m: u32 = g_music(g, b)
+        assert (m & 255) == kit.REST
+        if (m >> 8) & 255 > 1 { second_notes += 1 }
+        if (m >> 16) & 255 > 1 { bass_notes += 1 }
+        if (m >> 24) & 255 > 0 { drum_hits += 1 }
+    }
+    assert second_notes >= 64 && bass_notes >= 32 && drum_hits >= 64
+}
