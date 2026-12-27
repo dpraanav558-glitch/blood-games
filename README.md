@@ -1,8 +1,49 @@
-# Blood games
+# Blood Games
 
-Small arcade games for the browser. There are twenty of them, each with its own story, look and music and a hundred levels. Each one is a single WebAssembly file of 50 to 90 kilobytes, about 25 packed, which is smaller than most pictures on a website. They are made for the computer in [my portfolio](https://pranavdhabale.vercel.app), and they also work on their own.
+[![Pictures of all twenty games around the words Blood Games](built/share.png)](https://blood-games.pranavdhabale.workers.dev/)
 
-They are written in [Blood](https://github.com/anomalyco/blood), a young programming language. I decide which games there are and how they should feel, and I test them. AI coding agents write most of the code.
+**Play them here: [blood-games.pranavdhabale.workers.dev](https://blood-games.pranavdhabale.workers.dev/)**
+
+Twenty small arcade games for the browser. Each one is another kind of game, with its own story, its own way of drawing, its own music and a hundred levels. They work with the keyboard, the mouse and a finger, on a computer and on a phone.
+
+They are written in [Blood](https://github.com/anomalyco/blood), a young programming language. There is no blood in them.
+
+| | |
+|---|---|
+| Games | 20 |
+| Levels | 2,000. A robot has to win every one of them before a game comes in |
+| Size | One WebAssembly file of 50 to 90 kilobytes for each game. All of them together are 490 KB when they are packed |
+| Pictures and music | Made in code. There is no picture file and no sound file in any game |
+| What is sent away | Nothing. Best scores stay in your browser |
+
+I'm [Pranav Dhabale](https://pranavdhabale.vercel.app), a research analyst in Mumbai. I decide which games there are and how they should feel, and I test them. AI coding agents write most of the code.
+
+## The games
+
+| | Kind | What you do |
+|---|---|---|
+| [**Down to the Source**](https://blood-games.pranavdhabale.workers.dev/#source) | Dungeon | Follow a number down through an archive to the page it came from. |
+| [**Sea Face Taxi**](https://blood-games.pranavdhabale.workers.dev/#taxi) | Road racer | Drive people home along the bay, as fast and as gently as you can. |
+| [**Four Birds**](https://blood-games.pranavdhabale.workers.dev/#birds) | Memory | Listen to the birds on the wire, and answer them in the same order. |
+| [**Soft Landing**](https://blood-games.pranavdhabale.workers.dev/#landing) | Lander | Bring a box to every flat place, and come down like a feather. |
+| [**Flower Market**](https://blood-games.pranavdhabale.workers.dev/#flowers) | Bubble shooter | Toss flowers onto hanging garlands and fill each customer's order. |
+| [**Candle and Keys**](https://blood-games.pranavdhabale.workers.dev/#candle) | 3D maze | Find the keys, open the doors and reach the stairs before it is dark. |
+| [**Three Overs**](https://blood-games.pranavdhabale.workers.dev/#overs) | Sport | Read the field, time your swing, and chase the runs in three overs. |
+| [**Window by Window**](https://blood-games.pranavdhabale.workers.dev/#windows) | Bat and ball | Bounce a firefly off a leaf and light a dark street, window by window. |
+| [**Cutting Chai**](https://blood-games.pranavdhabale.workers.dev/#chai) | Serving game | Carry six glasses of tea through a busy yard, and bring the empties back. |
+| [**Month End**](https://blood-games.pranavdhabale.workers.dev/#month) | Rows of invaders | Stamp alternating debits and credits before the pile reaches your desk. |
+| [**Ledge by Ledge**](https://blood-games.pranavdhabale.workers.dev/#ledges) | Jump up | Hop up a folded paper mountain to reach the best grass at the top. |
+| [**Slow Local**](https://blood-games.pranavdhabale.workers.dev/#train) | Train driving | Stop a long local train right at its board along a sunlit coastal line. |
+| [**Mole and Metal**](https://blood-games.pranavdhabale.workers.dev/#mole) | Digging | Dig up the metals for a radio, and be home before the sun goes down. |
+| [**Up the Scale**](https://blood-games.pranavdhabale.workers.dev/#scale) | Cave flyer | Sing through the windows of a palace, from the first note to the last. |
+| [**Root to Root**](https://blood-games.pranavdhabale.workers.dev/#roots) | Rope swinging | Swing from root to root through an old banyan, and let go just in time. |
+| [**One More Book**](https://blood-games.pranavdhabale.workers.dev/#books) | Stacking | Stack one book on the next, up through a hundred storeys to the moon. |
+| [**Down to Primes**](https://blood-games.pranavdhabale.workers.dev/#primes) | Rock shooter | Fly a paper plane, break the numbers into factors, and collect the primes. |
+| [**Fill the Cloth**](https://blood-games.pranavdhabale.workers.dev/#cloth) | Area filling | Print a cotton cloth with a wooden block, around five golden knots. |
+| [**Lunch by One**](https://blood-games.pranavdhabale.workers.dev/#lunch) | Maze delivery | Ride home-cooked lunch to the right doors while it is still hot. |
+| [**Pin to Pin**](https://blood-games.pranavdhabale.workers.dev/#pins) | Growing line | Lead a red thread from pin to pin, and see what somebody has taken. |
+
+Every eighth level brings something new. Each game begins at any level that you have reached, and its music has a switch of its own: the button on top, or the key M.
 
 ## How a game works
 
@@ -40,31 +81,6 @@ A dot lets the ground show through. There are 52 colours, one for each small and
 
 **The first words of the memory** are the same in every game: the score, the level, whether it is over, and which sounds to play now. They are in [`kit/head.blood`](kit/head.blood).
 
-## The games
-
-| | Kind | What one does |
-|---|---|---|
-| **Down to the Source** | Dungeon | Follow a number down through an archive to the page it came from. |
-| **Sea Face Taxi** | Road racer | Drive people home along the bay, as fast and as gently as you can. |
-| **Four Birds** | Memory | Listen to the birds on the wire, and answer them in the same order. |
-| **Soft Landing** | Lander | Bring a box to every flat place, and come down like a feather. |
-| **Flower Market** | Bubble shooter | Toss flowers onto hanging garlands and fill each customer's order. |
-| **Candle and Keys** | 3D maze | Find the keys, open the doors and reach the stairs before it is dark. |
-| **Three Overs** | Sport | Read the field, time your swing, and chase the runs in three overs. |
-| **Window by Window** | Bat and ball | Bounce a firefly off a leaf and light a dark street, window by window. |
-| **Cutting Chai** | Serving game | Carry six glasses of tea through a busy yard, and bring the empties back. |
-| **Month End** | Rows of invaders | Stamp alternating debits and credits before the pile reaches your desk. |
-| **Ledge by Ledge** | Jump up | Hop up a folded paper mountain to reach the best grass at the top. |
-| **Slow Local** | Train driving | Stop a long local train right at its board along a sunlit coastal line. |
-| **Mole and Metal** | Digging | Dig up the metals for a radio, and be home before the sun goes down. |
-| **Up the Scale** | Cave flyer | Sing through the windows of a palace, from the first note to the last. |
-| **Root to Root** | Rope swinging | Swing from root to root through an old banyan, and let go just in time. |
-| **One More Book** | Stacking | Stack one book on the next, up through a hundred storeys to the moon. |
-| **Down to Primes** | Rock shooter | Fly a paper plane, break the numbers into factors, and collect the primes. |
-| **Fill the Cloth** | Area filling | Print a cotton cloth with a wooden block, around five golden knots. |
-| **Lunch by One** | Maze delivery | Ride home-cooked lunch to the right doors while it is still hot. |
-| **Pin to Pin** | Growing line | Lead a red thread from pin to pin, and see what somebody has taken. |
-
 ## What is where
 
 | Folder | What is in it |
@@ -72,7 +88,7 @@ A dot lets the ground show through. There are 52 colours, one for each small and
 | `kit` | What the games share: drawing, letters, light, sparks, random numbers, buttons, sounds, levels and music |
 | `games` | The games, one folder for each |
 | `built` | The finished files. They are kept here, so nobody needs Blood to use them |
-| `page` | The arcade itself: the hall with the machines, and the player for a game |
+| `page` | The arcade itself: the hall with the desk and the cards, and the player for a game |
 | `tools` | Builds the games, plays them to look for faults, and makes pictures of them |
 
 ## Build and test
@@ -86,6 +102,10 @@ node tools/play.mjs NAME
 
 The first line checks, tests and builds all games. The second one plays a finished file: the robot plays, nobody plays, somebody presses everything at once, and a finger goes around the picture. The robot also has to win every one of the hundred levels, and the music is checked for wrong notes. It stops at a fault, such as a game that goes on after its end, and it leaves a sheet of pictures in `out`.
 
+## Put it online
+
+There is nothing to build for the page. Any host for plain files can serve this folder as it is. On Cloudflare every push to `main` goes online by itself. The rules for safety are in `_headers`.
+
 ## Add a game
 
 Make a folder in `games` with these files:
@@ -97,7 +117,7 @@ Make a folder in `games` with these files:
 | `NAME_art.blood` | What it looks like: `g_paint` and the small pictures |
 | `NAME_music.blood` | What it sounds like: `g_music` and the tunes |
 | `NAME_tests.blood` | What must be true whatever the seed, such as that every level can be won |
-| `about.json` | Its title, its story, its help, the names of its buttons, the word for a level, the instruments of its music, the colours of its machine, and the moment for its cover |
+| `about.json` | Its title, its story, its help, the names of its buttons, the word for a level, the instruments of its music, its three colours, of which one lights the room around the screen, and the moment for its cover |
 
 `games/source` is a good one to learn from. Then `node tools/list.mjs` puts it into the list for the page.
 
