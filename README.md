@@ -33,7 +33,7 @@ const LAMP: str = """
     """
 ```
 
-A dot lets the ground show through. The 30 colours are in [`colours.json`](colours.json). They come from the room in my portfolio.
+A dot lets the ground show through. There are 52 colours, one for each small and each capital letter, in [`colours.json`](colours.json). The small ones come from the room in my portfolio, and the capitals are the loud ones of old arcade screens.
 
 **The first words of the memory** are the same in every game: the score, whether it is over, and which sounds to play now. They are in [`kit/head.blood`](kit/head.blood).
 

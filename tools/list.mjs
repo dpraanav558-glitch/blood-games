@@ -14,7 +14,7 @@ const COVER_WIDE = 96;
 const COVER_HIGH = 72;
 
 /** Every word about a game, and how long it may be. */
-const LONGEST = { title: 24, line: 76, keys: 80, touch: 80, fire: 10, alt: 10 };
+const LONGEST = { title: 24, kind: 22, story: 150, line: 76, keys: 80, touch: 80, fire: 10, alt: 10 };
 const PADS = ["stick", "sides", "one", "none"];
 
 const place = (name) => (ORDER.includes(name) ? ORDER.indexOf(name) : ORDER.length);
