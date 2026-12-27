@@ -147,3 +147,7 @@ Make a folder in `games` with these files:
 - Nothing depends on sound alone or on telling two colours apart.
 - After the end, the next game starts with one press.
 - With `calm`, nothing shakes, flashes or slides across the whole picture.
+
+## Licence
+
+[MIT](LICENSE). Use the games and the toolbox as you like, and keep the note about where they come from.
