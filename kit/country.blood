@@ -1,0 +1,696 @@
+// The country: hills, stones, fields, trees, boats, and the animals of every street.
+//
+// See places.blood for `air`, the light in which a thing stands.
+
+namespace kit
+
+// ------------------------------------------------------------------------------------------------------------------- Hills
+
+/// How high a row of hills is at a place, from 0 to 255: slopes, steep edges, and flat tops like those of the Sahyadri.
+priv fn ridge(at: i32, seed: i32) -> i32 {
+    let i: i32 = at >> 6
+    let f: i32 = at & 63
+    let a: i32 = 50 + some(i * 3 + seed * 101, 190)
+    let b: i32 = 50 + some(i * 3 + 3 + seed * 101, 190)
+    let jag: i32 = ROCK.byte((((seed & 31) * 33) + ((at >> 1) & 31)).to_u64()).to_i32() - 66
+    // The higher side of every slope is a plateau with an edge of rock, and from there on it goes down in a bow.
+    let down: i32 = if a > b { f } else { 63 - f }
+    let low: i32 = min(a, b)
+    let part: i32 = if down < 20 { 64 } else if down < 27 { 64 - (down - 20) * 4 } else { (63 - down) * (63 - down) * 36 / 1296 }
+    low + abs(a - b) * part / 64 + jag / 3
+}
+
+/// One row of hills over the whole width that stands on the row `y` and is up to `h` dots high. `far` is 0 for the nearest
+/// one with cliffs and forest, 1 for one behind it, 2 for the last one. `shift` moves it, `seed` is another row of hills.
+pub fn hills(mut pic: [u8], y: i32, h: i32, far: i32, seed: i32, shift: i32, air: i32) {
+    if pic.len() <= OLD_SIZE { return }
+    let tops: [i32; 392] = [0; 392]
+    let falls: [i32; 384] = [0; 384]
+    let first: i32 = y
+    let from_x: i32 = shift + 40000
+    for i in 0i32..392 {
+        let top: i32 = y - h * ridge((i - 4 + from_x) * (3 - far / 2) / 3, seed) / 256
+        tops[i.to_u64()] = top
+        first = min(first, top)
+        // How much the ground falls to the right: the light comes from the left.
+        if i > 7 { falls[(i - 8).to_u64()] = top - tops[(i - 8).to_u64()] }
+    }
+    let there: i32 = if far == 0 { air } else { far_air(air) }
+    let colours: [u8; 32] = long_ramp(ramp_of(if far > 1 { NIGHT } else { LEAF }, there))
+    let cliff: [u8; 32] = long_ramp(ramp_of(if far == 0 { WOOD } else { STONE }, there))
+    let leaves: [u8] = LEAVES
+    let stone: [u8] = ROCK
+    if far > 1 {
+        // Of the last ones one sees only light and shadow of their folds.
+        let tints: [u8; 384] = [0; 384]
+        for i in 0i32..384 {
+            let fold: i32 = stone[(5 * 33 + (i + from_x >> 1 & 31)).to_u64()].to_i32() - 66
+            tints[i.to_u64()] = colours[(clamp(82 - falls[i.to_u64()] * 5 + fold * 3 / 4 >> 4, 3, 6) + 12).to_u64()]
+        }
+        for row in max(first, 0)..min(y, high_of(pic)) {
+            let from: u64 = (row * DOTS_WIDE).to_u64()
+            far_row(mut pic[from..from + 384], tops[4..388], tints, row, colours[18])
+        }
+        return
+    }
+    for row in max(first, 0)..min(y, high_of(pic)) {
+        let from: u64 = (row * DOTS_WIDE).to_u64()
+        let line: i32 = (row & 31) * 33
+        hill_row(mut pic[from..from + 384], tops[4..388], falls, row, h, far, from_x, colours, cliff, leaves[line.to_u64()..(line + 32).to_u64()], stone)
+    }
+}
+
+priv fn far_row(mut part: [u8], tops: [i32], tints: [u8; 384], row: i32, edge: u8) {
+    let col: u64 = 0
+    for p in mut part {
+        let deep: i32 = row - tops[col]
+        if deep >= 0 { p = if deep == 0 { edge } else { tints[(col + (deep >> 1).to_u64()) % 384] } }
+        col += 1
+    }
+}
+
+@overflow(wrap)
+priv fn hill_row(mut part: [u8], tops: [i32], falls: [i32], row: i32, h: i32, far: i32, from_x: i32, colours: [u8; 32], cliff: [u8; 32], leaves: [u8], stone: [u8]) {
+    let col: u64 = 0
+    let along: i32 = from_x
+    let sink: i32 = 20 * 64 / max(h, 1)
+    for p in mut part {
+        let deep: i32 = row - tops[col]
+        if deep >= 0 {
+            let fall: i32 = falls[col]
+            // Spurs and gullies run down slanting, and the forest lies over them.
+            let spur: i32 = stone[((deep >> 3 & 31) * 33 + (along + (deep >> 1) >> 1 & 31)).to_u64()].to_i32() - 66
+            let light: i32 = 62 - fall * 4 + spur * 3 - (deep * sink >> 6) + (if far == 0 { leaves[(along & 31).to_u64()].to_i32() - 66 } else { 0 })
+            if deep * 4 < h && (fall > 5 || fall < -5) {
+                // Bare rock with its layers.
+                p = cliff[((light + 12 - (if deep % 6 < 2 { 24 } else { 0 }) >> 4) + 12 & 31).to_u64()]
+            } else {
+                p = if deep == 0 { colours[18] } else { colours[(max(light >> 4, 1) + 12 & 31).to_u64()] }
+            }
+        }
+        col += 1
+        along += 1
+    }
+}
+
+/// The Sahyadri in three layers with mist between them. `y` is where the hills stand, `h` how high the last ones are, and
+/// `shift` moves the near ones faster than the far ones.
+pub fn sahyadri(mut pic: [u8], y: i32, h: i32, shift: i32, air: i32) {
+    hills(mut pic, y, h, 2, 1, shift / 6, air)
+    hills(mut pic, y, h * 3 / 4, 1, 4, shift / 3, air)
+    hills(mut pic, y, h / 2, 0, 8, shift, air)
+}
+
+/// Rice fields from the horizon `y` down over `h` rows: green, ripe and flooded ones with low walls of earth between them.
+pub fn fields(mut pic: [u8], y: i32, h: i32, shift: i32, air: i32) {
+    if pic.len() <= OLD_SIZE { return }
+    let colours: [u8; 24] = [0; 24]
+    for i in 0i32..8 {
+        colours[i.to_u64()] = lit(LEAF, i, air)
+        colours[(i + 8).to_u64()] = lit(GOLD, i, air)
+        colours[(i + 16).to_u64()] = lit(BLUE, i, air)
+    }
+    for row in max(y, 0)..min(y + h, high_of(pic)) {
+        // How far away the row is: near the horizon a dot is many steps wide.
+        let away: i32 = 6000 / (row - y + 6)
+        let strip: i32 = away / 40
+        let inside: i32 = away * 5 % 200
+        let bund: i32 = 6 + away / 7
+        let from: u64 = (row * DOTS_WIDE).to_u64()
+        let ground: u8 = if inside < bund / 3 { colours[2] } else if inside < bund { colours[3] } else { 0 }
+        field_row(mut pic[from..from + 384], colours, row, away, strip, -192 * away + shift * 128 + strip * 2192 + 11200 * 900, ground)
+    }
+}
+
+/// One row of them. A field is 11200 steps wide, and `first` is the step of the first dot.
+@overflow(wrap)
+priv fn field_row(mut part: [u8], colours: [u8; 24], row: i32, away: i32, strip: i32, first: i32, ground: u8) {
+    let plot: i32 = first / 11200
+    let within: i32 = first % 11200
+    let wall: i32 = 200 + away * 5
+    let col: i32 = 0
+    let kind: i32 = (plot * 7 + strip * 5 ^ strip >> 1) & 7
+    for p in mut part {
+        if ground != 0 { p = ground } else if within < wall { p = colours[(3 + (col + row & 1)).to_u64()] } else {
+            // Rows of plants, or water with young ones in it.
+            let line: i32 = within >> 9 & 1
+            p = if kind == 3 || kind == 6 { if line == 1 && row & 3 == 1 { colours[4] } else if row + (col >> 3) & 7 == 0 { colours[23] } else { colours[22] } } else if kind == 1 { colours[(13 + line).to_u64()] } else { colours[(4 + line + (if kind > 4 { 1 } else { 0 })).to_u64()] }
+        }
+        within += away
+        if within >= 11200 {
+            within -= 11200
+            plot += 1
+            kind = (plot * 7 + strip * 5 ^ strip >> 1) & 7
+        }
+        col += 1
+    }
+}
+
+/// A pile of round granite boulders as at Hampi, about `size` dots wide, with some that balance on others. `x` is its middle.
+pub fn boulders(mut pic: [u8], x: i32, y: i32, size: i32, seed: i32, air: i32) {
+    let colours: [u8; 8] = aired([tone(WOOD, 1), tone(WOOD, 2), tone(SAND, 1), tone(WOOD, 4), tone(SAND, 3), tone(SKIN, 6), tone(SAND, 5), tone(SAND, 6)], air)
+    let dark: u8 = lit(WOOD, 0, air)
+    // Middle and size of every stone in hundredths, from the back to the front.
+    let stones: [i32; 40] = [
+        -8, -47, 13, 10, 12, -53, 9, 8, -22, -30, 17, 14, 10, -34, 19, 14, 33, -24, 14, 11,
+        -40, -14, 15, 14, -14, -13, 18, 14, 17, -12, 20, 13, 41, -9, 12, 9, -30, -5, 9, 6,
+    ]
+    for i in 0i32..10 {
+        let at: u64 = (i * 4).to_u64()
+        let k: i32 = seed * 17 + i
+        let px: i32 = x + (stones[at] + some(k, 7) - 3) * size / 100
+        let py: i32 = y + stones[at + 1] * size / 100
+        let rx: i32 = (stones[at + 2] + some(k + 40, 5) - 2) * size / 100
+        let ry: i32 = (stones[at + 3] + some(k + 80, 3) - 1) * size / 100
+        tuft(mut pic, px, py, rx + 1, ry + 1, y, [dark, dark, dark, dark, dark, dark, dark, dark], 0, 0, ROCK, 0, 0, 0)
+        tuft(mut pic, px, py, rx, ry, y, colours, 72, 62, ROCK, 22, 0, k)
+        // A crack, and a lighter upper edge.
+        if size > 50 && i & 1 == 0 {
+            line(mut pic, px + rx / 3, py - ry * 3 / 4, px + rx / 5, py, colours[1])
+            line(mut pic, px + rx / 5, py, px + rx * 2 / 5, py + ry / 2, colours[1])
+        }
+    }
+    for i in 0..size / 5 { blade(mut pic, x - size / 2 + some(seed + i * 3, size), y, 3 + some(i, 4), i, air) }
+}
+
+priv fn blade(mut pic: [u8], x: i32, y: i32, high: i32, n: i32, air: i32) {
+    line(mut pic, x, y - 1, x + n % 3 - 1, y - high, lit(LEAF, 2 + n % 3, air))
+    line(mut pic, x + 1, y - 1, x + 2 + n % 2, y - high * 2 / 3, lit(LEAF, 3 + n % 3, air))
+}
+
+/// Grass along the row `y`, from `x` over `w` dots, up to `high` dots high. It bends in the wind.
+pub fn grass(mut pic: [u8], x: i32, y: i32, w: i32, high: i32, air: i32, time: i32) {
+    for i in 0..w * 2 / 3 {
+        let px: i32 = x + i * 3 / 2 + some(i, 3)
+        let long: i32 = max(high * (50 + some(i * 7, 50)) / 100, 2)
+        let bend: i32 = (sin(time + px * 2) * high / 5) / 256 + some(i * 3, 3) - 1
+        line(mut pic, px, y - 1, px + bend, y - long, lit(LEAF, 1 + (i * 5) % 5, air))
+    }
+}
+
+/// The wall of a stepwell: stairs that go down from both sides in one triangle beside the other, level under level. The
+/// box is `w` by `h` dots, and a level is `size` dots high.
+pub fn stepwell(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, size: i32, air: i32) {
+    let wall: [u8; 8] = ramp_of(SAND, air)
+    let pw: i32 = wide_of(pic)
+    let step: i32 = max(size / 7, 2)
+    let wide: i32 = size * 2
+    for row in max(y, 0)..min(y + h, high_of(pic)) {
+        let level: i32 = (row - y) / size
+        let down: i32 = (row - y) % size
+        // Deeper levels lie more in the shade.
+        let dark: i32 = level * size * 3 / max(h, 1)
+        let half: i32 = (down / step + 1) * step * (wide / 2 - 2) / size
+        for col in max(x, 0)..min(x + w, pw) {
+            let within: i32 = (col - x + (level & 1) * wide / 2) % wide - wide / 2
+            let shade: i32 = if down < max(size / 14, 1) { 6 } else if down < size / 7 { 2 } else if abs(within) < half {
+                // Every step has a light top and a front.
+                let is_top: bool = down % step < max(step / 3, 1)
+                if within < 0 { if is_top { 7 } else { 5 } } else { if is_top { 5 } else { 2 } }
+            } else { if abs(within) < half + 2 { 1 } else { 4 } }
+            pic[(row * pw + col).to_u64()] = wall[clamp(shade - dark, 0, 7).to_u64()]
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------- Trees
+
+/// The crown of a tree in one piece.
+priv fn crown(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, colours: [u8; 8], seed: i32) {
+    foliage(mut pic, x, y, rx * 9 / 8, ry * 9 / 8, DOTS_HIGH, colours, 58, 52, 36, clamp(1200 / max(rx + ry, 1), 13, 48), seed)
+}
+
+/// A tree with a round crown, `size` dots high: for a street, a garden, a hill. `hue` is LEAF for a green one, GOLD or RED
+/// for one in flower.
+pub fn tree(mut pic: [u8], x: i32, y: i32, size: i32, hue: i32, seed: i32, air: i32) {
+    let r: i32 = max(size / 24, 1)
+    let mid_y: i32 = y - size * 62 / 100
+    stick(mut pic, x, y, x + size / 40, mid_y, r + 1, r, WOOD, 1, air)
+    stick(mut pic, x, y - size / 4, x - size / 6, mid_y, r, max(r / 2, 1), WOOD, 2, air)
+    stick(mut pic, x, y - size / 4, x + size / 5, mid_y, r, max(r / 2, 1), WOOD, 1, air)
+    crown(mut pic, x, mid_y, size * 40 / 100, size * 36 / 100, ramp_of(hue, air), seed)
+}
+
+/// A mango tree: a low dark dome with new red leaves and with fruits on long stalks.
+pub fn mango_tree(mut pic: [u8], x: i32, y: i32, size: i32, air: i32, time: i32) {
+    let r: i32 = max(size / 15, 2)
+    let mid_y: i32 = y - size * 58 / 100
+    stick_edge(mut pic, x, y, x, mid_y, r + 2, r, lit(WOOD, 0, air))
+    stick(mut pic, x, y, x, mid_y, r + 2, r, WOOD, 2, air)
+    stick(mut pic, x, y - size / 5, x - size / 4, mid_y, r, max(r / 2, 1), WOOD, 2, air)
+    stick(mut pic, x, y - size / 5, x + size / 4, mid_y, r, max(r / 2, 1), WOOD, 1, air)
+    let leaves: [u8; 8] = aired([tone(LEAF, 0), tone(LEAF, 1), tone(LEAF, 1), tone(LEAF, 2), tone(LEAF, 3), tone(LEAF, 4), tone(LEAF, 5), tone(LEAF, 6)], air)
+    crown(mut pic, x, mid_y, size * 56 / 100, size * 40 / 100, leaves, 5)
+    let young: [u8; 8] = aired([tone(RED, 1), tone(RED, 2), tone(RED, 3), tone(RED, 3), tone(RED, 4), tone(RED, 5), tone(GOLD, 5), tone(GOLD, 6)], air)
+    for i in 0i32..4 {
+        tuft(mut pic, x + size * ((i * 37) % 80 - 42) / 100, mid_y - size * (8 + (i * 13) % 22) / 100, size / 14, size / 18, DOTS_HIGH, young, 60, 40, LEAVES, 30, 60, i)
+    }
+    for i in 0i32..9 {
+        let px: i32 = x + size * ((i * 29) % 92 - 46) / 100
+        let py: i32 = mid_y + size * ((i * 17) % 30 - 6) / 100
+        let swing: i32 = sin(time + i * 50) / 200
+        let big: i32 = max(size / 40, 1)
+        line(mut pic, px, py, px + swing, py + size / 14, lit(LEAF, 5, air))
+        let c: [u8; 8] = aired([tone(LEAF, 2), tone(LEAF, 3), tone(GOLD, 3), tone(GOLD, 4), tone(GOLD, 5), tone(GOLD, 5), tone(GOLD, 6), tone(GOLD, 7)], air)
+        puff(mut pic, px + swing, py + size / 14 + big, big, big * 4 / 3, 0, DOTS_HIGH, c, 74, 52)
+    }
+}
+
+/// An old banyan, `size` dots high and half as wide again. Its roots hang from the branches and sway, and some have become
+/// trunks. With `has_seat` a round wall of stone goes around its foot, where a village sits in the evening.
+pub fn banyan(mut pic: [u8], x: i32, y: i32, size: i32, has_seat: bool, air: i32, time: i32) {
+    let foot_y: i32 = if has_seat { y - max(size / 9, 4) - 3 } else { y }
+    let leaves: [u8; 8] = aired([tone(LEAF, 0), tone(LEAF, 1), tone(LEAF, 2), tone(LEAF, 2), tone(LEAF, 3), tone(LEAF, 4), tone(LEAF, 5), tone(LEAF, 6)], air)
+    let high: i32 = y - size * 52 / 100
+    let r: i32 = max(size / 26, 1)
+    // The dark inside of the crown, behind everything.
+    foliage(mut pic, x, high + size * 2 / 100, size * 60 / 100, size / 10, DOTS_HIGH, leaves, 14, 20, 20, 16, 2)
+    for i in 0i32..13 {
+        let px: i32 = x + size * ((i * 41) % 130 - 65) / 100
+        let long: i32 = size * (14 + (i * 23) % 26) / 100
+        let sway: i32 = sin(time + i * 37) * size / 25600
+        line(mut pic, px, high, px + sway, high + long, lit(WOOD, 3 + (i & 1), air))
+        if size > 90 { line(mut pic, px + 1, high, px + 1 + sway, high + long * 4 / 5, lit(WOOD, 1, air)) }
+    }
+    if has_seat { seat_wall(mut pic, x, y, size * 45 / 100, max(size / 9, 4), air) }
+    // The trunk is a bundle of old roots.
+    let feet: [i32; 14] = [-24, -5, -15, -7, -8, 3, 0, 0, 9, 4, 17, 8, 27, 13]
+    for pass in 0i32..2 {
+        for i in 0i32..7 {
+            let at: u64 = (((i * 3) % 7) * 2).to_u64()
+            let foot: i32 = x + feet[at] * size / (if has_seat { 200 } else { 100 })
+            let top: i32 = x + feet[at + 1] * size / 60
+            let thick: i32 = r + (if abs(feet[at]) < 12 { r / 2 } else { 0 })
+            if pass == 0 {
+                stick_edge(mut pic, foot, foot_y, x + feet[at + 1] * size / 130, y - size / 4, thick + 1, thick, lit(WOOD, 0, air))
+                stick_edge(mut pic, x + feet[at + 1] * size / 130, y - size / 4, top, high, thick, r, lit(WOOD, 0, air))
+            } else {
+                stick(mut pic, foot, foot_y, x + feet[at + 1] * size / 130, y - size / 4, thick + 1, thick, WOOD, 2 + (i & 1), air)
+                stick(mut pic, x + feet[at + 1] * size / 130, y - size / 4, top, high, thick, r, WOOD, 2 + (i & 1), air)
+            }
+        }
+    }
+    for side in 0i32..2 {
+        let way: i32 = side * 2 - 1
+        stick_edge(mut pic, x + way * size * 56 / 100, y, x + way * size * 48 / 100, high, r / 2 + 1, r / 2, lit(WOOD, 0, air))
+        stick(mut pic, x + way * size * 56 / 100, y, x + way * size * 48 / 100, high, r / 2 + 1, r / 2, WOOD, 3 - side, air)
+    }
+    crown(mut pic, x, high - size * 16 / 100, size * 80 / 100, size * 30 / 100, leaves, 3)
+}
+
+/// A round wall of dressed stone around a tree. Its upper side is as bright as the day.
+priv fn seat_wall(mut pic: [u8], x: i32, y: i32, half: i32, high: i32, air: i32) {
+    let flat: i32 = max(high / 3, 1)
+    bone(mut pic, x - half + flat, y - high, x + half - flat, y - high, flat, flat, lit(SAND, 5, air), lit(SAND, 6, air), lit(SAND, 6, air))
+    for row in 0..high {
+        for part in 0i32..12 {
+            // Stones get narrower towards the sides, because the wall is round.
+            let a: i32 = cos(128 - part * 128 / 12) * half / 256
+            let b: i32 = cos(128 - (part + 1) * 128 / 12) * half / 256
+            let low: i32 = y - high + row + (sin(part * 128 / 12 + 5) * flat) / 256
+            let joint: bool = row % max(high / 2, 1) == 0
+            box(mut pic, x + a, low, b - a, 1, lit(SAND, if joint { 1 } else { 4 - part / 4 }, air))
+            if !joint { box(mut pic, x + a, low, 1, 1, lit(SAND, 2 - part / 6, air)) }
+        }
+    }
+}
+
+/// A coconut palm, `size` dots high, whose crown sways in the wind. `lean` is how far it leans, in hundredths: -20 to 20.
+pub fn palm(mut pic: [u8], x: i32, y: i32, size: i32, lean: i32, air: i32, time: i32) {
+    let wind: i32 = sin(time + x) * size / 6400
+    let top_x: i32 = x + lean * size / 100 + wind
+    let top_y: i32 = y - size
+    let r: i32 = max(size / 40, 1)
+    let light: u8 = lit(WOOD, 5, air)
+    let plain: u8 = lit(WOOD, 4, air)
+    let dark: u8 = lit(WOOD, 2, air)
+    // The trunk bends first and then goes up. Every few dots it has the ring of an old leaf.
+    for up in max(0, y - high_of(pic) + 1)..size + 1 {
+        let t: i32 = up * 256 / max(size, 1)
+        let px: i32 = x + (top_x - x) * t / 256 * (512 - t) / 256
+        let half: i32 = max(r * (320 - t) / 256, 1) + (if up < r { r - up / 2 } else { 0 })
+        let is_ring: bool = size > 50 && up % 6 == 0
+        box(mut pic, px - half - 1, y - up, half * 2 + 3, 1, lit(WOOD, 0, air))
+        box(mut pic, px - half, y - up, half, 1, if is_ring { plain } else { light })
+        box(mut pic, px, y - up, max(half * 2 / 3, 1), 1, if is_ring { dark } else { plain })
+        box(mut pic, px + max(half * 2 / 3, 1), y - up, half + 1 - max(half * 2 / 3, 1), 1, dark)
+    }
+    let last_x: i32 = top_x
+    let last_y: i32 = top_y
+    let long: i32 = size * 42 / 100
+    for i in 0i32..12 {
+        // First the ones behind, dark, and then the ones in front.
+        let front: i32 = if i > 4 { 1 } else { 0 }
+        let angle: i32 = (if i < 5 { 134 + i * 29 } else { 118 + (i - 5) * 25 }) + sin(time + i * 30 + x) * 3 / 256
+        frond(mut pic, last_x, last_y, long * (88 + some(i, 16)) / 100, angle, 2 + front * 2, air)
+    }
+    for i in 0i32..4 { puff(mut pic, last_x + (i * 5 - 7) * r / 3, last_y + r + (i & 1) * r, r + 1, r + 1, 0, DOTS_HIGH, ramp_of(if i == 2 { GOLD } else { LEAF }, air), 50, 50) }
+}
+
+/// One leaf of a palm: a rib that bends down, with leaflets that hang from it.
+priv fn frond(mut pic: [u8], x: i32, y: i32, long: i32, angle: i32, shade: i32, air: i32) {
+    let dark: u8 = lit(LEAF, shade - 1, air)
+    let plain: u8 = lit(LEAF, shade, air)
+    let light: u8 = lit(LEAF, shade + 1, air)
+    let steps: i32 = max(long / 2, 4)
+    let way: i32 = if cos(angle) < 0 { -1 } else { 1 }
+    let old_x: i32 = x
+    let old_y: i32 = y
+    for i in 1..steps + 1 {
+        let t: i32 = i * 256 / steps
+        let px: i32 = x + cos(angle) * long / 256 * t / 256
+        let py: i32 = y + sin(angle) * long / 256 * t / 256 + long * (t * t / 256) / 420
+        let hang: i32 = sin(t * 118 / 256 + 8) * long * 26 / 25600
+        line(mut pic, px, py, px + way * hang / 3, py + hang, if i & 1 == 0 { dark } else { plain })
+        line(mut pic, px, py, px + way * hang * 3 / 5, py - hang / 4, if i & 1 == 0 { plain } else { light })
+        line(mut pic, old_x, old_y, px, py, light)
+        old_x = px
+        old_y = py
+    }
+}
+
+/// A round bush, `size` dots wide, with flowers of the hue `flowers`, or none when it is -1.
+pub fn bush(mut pic: [u8], x: i32, y: i32, size: i32, flowers: i32, seed: i32, air: i32) {
+    let leaves: [u8; 8] = ramp_of(LEAF, air)
+    foliage(mut pic, x, y - size / 8, size * 56 / 100, size * 36 / 100, y, leaves, 58, 50, 36, clamp(1400 / max(size, 1), 13, 40), seed)
+    if flowers >= 0 {
+        for i in 0..size / 3 {
+            let px: i32 = x + some(seed * 5 + i * 3, size * 7 / 10) - size * 35 / 100
+            let py: i32 = y - 2 - some(seed + i * 7, size * 32 / 100)
+            box(mut pic, px, py, 2, 2, lit(flowers, 5, air))
+            dot(mut pic, px, py, lit(flowers, 7, air))
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------ Things of the wind
+
+/// A paper kite with a cross of bamboo, a small tail of paper and a long one of rag that waves behind it. `size` is its
+/// height. `hue` and `other` are its two colours.
+pub fn paper_kite(mut pic: [u8], x: i32, y: i32, size: i32, hue: i32, other: i32, air: i32, time: i32) {
+    let half: i32 = max(size / 2, 2)
+    let lean: i32 = sin(time * 2 + x) * size / 1600
+    // The long tail first.
+    let old_x: i32 = x + lean
+    let old_y: i32 = y + half
+    for i in 1i32..13 {
+        let px: i32 = x + lean + sin(time * 4 - i * 26 + x) * i * size / 9000 - i * size / 30
+        let py: i32 = y + half + i * size / 9
+        line(mut pic, old_x, old_y, px, py, lit(SAND, 5, air))
+        if i % 3 == 0 {
+            let w: i32 = max(size / 14, 1)
+            box(mut pic, px - w, py - w / 2, w * 2 + 1, max(w, 1), lit(if i % 2 == 0 { hue } else { other }, 5, air))
+        }
+        old_x = px
+        old_y = py
+    }
+    let wide: i32 = half * 9 / 10
+    let edge: u8 = lit(NIGHT, 0, air)
+    shape_of(mut pic, [x - lean, y - half - 1, x + wide + 1, y - lean, x + lean, y + half + 1, x - wide - 1, y + lean], edge)
+    shape_of(mut pic, [x - lean, y - half, x + wide, y - lean, x + lean, y + half, x - wide, y + lean], lit(hue, 4, air))
+    shape_of(mut pic, [x - lean, y - half, x - wide, y + lean, x, y], lit(hue, 6, air))
+    shape_of(mut pic, [x + wide, y - lean, x + lean, y + half, x, y], lit(other, 4, air))
+    shape_of(mut pic, [x - wide, y + lean, x + lean, y + half, x, y], lit(other, 5, air))
+    line(mut pic, x - lean, y - half, x + lean, y + half, lit(WOOD, 2, air))
+    if size > 20 {
+        line(mut pic, x - lean, y - half, x - wide, y + lean, edge)
+        line(mut pic, x - wide, y + lean, x + lean, y + half, edge)
+        line(mut pic, x - lean, y - half, x + wide, y - lean, edge)
+        line(mut pic, x + wide, y - lean, x + lean, y + half, edge)
+    }
+    if size > 14 {
+        // The bow from side to side.
+        line(mut pic, x - wide, y + lean, x - wide / 2, y - half / 3, lit(WOOD, 2, air))
+        line(mut pic, x - wide / 2, y - half / 3, x + wide / 2, y - half / 3, lit(WOOD, 2, air))
+        line(mut pic, x + wide / 2, y - half / 3, x + wide, y - lean, lit(WOOD, 2, air))
+    }
+    shape_of(mut pic, [x + lean, y + half * 7 / 10, x + lean + half / 3, y + half * 5 / 4, x + lean - half / 3, y + half * 5 / 4], lit(other, 5, air))
+}
+
+/// The string from a kite to a hand: it hangs through by `sag` dots.
+pub fn kite_string(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, sag: i32, air: i32) {
+    let old_x: i32 = x0
+    let old_y: i32 = y0
+    for i in 1i32..13 {
+        let px: i32 = x0 + (x1 - x0) * i / 12
+        let py: i32 = y0 + (y1 - y0) * i / 12 + sag * i * (12 - i) / 36
+        line(mut pic, old_x, old_y, px, py, lit(SAND, 7, air))
+        old_x = px
+        old_y = py
+    }
+}
+
+/// A lighthouse on its rock, red and white, `size` dots high. After dark its beam goes around.
+pub fn lighthouse(mut pic: [u8], x: i32, y: i32, size: i32, air: i32, time: i32) {
+    let dark: bool = is_dark(air)
+    let head: i32 = y - size * 86 / 100
+    let r0: i32 = size * 11 / 100
+    let r1: i32 = size * 65 / 1000
+    if dark {
+        // The beam gets wide when it looks at us.
+        let turn: i32 = time * 2 & 255
+        let reach: i32 = cos(turn) * size * 5 / 256
+        let open: i32 = size * 7 / 100 + abs(sin(turn)) * size / 1600
+        for i in 0..abs(reach) / 2 {
+            let px: i32 = x + sign(reach) * i * 2
+            let half: i32 = max(open * i * 2 / max(size, 1), 1)
+            for k in -half..half + 1 { if (k + i) & 1 == 0 { dot(mut pic, px, head + k, lighter(look(pic, px, head + k))) } }
+        }
+        bright(mut pic, x, head, size / 4)
+    }
+    for i in 0i32..5 { tuft(mut pic, x + (i * 2 - 4) * size * 8 / 100, y, size * (15 - abs(i - 2) * 2) / 100, size * 9 / 100, y + size / 20, ramp_of(STONE, air), 58, 56, ROCK, 26, 0, i) }
+    let foot: i32 = y - size * 5 / 100
+    let low: i32 = head + size * 8 / 100
+    stick_edge(mut pic, x, low, x, foot, r1, r0, lit(NIGHT, 0, air))
+    for i in 0i32..6 {
+        let from: i32 = low + (foot - low) * i / 6
+        let to: i32 = low + (foot - low) * (i + 1) / 6
+        let hue: i32 = if i & 1 == 0 { RED } else { SAND }
+        let shade: i32 = if i & 1 == 0 { 4 } else { 6 }
+        post(mut pic, x, from, x, to, r1 + (r0 - r1) * i / 6, r1 + (r0 - r1) * (i + 1) / 6, lit(hue, shade - 2, air), lit(hue, shade, air), lit(hue, shade + 1, air))
+    }
+    door(mut pic, x - max(size / 40, 1), foot, max(size / 20, 2), size * 8 / 100, WOOD, 2, false, air)
+    for i in 0i32..2 { box(mut pic, x - max(size / 80, 1), low + (foot - low) * (i * 2 + 1) / 6 + size / 30, max(size / 40, 1), max(size / 26, 1), if dark { 'a' } else { lit(NIGHT, 1, air) }) }
+    // The gallery and the lantern.
+    railing(mut pic, x - r1 * 7 / 4, low, r1 * 7 / 2, max(size * 5 / 100, 2), NIGHT, 3, air)
+    box(mut pic, x - r1 * 7 / 4, low, r1 * 7 / 2, max(size / 50, 1), lit(NIGHT, 1, air))
+    box(mut pic, x - r1, head - size * 4 / 100, r1 * 2, low - head + size * 4 / 100, if dark { 'z' } else { lit(BLUE, 5, air) })
+    for i in 0i32..4 { box(mut pic, x - r1 + i * r1 * 2 / 3, head - size * 4 / 100, 1, low - head + size * 4 / 100, lit(NIGHT, 1, air)) }
+    if dark { disc(mut pic, x, head, max(r1 / 2, 1), 'W') }
+    shape_of(mut pic, [x - r1 * 5 / 4, head - size * 4 / 100, x, head - size * 12 / 100, x + r1 * 5 / 4, head - size * 4 / 100], lit(RED, 3, air))
+    shape_of(mut pic, [x - r1 * 5 / 4, head - size * 4 / 100, x, head - size * 12 / 100, x - r1 / 4, head - size * 4 / 100], lit(RED, 5, air))
+    box(mut pic, x, head - size * 16 / 100, 1, size * 5 / 100, lit(NIGHT, 1, air))
+}
+
+// ----------------------------------------------------------------------------------------------------------------- Animals
+
+/// A bar of an animal, or its dark edge.
+priv fn bit(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, hue: i32, mid: i32, air: i32, is_edge: bool) {
+    if is_edge { bone(mut pic, x0, y0, x1, y1, r0 + 1, r1 + 1, 'k', 'k', 'k') } else { bone(mut pic, x0, y0, x1, y1, r0, r1, lit(hue, mid - 1, air), lit(hue, mid, air), lit(hue, mid + 1, air)) }
+}
+
+/// A crow of the city with its grey neck, sitting with its feet on the row `y`. It nods, and looks around. `size` is its
+/// height.
+pub fn crow(mut pic: [u8], x: i32, y: i32, size: i32, way: i32, air: i32, time: i32) {
+    let nod: i32 = if time % 130 < 12 { size / 8 } else { 0 }
+    let r: i32 = max(size * 24 / 100, 1)
+    let hx: i32 = x + way * (size * 26 / 100 + nod / 2)
+    let hy: i32 = y - size * 80 / 100 + nod
+    line(mut pic, x, y, x, y - size / 4, lit(NIGHT, 1, air))
+    line(mut pic, x + way * max(size / 7, 1), y, x + way * max(size / 7, 1), y - size / 4, lit(NIGHT, 1, air))
+    // Tail, body, neck, head, beak.
+    bone(mut pic, x - way * size * 30 / 100, y - size * 30 / 100, x - way * size * 66 / 100, y - size * 10 / 100, r / 2, max(r / 3, 0), lit(NIGHT, 0, air), lit(NIGHT, 0, air), lit(NIGHT, 1, air))
+    bone(mut pic, x - way * size * 22 / 100, y - size * 38 / 100, x + way * size * 10 / 100, y - size * 55 / 100, r, r, lit(NIGHT, 0, air), lit(NIGHT, 1, air), lit(NIGHT, 3, air))
+    bone(mut pic, x + way * size * 10 / 100, y - size * 58 / 100, hx, hy + r / 2, max(r * 3 / 4, 1), max(r / 2, 1), lit(STONE, 2, air), lit(STONE, 3, air), lit(STONE, 4, air))
+    disc(mut pic, hx, hy, max(r * 7 / 10, 1), lit(NIGHT, 1, air))
+    bone(mut pic, hx + way * r / 2, hy, hx + way * size * 26 / 100, hy + size / 20, max(r / 4, 0), 0, lit(NIGHT, 0, air), lit(NIGHT, 0, air), lit(NIGHT, 0, air))
+    if size > 14 {
+        line(mut pic, x - way * size * 40 / 100, y - size * 26 / 100, x, y - size * 50 / 100, lit(NIGHT, 4, air))
+        dot(mut pic, hx + way * r / 4, hy - 1, 'W')
+    }
+}
+
+/// A crow that flies, `size` dots from wing to wing. Its wings go with `time`.
+pub fn crow_flying(mut pic: [u8], x: i32, y: i32, size: i32, way: i32, air: i32, time: i32) {
+    let beat: i32 = sin(time * 12 + x)
+    let r: i32 = max(size / 14, 1)
+    let up: i32 = beat * size * 30 / 25600
+    let c: u8 = lit(NIGHT, 0, air)
+    // The far wing, the body, the near wing: broad at the shoulder, bent back at the tip.
+    let far: i32 = up * 3 / 4 + size / 16
+    shape_of(mut pic, [
+        x - way * r, y, x + way * r * 3, y, x + way * size * 12 / 100, y - far, x + way * size * 2 / 100, y - far * 9 / 5,
+        x - way * size * 14 / 100, y - far * 9 / 4, x - way * size * 6 / 100, y - far,
+    ], lit(NIGHT, 2, air))
+    bone(mut pic, x - way * size * 20 / 100, y + r / 2, x + way * size * 14 / 100, y, max(r / 2, 0), r, c, lit(NIGHT, 1, air), lit(NIGHT, 3, air))
+    disc(mut pic, x + way * size * 18 / 100, y - r / 3, max(r * 3 / 4, 1), lit(STONE, 3, air))
+    disc(mut pic, x + way * size * 21 / 100, y - r / 3, max(r * 3 / 4, 1), lit(NIGHT, 1, air))
+    line(mut pic, x + way * size * 23 / 100, y, x + way * size * 29 / 100, y + 1, c)
+    let near: i32 = up + size / 16
+    shape_of(mut pic, [
+        x - way * r * 2, y, x + way * r * 3, y, x + way * size * 9 / 100, y - near, x - way * size * 3 / 100, y - near * 9 / 5,
+        x - way * size * 24 / 100, y - near * 5 / 2, x - way * size * 13 / 100, y - near * 6 / 5,
+    ], c)
+    line(mut pic, x + way * r * 2, y - 1, x - way * size * 2 / 100, y - near * 8 / 5, lit(NIGHT, 3, air))
+    shape_of(mut pic, [x - way * size * 18 / 100, y - r / 2, x - way * size * 34 / 100, y - r, x - way * size * 34 / 100, y + r], c)
+}
+
+/// Birds that are so far away that they are only strokes, `many` of them in a box, drifting to the right.
+pub fn flock(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, many: i32, air: i32, time: i32) {
+    for i in 0..many {
+        let px: i32 = x + around(some(i * 7, w) + time * (8 + i % 3) / 40, max(w, 1))
+        let py: i32 = y + some(i * 3, h) + sin(time + i * 33) * 3 / 256
+        let up: i32 = if (time / 7 + i) % 4 < 2 { 1 } else { 0 }
+        let c: u8 = lit(NIGHT, 1, air)
+        box(mut pic, px - 3, py - up, 2, 1, c)
+        box(mut pic, px - 1, py, 3, 1, c)
+        box(mut pic, px + 2, py - up, 2, 1, c)
+    }
+}
+
+/// A cat that sits and moves its tail. `hue` and `shade` are its fur: GOLD 4 is ginger, STONE 2 grey, SAND 6 white, NIGHT 1
+/// black. `size` is its height, its feet are on the row `y`.
+pub fn cat_sitting(mut pic: [u8], x: i32, y: i32, size: i32, way: i32, hue: i32, shade: i32, air: i32, time: i32) {
+    let hx: i32 = x + way * size * 10 / 100
+    let hy: i32 = y - size * 74 / 100
+    let r: i32 = max(size * 19 / 100, 2)
+    let tail: i32 = sin(time * 2)
+    for pass in 0i32..2 {
+        let is_edge: bool = pass == 0
+        // The tail lies around the feet and its end moves.
+        let tx: i32 = x - way * size * 36 / 100
+        bit(mut pic, x - way * size * 12 / 100, y - size * 7 / 100, tx, y - size * 8 / 100, max(size / 16, 1), max(size / 18, 1), hue, shade, air, is_edge)
+        bit(mut pic, tx, y - size * 8 / 100, tx - way * size * 10 / 100, y - size * 22 / 100 + tail * size / 5120, max(size / 18, 1), max(size / 22, 1), hue, shade - 1, air, is_edge)
+        bit(mut pic, x - way * size * 9 / 100, y - size * 17 / 100, x + way * size * 5 / 100, y - size * 48 / 100, size * 17 / 100, size * 12 / 100, hue, shade, air, is_edge)
+        // Front legs and paws.
+        for i in 0i32..2 { bit(mut pic, x + way * size * (7 + i * 7) / 100, y - size * 42 / 100, x + way * size * (12 + i * 5) / 100, y - size * 3 / 100, max(size / 18, 1), max(size / 20, 1), hue, shade + i, air, is_edge) }
+        if is_edge { disc(mut pic, hx, hy, r + 1, 'k') } else { puff(mut pic, hx, hy, r, r * 9 / 10, 0, DOTS_HIGH, ramp_of(hue, air), shade * 16 + 8, 46) }
+        for i in 0i32..2 {
+            let ex: i32 = hx + (i * 2 - 1) * r * 6 / 10
+            let g: i32 = if is_edge { 1 } else { 0 }
+            shape_of(mut pic, [ex - r * 4 / 10 - g, hy - r * 5 / 10, ex + (i * 2 - 1) * r / 4, hy - r * 15 / 10 - g, ex + r * 4 / 10 + g, hy - r * 5 / 10], if is_edge { 'k' } else { lit(hue, shade, air) })
+            if !is_edge && r > 5 { shape_of(mut pic, [ex - r * 2 / 10, hy - r * 7 / 10, ex + (i * 2 - 1) * r / 5, hy - r * 12 / 10, ex + r * 2 / 10, hy - r * 7 / 10], lit(PINK, 5, air)) }
+        }
+    }
+    cat_face(mut pic, hx, hy, r, way, hue, shade, air, time)
+    if size > 24 {
+        // A light chest and stripes on the back.
+        egg(mut pic, x + way * size * 10 / 100, y - size * 40 / 100, max(size * 5 / 100, 1), size * 9 / 100, SAND, 6)
+        for i in 0i32..3 { rod(mut pic, x - way * size * (22 - i * 4) / 100, y - size * (20 + i * 10) / 100, x - way * size * (12 - i * 4) / 100, y - size * (22 + i * 10) / 100, max(size / 60, 0), 0, lit(hue, shade - 2, air)) }
+    }
+}
+
+priv fn cat_face(mut pic: [u8], x: i32, y: i32, r: i32, way: i32, hue: i32, shade: i32, air: i32, time: i32) {
+    if r < 4 {
+        for i in 0i32..2 { dot(mut pic, x + (i * 2 - 1) * r / 2 + way, y, 'G') }
+        return
+    }
+    let fx: i32 = x + way * r / 6
+    egg(mut pic, fx, y + r * 4 / 10, r * 4 / 10, r * 3 / 10, SAND, 6)
+    let is_shut: bool = time % 170 > 160
+    for i in 0i32..2 {
+        let ex: i32 = fx + (i * 2 - 1) * r * 4 / 10
+        if is_shut { box(mut pic, ex - r / 5, y, r * 2 / 5, 1, 'k') } else {
+            disc(mut pic, ex, y - r / 12, max(r / 5, 1), lit(LEAF, 6, BY_DAY))
+            box(mut pic, ex, y - r / 5, 1, max(r * 2 / 5, 1), 'k')
+        }
+        for k in 0i32..2 { line(mut pic, fx + (i * 2 - 1) * r / 2, y + r * (4 + k * 2) / 10, fx + (i * 2 - 1) * r * 13 / 10, y + r * (3 + k * 4) / 10, lit(SAND, 7, air)) }
+    }
+    box(mut pic, fx - max(r / 10, 1) + 1, y + r / 5, max(r / 5, 1), max(r / 8, 1), lit(PINK, 4, air))
+    box(mut pic, fx, y + r * 4 / 10, 1, max(r / 6, 1), lit(WOOD, 1, air))
+    for i in 0i32..3 { line(mut pic, x + (i - 1) * r / 4, y - r * 9 / 10, x + (i - 1) * r / 5, y - r / 2, lit(hue, shade - 2, air)) }
+}
+
+/// A cat that walks, about twice as long as it is high. `phase` goes around at 256, which is two steps.
+pub fn cat_walking(mut pic: [u8], x: i32, y: i32, size: i32, way: i32, hue: i32, shade: i32, phase: i32, air: i32) {
+    beast(mut pic, x, y, size, way, hue, shade, phase, true, air)
+    let hx: i32 = x + way * size * 72 / 100
+    let hy: i32 = y - size * 78 / 100
+    cat_face(mut pic, hx, hy, max(size * 19 / 100, 2), way, hue, shade, air, phase)
+}
+
+/// A dog of the street with a curled tail, standing or, when `phase` changes, trotting. The same measures as the cat.
+pub fn dog(mut pic: [u8], x: i32, y: i32, size: i32, way: i32, hue: i32, shade: i32, phase: i32, air: i32) {
+    beast(mut pic, x, y, size, way, hue, shade, phase, false, air)
+}
+
+/// A dog that sleeps in a curl, `size` dots wide. It breathes.
+pub fn dog_asleep(mut pic: [u8], x: i32, y: i32, size: i32, way: i32, hue: i32, shade: i32, air: i32, time: i32) {
+    let breath: i32 = sin(time) * max(size / 40, 1) / 256
+    let c: [u8; 8] = ramp_of(hue, air)
+    let high: i32 = size * 21 / 100 + breath
+    puff(mut pic, x, y - high, size * 44 / 100 + 1, high + 1, 0, y + 1, ['k', 'k', 'k', 'k', 'k', 'k', 'k', 'k'], 0, 0)
+    puff(mut pic, x, y - high, size * 44 / 100, high, 0, y, c, shade * 16 + 8, 48)
+    // The hind leg, the tail around it, and the head on the paws.
+    bone(mut pic, x - way * size * 22 / 100, y - size * 10 / 100, x + way * size * 6 / 100, y - size * 4 / 100, size * 9 / 100, size * 4 / 100, c[max(shade - 2, 0).to_u64()], c[max(shade - 1, 0).to_u64()], c[shade.to_u64()])
+    let hx: i32 = x + way * size * 34 / 100
+    let hy: i32 = y - size * 13 / 100
+    bone(mut pic, hx, hy, hx + way * size * 14 / 100, y - size * 5 / 100, size * 11 / 100 + 1, size * 5 / 100 + 1, 'k', 'k', 'k')
+    bone(mut pic, hx, hy, hx + way * size * 14 / 100, y - size * 5 / 100, size * 11 / 100, size * 5 / 100, c[max(shade - 1, 0).to_u64()], c[shade.to_u64()], c[min(shade + 1, 7).to_u64()])
+    bone(mut pic, hx - way * size * 5 / 100, hy - size * 7 / 100, hx - way * size * 9 / 100, hy + size * 4 / 100, max(size * 4 / 100, 1), max(size * 3 / 100, 1), c[1], c[max(shade - 2, 0).to_u64()], c[max(shade - 1, 0).to_u64()])
+    disc(mut pic, hx + way * size * 19 / 100, y - size * 6 / 100, max(size / 50, 1), 'k')
+    box(mut pic, hx + way * size * 3 / 100 - size / 50, hy, max(size * 5 / 100, 2), 1, 'k')
+}
+
+/// Four legs, a back and a head: a cat, or a dog.
+priv fn beast(mut pic: [u8], x: i32, y: i32, size: i32, way: i32, hue: i32, shade: i32, phase: i32, is_cat: bool, air: i32) {
+    let back: i32 = y - size * (if is_cat { 56 } else { 62 }) / 100
+    let thick: i32 = max(size * 13 / 100, 1)
+    let leg: i32 = max(size * 5 / 100, 1)
+    let hx: i32 = x + way * size * 72 / 100
+    let hy: i32 = y - size * (if is_cat { 78 } else { 86 }) / 100
+    let r: i32 = max(size * (if is_cat { 19 } else { 15 }) / 100, 2)
+    let bob: i32 = abs(sin(phase)) * size / 12800
+    for pass in 0i32..2 {
+        let is_edge: bool = pass == 0
+        for i in 0i32..4 {
+            // First the two legs on the far side. Those across from each other go together.
+            let front: i32 = i & 1
+            let far: bool = i < 2
+            let swing: i32 = sin(phase + (if (front == 1) == far { 128 } else { 0 })) * size * 16 / 25600
+            let lift: i32 = max(cos(phase + (if (front == 1) == far { 128 } else { 0 })), 0) * size * 6 / 25600
+            let from_x: i32 = x + way * size * (if front == 1 { 40 } else { -36 }) / 100
+            let knee_x: i32 = from_x + way * (swing / 2 + (if front == 1 { size * 2 / 100 } else { -size * 5 / 100 }))
+            let mid: i32 = shade - (if far { 2 } else { 0 })
+            bit(mut pic, from_x, back + size * 8 / 100, knee_x, y - size * 26 / 100, leg + size * (if front == 1 { 3 } else { 6 }) / 100, leg, hue, mid, air, is_edge)
+            bit(mut pic, knee_x, y - size * 26 / 100, from_x + way * swing, y - lift - leg, leg, max(leg - 1, 1), hue, mid, air, is_edge)
+            bit(mut pic, from_x + way * swing, y - lift - max(leg - 1, 1), from_x + way * (swing + size * 5 / 100), y - lift - max(leg - 1, 1), max(leg - 1, 1), max(leg - 1, 1), hue, mid + 1, air, is_edge)
+        }
+        // The tail: a cat holds it up, a dog in a ring.
+        let tx: i32 = x - way * size * 46 / 100
+        if is_cat {
+            bit(mut pic, tx, back, tx - way * size * 22 / 100, back - size * 18 / 100, max(size / 18, 1), max(size / 20, 1), hue, shade, air, is_edge)
+            bit(mut pic, tx - way * size * 22 / 100, back - size * 18 / 100, tx - way * size * (20 + sin(phase) * 6 / 256) / 100, back - size * 44 / 100, max(size / 20, 1), max(size / 24, 1), hue, shade - 1, air, is_edge)
+        } else {
+            let wag: i32 = sin(phase * 2) * size / 5120
+            bit(mut pic, tx, back - size * 4 / 100, tx - way * size * 13 / 100, back - size * 20 / 100, max(size / 20, 1), max(size / 22, 1), hue, shade, air, is_edge)
+            bit(mut pic, tx - way * size * 13 / 100, back - size * 20 / 100, tx - way * size * 4 / 100 + wag, back - size * 34 / 100, max(size / 22, 1), max(size / 24, 1), hue, shade, air, is_edge)
+            bit(mut pic, tx - way * size * 4 / 100 + wag, back - size * 34 / 100, tx + way * size * 7 / 100 + wag, back - size * 26 / 100, max(size / 24, 1), max(size / 28, 1), hue, shade + 1, air, is_edge)
+        }
+        // Hips, a thin waist, a deep chest, and the neck.
+        bit(mut pic, x - way * size * 36 / 100, back + size * 2 / 100 - bob, x - way * size * 4 / 100, back - size * 2 / 100 - bob, thick + size * 3 / 100, thick - size * 1 / 100, hue, shade, air, is_edge)
+        bit(mut pic, x - way * size * 6 / 100, back - size * 1 / 100 - bob, x + way * size * 34 / 100, back + size * 3 / 100 - bob, thick - size * 1 / 100, thick + size * (if is_cat { 3 } else { 5 }) / 100, hue, shade, air, is_edge)
+        bit(mut pic, x + way * size * 40 / 100, back - size * 1 / 100, hx - way * size * 3 / 100, hy + r * 6 / 10, thick, max(r * 7 / 10, 1), hue, shade, air, is_edge)
+        if is_cat {
+            if is_edge { disc(mut pic, hx, hy, r + 1, 'k') } else { puff(mut pic, hx, hy, r, r * 9 / 10, 0, DOTS_HIGH, ramp_of(hue, air), shade * 16 + 8, 46) }
+            for i in 0i32..2 {
+                let ex: i32 = hx + (i * 2 - 1) * r * 6 / 10
+                let g: i32 = if is_edge { 1 } else { 0 }
+                shape_of(mut pic, [ex - r * 4 / 10 - g, hy - r * 5 / 10, ex + (i * 2 - 1) * r / 4, hy - r * 15 / 10 - g, ex + r * 4 / 10 + g, hy - r * 5 / 10], if is_edge { 'k' } else { lit(hue, shade, air) })
+            }
+        } else {
+            // A long nose, and ears of which one hangs.
+            bit(mut pic, hx, hy, hx + way * size * 22 / 100, hy + size * 6 / 100, r, max(r * 5 / 10, 1), hue, shade, air, is_edge)
+            bit(mut pic, hx - way * r / 2, hy - r / 2, hx - way * r * 8 / 10, hy - r * 17 / 10, max(r / 3, 1), max(r / 6, 0), hue, shade - 1, air, is_edge)
+            bit(mut pic, hx - way * r / 4, hy - r * 6 / 10, hx - way * r * 12 / 10, hy + r / 3, max(r / 3, 1), max(r / 4, 1), hue, shade - 2, air, is_edge)
+        }
+    }
+    if !is_cat {
+        disc(mut pic, hx + way * size * 25 / 100, hy + size * 4 / 100, max(size / 36, 1), 'k')
+        box(mut pic, hx + way * r / 2 - max(size / 60, 0), hy - r / 4, max(size / 26, 1), max(size / 26, 1), 'k')
+        line(mut pic, hx + way * size * 24 / 100, hy + size * 9 / 100, hx + way * size * 11 / 100, hy + size * 10 / 100, lit(WOOD, 0, air))
+        if size > 24 { egg(mut pic, x + way * size * 44 / 100, back + size * 8 / 100, max(size * 6 / 100, 1), max(size * 9 / 100, 1), SAND, if is_dark(air) { 4 } else { 6 }) }
+    } else if size > 24 {
+        for i in 0i32..4 { rod(mut pic, x + way * size * (i * 14 - 26) / 100, back - thick, x + way * size * (i * 14 - 30) / 100, back - thick / 4, max(size / 50, 0), 0, lit(hue, shade - 2, air)) }
+    }
+}
