@@ -1,0 +1,333 @@
+// The people at the other ends: who has which number, whose lamp is lit, and whom they want.
+
+namespace calls
+
+// What a line does.
+const QUIET: i32 = 0
+/// Its lamp is lit.
+const CALLS: i32 = 1
+/// There is a plug in its jack.
+const PLUGGED: i32 = 2
+/// The storm has taken it.
+const DEAD: i32 = 3
+/// Somebody has just given up.
+const GONE: i32 = 4
+
+// What kind of call it is.
+const ORDINARY: i32 = 0
+const URGENT: i32 = 1
+/// Line 14 for line 31, and the other way around.
+const BAKER: i32 = 2
+const WOMAN: i32 = 3
+/// The first cord to another city, and the second one.
+const FAR: i32 = 4
+const FAR_END: i32 = 5
+const WIRE: i32 = 6
+
+// Who has a line. The numbers and the signs are in the same order everywhere.
+const BAKERY: i32 = 0
+const HOME: i32 = 1
+const WARD: i32 = 2
+const POST: i32 = 16
+/// The trunk line: a cord goes into the first one, and the next one begins at the second.
+const TRUNK_IN: i32 = 32
+const TRUNK_OUT: i32 = 33
+const DELHI: i32 = 34
+const CALCUTTA: i32 = 35
+
+const NUMBERS: [u8; 36] = [
+    14, 31, 10, 27, 42, 58, 63, 75, 19, 86, 37, 50, 41, 13, 68, 72, 24, 36,
+    53, 94, 21, 46, 64, 85, 17, 39, 57, 78, 82, 90, 69, 96, 0, 0, 0, 0,
+]
+
+fn number_of(who: i32) -> i32 { NUMBERS[who.to_u64()].to_i32() }
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Line {
+    /// Whose line it is. On a party line there is a second home, or else -1.
+    who: i32
+    two: i32
+    state: i32
+    /// Who of the two calls, and whom that one wants, or -1.
+    asks: i32
+    wish: i32
+    kind: i32
+    /// 1 when Kamala has heard already whom they want.
+    known: i32
+    /// Steps until they give up, and how many there were at first.
+    left: i32
+    full: i32
+    /// The cord in its jack, or -1.
+    cord: i32
+    /// Steps until somebody there calls again.
+    rest: i32
+    /// What the rain hides: 0 nothing, 1 the number, 2 the sign.
+    veil: i32
+    /// How many homes a telegram still has to reach after this one.
+    more: i32
+}
+
+fn no_line() -> Line { Line.default() }
+
+/// Puts the lines on the board, with the numbers in order. After the storm Kamala works in other exchanges, and there they
+/// lie as they were laid.
+fn make_board(mut g: Game) {
+    let level: i32 = g.level()
+    let cells: i32 = g.plan.cells()
+    let has_trunk: bool = g.plan.has(TRUNK)
+    let own: i32 = if has_trunk { cells - 4 } else { cells }
+    let list: [i32; 32] = [-1; 32]
+    for i in 0..cells { list[i.to_u64()] = if i < own { i } else { TRUNK_IN + i - own } }
+    // By number, or by chance after the storm. The lines to other cities stay together at the end.
+    for i in 0..own {
+        for k in i + 1..own {
+            let a: i32 = list[i.to_u64()]
+            let b: i32 = list[k.to_u64()]
+            let is_before: bool = if level > STORM {
+                kit.hash(a * 57 + kit.chapter(level) * 991) > kit.hash(b * 57 + kit.chapter(level) * 991)
+            } else {
+                number_of(a) > number_of(b)
+            }
+            if is_before {
+                list[i.to_u64()] = b
+                list[k.to_u64()] = a
+            }
+        }
+    }
+    for i in 0i32..CELLS {
+        let l: Line = Line.default()
+        l.who = if i < cells { list[i.to_u64()] } else { -1 }
+        l.two = -1
+        l.wish = -1
+        l.cord = -1
+        l.state = if i < cells { QUIET } else { DEAD }
+        l.asks = l.who
+        l.rest = 0
+        g.lines[i.to_u64()] = l
+    }
+    if g.plan.has(PARTY) {
+        // Whoever has no place of their own shares a jack with somebody else.
+        for i in 0..32 - cells {
+            let cell: i32 = (i * 3 + 1) % cells
+            g.lines[cell.to_u64()].two = cells + i
+        }
+    }
+    if level == STORM {
+        // Half of the lines are gone, but never those that matter tonight.
+        let left: i32 = cells / 2
+        for i in 0..cells * 3 {
+            let cell: i32 = (kit.hash(i * 7 + 5) % cells.to_u32()).to_i32()
+            let who: i32 = g.lines[cell.to_u64()].who
+            if left > 0 && g.lines[cell.to_u64()].state == QUIET && who != BAKERY && who != HOME && who != WARD {
+                g.lines[cell.to_u64()].state = DEAD
+                left -= 1
+            }
+        }
+    }
+}
+
+/// The jack of somebody, or -1.
+fn Game.cell_of(g: Game, who: i32) -> i32 {
+    for i in 0i32..CELLS {
+        let l: Line = g.lines[i.to_u64()]
+        if who >= 0 && (l.who == who || l.two == who) { return i }
+    }
+    -1
+}
+
+/// Whether somebody waits for this line already.
+fn Game.is_wanted(g: Game, cell: i32) -> bool {
+    let l: Line = g.lines[cell.to_u64()]
+    for other in g.lines {
+        if other.state == CALLS && other.wish >= 0 && (other.wish == l.who || other.wish == l.two) { return true }
+    }
+    for c in g.cords {
+        if (c.state == HAND || c.state == HOOK) && c.to >= 0 && (c.to == l.who || c.to == l.two) { return true }
+    }
+    g.echo > 0 && (cell == g.echo_from || cell == g.echo_to)
+}
+
+/// Lights the lamp of a line.
+fn ring(mut g: Game, cell: i32, asks: i32, wish: i32, kind: i32, patience: i32) {
+    let at: u64 = cell.to_u64()
+    g.lines[at].state = CALLS
+    g.lines[at].asks = asks
+    g.lines[at].wish = wish
+    g.lines[at].kind = kind
+    g.lines[at].known = 0
+    g.lines[at].left = patience
+    g.lines[at].full = patience
+    let is_noisy: bool = g.plan.has(NOISE) && kind != BAKER && kind != WOMAN && wish < TRUNK_IN
+    g.lines[at].more = if kind == WIRE { 2 } else { 0 }
+    g.lines[at].veil = if is_noisy && g.head.chance(55, 100) { g.head.between(1, 2) } else { 0 }
+    g.head.say(kit.NOTE, if kind == URGENT { 88 } else { 74 + cell % 4 * 2 })
+}
+
+/// A line that can call or be called just now, or -1.
+fn some_line(mut g: Game, not: i32, for_call: bool) -> i32 {
+    let cells: i32 = g.plan.cells()
+    for _ in 0..24 {
+        let cell: i32 = g.head.below(cells)
+        let l: Line = g.lines[cell.to_u64()]
+        let is_ours: bool = g.has_two() && (l.who == BAKERY || l.who == HOME)
+        if l.state == QUIET && cell != not && !is_ours && l.who < TRUNK_IN && (!for_call || l.rest == 0) && !g.is_wanted(cell) {
+            return cell
+        }
+    }
+    -1
+}
+
+/// One of the homes of a line.
+fn someone_at(mut g: Game, cell: i32) -> i32 {
+    let l: Line = g.lines[cell.to_u64()]
+    if l.two >= 0 && g.head.chance(1, 2) { l.two } else { l.who }
+}
+
+/// Who calls, and when.
+fn calls_step(mut g: Game) {
+    two_step(mut g)
+    if g.echo > 0 {
+        g.echo -= 1
+        let a: Line = g.lines[g.echo_from.to_u64()]
+        let b: Line = g.lines[g.echo_to.to_u64()]
+        // The other one picks up the receiver too, unless they talk already.
+        if g.echo == 0 && a.state == QUIET && b.state == CALLS {
+            ring(mut g, g.echo_from, a.who, b.asks, ORDINARY, g.plan.patience * 5 / 4)
+            g.lines[g.echo_to.to_u64()].wish = a.who
+        }
+    }
+    g.next -= 1
+    if g.next > 0 || g.clock > g.plan.long - 240 { return }
+    let waiting: i32 = 0
+    for l in g.lines { if l.state == CALLS { waiting += 1 } }
+    if waiting >= g.plan.crowd {
+        g.next = 30
+        return
+    }
+    g.next = g.plan.every * g.head.between(75, 125) / 100
+    // The rush is in the middle of the evening.
+    let minutes: i32 = g.minutes()
+    if minutes > 12 && minutes < 30 { g.next = g.next * 85 / 100 }
+    if g.calls < 2 && g.level() < 9 { g.next += 90 }
+    new_call(mut g)
+}
+
+fn new_call(mut g: Game) {
+    let from: i32 = some_line(mut g, -1, true)
+    if from < 0 { return }
+    g.calls += 1
+    if g.plan.has(HOSPITAL) && g.calls % 5 == 2 {
+        let ward: i32 = g.cell_of(WARD)
+        let to: i32 = some_line(mut g, ward, false)
+        if ward >= 0 && to >= 0 && g.lines[ward.to_u64()].state == QUIET && !g.is_wanted(ward) {
+            ring(mut g, ward, WARD, someone_at(mut g, to), URGENT, g.plan.patience * 65 / 100)
+            return
+        }
+    }
+    if g.plan.has(TRUNK) && g.calls % 5 == 3 {
+        let first: i32 = g.cell_of(TRUNK_IN)
+        let second: i32 = g.cell_of(TRUNK_OUT)
+        if first >= 0 && g.lines[first.to_u64()].state == QUIET && g.lines[second.to_u64()].state == QUIET && !g.is_wanted(first) {
+            ring(mut g, from, someone_at(mut g, from), TRUNK_IN, FAR, g.plan.patience)
+            return
+        }
+    }
+    if g.plan.has(TELEGRAM) && g.calls % 6 == 1 {
+        let post: i32 = g.cell_of(POST)
+        let to: i32 = some_line(mut g, post, false)
+        if post >= 0 && to >= 0 && g.lines[post.to_u64()].state == QUIET && !g.is_wanted(post) {
+            ring(mut g, post, POST, someone_at(mut g, to), WIRE, g.plan.patience)
+            return
+        }
+    }
+    let share: i32 = if g.plan.has(ENGAGED) { 30 } else { 0 }
+    if g.head.chance(share, 100) {
+        // Somebody wants a line that is talking.
+        let first: i32 = g.head.below(CORDS)
+        for i in 0i32..CORDS {
+            let c: Cord = g.cords[((first + i) & 7).to_u64()]
+            if c.state == TALK && c.kind == ORDINARY && c.left > 120 && c.b >= 0 {
+                let cell: i32 = if g.head.chance(1, 2) { c.a } else { c.b }
+                let l: Line = g.lines[cell.to_u64()]
+                let is_ours: bool = g.has_two() && (l.who == BAKERY || l.who == HOME)
+                if !is_ours && l.who < TRUNK_IN && !g.is_wanted(cell) {
+                    ring(mut g, from, someone_at(mut g, from), someone_at(mut g, cell), ORDINARY, g.plan.patience * 5 / 4)
+                    return
+                }
+            }
+        }
+    }
+    let to: i32 = some_line(mut g, from, false)
+    if to < 0 { return }
+    let is_mutual: bool = (g.plan.has(EACH_OTHER) || g.plan.has(FESTIVAL)) && g.head.chance(38, 100) && g.echo == 0
+    ring(mut g, from, someone_at(mut g, from), g.lines[to.to_u64()].who, ORDINARY, g.plan.patience)
+    if is_mutual {
+        g.echo = g.head.between(50, 200)
+        g.echo_from = to
+        g.echo_to = from
+    }
+}
+
+/// Ten past eight, and twenty-five past eight.
+fn two_step(mut g: Game) {
+    let minutes: i32 = g.minutes()
+    let is_after: bool = g.level() > STORM
+    if (!g.has_two() && !is_after) || g.plan.has(PARTY) { return }
+    for i in 0i32..2 {
+        let is_due: bool = minutes >= (if i == 0 { 10 } else { 25 }) && g.rung & (1 << i.to_u32()) == 0
+        let cell: i32 = g.cell_of(if i == 0 { BAKERY } else { HOME })
+        let to: i32 = g.cell_of(if i == 0 { HOME } else { BAKERY })
+        if is_due && cell >= 0 && to >= 0 && g.lines[cell.to_u64()].state == QUIET {
+            // After the storm she is in when he rings, and she does not have to ring him.
+            if is_after && (i == 1 || g.lines[to.to_u64()].state != QUIET || g.is_wanted(to)) { return }
+            g.rung |= 1 << i.to_u32()
+            // Their two lamps are never lit at the same time. Only in the storm she does not give up so soon.
+            let apart: i32 = g.plan.long * 15 / 40
+            let patience: i32 = if g.is_storm() { g.plan.patience * (1 + i * 2) } else { kit.min(g.plan.patience, apart / 2) }
+            ring(mut g, cell, if i == 0 { BAKERY } else { HOME }, if i == 0 { HOME } else { BAKERY }, if is_after { ORDINARY } else { BAKER + i }, patience)
+        }
+    }
+}
+
+/// The lamps burn, and whoever waits too long gives up.
+fn lines_step(mut g: Game) {
+    // In the dark everybody has a little more patience.
+    if g.dark > 0 { g.dark -= 1 }
+    let is_slow: bool = g.dark > 0 && g.head.time & 1 == 0
+    if g.plan.has(POWER_CUT) && g.dark == 0 && g.clock % 1100 == 700 {
+        g.dark = 300
+        g.head.say(kit.THUD, 40)
+    }
+    if g.is_storm() && g.clock % 700 == 350 {
+        g.lightning = 40
+        g.head.say(kit.THUD, 36)
+    }
+    for i in 0i32..CELLS {
+        let at: u64 = i.to_u64()
+        g.lines[at].rest = kit.max(g.lines[at].rest - 1, 0)
+        let l: Line = g.lines[at]
+        if l.state == GONE {
+            g.lines[at].left -= 1
+            if g.lines[at].left <= 0 { g.lines[at].state = QUIET }
+        }
+        if l.state == CALLS && !is_slow {
+            g.lines[at].left -= 1
+            if g.lines[at].left <= 0 {
+                g.lines[at].state = GONE
+                g.lines[at].left = 50
+                g.lines[at].rest = 240
+                if l.kind == FAR_END {
+                    for c in 0i32..CORDS { if g.cords[c.to_u64()].kind == FAR && g.cords[c.to_u64()].state != REST { hang_up(mut g, c) } }
+                }
+                // The two of line 14 and line 31 never complain. They only put the receiver down.
+                if l.kind != BAKER && l.kind != WOMAN {
+                    g.caller = l.asks
+                    g.caller_left = 80
+                    tell(mut g, i, SAY_GAVE_UP, 110)
+                    complain(mut g, i)
+                }
+            }
+        }
+    }
+}
