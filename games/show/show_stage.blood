@@ -1,0 +1,474 @@
+// The stage and everybody on it: plates, ropes, doors, lifts, ladders, lamps, and how somebody walks between them.
+
+namespace show
+
+// The things on a stage.
+/// A brass plate in the floor: its door is open as long as somebody stands on it.
+const PLATE: i32 = 1
+/// A rope has to be held. What hangs on it goes up slowly, and comes down more slowly.
+const ROPE: i32 = 2
+/// A door on the stage, or a bridge in the gallery.
+const DOOR: i32 = 3
+/// A platform between the stage and the gallery.
+const LIFT: i32 = 4
+const LADDER: i32 = 5
+/// A lamp to carry around.
+const LAMP: i32 = 6
+/// A tall brass lamp that only she can light.
+const TALL: i32 = 7
+const CROWN: i32 = 8
+/// A plate that needs two people.
+const HEAVY: i32 = 9
+
+const KING: u64 = 1
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Thing {
+    kind: i32
+    x: i32
+    up: i32
+    /// Which plates and ropes move which doors and lifts: 0 to 2.
+    link: i32
+    /// How far a door is open, from 0 to 64, how high a lift is, or how long a tall lamp burns.
+    open: i32
+    /// 1 when a plate is pressed or a rope is held.
+    is_down: i32
+    /// Who carries it, plus 1.
+    holder: i32
+    /// Where it was at the beginning.
+    first_x: i32
+    first_up: i32
+}
+
+fn no_thing() -> Thing { Thing.default() }
+
+const THINGS: u64 = 16
+const LINKS: u64 = 3
+
+/// A piece of the stage from `x0` to `x1`. Empty when `x1` is not above `x0`.
+@derive(Copy, Default)
+@repr(C)
+pub struct Zone {
+    x0: i32
+    x1: i32
+    up: i32
+    /// When it begins and when it ends. Only her light uses it.
+    from: i32
+    until: i32
+}
+
+fn no_zone() -> Zone { Zone.default() }
+
+/// A moment at which somebody has to be at a place.
+@derive(Copy, Default)
+@repr(C)
+pub struct Cue {
+    /// The part plus 1. 0 when there is no cue.
+    part: i32
+    x: i32
+    up: i32
+    time: i32
+    /// 1 when he was there in this run, 2 when he was not.
+    met: i32
+}
+
+fn no_cue() -> Cue { Cue.default() }
+
+const CUES: u64 = 4
+
+// Places with a name in the plan of a scene: three for cues, the mark of the lamp, and two to stop at.
+const LAMP_MARK: u64 = 3
+
+@derive(Default)
+@repr(C)
+pub struct Set {
+    /// The columns where the gallery has a floor, and where the stage has a step.
+    floor: u32
+    rise: u32
+    many: u64
+    things: [Thing; 16] = [no_thing(); 16]
+    /// Where each part comes from: 0 when it is not in this scene, 1 and 2 are left and right, 3 and 4 the same above.
+    cast: [i32; 6] = [0; 6]
+    mark_x: [i32; 6] = [0; 6]
+    mark_up: [i32; 6] = [0; 6]
+    cues: [Cue; 4] = [no_cue(); 4]
+    spot_x: [i32; 6] = [0; 6]
+    spot_up: [i32; 6] = [0; 6]
+    /// The dark part of the stage and of the gallery.
+    dark: [Zone; 2] = [no_zone(); 2]
+    /// Her light.
+    glow: Zone
+    /// The narrow part, where nobody can pass anybody.
+    narrow: Zone
+    songs: i32
+    /// Who does what, one after the other: a part and a letter each. See show_book.blood.
+    acts: [u8; 120] = [0; 120]
+    acts_many: u64
+}
+
+// How somebody moves.
+const WALKS: i32 = 0
+const CLIMBS: i32 = 1
+const DROPS: i32 = 2
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Actor {
+    x: i32
+    /// How high above the stage.
+    y: i32
+    /// 1 on the gallery.
+    up: i32
+    mode: i32
+    face: i32
+    /// Steps that he walked without a stop.
+    walk: i32
+    /// The thing that he carries, holds or stands on, plus 1.
+    carry: i32
+    hold: i32
+    rides: i32
+    /// The crown on the head of the king, plus 1.
+    crown: i32
+    /// The buttons of the step before.
+    was: u32
+    /// Steps that he walks against something.
+    stuck: i32
+    /// Counts down after he did something with his hands.
+    act: i32
+}
+
+const LEFT_END: i32 = 8
+const RIGHT_END: i32 = 184
+
+fn in_wing(side: i32) -> Actor {
+    let a: Actor = Actor.default()
+    a.x = if side & 1 == 1 { LEFT_END } else { RIGHT_END }
+    a.up = if side > 2 { 1 } else { 0 }
+    a.y = a.up * STOREY
+    a.face = if side & 1 == 1 { 1 } else { -1 }
+    a
+}
+
+/// Puts everything back to where it was at the beginning of the scene.
+fn reset(mut s: Set) {
+    for one in mut s.things {
+        one.x = one.first_x
+        one.up = one.first_up
+        one.open = 0
+        one.is_down = 0
+        one.holder = 0
+    }
+    for c in mut s.cues { c.met = 0 }
+}
+
+// ------------------------------------------------------------------------------------------------------------------ Things
+
+fn things_step(mut g: Game) {
+    // What is pressed or held now.
+    let active: [bool; 3] = [false; 3]
+    let is_slow: [bool; 3] = [false; 3]
+    for i in 0..g.set.many {
+        let one: Thing = g.set.things[i]
+        if one.kind == PLATE || one.kind == HEAVY || one.kind == ROPE {
+            let count: i32 = 0
+            for p in 0..PARTS {
+                if is_on(g, p) {
+                    let a: Actor = g.actors[p]
+                    if one.kind == ROPE {
+                        if a.hold == i.to_i32() + 1 { count += 1 }
+                    } else {
+                        if a.mode == WALKS && a.up == one.up && a.y == one.up * STOREY && kit.abs(a.x - one.x) <= 6 { count += 1 }
+                    }
+                }
+            }
+            let is_down: bool = count >= (if one.kind == HEAVY { 2 } else { 1 })
+            if is_down && one.is_down == 0 { g.head.say(if one.kind == ROPE { kit.SWISH } else { kit.TICK }, 55) }
+            g.set.things[i].is_down = if is_down { 1 } else { 0 }
+            if is_down { active[one.link.to_u64()] = true }
+            if one.kind == ROPE { is_slow[one.link.to_u64()] = true }
+        }
+    }
+    for i in 0..g.set.many {
+        let one: Thing = g.set.things[i]
+        let k: u64 = kit.clamp(one.link, 0, 2).to_u64()
+        if one.kind == DOOR {
+            let by: i32 = if is_slow[k] { if active[k] { 1 } else { g.t & 1 } } else { 8 }
+            let open: i32 = kit.toward(one.open, if active[k] { 64 } else { 0 }, by)
+            if one.open == 0 && open > 0 { g.head.say(kit.KNOCK, 58) }
+            if one.open > 0 && open == 0 { g.head.say(kit.THUD, 52) }
+            g.set.things[i].open = open
+        }
+        if one.kind == LIFT {
+            let open: i32 = kit.toward(one.open, if active[k] { STOREY } else { 0 }, 1)
+            if open != one.open && g.t % 12 == 0 { g.head.say(kit.TICK, 50) }
+            g.set.things[i].open = open
+            for a in mut g.actors {
+                if a.rides == i.to_i32() + 1 {
+                    a.y = open
+                    if open == 0 { a.up = 0 }
+                    if open == STOREY { a.up = 1 }
+                }
+            }
+        }
+        // The flame of a tall lamp.
+        if one.kind == TALL && one.open > 0 {
+            if one.open == 30 { g.head.say(kit.GOOD, 72) }
+            g.set.things[i].open = kit.min(one.open + 1, 999)
+        }
+    }
+}
+
+/// Whether a plate or a rope is there that moves this.
+fn link_of(s: Set, link: i32) -> i32 {
+    for i in 0..s.many {
+        let one: Thing = s.things[i]
+        if one.link == link && (one.kind == PLATE || one.kind == ROPE || one.kind == HEAVY) { return i.to_i32() }
+    }
+    -1
+}
+
+/// The ladder on the best way from `x` to `to`. -1 when there is none.
+fn ladder_for(s: Set, x: i32, up: i32, to: i32) -> i32 {
+    let best: i32 = -1
+    let least: i32 = 9999
+    for one in s.things {
+        if one.kind == LADDER {
+            let far: i32 = kit.abs(one.x - x) + kit.abs(one.x - to)
+            if far < least {
+                least = far
+                best = one.x
+            }
+        }
+    }
+    best
+}
+
+/// Whether the light of a lamp falls on a place.
+fn is_lit(s: Set, x: i32, up: i32) -> bool {
+    for one in s.things {
+        if one.up == up {
+            if one.kind == LAMP && kit.abs(one.x - x) <= 34 { return true }
+            if one.kind == TALL && one.open >= 30 && kit.abs(one.x - x) <= 44 { return true }
+        }
+    }
+    false
+}
+
+fn is_dark(s: Set, x: i32, up: i32) -> bool {
+    let z: Zone = s.dark[up.to_u64()]
+    x > z.x0 && x < z.x1 && !is_lit(s, x, up)
+}
+
+fn is_in(z: Zone, x: i32, up: i32) -> bool { z.up == up && x > z.x0 && x < z.x1 }
+
+/// Whether her light burns at this moment.
+fn glows(g: Game) -> bool { g.t >= g.set.glow.from && g.t < g.set.glow.until }
+
+/// Whether the gallery has a floor here. A bridge counts when it is down, and a lift when it is up.
+fn has_floor(s: Set, x: i32) -> bool {
+    if s.floor & (1 << kit.clamp(x >> 3, 0, 23).to_u32()) != 0 { return true }
+    for one in s.things {
+        if one.kind == LIFT && one.open == STOREY && kit.abs(one.x - x) <= 9 { return true }
+        if one.kind == DOOR && one.up == 1 && one.open >= 32 && kit.abs(one.x - x) <= 9 { return true }
+    }
+    false
+}
+
+/// Whether somebody can go from where he is to `to`, one step away.
+fn can_go(g: Game, p: u64, a: Actor, to: i32) -> bool {
+    if to < LEFT_END || to > RIGHT_END { return false }
+    if a.rides > 0 {
+        let lift: Thing = g.set.things[(a.rides - 1).to_u64()]
+        if lift.open > 0 && lift.open < STOREY && kit.abs(to - lift.x) > 5 { return false }
+    }
+    if a.up == 1 && !has_floor(g.set, to) { return false }
+    for one in g.set.things {
+        if one.kind == DOOR && one.up == 0 && a.up == 0 && one.open < 32 {
+            let far: i32 = kit.abs(to - one.x)
+            if far < 7 && far < kit.abs(a.x - one.x) { return false }
+        }
+    }
+    if is_dark(g.set, to, a.up) && !carries_lamp(g.set, a) { return false }
+    // Nobody walks into her light. When it falls on somebody, he can still step out of it.
+    if p != HER && glows(g) && is_in(g.set.glow, to, a.up) && !is_in(g.set.glow, a.x, a.up) { return false }
+    if is_in(g.set.narrow, to, a.up) {
+        for q in 0..PARTS {
+            let b: Actor = g.actors[q]
+            let is_ahead: bool = kit.sign(b.x - a.x) == kit.sign(to - a.x)
+            if q != p && is_on(g, q) && b.up == a.up && b.mode == WALKS && is_ahead && kit.abs(b.x - to) < 9 { return false }
+        }
+    }
+    true
+}
+
+fn carries_lamp(s: Set, a: Actor) -> bool { a.carry > 0 && s.things[(a.carry - 1).to_u64()].kind == LAMP }
+
+fn has_crown(s: Set) -> bool {
+    for one in s.things { if one.kind == CROWN { return true } }
+    false
+}
+
+fn wears_crown(g: Game, p: u64) -> bool { g.actors[p].crown > 0 }
+
+/// What somebody carries goes with him.
+fn carry_all(mut g: Game) {
+    for p in 0..PARTS {
+        let a: Actor = g.actors[p]
+        if a.carry > 0 {
+            g.set.things[(a.carry - 1).to_u64()].x = a.x
+            g.set.things[(a.carry - 1).to_u64()].up = a.up
+        }
+        if a.crown > 0 {
+            g.set.things[(a.crown - 1).to_u64()].x = a.x
+            g.set.things[(a.crown - 1).to_u64()].up = a.up
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------ People
+
+/// What the buttons of one step do with somebody.
+fn actor_step(mut g: Game, p: u64, buttons: u32) {
+    let a: Actor = g.actors[p]
+    let pressed: u32 = buttons & (buttons ^ a.was)
+    a.was = buttons
+    a.hold = 0
+    a.act = kit.max(a.act - 1, 0)
+    let dx: i32 = (if buttons & kit.RIGHT != 0 { 1 } else { 0 }) - (if buttons & kit.LEFT != 0 { 1 } else { 0 })
+    let dy: i32 = (if buttons & kit.UP != 0 { 1 } else { 0 }) - (if buttons & kit.DOWN != 0 { 1 } else { 0 })
+    if a.mode == DROPS {
+        a.y -= 2
+        if a.y <= 0 {
+            a.y = 0
+            a.up = 0
+            a.mode = WALKS
+            g.head.say(kit.THUD, 50)
+        }
+        g.actors[p] = a
+        return
+    }
+    if a.mode == CLIMBS {
+        a.y = kit.clamp(a.y + dy, 0, STOREY)
+        a.walk += kit.abs(dy)
+        if a.y == 0 || a.y == STOREY {
+            a.up = a.y / STOREY
+            a.mode = WALKS
+            a.walk = 0
+        }
+        g.actors[p] = a
+        return
+    }
+    // The bridge is pulled away under his feet.
+    if a.up == 1 && a.rides == 0 && !has_floor(g.set, a.x) {
+        a.mode = DROPS
+        a.walk = 0
+        g.head.say(kit.SWISH, 45)
+        g.actors[p] = a
+        return
+    }
+    if pressed & kit.FIRE != 0 { use(mut g, p, mut a) }
+    if buttons & kit.FIRE != 0 && a.carry == 0 {
+        // He holds a rope as long as the button is down.
+        for i in 0..g.set.many {
+            let one: Thing = g.set.things[i]
+            if one.kind == ROPE && one.up == a.up && kit.abs(one.x - a.x) <= 6 { a.hold = i.to_i32() + 1 }
+        }
+    }
+    if a.hold > 0 {
+        a.walk = 0
+        a.stuck = 0
+        g.actors[p] = a
+        return
+    }
+    if dy != 0 && a.up == (if dy > 0 { 0 } else { 1 }) && a.y == a.up * STOREY {
+        for i in 0..g.set.many {
+            let one: Thing = g.set.things[i]
+            if one.kind == LADDER && kit.abs(one.x - a.x) <= 4 {
+                if carries_lamp(g.set, a) {
+                    // Both hands are full.
+                    if pressed & (kit.UP | kit.DOWN) != 0 { g.head.say(kit.KNOCK, 50) }
+                    a.stuck = 20
+                } else {
+                    a.mode = CLIMBS
+                    a.x = one.x
+                    a.walk = 0
+                    a.y += dy
+                    a.rides = 0
+                    g.actors[p] = a
+                    return
+                }
+            }
+        }
+    }
+    if dx != 0 {
+        a.face = dx
+        if can_go(g, p, a, a.x + dx) {
+            a.x += dx
+            a.walk += 1
+            a.stuck = 0
+            if a.walk % 16 == 8 && p == g.now.to_u64() { g.head.say(kit.KNOCK, 36) }
+        } else {
+            a.walk = 0
+            a.stuck = kit.min(a.stuck + 1, 99)
+            if a.stuck == 6 && p == g.now.to_u64() { g.head.say(kit.KNOCK, 48) }
+        }
+    } else {
+        a.walk = 0
+        a.stuck = kit.max(a.stuck - 1, 0)
+    }
+    // Whoever steps on a lift goes with it.
+    a.rides = 0
+    for i in 0..g.set.many {
+        let one: Thing = g.set.things[i]
+        if one.kind == LIFT && kit.abs(one.x - a.x) <= 6 && a.y == one.open { a.rides = i.to_i32() + 1 }
+    }
+    if p != HER && glows(g) && is_in(g.set.glow, a.x, a.up) && kit.abs(a.x - (g.set.glow.x0 + g.set.glow.x1) / 2) < (g.set.glow.x1 - g.set.glow.x0) / 2 - 4 {
+        g.spoilt = 1
+    }
+    g.actors[p] = a
+}
+
+/// The main button: he takes something or puts it down. She lights a lamp from afar, or sings.
+fn use(mut g: Game, p: u64, mut a: Actor) {
+    for one in g.set.things { if one.kind == ROPE && a.carry == 0 && one.up == a.up && kit.abs(one.x - a.x) <= 6 { return } }
+    if a.carry > 0 {
+        let is_moving: bool = a.rides > 0 && a.y != 0 && a.y != STOREY
+        if is_moving { return }
+        let at: u64 = (a.carry - 1).to_u64()
+        g.set.things[at].x = a.x
+        g.set.things[at].up = a.up
+        g.set.things[at].holder = 0
+        a.carry = 0
+        a.act = 16
+        g.head.say(kit.KNOCK, 55)
+        return
+    }
+    for i in 0..g.set.many {
+        let one: Thing = g.set.things[i]
+        if (one.kind == LAMP || one.kind == CROWN) && one.holder == 0 && one.up == a.up && kit.abs(one.x - a.x) <= 8 && p != HER {
+            g.set.things[i].holder = p.to_i32() + 1
+            if one.kind == CROWN && p == KING { a.crown = i.to_i32() + 1 } else { a.carry = i.to_i32() + 1 }
+            a.act = 16
+            g.head.say(kit.PICK, 72)
+            return
+        }
+    }
+    if p != HER { return }
+    for i in 0..g.set.many {
+        let one: Thing = g.set.things[i]
+        let far: i32 = (one.x - a.x) * a.face
+        if one.kind == TALL && one.open == 0 && one.up == a.up && far > -8 && far <= 110 {
+            g.set.things[i].open = 1
+            a.act = 30
+            g.head.say(kit.SWISH, 80)
+            return
+        }
+    }
+    if g.songs > 0 && g.song == 0 {
+        g.songs -= 1
+        g.song = SONG
+        a.act = 30
+        g.head.say(kit.FANFARE, 79)
+    }
+}

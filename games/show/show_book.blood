@@ -1,0 +1,402 @@
+// The prompt book. A scene has a plan of who does what, one after the other, such as `1a 2A 1m 2m`: the first part stands
+// on the plate a, the second goes through the door A, and then both go to their marks. The book works out from it who has
+// to be where and when. From that come the length of a scene and the time of its cues, and the robot plays by it.
+//
+// The letters of the plan:
+//
+//     a b c   stands on this plate          p q r   holds this rope          x y z   stands on this heavy plate
+//     A B C   goes through this door or over this bridge
+//     w       steps on the lift and waits   W       is up, and gets off
+//     l       takes the lamp                o u v   goes to this place, and puts down what he carries
+//     )       goes through the dark         *       passes her light, before it burns or after it
+//     e f g   is at this place at a time that the book finds: a cue
+//     k       takes the crown               i j     she lights this tall lamp from where she stands
+//     ~       she sings                     m       goes to his mark
+
+namespace show
+
+const NEVER: i32 = 9999
+
+// What somebody does at a place.
+const STANDS: i32 = 0
+const HOLDS: i32 = 1
+const TAKES: i32 = 2
+const PUTS: i32 = 3
+const RIDES: i32 = 4
+const LIGHTS: i32 = 5
+const SINGS: i32 = 6
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Stay {
+    /// He has to be there from this step of the scene until that one.
+    from: i32
+    until: i32
+    x: i32
+    up: i32
+    act: i32
+    /// How many songs are left before this one.
+    songs: i32
+}
+
+fn no_stay() -> Stay { Stay.default() }
+
+const STAYS: u64 = 14
+
+@derive(Default)
+@repr(C)
+pub struct Book {
+    stays: [Stay; 84] = [no_stay(); 84]
+    many: [i32; 6] = [0; 6]
+    /// The stay that comes next for each part in this run.
+    now: [i32; 6] = [0; 6]
+    /// When a part did not do in this run what the book says. NEVER when all went well.
+    broke: [i32; 6] = [0; 6]
+    /// The same from the last run in which that was seen.
+    slip: [i32; 6] = [0; 6]
+    /// When the others need this part for the first time.
+    first: [i32; 6] = [0; 6]
+    /// How many runs it takes somebody who makes no mistakes.
+    runs: i32
+    /// 0 when the plan has a letter that makes no sense here.
+    is_good: i32
+}
+
+/// What the book knows about everybody while it is being written.
+@derive(Default)
+struct Draft {
+    x: [i32; 6] = [0; 6]
+    up: [i32; 6] = [0; 6]
+    /// When somebody is free to go on.
+    free: [i32; 6] = [0; 6]
+    carry: [i32; 6] = [0; 6]
+    /// The link that he holds, plus 1, and his stay there, which has no end yet.
+    holds: [i32; 6] = [0; 6]
+    /// Steps of a song that are still to be used.
+    gift: [i32; 6] = [0; 6]
+    /// When a link begins to work, and until when somebody needs it.
+    link_from: [i32; 3] = [0; 3]
+    link_need: [i32; 3] = [0; 3]
+    /// When somebody stands on the lift of a link.
+    boards: [i32; 3] = [0; 3]
+    /// When there is light on the stage and on the gallery, and until when somebody needs it.
+    lit_from: [i32; 2] = [0; 2]
+    lit_need: [i32; 2] = [0; 2]
+    lamp_x: i32
+    lamp_up: i32
+    crown_x: i32
+    crown_up: i32
+    crown_from: i32
+    songs: i32
+    end: i32
+}
+
+fn find(s: Set, kind: i32, link: i32) -> i32 {
+    for i in 0..s.many { if s.things[i].kind == kind && s.things[i].link == link { return i.to_i32() } }
+    -1
+}
+
+/// Steps from one place to another, with the ladder between the floors.
+fn way(s: Set, x: i32, up: i32, to: i32, to_up: i32) -> i32 {
+    if up == to_up { return kit.abs(to - x) }
+    let l: i32 = ladder_for(s, x, up, to)
+    if l < 0 { return 400 }
+    kit.abs(l - x) + STOREY + kit.abs(to - l) + 6
+}
+
+/// Somebody goes to a place, and the answer is when he is there.
+fn walk_to(s: Set, plan: Plan, mut d: Draft, p: u64, x: i32, up: i32) -> i32 {
+    let far: i32 = way(s, d.x[p], d.up[p], x, up)
+    let saved: i32 = kit.min(d.gift[p], far)
+    d.gift[p] = 0
+    d.x[p] = x
+    d.up[p] = up
+    d.free[p] + (far - saved) * plan.pace / 100
+}
+
+fn write(mut b: Book, p: u64, from: i32, until: i32, x: i32, up: i32, act: i32) {
+    let at: u64 = b.many[p].to_u64()
+    if at >= STAYS {
+        b.is_good = 0
+        return
+    }
+    b.stays[p * STAYS + at] = Stay { from, until, x, up, act, songs: 0 }
+    b.many[p] += 1
+}
+
+/// Somebody lets go of what he holds, as soon as nobody needs it any more.
+fn let_go(plan: Plan, mut b: Book, mut d: Draft, p: u64) {
+    if d.holds[p] == 0 { return }
+    let k: u64 = (d.holds[p] - 1).to_u64()
+    let at: u64 = p * STAYS + (b.many[p] - 1).to_u64()
+    let end: i32 = kit.max(d.link_need[k], b.stays[at].from) + plan.ease
+    b.stays[at].until = end
+    d.free[p] = end
+    d.holds[p] = 0
+}
+
+fn write_book(mut g: Game) {
+    let plan: Plan = g.plan
+    let d: Draft = Draft.default()
+    g.book.is_good = 1
+    for p in 0..PARTS {
+        g.book.many[p] = 0
+        g.book.first[p] = NEVER
+        let a: Actor = in_wing(g.set.cast[p])
+        d.x[p] = a.x
+        d.up[p] = a.up
+    }
+    for one in g.set.things {
+        if one.kind == LAMP {
+            d.lamp_x = one.x
+            d.lamp_up = one.up
+        }
+        if one.kind == CROWN {
+            d.crown_x = one.x
+            d.crown_up = one.up
+        }
+    }
+    d.songs = g.set.songs
+    for z in mut g.set.cues { z.part = 0 }
+    let i: u64 = 0
+    while i + 1 < g.set.acts_many {
+        let who: u8 = g.set.acts[i]
+        let p: u64 = if who == 'S' { HER } else { (kit.clamp((who - '1').to_i32(), 0, 5)).to_u64() }
+        write_act(mut g, mut d, p, g.set.acts[i + 1])
+        i += 2
+    }
+    // Everybody has to stand on his mark at the end.
+    for p in 0..PARTS {
+        if g.set.cast[p] != 0 {
+            let many: i32 = g.book.many[p]
+            if many == 0 || g.book.stays[p * STAYS + (many - 1).to_u64()].until != NEVER { g.book.is_good = 0 }
+        }
+    }
+    g.long = d.end + plan.spare
+    if g.head.help == 1 { g.long = g.long * 6 / 5 }
+    if g.long > LONGEST { g.book.is_good = 0 }
+    g.long = kit.clamp(g.long, 300, LONGEST)
+}
+
+/// Somebody is needed by the others from this time on.
+fn need(mut b: Book, p: u64, from: i32) { b.first[p] = kit.min(b.first[p], from) }
+
+fn write_act(mut g: Game, mut d: Draft, p: u64, what: u8) {
+    let plan: Plan = g.plan
+    let ease: i32 = plan.ease
+    if what >= 'a' && what <= 'c' || what >= 'p' && what <= 'r' || what >= 'x' && what <= 'z' {
+        let is_rope: bool = what >= 'p' && what <= 'r'
+        let is_heavy: bool = what >= 'x'
+        let first: u8 = if is_rope { 'p' } else { if is_heavy { 'x' } else { 'a' } }
+        let link: i32 = (what - first).to_i32()
+        let k: u64 = link.to_u64()
+        let at: i32 = find(g.set, if is_rope { ROPE } else { if is_heavy { HEAVY } else { PLATE } }, link)
+        if at < 0 {
+            g.book.is_good = 0
+            return
+        }
+        let one: Thing = g.set.things[at.to_u64()]
+        let_go(plan, mut g.book, mut d, p)
+        let from: i32 = walk_to(g.set, plan, mut d, p, one.x, one.up) + ease
+        if find(g.set, LIFT, link) >= 0 { from = kit.max(from, d.boards[k] + ease) }
+        write(mut g.book, p, from, from, one.x, one.up, if is_rope { HOLDS } else { STANDS })
+        let works: i32 = from + (if is_rope { 36 } else { 8 })
+        d.link_from[k] = if is_heavy { kit.max(d.link_from[k], works) } else { works }
+        d.link_need[k] = d.link_from[k]
+        d.holds[p] = link + 1
+        d.free[p] = from
+        need(mut g.book, p, from)
+        return
+    }
+    if what >= 'A' && what <= 'C' {
+        let link: i32 = (what - 'A').to_i32()
+        let k: u64 = link.to_u64()
+        let at: i32 = find(g.set, DOOR, link)
+        if at < 0 {
+            g.book.is_good = 0
+            return
+        }
+        let one: Thing = g.set.things[at.to_u64()]
+        let is_own: bool = d.holds[p] == link + 1
+        if is_own { d.link_need[k] = d.link_from[k] + 30 - ease }
+        let_go(plan, mut g.book, mut d, p)
+        // A ladder may lead to either side of it.
+        let come_from: i32 = if d.up[p] == one.up { d.x[p] } else { ladder_for(g.set, d.x[p], d.up[p], one.x) }
+        let side: i32 = if come_from < one.x { -1 } else { 1 }
+        if d.gift[p] > 0 {
+            // After a song she goes straight through, before anything moves again.
+            let end: i32 = walk_to(g.set, plan, mut d, p, one.x - side * 11, one.up) + ease
+            write(mut g.book, p, end, end, d.x[p], one.up, STANDS)
+            d.free[p] = end
+            return
+        }
+        let there: i32 = walk_to(g.set, plan, mut d, p, one.x + side * 11, one.up)
+        let start: i32 = if is_own { there } else { kit.max(there + ease / 2, d.link_from[k]) + 2 }
+        write(mut g.book, p, start, start, one.x + side * 11, one.up, STANDS)
+        let end: i32 = start + 22 + ease
+        write(mut g.book, p, end, end, one.x - side * 11, one.up, STANDS)
+        d.x[p] = one.x - side * 11
+        d.free[p] = end
+        d.link_need[k] = kit.max(d.link_need[k], end)
+        return
+    }
+    let_go(plan, mut g.book, mut d, p)
+    match what {
+        'w' => {
+            for one in g.set.things {
+                if one.kind == LIFT {
+                    let there: i32 = walk_to(g.set, plan, mut d, p, one.x, one.up) + ease
+                    write(mut g.book, p, there, there, one.x, 0, RIDES)
+                    d.boards[one.link.to_u64()] = there
+                    d.free[p] = there
+                }
+            }
+        }
+        'W' => {
+            for one in g.set.things {
+                if one.kind == LIFT && g.book.many[p] > 0 {
+                    let k: u64 = one.link.to_u64()
+                    let top: i32 = d.link_from[k] - 36 + STOREY + 8
+                    g.book.stays[p * STAYS + (g.book.many[p] - 1).to_u64()].until = top
+                    d.up[p] = 1
+                    d.free[p] = top
+                    d.link_need[k] = kit.max(d.link_need[k], top + 16 + ease)
+                }
+            }
+        }
+        'l' => {
+            let there: i32 = walk_to(g.set, plan, mut d, p, d.lamp_x, d.lamp_up)
+            let from: i32 = kit.max(there, d.lit_need[d.lamp_up.to_u64()])
+            write(mut g.book, p, from, from + ease, d.lamp_x, d.lamp_up, TAKES)
+            d.free[p] = from + ease
+            d.carry[p] = 1
+            d.lit_from[0] = NEVER
+            d.lit_from[1] = NEVER
+            need(mut g.book, p, from)
+        }
+        'k' => {
+            let there: i32 = kit.max(walk_to(g.set, plan, mut d, p, d.crown_x, d.crown_up), d.crown_from)
+            write(mut g.book, p, there, there + ease, d.crown_x, d.crown_up, TAKES)
+            d.free[p] = there + ease
+            d.carry[p] = if p == KING { 0 } else { 2 }
+            need(mut g.book, p, there)
+        }
+        'o' | 'u' | 'v' | 'e' | 'f' | 'g' => {
+            let spot: u64 = match what {
+                'e' => 0
+                'f' => 1
+                'g' => 2
+                'o' => 3
+                'u' => 4
+                _ => 5
+            }
+            if g.set.spot_x[spot] < 0 {
+                g.book.is_good = 0
+                return
+            }
+            let there: i32 = walk_to(g.set, plan, mut d, p, g.set.spot_x[spot], g.set.spot_up[spot]) + ease
+            if spot < 3 {
+                // A cue is at a time that is easy to read from the bar.
+                let time: i32 = (there / 20 + 1) * 20
+                g.set.cues[spot] = Cue { part: p.to_i32() + 1, x: d.x[p], up: d.up[p], time, met: 0 }
+                write(mut g.book, p, time - 3, time + 3, d.x[p], d.up[p], STANDS)
+                d.free[p] = time + 3
+                return
+            }
+            write(mut g.book, p, there, there + ease / 2, d.x[p], d.up[p], if d.carry[p] > 0 { PUTS } else { STANDS })
+            d.free[p] = there + ease / 2
+            if d.carry[p] == 1 {
+                d.lamp_x = d.x[p]
+                d.lamp_up = d.up[p]
+                d.lit_from[d.up[p].to_u64()] = there + ease / 2
+                d.lit_need[d.up[p].to_u64()] = there
+            }
+            if d.carry[p] == 2 {
+                d.crown_x = d.x[p]
+                d.crown_up = d.up[p]
+                d.crown_from = there + ease / 2
+            }
+            d.carry[p] = 0
+        }
+        ')' => {
+            let up: u64 = d.up[p].to_u64()
+            let z: Zone = g.set.dark[up]
+            let is_right: bool = d.x[p] < z.x0 + 1
+            let there: i32 = walk_to(g.set, plan, mut d, p, if is_right { z.x0 - 6 } else { z.x1 + 6 }, up.to_i32())
+            let start: i32 = kit.max(there + ease / 2, d.lit_from[up])
+            write(mut g.book, p, start, start, d.x[p], up.to_i32(), STANDS)
+            d.free[p] = start
+            let end: i32 = walk_to(g.set, plan, mut d, p, if is_right { z.x1 + 6 } else { z.x0 - 6 }, up.to_i32()) + ease
+            write(mut g.book, p, end, end, d.x[p], up.to_i32(), STANDS)
+            d.free[p] = end
+            d.lit_need[up] = kit.max(d.lit_need[up], end)
+        }
+        '*' => {
+            let z: Zone = g.set.glow
+            let is_right: bool = d.x[p] < z.x0 + 1
+            let there: i32 = walk_to(g.set, plan, mut d, p, if is_right { z.x0 - 6 } else { z.x1 + 6 }, z.up) + ease / 2
+            let through: i32 = (z.x1 - z.x0 + 12) * plan.pace / 100 + ease
+            let start: i32 = if there + through < z.from { there } else { kit.max(there, z.until + 6) }
+            write(mut g.book, p, start, start, d.x[p], z.up, STANDS)
+            d.x[p] = if is_right { z.x1 + 6 } else { z.x0 - 6 }
+            d.free[p] = start + through
+            write(mut g.book, p, d.free[p], d.free[p], d.x[p], z.up, STANDS)
+        }
+        'i' | 'j' => {
+            let at: i32 = find(g.set, TALL, if what == 'i' { 0 } else { 1 })
+            if at < 0 {
+                g.book.is_good = 0
+                return
+            }
+            let one: Thing = g.set.things[at.to_u64()]
+            let from: i32 = d.free[p]
+            write(mut g.book, p, from, from + ease, d.x[p], d.up[p], LIGHTS)
+            // Which way she has to look.
+            g.book.stays[p * STAYS + (g.book.many[p] - 1).to_u64()].songs = if one.x < d.x[p] { -1 } else { 1 }
+            d.free[p] = from + ease
+            d.lit_from[one.up.to_u64()] = from + ease + 32
+            d.lit_need[one.up.to_u64()] = 0
+            need(mut g.book, p, from)
+        }
+        '~' => {
+            // Beside a rope the button would only pull it.
+            for one in g.set.things { if one.kind == ROPE && one.up == d.up[p] && kit.abs(one.x - d.x[p]) < 7 { let _ = walk_to(g.set, plan, mut d, p, d.x[p] + 8, d.up[p]) } }
+            let from: i32 = d.free[p]
+            write(mut g.book, p, from, from + ease, d.x[p], d.up[p], SINGS)
+            g.book.stays[p * STAYS + (g.book.many[p] - 1).to_u64()].songs = d.songs
+            d.songs -= 1
+            d.gift[p] = SONG - 10
+            need(mut g.book, p, from)
+        }
+        'm' => {
+            let there: i32 = walk_to(g.set, plan, mut d, p, g.set.mark_x[p], g.set.mark_up[p]) + ease
+            write(mut g.book, p, there, NEVER, d.x[p], d.up[p], STANDS)
+            d.free[p] = there
+            d.end = kit.max(d.end, there)
+        }
+        _ => { g.book.is_good = 0 }
+    }
+}
+
+/// Looks after every step whether everybody does what the book says.
+fn follow_book(mut g: Game) {
+    for p in 0..PARTS {
+        if is_on(g, p) && g.book.broke[p] == NEVER {
+            while g.book.now[p] < g.book.many[p] - 1 && g.t > g.book.stays[p * STAYS + g.book.now[p].to_u64()].until { g.book.now[p] += 1 }
+            let s: Stay = g.book.stays[p * STAYS + g.book.now[p].to_u64()]
+            let a: Actor = g.actors[p]
+            // After her song she is far away already.
+            let has_sung: bool = s.act == SINGS && g.songs < s.songs
+            if g.t >= s.from && g.t <= s.until && !has_sung {
+                let is_there: bool = kit.abs(a.x - s.x) <= 8 && a.mode == WALKS && (s.act == RIDES || a.up == s.up)
+                let is_done: bool = match s.act {
+                    1 => a.hold > 0 || g.t < s.from + 12
+                    2 => a.carry > 0 || a.crown > 0 || g.t < s.until
+                    3 => a.carry == 0 || g.t < s.until
+                    _ => true
+                }
+                if !is_there || !is_done { g.book.broke[p] = g.t }
+            }
+        }
+    }
+}

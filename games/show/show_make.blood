@@ -1,0 +1,575 @@
+// Scenes that nobody wrote by hand, from level 41 on. A scene is made by playing it: people come from the wings, somebody
+// opens a door for somebody else, a lamp goes through the dark, and wherever they are at the end, there are their marks.
+// So there is always a way to win it. Then the robot has to prove it, and a scene that is too easy is thrown away.
+//
+// The same level is always the same scene.
+
+namespace show
+
+/// The dice of a scene, and where everybody is while it is made. Rows of columns are bits: the lowest one is on the left.
+@derive(Default)
+struct Maker {
+    dice: u32
+    /// Columns where something stands already, on the stage and on the gallery.
+    taken: [u32; 2] = [0; 2]
+    col: [i32; 6] = [0; 6]
+    up: [i32; 6] = [0; 6]
+    /// How much somebody has done.
+    did: [i32; 6] = [0; 6]
+    /// Whether her lamp burns in the dark there, for good.
+    is_bright: [bool; 2] = [false; 2]
+}
+
+fn Maker.below(mut m: Maker, count: i32) -> i32 {
+    let s: u32 = m.dice
+    s = s ^ (s << 13)
+    s = s ^ (s >> 17)
+    s = s ^ (s << 5)
+    m.dice = s
+    ((s >> 8) % kit.max(count, 1).to_u32()).to_i32()
+}
+
+fn Maker.is(mut m: Maker, percent: i32) -> bool { m.below(100) < percent }
+
+fn bit_of(col: i32) -> u32 { if col < 0 || col > 23 { 0 } else { 1 << col.to_u32() } }
+
+fn say(mut s: Set, p: u64, what: u8) {
+    if s.acts_many + 2 > 120 { return }
+    s.acts[s.acts_many] = if p == HER { 'S' } else { '1' + p.to_u8() }
+    s.acts[s.acts_many + 1] = what
+    s.acts_many += 2
+}
+
+/// Where one can walk to from a place, when every door is shut, every bridge is up and all lamps are out. Without the
+/// lamp in the hand there are no ladders for `has_lamp`.
+fn reach(m: Maker, s: Set, col: i32, up: i32, has_lamp: bool) -> [u32; 2] {
+    let open: [u32; 2] = [0x7FFFFE, s.floor & 0x7FFFFE]
+    let ladders: u32 = 0
+    for one in s.things {
+        if one.kind == DOOR && one.up == 0 { open[0] = open[0] & (0xFFFFFFFF ^ bit_of(one.x >> 3)) }
+        if one.kind == LADDER && !has_lamp { ladders = ladders | bit_of(one.x >> 3) }
+    }
+    for z in s.dark {
+        if z.x1 > z.x0 && !has_lamp && !m.is_bright[z.up.to_u64()] { for c in (z.x0 >> 3) + 1..(z.x1 >> 3) { open[z.up.to_u64()] = open[z.up.to_u64()] & (0xFFFFFFFF ^ bit_of(c)) } }
+    }
+    if s.glow.x1 > s.glow.x0 { for c in (s.glow.x0 >> 3)..(s.glow.x1 >> 3) + 1 { open[s.glow.up.to_u64()] = open[s.glow.up.to_u64()] & (0xFFFFFFFF ^ bit_of(c)) } }
+    let all: [u32; 2] = [0; 2]
+    all[up.to_u64()] = bit_of(col)
+    for _ in 0..30 {
+        for k in 0..2 { all[k] = (all[k] | (all[k] << 1) | (all[k] >> 1)) & open[k] }
+        let both: u32 = (all[0] | all[1]) & ladders
+        all[0] = all[0] | (both & open[0])
+        all[1] = all[1] | (both & open[1])
+    }
+    all
+}
+
+/// A free column out of a row of bits, with nothing right beside it. -1 when there is none.
+fn pick(mut m: Maker, from: u32, taken: u32) -> i32 {
+    let near: u32 = taken | (taken << 1) | (taken >> 1)
+    let free: u32 = from & (0xFFFFFFFF ^ near) & 0x3FFFFC
+    let count: i32 = 0
+    for c in 0i32..24 { if free & bit_of(c) != 0 { count += 1 } }
+    if count == 0 { return -1 }
+    let left: i32 = m.below(count)
+    for c in 0i32..24 {
+        if free & bit_of(c) != 0 {
+            if left == 0 { return c }
+            left -= 1
+        }
+    }
+    -1
+}
+
+/// Puts a plate or a rope where somebody can reach it, and lets him go there.
+fn give_hold(mut m: Maker, mut s: Set, p: u64, link: i32, kind: i32) -> bool {
+    let wants_rope: bool = kind == ROPE
+    let all: [u32; 2] = reach(m, s, m.col[p], m.up[p], false)
+    let up: i32 = if all[1] != 0 && m.is(55) { 1 } else { if all[0] != 0 { 0 } else { 1 } }
+    let c: i32 = pick(mut m, all[up.to_u64()], m.taken[up.to_u64()])
+    if c < 0 { return false }
+    add(mut s, kind, c * 8 + 4, up, link)
+    m.taken[up.to_u64()] = m.taken[up.to_u64()] | bit_of(c)
+    say(mut s, p, (if wants_rope { 'p' } else { if kind == HEAVY { 'x' } else { 'a' } }) + link.to_u8())
+    m.col[p] = c
+    m.up[p] = up
+    m.did[p] += 1
+    true
+}
+
+/// Somebody who is not `but`. Whoever has done the least comes first.
+fn somebody(mut m: Maker, s: Set, but: u32) -> i32 {
+    let best: i32 = -1
+    let least: i32 = 999
+    let from: i32 = m.below(6)
+    for i in 0i32..6 {
+        let p: i32 = (i + from) % 6
+        if s.cast[p.to_u64()] != 0 && but & (1 << p.to_u32()) == 0 && m.did[p.to_u64()] < least {
+            least = m.did[p.to_u64()]
+            best = p
+        }
+    }
+    best
+}
+
+/// A door or a bridge: one or two go through, and somebody else holds it open for them.
+fn knot_door(mut m: Maker, mut s: Set, at: u64, what: i32) -> bool {
+    let door: Thing = s.things[at]
+    let link: i32 = door.link
+    let c: i32 = door.x >> 3
+    let up: u64 = door.up.to_u64()
+    let gone: u32 = 0
+    let want: i32 = 1 + m.below(2)
+    // Who can stand in front of it?
+    let list: [i32; 6] = [-1; 6]
+    let many: i32 = 0
+    for _ in 0i32..6 {
+        if many < want {
+            let p: i32 = somebody(mut m, s, gone)
+            if p >= 0 {
+                gone = gone | (1 << p.to_u32())
+                let all: [u32; 2] = reach(m, s, m.col[p.to_u64()], m.up[p.to_u64()], false)
+                if all[up] & (bit_of(c - 1) | bit_of(c + 1)) != 0 {
+                    list[many.to_u64()] = p
+                    many += 1
+                }
+            }
+        }
+    }
+    if many == 0 { return false }
+    let who: u32 = 0
+    for p in list { if p >= 0 { who = who | (1 << p.to_u32()) } }
+    let holder: i32 = somebody(mut m, s, who)
+    if holder < 0 { return false }
+    let is_heavy: bool = what == TWO
+    if !give_hold(mut m, mut s, holder.to_u64(), link, if is_heavy { HEAVY } else { if m.is(35) { ROPE } else { PLATE } }) { return false }
+    if is_heavy {
+        // A second one has to come to the same plate.
+        let h: u64 = holder.to_u64()
+        let other: i32 = somebody(mut m, s, who | (1 << holder.to_u32()))
+        if other < 0 { return false }
+        let o: u64 = other.to_u64()
+        let his: [u32; 2] = reach(m, s, m.col[o], m.up[o], false)
+        if his[m.up[h].to_u64()] & bit_of(m.col[h]) == 0 { return false }
+        m.col[o] = m.col[h]
+        m.up[o] = m.up[h]
+        m.did[o] += 1
+        say(mut s, o, 'x' + link.to_u8())
+    }
+    for p in list {
+        if p >= 0 {
+            let q: u64 = p.to_u64()
+            let all: [u32; 2] = reach(m, s, m.col[q], m.up[q], false)
+            let is_left: bool = all[up] & bit_of(c - 1) != 0
+            say(mut s, q, 'A' + link.to_u8())
+            m.col[q] = if is_left { c + 1 } else { c - 1 }
+            m.up[q] = up.to_i32()
+            m.did[q] += 1
+        }
+    }
+    true
+}
+
+/// The dark: somebody carries the lamp into the middle of it, the others go through, and he takes it along.
+fn knot_dark(mut m: Maker, mut s: Set, up: u64) -> bool {
+    let z: Zone = s.dark[up]
+    let left: i32 = z.x0 >> 3
+    let right: i32 = z.x1 >> 3
+    let first: i32 = -1
+    for _ in 0i32..6 {
+        if first < 0 {
+            let p: i32 = m.below(5)
+            if s.cast[p.to_u64()] != 0 {
+                let all: [u32; 2] = reach(m, s, m.col[p.to_u64()], m.up[p.to_u64()], false)
+                if all[up] & (bit_of(left) | bit_of(right)) != 0 { first = p }
+            }
+        }
+    }
+    if first < 0 { return false }
+    let p: u64 = first.to_u64()
+    let all: [u32; 2] = reach(m, s, m.col[p], m.up[p], false)
+    let is_left: bool = all[up] & bit_of(left) != 0
+    // The lamp stands on the same floor, where he can take it without a ladder.
+    let near: [u32; 2] = reach(m, s, if is_left { left } else { right }, up.to_i32(), true)
+    let c: i32 = pick(mut m, near[up] & all[up], m.taken[up])
+    if c < 0 { return false }
+    add(mut s, LAMP, c * 8 + 4, up.to_i32(), 0)
+    m.taken[up] = m.taken[up] | bit_of(c)
+    say(mut s, p, 'l')
+    let middle: i32 = (left + right) / 2
+    s.spot_x[4] = middle * 8 + 4
+    s.spot_up[4] = up.to_i32()
+    say(mut s, p, 'u')
+    let went: i32 = 0
+    for q in 0..PARTS {
+        if q != p && s.cast[q] != 0 {
+            let his: [u32; 2] = reach(m, s, m.col[q], m.up[q], false)
+            let from_left: bool = his[up] & bit_of(left) != 0
+            let from_right: bool = his[up] & bit_of(right) != 0
+            if (from_left || from_right) && (went == 0 || m.is(50)) {
+                // He comes to the edge first, and that has to be his side of it.
+                m.col[q] = if from_left { left } else { right }
+                m.up[q] = up.to_i32()
+                say(mut s, q, ')')
+                m.col[q] = if from_left { right } else { left }
+                m.did[q] += 1
+                went += 1
+            }
+        }
+    }
+    say(mut s, p, 'l')
+    m.col[p] = if is_left { right } else { left }
+    m.up[p] = up.to_i32()
+    m.did[p] += 2
+    // Where the lamp ends.
+    let after: [u32; 2] = reach(m, s, m.col[p], m.up[p], true)
+    let end: i32 = pick(mut m, after[up], m.taken[up])
+    if end < 0 { return false }
+    s.spot_x[LAMP_MARK] = end * 8 + 4
+    s.spot_up[LAMP_MARK] = up.to_i32()
+    say(mut s, p, 'o')
+    m.col[p] = end
+    m.taken[up] = m.taken[up] | bit_of(end)
+    went > 0
+}
+
+/// Her tall lamp stands in the dark. She lights it from where she is, and it burns until the end.
+fn knot_tall(mut m: Maker, mut s: Set, up: u64) -> bool {
+    let z: Zone = s.dark[up]
+    let middle: i32 = ((z.x0 + z.x1) / 2) >> 3
+    let all: [u32; 2] = reach(m, s, m.col[HER], m.up[HER], false)
+    let near: u32 = 0
+    for c in kit.max(middle - 12, 1)..kit.min(middle + 13, 23) { if c < z.x0 >> 3 || c > z.x1 >> 3 { near = near | bit_of(c) } }
+    let c: i32 = pick(mut m, all[up] & near, m.taken[up])
+    if c < 0 { return false }
+    add(mut s, TALL, middle * 8 + 4, up.to_i32(), 0)
+    // She stops at a place of her own first.
+    m.taken[up] = m.taken[up] | bit_of(c)
+    s.spot_x[5] = c * 8 + 4
+    s.spot_up[5] = up.to_i32()
+    say(mut s, HER, 'v')
+    say(mut s, HER, 'i')
+    m.col[HER] = c
+    m.up[HER] = up.to_i32()
+    m.did[HER] += 1
+    let went: i32 = 0
+    for q in 0..PARTS {
+        if q != HER && s.cast[q] != 0 && went < 2 {
+            let his: [u32; 2] = reach(m, s, m.col[q], m.up[q], false)
+            let left: i32 = z.x0 >> 3
+            let right: i32 = z.x1 >> 3
+            let from_left: bool = his[up] & bit_of(left) != 0
+            if from_left || his[up] & bit_of(right) != 0 {
+                say(mut s, q, ')')
+                m.col[q] = if from_left { right } else { left }
+                m.up[q] = up.to_i32()
+                m.did[q] += 1
+                went += 1
+            }
+        }
+    }
+    m.is_bright[up] = true
+    went > 0
+}
+
+/// She stands on a plate, sings, and walks through the door herself while everything holds still.
+fn knot_song(mut m: Maker, mut s: Set, at: u64) -> bool {
+    let door: Thing = s.things[at]
+    let c: i32 = door.x >> 3
+    let up: u64 = door.up.to_u64()
+    let all: [u32; 2] = reach(m, s, m.col[HER], m.up[HER], false)
+    let is_left: bool = all[up] & bit_of(c - 1) != 0
+    if !is_left && all[up] & bit_of(c + 1) == 0 { return false }
+    let near: u32 = 0
+    for k in 4i32..11 { near = near | bit_of(if is_left { c - k } else { c + k }) }
+    let to: i32 = pick(mut m, all[up] & near, m.taken[up])
+    if to < 0 { return false }
+    add(mut s, PLATE, to * 8 + 4, up.to_i32(), door.link)
+    m.taken[up] = m.taken[up] | bit_of(to)
+    s.songs = 1
+    say(mut s, HER, 'a' + door.link.to_u8())
+    say(mut s, HER, '~')
+    say(mut s, HER, 'A' + door.link.to_u8())
+    m.col[HER] = if is_left { c + 1 } else { c - 1 }
+    m.up[HER] = up.to_i32()
+    m.did[HER] += 2
+    true
+}
+
+/// The crown lies somewhere. The king takes it himself, or somebody brings it to where he can get it.
+fn knot_crown(mut m: Maker, mut s: Set) -> bool {
+    let his: [u32; 2] = reach(m, s, m.col[KING], m.up[KING], false)
+    let helper: i32 = somebody(mut m, s, (1 << KING.to_u32()) | (1 << HER.to_u32()))
+    if helper < 0 { return false }
+    let h: u64 = helper.to_u64()
+    let all: [u32; 2] = reach(m, s, m.col[h], m.up[h], false)
+    let up: u64 = if all[1] != 0 && m.is(50) { 1 } else { 0 }
+    let c: i32 = pick(mut m, all[up], m.taken[up])
+    if c < 0 { return false }
+    // Where the two meet. If he can get it alone, nobody has to help him.
+    let is_near: bool = his[up] & bit_of(c) != 0
+    add(mut s, CROWN, c * 8 + 4, up.to_i32(), 0)
+    m.taken[up] = m.taken[up] | bit_of(c)
+    if !is_near {
+        let floor: u64 = if his[0] & all[0] != 0 { 0 } else { 1 }
+        let to: i32 = pick(mut m, his[floor] & all[floor], m.taken[floor])
+        if to < 0 { return false }
+        s.spot_x[4] = to * 8 + 4
+        s.spot_up[4] = floor.to_i32()
+        m.taken[floor] = m.taken[floor] | bit_of(to)
+        say(mut s, h, 'k')
+        say(mut s, h, 'u')
+        m.col[h] = to
+        m.up[h] = floor.to_i32()
+        m.did[h] += 1
+        m.col[KING] = to
+        m.up[KING] = floor.to_i32()
+    } else {
+        m.col[KING] = c
+        m.up[KING] = up.to_i32()
+    }
+    say(mut s, KING, 'k')
+    m.did[KING] += 1
+    true
+}
+
+/// The lift: one gets on, another pulls the rope.
+fn knot_lift(mut m: Maker, mut s: Set, at: u64) -> bool {
+    let link: i32 = s.things[at].link
+    let c: i32 = s.things[at].x >> 3
+    let rider: i32 = somebody(mut m, s, 0)
+    if rider < 0 { return false }
+    let p: u64 = rider.to_u64()
+    let all: [u32; 2] = reach(m, s, m.col[p], m.up[p], false)
+    if all[0] & bit_of(c) == 0 { return false }
+    let holder: i32 = somebody(mut m, s, 1 << rider.to_u32())
+    if holder < 0 { return false }
+    say(mut s, p, 'w')
+    m.col[p] = c
+    m.up[p] = 0
+    if !give_hold(mut m, mut s, holder.to_u64(), link, ROPE) { return false }
+    say(mut s, p, 'W')
+    m.up[p] = 1
+    m.col[p] = if s.floor & bit_of(c + 1) != 0 { c + 1 } else { c - 1 }
+    m.did[p] += 1
+    true
+}
+
+/// Her light: whoever has to go past it waits until it goes out.
+fn knot_glow(mut m: Maker, mut s: Set) -> bool {
+    let up: u64 = s.glow.up.to_u64()
+    let left: i32 = (s.glow.x0 >> 3) - 1
+    let right: i32 = (s.glow.x1 >> 3) + 1
+    let went: i32 = 0
+    for q in 0..HER {
+        if s.cast[q] != 0 && went < 2 {
+            let his: [u32; 2] = reach(m, s, m.col[q], m.up[q], false)
+            let from_left: bool = his[up] & bit_of(left) != 0
+            let from_right: bool = his[up] & bit_of(right) != 0
+            if from_left || from_right {
+                m.col[q] = if from_left { left } else { right }
+                m.up[q] = up.to_i32()
+                say(mut s, q, '*')
+                m.col[q] = if from_left { right } else { left }
+                m.did[q] += 1
+                went += 1
+            }
+        }
+    }
+    went > 0
+}
+
+/// What a scene asks for, in the order in which it is laid out.
+const DOORS: i32 = 1
+const TWO: i32 = 2
+const SONGS: i32 = 3
+const LIFTS: i32 = 4
+const NIGHT: i32 = 5
+const HER_LAMP: i32 = 6
+const GLOW: i32 = 7
+const CROWNS: i32 = 8
+
+/// Finds a place for one of them on the empty stage. False when there is none.
+fn lay_out(mut m: Maker, mut g: Game, what: i32, link: i32, mut at: u64) -> bool {
+    let is_high: bool = g.set.floor != 0 && m.is(40)
+    let up: u64 = if is_high { 1 } else { 0 }
+    let floor: u32 = if is_high { g.set.floor } else { 0x7FFFFE }
+    match what {
+        1 | 2 | 3 => {
+            // A door has two free columns on both sides.
+            let row: u32 = if is_high { floor & (floor << 1) & (floor >> 1) & (floor << 2) & (floor >> 2) } else { 0x0FFFF0 }
+            let c: i32 = pick(mut m, row, m.taken[up])
+            if c < 0 || link >= LINKS.to_i32() { return false }
+            if is_high { g.set.floor = g.set.floor & (0xFFFFFFFF ^ bit_of(c)) }
+            at = g.set.many
+            add(mut g.set, DOOR, c * 8 + 4, up.to_i32(), link)
+            m.taken[up] = m.taken[up] | bit_of(c)
+            true
+        }
+        4 => {
+            let c: i32 = pick(mut m, g.set.floor, m.taken[0] | m.taken[1])
+            if c < 0 || link >= LINKS.to_i32() { return false }
+            g.set.floor = g.set.floor & (0xFFFFFFFF ^ bit_of(c))
+            at = g.set.many
+            add(mut g.set, LIFT, c * 8 + 4, 0, link)
+            for k in 0..2 { m.taken[k] = m.taken[k] | bit_of(c) }
+            true
+        }
+        5 | 6 | 7 => {
+            let long: i32 = if what == GLOW { 3 } else { 5 + m.below(3) }
+            let c: i32 = 4 + m.below(16 - long)
+            let range: u32 = 0
+            for k in c..c + long + 1 { range = range | bit_of(k) }
+            if floor & range != range || m.taken[up] & range != 0 { return false }
+            m.taken[up] = m.taken[up] | range
+            let z: Zone = Zone { x0: c * 8 + 4, x1: (c + long) * 8 + 4, up: up.to_i32(), from: 0, until: 0 }
+            at = up
+            if what == GLOW {
+                z.until = 160 + m.below(12) * 20
+                g.set.glow = z
+            } else {
+                g.set.dark[up] = z
+            }
+            true
+        }
+        _ => true
+    }
+}
+
+fn lay_somewhere(mut m: Maker, mut g: Game, what: i32, link: i32, mut at: u64) -> bool {
+    for _ in 0..8 { if lay_out(mut m, mut g, what, link, mut at) { return true } }
+    false
+}
+
+/// Makes the scene of a level. False when nothing came of it.
+fn make(mut g: Game) -> bool {
+    let m: Maker = Maker.default()
+    let level: i32 = g.level()
+    m.dice = kit.hash(level * 733 + g.draft * 29 + 5) * 40503 + kit.hash(g.draft * 977 + level) + 1
+    for _ in 0..4 { let _ = m.below(9) }
+    let is_her: bool = g.plan.wants & (bit_of(SONGS) | bit_of(HER_LAMP)) != 0
+    // The gallery, with a ladder or two.
+    if m.is(85) || g.plan.wants & bit_of(LIFTS) != 0 {
+        let left: i32 = 2 + m.below(6)
+        let right: i32 = 21 - m.below(6)
+        for c in left..right + 1 { g.set.floor = g.set.floor | bit_of(c) }
+        for i in 0i32..1 + m.below(2) {
+            let c: i32 = pick(mut m, g.set.floor & (if i == 0 { 0x000FFF } else { 0xFFF000 }), m.taken[0])
+            if c > 0 {
+                add(mut g.set, LADDER, c * 8 + 4, 0, 0)
+                for k in 0..2 { m.taken[k] = m.taken[k] | bit_of(c) }
+            }
+        }
+    }
+    // Who comes from where.
+    for p in 0..PARTS {
+        if p < g.plan.cast.to_u64() || (p == HER && is_her) {
+            let side: i32 = 1 + m.below(2)
+            g.set.cast[p] = side
+            m.col[p] = if side == 1 { 1 } else { 22 }
+        }
+    }
+    // What is in the way: everything that the level wants, and doors.
+    let kinds: [i32; 8] = [0; 8]
+    let places: [u64; 8] = [0; 8]
+    let many: u64 = 0
+    let links: i32 = 0
+    for what in 2i32..9 {
+        if g.plan.wants & bit_of(what) != 0 && many < 8 {
+            if !lay_somewhere(mut m, mut g, what, links, mut places[many]) { return false }
+            if what <= LIFTS { links += 1 }
+            kinds[many] = what
+            many += 1
+        }
+    }
+    while many < g.plan.knots.to_u64() && links < LINKS.to_i32() {
+        if !lay_somewhere(mut m, mut g, DOORS, links, mut places[many]) { return false }
+        links += 1
+        kinds[many] = DOORS
+        many += 1
+    }
+    // Now they play it, in any order that works.
+    let left: u64 = many
+    for _ in 0..40 {
+        let i: u64 = m.below(many.to_i32()).to_u64()
+        if kinds[i] > 0 {
+            let before: u64 = g.set.acts_many
+            let things: u64 = g.set.many
+            let is_done: bool = match kinds[i] {
+                1 | 2 => knot_door(mut m, mut g.set, places[i], kinds[i])
+                3 => knot_song(mut m, mut g.set, places[i])
+                4 => knot_lift(mut m, mut g.set, places[i])
+                5 => knot_dark(mut m, mut g.set, places[i])
+                6 => knot_tall(mut m, mut g.set, places[i])
+                7 => knot_glow(mut m, mut g.set)
+                _ => knot_crown(mut m, mut g.set)
+            }
+            if is_done {
+                kinds[i] = 0
+                left -= 1
+            } else {
+                // Half a knot spoils the scene.
+                if g.set.acts_many != before || g.set.many != things { return false }
+            }
+        }
+    }
+    if left > 0 { return false }
+    if g.plan.wants & bit_of(CUES_IN) != 0 && !add_cues(mut m, mut g.set) { return false }
+    // Their marks.
+    for p in 0..PARTS {
+        if g.set.cast[p] != 0 {
+            if m.did[p] == 0 { return false }
+            let all: [u32; 2] = reach(m, g.set, m.col[p], m.up[p], false)
+            let up: u64 = if all[1] != 0 && (all[0] == 0 || m.is(40)) { 1 } else { 0 }
+            let c: i32 = pick(mut m, all[up], m.taken[up])
+            // Her place is in her light, when it burns.
+            if p == HER && g.set.glow.x1 > g.set.glow.x0 && g.set.glow.up == 0 && all[0] & bit_of((g.set.glow.x0 >> 3) - 1) != 0 {
+                up = 0
+                c = (g.set.glow.x0 >> 3) + 1
+            }
+            if c < 0 { return false }
+            g.set.mark_x[p] = c * 8 + 4
+            g.set.mark_up[p] = up.to_i32()
+            m.taken[up] = m.taken[up] | bit_of(c)
+            say(mut g.set, p, 'm')
+        }
+    }
+    if g.plan.wants & bit_of(NARROW) != 0 && !make_narrow(mut m, mut g.set) { return false }
+    true
+}
+
+/// Two people have a cue before they go to their marks.
+fn add_cues(mut m: Maker, mut s: Set) -> bool {
+    let but: u32 = 0
+    for i in 0..2 {
+        let p: i32 = somebody(mut m, s, but)
+        if p < 0 { return false }
+        but = but | (1 << p.to_u32())
+        let q: u64 = p.to_u64()
+        let all: [u32; 2] = reach(m, s, m.col[q], m.up[q], false)
+        let up: u64 = if all[1] != 0 && m.is(50) { 1 } else { 0 }
+        let c: i32 = pick(mut m, all[up], m.taken[up])
+        if c < 0 { return false }
+        s.spot_x[i] = c * 8 + 4
+        s.spot_up[i] = up.to_i32()
+        m.taken[up] = m.taken[up] | bit_of(c)
+        m.col[q] = c
+        m.up[q] = up.to_i32()
+        say(mut s, q, if i == 0 { 'e' } else { 'f' })
+    }
+    true
+}
+
+/// A piece of the gallery becomes so narrow that nobody can pass anybody on it.
+fn make_narrow(mut m: Maker, mut s: Set) -> bool {
+    let best: i32 = -1
+    let long: i32 = 5
+    for c in 2i32..17 {
+        let range: u32 = 0
+        for k in c..c + long + 1 { range = range | bit_of(k) }
+        if s.floor & range == range && m.taken[1] & range == 0 && (best < 0 || m.is(40)) { best = c }
+    }
+    if best < 0 { return false }
+    s.narrow = Zone { x0: best * 8, x1: (best + long) * 8 + 8, up: 1, from: 0, until: 0 }
+    true
+}

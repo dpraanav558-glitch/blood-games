@@ -1,0 +1,488 @@
+// One-Man Show: Vasant has swept the stage of an old theatre for thirty-one years, and plays the last play alone.
+//
+// One scene needs several parts at once. You play the first part, the time goes back, and you play the next one while
+// the first Vasant does again exactly what you did. What is kept is not the way he went but the buttons that were down:
+// so if a door is shut that was open before, he walks against it, and everybody can see what went wrong.
+//
+// A scene is won when the time is up and everybody stands on his mark. Every run burns one of the bulbs over the stage.
+//
+// Places are steps of the grid. The stage is 24 columns of 8 steps, and a gallery runs 44 steps above it. The rules are
+// here, show_stage.blood has the people and the things on the stage, show_scenes.blood the scenes, show_book.blood the
+// prompt book with who has to be where and when, and show_make.blood the scenes that nobody wrote by hand.
+
+namespace show
+
+const PARTS: u64 = 6
+/// The part that he does not want to play: Sulabha's.
+const HER: u64 = 5
+/// How high the gallery is.
+const STOREY: i32 = 44
+/// The most steps that a scene can have, and how many buttons one part can keep. A song costs no time of the scene.
+const LONGEST: i32 = 1200
+const TAPE: u64 = 1440
+/// Where everybody is, noted down every 8 steps, so that the time can be seen going back.
+const NOTED: i32 = 8
+const TRAIL: u64 = 152
+
+// What is going on.
+const OPENS: i32 = 0
+/// Somebody stands in the wing. The time begins with the first step.
+const READY: i32 = 1
+const RUNS: i32 = 2
+/// The time of the scene is up, and one sees who stands right.
+const TOLD: i32 = 3
+const GOES_BACK: i32 = 4
+const FALLS: i32 = 5
+/// Behind the curtain somebody builds the next scene.
+const BUILDS: i32 = 6
+const DARK: i32 = 7
+
+const OPENING: i32 = 44
+const TELLING: i32 = 64
+const REWIND: i32 = 44
+const FALLING: i32 = 120
+/// How long the one who claps is heard, after the last scene of the story.
+const CLAPPING: i32 = 420
+const GOING_DARK: i32 = 90
+/// A run that is broken off before this costs no bulb.
+const FREE: i32 = 100
+/// How long a song holds everybody else.
+const SONG: i32 = 120
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+    phase: i32
+    /// Steps in this phase.
+    clock: i32
+    /// The part that is played now.
+    now: i32
+    /// The time of the scene, and when the curtain falls.
+    t: i32
+    long: i32
+    /// Steps since a button was down.
+    idle: i32
+    bulbs: i32
+    bulbs_all: i32
+    /// 1 when somebody stood in her light: then the scene stops.
+    spoilt: i32
+    is_won: i32
+    /// Steps that the song still holds everybody.
+    song: i32
+    songs: i32
+    /// Counts down while he shakes his head: he will not play her.
+    refused: i32
+    /// Which try of making a scene this is. See show_make.blood.
+    draft: i32
+    /// 1 while the book is tried out, without anybody seeing it.
+    is_trial: i32
+    set: Set
+    book: Book
+    actors: [Actor; 6] = [no_actor(); 6]
+    /// Whether a part has been played, how many buttons it has kept, and how many of them were used in this run.
+    played: [i32; 6] = [0; 6]
+    kept: [i32; 6] = [0; 6]
+    used: [i32; 6] = [0; 6]
+    tape: [u8; 8640] = [0; 8640]
+    trail: [u8; 1824] = [0; 1824]
+}
+
+fn no_actor() -> Actor { Actor.default() }
+
+fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
+
+fn go(mut g: Game, phase: i32) {
+    g.phase = phase
+    g.clock = 0
+}
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(8)
+    g.points.start()
+    g.head.mark = g.head.level
+    g.now = 0
+    g.refused = 0
+    g.draft = 0
+    g.is_won = 0
+    g.phase = READY
+    g.clock = 0
+    g.idle = 0
+    for b in mut g.tape { b = 0 }
+    for b in mut g.trail { b = 0 }
+    build(mut g)
+    // What stands on stage at the very beginning has to be right at once.
+    while !prove(mut g) { build(mut g) }
+    first_night(mut g)
+    go(mut g, OPENS)
+}
+
+/// The next scene stands on the stage, and nobody has played anything yet.
+fn first_night(mut g: Game) {
+    g.bulbs_all = g.plan.bulbs + g.book.runs + (if g.head.help == 1 { 2 } else { 0 })
+    g.bulbs = g.bulbs_all
+    g.now = 0
+    g.is_won = 0
+    g.draft = 0
+    let is_last: bool = g.level() == LAST
+    for p in 0..PARTS {
+        // On the closing night the others know their parts. Only hers is missing.
+        let is_known: bool = is_last && p != HER && g.set.cast[p] != 0
+        if !is_known {
+            g.played[p] = 0
+            g.kept[p] = 0
+        }
+        g.book.slip[p] = NEVER
+    }
+    if is_last {
+        g.now = HER.to_i32()
+        g.bulbs_all = g.plan.bulbs + 2
+        g.bulbs = g.bulbs_all
+    }
+    places(mut g)
+}
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    g.sparks.step()
+    g.points.step()
+    g.clock += 1
+    g.refused = kit.max(g.refused - 1, 0)
+    g.head.tempo = if g.phase == RUNS && g.long - g.t < 180 { 112 } else { 100 }
+    match g.phase {
+        0 => { if g.clock >= OPENING { go(mut g, READY) } }
+        1 => wait_in_wing(mut g)
+        2 => play(mut g)
+        3 => { if g.clock >= TELLING || (g.clock > 12 && g.head.is_pressed(kit.FIRE)) { rewind(mut g) } }
+        4 => { if g.clock >= REWIND { next_part(mut g) } }
+        5 => fall(mut g)
+        6 => {
+            // One draft in a step, so that nobody has to wait for it.
+            if g.clock > 1 {
+                build(mut g)
+                if prove(mut g) {
+                    first_night(mut g)
+                    go(mut g, OPENS)
+                }
+            }
+        }
+        _ => {
+            if g.clock == GOING_DARK { g.head.over = 1 }
+            g.clock = kit.min(g.clock, GOING_DARK)
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------ Between runs
+
+/// Whether somebody is on stage: those who have a kept part, and the one who is played now.
+fn is_on(g: Game, p: u64) -> bool { g.set.cast[p] != 0 && (g.played[p] == 1 || p == g.now.to_u64()) }
+
+/// Whether a part can be chosen. Hers is on the list before he is ready to play it.
+fn is_free(g: Game, p: u64) -> bool { g.set.cast[p] != 0 && (g.level() != LAST || p == HER || g.is_trial == 1) }
+
+fn wait_in_wing(mut g: Game) {
+    if g.bulbs < 1 {
+        go(mut g, DARK)
+        g.head.say(kit.THUD, 40)
+        return
+    }
+    let way: i32 = if g.head.is_pressed(kit.DOWN) { 1 } else { if g.head.is_pressed(kit.UP) { -1 } else { 0 } }
+    if way != 0 {
+        choose(mut g, way)
+        return
+    }
+    if g.head.is_pressed(kit.TOUCH) && g.head.y >= 126 {
+        // A finger on one of the faces below the stage.
+        for p in 0..PARTS {
+            if is_free(g, p) && kit.abs(g.head.x - face_at(g, p) / 2) < 8 && g.now != p.to_i32() {
+                g.now = p.to_i32()
+                g.head.say(kit.TICK, 60)
+                places(mut g)
+            }
+        }
+        return
+    }
+    // A button that is still down from the run before does not begin the next one at once.
+    let wish: u32 = by_hand(g)
+    let starts: u32 = kit.LEFT | kit.RIGHT | kit.FIRE | kit.ALT
+    let is_fresh: bool = g.head.pressed & (starts | kit.TOUCH) != 0 || g.clock > 40
+    if (wish | (g.head.held & kit.ALT)) & starts == 0 || !is_fresh { return }
+    let p: u64 = g.now.to_u64()
+    g.played[p] = 1
+    g.kept[p] = 0
+    g.bulbs -= 1
+    go(mut g, RUNS)
+    start_run(mut g)
+    g.head.say(kit.NOTE, 72)
+    // The press that begins the time is not yet a part of the play.
+    g.actors[p].was = wish & kit.FIRE
+}
+
+/// The next one on the list, or the one before. He goes past her with a shake of his head as long as he does not dare.
+fn choose(mut g: Game, way: i32) {
+    let p: i32 = g.now
+    for _ in 0..PARTS {
+        p = kit.around(p + way, 6)
+        if p == HER.to_i32() && has_gap(g) {
+            g.refused = 50
+            g.head.say(kit.KNOCK, 44)
+        }
+        if is_free(g, p.to_u64()) { break }
+    }
+    if p != g.now {
+        g.now = p
+        g.head.say(kit.TICK, 60)
+        places(mut g)
+    }
+}
+
+/// Whether her light burns, and nobody plays her.
+fn has_gap(g: Game) -> bool { g.set.cast[HER] == 0 && g.set.glow.x1 > g.set.glow.x0 }
+
+fn rewind(mut g: Game) {
+    if g.is_won == 1 {
+        go(mut g, FALLS)
+    } else {
+        go(mut g, GOES_BACK)
+        g.head.say(kit.SWISH, 50)
+    }
+}
+
+/// After the time went back: a part that went well makes room for the next one that nobody has played yet, and when all
+/// have been played, for the first one that stood wrong.
+fn next_part(mut g: Game) {
+    let p: u64 = g.now.to_u64()
+    let went_well: bool = g.spoilt == 0 && g.t >= g.long && stands_right(g, p)
+    if went_well {
+        let next: i32 = -1
+        for q in 0..PARTS { if next < 0 && is_free(g, q) && g.played[q] == 0 { next = q.to_i32() } }
+        for q in 0..PARTS { if next < 0 && is_free(g, q) && !stands_right(g, q) { next = q.to_i32() } }
+        if next >= 0 { g.now = next }
+    }
+    places(mut g)
+    go(mut g, READY)
+}
+
+fn fall(mut g: Game) {
+    let is_last: bool = g.level() == LAST
+    let end: i32 = if is_last { CLAPPING } else { FALLING }
+    // Up in the balcony somebody claps, slowly. After that night she comes to every scene.
+    if g.level() >= LAST && g.clock > 70 {
+        let beat: i32 = if is_last { 46 } else { 14 }
+        if (g.clock - 70) % beat == 0 && g.clock < end - 20 { g.head.say(kit.KNOCK, 86) }
+    }
+    if g.clock < end { return }
+    g.head.level = kit.min(g.level() + 1, 9999).to_u32()
+    g.head.mark = g.head.level
+    go(mut g, BUILDS)
+}
+
+// ------------------------------------------------------------------------------------------------------------------- A run
+
+/// Everything stands where it stands before the first step.
+fn places(mut g: Game) {
+    g.t = 0
+    g.idle = 0
+    g.spoilt = 0
+    g.song = 0
+    g.songs = g.set.songs
+    reset(mut g.set)
+    for p in 0..PARTS {
+        g.used[p] = 0
+        g.actors[p] = in_wing(g.set.cast[p])
+        g.book.now[p] = 0
+        g.book.broke[p] = NEVER
+    }
+}
+
+fn start_run(mut g: Game) {
+    places(mut g)
+    note_places(mut g)
+}
+
+/// What the player wants the actor to do. A finger or a mouse button on the stage calls him to that place.
+fn by_hand(g: Game) -> u32 {
+    let held: u32 = g.head.held & 31
+    if !g.head.is_held(kit.TOUCH) || g.head.y >= 126 { return held }
+    let a: Actor = g.actors[g.now.to_u64()]
+    let up: i32 = if g.head.y < 74 { 1 } else { 0 }
+    if a.mode == CLIMBS { return held | (if up == 1 { kit.UP } else { kit.DOWN }) }
+    if up != a.up {
+        let l: i32 = ladder_for(g.set, a.x, a.up, g.head.x)
+        if l >= 0 && kit.abs(l - g.head.x) < 40 {
+            if kit.abs(a.x - l) < 3 { return held | (if up == 1 { kit.UP } else { kit.DOWN }) }
+            return held | (if l > a.x { kit.RIGHT } else { kit.LEFT })
+        }
+    }
+    if kit.abs(g.head.x - a.x) < 4 { return held }
+    held | (if g.head.x > a.x { kit.RIGHT } else { kit.LEFT })
+}
+
+fn play(mut g: Game) {
+    if g.head.is_pressed(kit.ALT) && g.clock > 4 {
+        // Again: what was played so far stays, until somebody plays this part once more.
+        if g.t < FREE { g.bulbs += 1 }
+        g.is_won = 0
+        end_run(mut g)
+        go(mut g, GOES_BACK)
+        g.head.say(kit.SWISH, 50)
+        return
+    }
+    let wish: u32 = by_hand(g)
+    g.idle = if wish != 0 { 0 } else { g.idle + 1 }
+    let p: u64 = g.now.to_u64()
+    // Nobody has to wait for the end when he stands on his mark: then the time goes faster.
+    let is_waiting: bool = g.idle > 50 && g.song == 0 && is_on_mark(g, p) && g.t > last_cue(g, p)
+    let times: i32 = if is_waiting { if is_everybody_on(g) { 2 } else { 4 } } else { 1 }
+    for _ in 0..times {
+        if g.t < g.long && g.spoilt == 0 { run_step(mut g, wish) }
+    }
+    if g.spoilt == 1 {
+        g.is_won = 0
+        end_run(mut g)
+        g.head.say(kit.BAD, 50)
+        go(mut g, TOLD)
+        return
+    }
+    if g.t >= g.long { verdict(mut g) }
+}
+
+fn is_everybody_on(g: Game) -> bool {
+    for p in 0..PARTS { if g.set.cast[p] != 0 && g.played[p] == 0 { return false } }
+    true
+}
+
+/// One step of the scene: things move, and then everybody does what his buttons say.
+fn run_step(mut g: Game, wish: u32) {
+    let is_song: bool = g.song > 0
+    if !is_song { things_step(mut g) }
+    for p in 0..PARTS {
+        if is_on(g, p) && (!is_song || p == HER) {
+            let at: u64 = g.used[p].to_u64()
+            let b: u32 = 0
+            if p == g.now.to_u64() {
+                b = wish
+                if at < TAPE {
+                    g.tape[p * TAPE + at] = wish.to_u8()
+                    g.kept[p] = g.used[p] + 1
+                }
+            } else {
+                if g.used[p] < g.kept[p] { b = g.tape[p * TAPE + at].to_u32() }
+            }
+            g.used[p] += 1
+            actor_step(mut g, p, b)
+        }
+    }
+    carry_all(mut g)
+    if is_song {
+        g.song -= 1
+        return
+    }
+    g.t += 1
+    if g.t % NOTED == 0 { note_places(mut g) }
+    look_at_cues(mut g)
+    follow_book(mut g)
+}
+
+fn note_places(mut g: Game) {
+    let at: u64 = (g.t / NOTED).to_u64()
+    if at >= TRAIL { return }
+    for p in 0..PARTS {
+        g.trail[(at * PARTS + p) * 2] = kit.clamp(g.actors[p].x, 0, 191).to_u8()
+        g.trail[(at * PARTS + p) * 2 + 1] = kit.clamp(g.actors[p].y, 0, 191).to_u8()
+    }
+}
+
+/// Whether somebody stands at a place.
+fn is_at(g: Game, p: u64, x: i32, up: i32) -> bool {
+    let a: Actor = g.actors[p]
+    a.mode == WALKS && a.up == up && a.y == up * STOREY && kit.abs(a.x - x) <= 6
+}
+
+fn is_on_mark(g: Game, p: u64) -> bool { is_at(g, p, g.set.mark_x[p], g.set.mark_up[p]) }
+
+/// The time of the last cue that somebody has before the end.
+fn last_cue(g: Game, p: u64) -> i32 {
+    let last: i32 = 0
+    for c in g.set.cues { if c.part == p.to_i32() + 1 { last = kit.max(last, c.time) } }
+    last
+}
+
+fn look_at_cues(mut g: Game) {
+    for i in 0..CUES {
+        let c: Cue = g.set.cues[i]
+        if c.part > 0 && c.time == g.t && is_on(g, (c.part - 1).to_u64()) {
+            if is_at(g, (c.part - 1).to_u64(), c.x, c.up) {
+                g.set.cues[i].met = 1
+                g.head.say(kit.NOTE, 76 + i.to_i32() * 3)
+                g.sparks.burst(mut g.head, c.x, 100 - c.up * STOREY, 8, 200, 'z')
+            } else {
+                g.set.cues[i].met = 2
+                if c.part - 1 == g.now { g.head.say(kit.BAD, 55) }
+            }
+        }
+    }
+}
+
+/// Whether a part has met everything that it has to meet in this run.
+fn stands_right(g: Game, p: u64) -> bool {
+    if !is_on(g, p) { return false }
+    for c in g.set.cues { if c.part == p.to_i32() + 1 && c.met != 1 { return false } }
+    if !is_on_mark(g, p) { return false }
+    // The king is no king without his crown.
+    if p == KING && has_crown(g.set) && !wears_crown(g, p) { return false }
+    true
+}
+
+/// Whether the lamp stands where it has to, when there is one with a mark.
+fn lamp_stands_right(g: Game) -> bool {
+    if g.set.spot_x[LAMP_MARK] < 0 { return true }
+    for thing in g.set.things {
+        if thing.kind == LAMP && thing.up == g.set.spot_up[LAMP_MARK] && kit.abs(thing.x - g.set.spot_x[LAMP_MARK]) <= 8 { return true }
+    }
+    false
+}
+
+fn is_all_right(g: Game) -> bool {
+    if !lamp_stands_right(g) { return false }
+    for p in 0..PARTS { if g.set.cast[p] != 0 && !stands_right(g, p) { return false } }
+    true
+}
+
+/// Notes down for every part when it left the book in this run.
+fn end_run(mut g: Game) {
+    let is_whole: bool = g.t >= g.long
+    for p in 0..PARTS {
+        if is_on(g, p) {
+            let broke: i32 = g.book.broke[p]
+            if p == g.now.to_u64() && !is_whole { broke = kit.min(broke, g.t) }
+            if is_whole || broke != NEVER { g.book.slip[p] = broke }
+        }
+    }
+}
+
+/// The curtain wants to fall. Does everybody stand right?
+fn verdict(mut g: Game) {
+    let all: bool = is_all_right(g)
+    end_run(mut g)
+    g.is_won = if all { 1 } else { 0 }
+    if all {
+        let won: i32 = 50 + g.level() * 10 + g.bulbs * (10 + g.level())
+        g.head.score += won.to_u32()
+        g.points.show(96, 60, won, 'z')
+        g.head.say(kit.FANFARE, 64)
+        for p in 0..PARTS {
+            if g.set.cast[p] != 0 { g.sparks.burst(mut g.head, g.actors[p].x, 100 - g.actors[p].y, 5, 300, 'y') }
+        }
+    } else {
+        g.head.say(if stands_right(g, g.now.to_u64()) { kit.GOOD } else { kit.BAD }, 60)
+    }
+    go(mut g, TOLD)
+}
