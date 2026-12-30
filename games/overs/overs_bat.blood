@@ -1,0 +1,205 @@
+// Imran with the bat: every shot, moved by his bones. The hands hold the bat, so the arms follow from where the bat is, and the
+// bat is where the ball is when they meet.
+
+namespace overs
+
+/// How Imran stands in one moment.
+@derive(Copy, Default)
+@repr(C)
+struct Stance {
+    body: kit.Pose
+    /// Where the hands are, counted from the shoulder.
+    grip_x: i32
+    grip_y: i32
+    /// Where the bat points: 0 down, 64 to the right, 128 up, 192 to the left. It may go on beyond 256.
+    bat: i32
+    /// How far he has stepped to the right.
+    step: i32
+}
+
+pub const TALL: i32 = 100
+const FEET_X: i32 = 142
+const FEET_Y: i32 = 258
+
+fn body_of(lean: i32, near_leg: i32, near_foot: i32, far_leg: i32, far_foot: i32, up: i32, nod: i32) -> kit.Pose {
+    let p: kit.Pose = kit.Pose.default()
+    p.lean = lean
+    p.near_leg = near_leg
+    p.near_foot = near_foot
+    p.far_leg = far_leg
+    p.far_foot = far_foot
+    p.up = up
+    p.nod = nod
+    p
+}
+
+/// Waiting for the ball: the knees a little bent, the bat taps the ground.
+fn guard(time: i32) -> Stance {
+    let tap: i32 = if (time / 26) & 3 == 0 { (time % 26) / 4 } else { 0 }
+    Stance { body: body_of(20, 16, -16, 22, -10, -3, 2), grip_x: 17, grip_y: 24, bat: 12 + kit.min(tap, 6 - tap), step: 0 }
+}
+
+/// The bat is up and he waits for the moment.
+fn lifted() -> Stance { Stance { body: body_of(14, 10, -16, 20, -14, -3, 4), grip_x: 1, grip_y: 7, bat: 154, step: 0 } }
+
+/// The moment of the hit, for a ball at (`x`, `y`) in the picture.
+fn at_ball(shot: i32, x: i32, y: i32, is_loft: bool) -> Stance {
+    let s: Stance = match shot {
+        // Cut and late cut: back foot, bat flat to the right.
+        3 => Stance { body: body_of(16, 6, -12, 34, 6, -4, 6), grip_x: 0, grip_y: 0, bat: 74, step: 4 }
+        4 => Stance { body: body_of(26, 8, -14, 34, 0, -5, 4), grip_x: 0, grip_y: 0, bat: 46, step: 6 }
+        // Block: the front knee bends, the head over the ball.
+        5 => Stance { body: body_of(30, -20, -26, 40, -6, -6, 0), grip_x: 0, grip_y: 0, bat: 246, step: 10 }
+        // Sweep: down on one knee.
+        6 => Stance { body: body_of(20, 6, -66, 62, -4, -21, 2), grip_x: 0, grip_y: 0, bat: 44, step: 8 }
+        // Pull: the weight on the back foot, the bat swings flat.
+        7 => Stance { body: body_of(-2, 12, -8, 24, 10, -2, 6), grip_x: 0, grip_y: 0, bat: 78, step: 0 }
+        8 => Stance { body: body_of(14, -8, -18, 26, -8, -3, 2), grip_x: 0, grip_y: 0, bat: 262, step: 2 }
+        _ => Stance { body: body_of(if is_loft { 14 } else { 26 }, -18, -24, 38, -4, -5, 2), grip_x: 0, grip_y: 0, bat: 260, step: 12 }
+    }
+    // Step towards a ball that is far outside.
+    s.step += kit.clamp((x - 192) / 2, -8, 12)
+    let b: kit.Bones = kit.bones(FEET_X + s.step, FEET_Y, TALL, s.body, 1)
+    // The ball is on the blade, 32 dots below the hands.
+    let hold: i32 = 33
+    s.grip_x = x - kit.sin(s.bat) * hold / 256 - b.neck_x
+    s.grip_y = y - kit.cos(s.bat) * hold / 256 - (b.neck_y + 4)
+    let far: i32 = kit.length(s.grip_x, s.grip_y)
+    if far > 32 {
+        s.grip_x = s.grip_x * 32 / far
+        s.grip_y = s.grip_y * 32 / far
+    }
+    s
+}
+
+/// Where the swing ends.
+fn after(shot: i32, is_loft: bool) -> Stance {
+    match shot {
+        3 => Stance { body: body_of(8, 4, -10, 36, 4, -2, 8), grip_x: 27, grip_y: -4, bat: 116, step: 6 }
+        4 => Stance { body: body_of(24, 8, -14, 36, 0, -5, 0), grip_x: 26, grip_y: 16, bat: 24, step: 8 }
+        5 => Stance { body: body_of(30, -20, -26, 40, -6, -6, -2), grip_x: 22, grip_y: 20, bat: 248, step: 10 }
+        6 => Stance { body: body_of(2, 6, -66, 60, -4, -21, 8), grip_x: 6, grip_y: -6, bat: 176, step: 6 }
+        7 => Stance { body: body_of(-10, 8, -4, 28, 14, 0, 8), grip_x: 2, grip_y: -10, bat: 178, step: -2 }
+        8 => Stance { body: body_of(4, -6, -14, 26, -6, 0, 6), grip_x: 12, grip_y: -12, bat: 412, step: 2 }
+        0 => Stance { body: body_of(18, -14, -20, 34, -6, -4, 4), grip_x: 27, grip_y: 10, bat: 292, step: 10 }
+        _ => Stance { body: body_of(if is_loft { -10 } else { 6 }, -12, -18, 34, -6, 0, if is_loft { 22 } else { 8 }), grip_x: 16, grip_y: -22, bat: if is_loft { 424 } else { 404 }, step: 12 }
+    }
+}
+
+fn mix_stance(a: Stance, b: Stance, part: i32) -> Stance {
+    let t: i32 = kit.clamp(part, 0, 256)
+    Stance {
+        body: kit.between(a.body, b.body, t)
+        grip_x: a.grip_x + (b.grip_x - a.grip_x) * t / 256
+        grip_y: a.grip_y + (b.grip_y - a.grip_y) * t / 256
+        bat: a.bat + (b.bat - a.bat) * t / 256
+        step: a.step + (b.step - a.step) * t / 256
+    }
+}
+
+/// How Imran stands now.
+fn stance_of(g: Game) -> Stance {
+    let time: i32 = g.head.time.to_i32()
+    if g.swing_t > 0 {
+        let meet: Point = if g.mode == CLOSE || g.mode == AWAY { spot_near(g.met_x, g.met_h, g.met_z) } else { spot_near(g.d.aim_x, g.d.meet_h, MEET) }
+        if g.hit.quality == MISSED { meet = spot_near(g.d.aim_x + 14, g.d.meet_h + 30, MEET) }
+        let mid: Stance = at_ball(g.shot, meet.x, meet.y, g.is_loft == 1)
+        let end: Stance = after(g.shot, g.is_loft == 1)
+        let t: i32 = g.swing_t
+        if t <= SWING { return mix_stance(lifted(), mid, t * t * 256 / (SWING * SWING)) }
+        // Fast out of the hit, and then slower.
+        let on: i32 = kit.min(t - SWING, 14)
+        return mix_stance(mid, end, 256 - (14 - on) * (14 - on) * 256 / 196)
+    }
+    if g.mode == RUN_UP { return mix_stance(guard(time), lifted(), (g.t - g.long + 26) * 256 / 22) }
+    if g.mode == FLIGHT { return lifted() }
+    guard(time)
+}
+
+/// Bends an arm of two equal parts so that the hand is at (`x`, `y`) from the shoulder. The answer is both angles.
+fn arm_to(x: i32, y: i32, long: i32) -> Point {
+    let far: i32 = kit.min(kit.length(x, y), long * 2 - 1)
+    let to: i32 = kit.direction(y, x)
+    let bend: i32 = kit.direction(far, kit.root(long * long * 4 - far * far))
+    // The elbow hangs down.
+    Point { x: to - bend, y: to + bend }
+}
+
+/// Paints Imran and his bat. The answer is where his bones are.
+fn paint_imran(g: Game, mut pic: [u8]) {
+    let s: Stance = stance_of(g)
+    let x: i32 = FEET_X + s.step
+    let bare: kit.Bones = kit.bones(x, FEET_Y, TALL, s.body, 1)
+    let arm: i32 = TALL * 17 / 100
+    let top_y: i32 = bare.neck_y + TALL * 4 / 100
+    // One hand above the other on the handle.
+    let ux: i32 = kit.sin(s.bat)
+    let uy: i32 = kit.cos(s.bat)
+    let far: Point = arm_to(s.grip_x, s.grip_y, arm)
+    let near: Point = arm_to(s.grip_x + ux * 6 / 256, s.grip_y + uy * 6 / 256, arm)
+    let p: kit.Pose = s.body
+    p.far_arm = far.x
+    p.far_hand = far.y
+    p.near_arm = near.x
+    p.near_hand = near.y
+    long_shadow(mut pic, x + 4, FEET_Y, 34, 92)
+    let grip_x: i32 = bare.neck_x + s.grip_x
+    let grip_y: i32 = top_y + s.grip_y
+    let turn: i32 = s.bat & 255
+    // Over the shoulder the bat is behind him.
+    let is_behind: bool = turn > 124 && turn < 232
+    if is_behind { bat(mut pic, grip_x, grip_y, s.bat) }
+    let b: kit.Bones = body(mut pic, x, FEET_Y, TALL, imran(), p, 1, AWAY_FROM, kit.CALM, kit.RED, 1)
+    if !is_behind { bat(mut pic, grip_x, grip_y, s.bat) }
+    // The hands lie over the handle.
+    kit.disc(mut pic, b.far_hand_x, b.far_hand_y, 4, 'k')
+    kit.ball(mut pic, b.far_hand_x, b.far_hand_y, 3, kit.SKIN, 3)
+    kit.disc(mut pic, b.near_hand_x, b.near_hand_y, 4, 'k')
+    kit.ball(mut pic, b.near_hand_x, b.near_hand_y, 3, kit.SKIN, 4)
+}
+
+/// A bat, held at (`x`, `y`), that points where `turn` says.
+pub fn bat(mut pic: [u8], x: i32, y: i32, turn: i32) {
+    let ux: i32 = kit.sin(turn)
+    let uy: i32 = kit.cos(turn)
+    for pass in 0i32..2 {
+        let e: i32 = 1 - pass
+        // The blade is 9 dots wide. Its corners at the shoulder and at the toe are cut.
+        let blade: [i32; 16] = [
+            x + (ux * (12 - e) - uy * 2) / 256, y + (uy * (12 - e) + ux * 2) / 256
+            x + (ux * (12 - e) + uy * 2) / 256, y + (uy * (12 - e) - ux * 2) / 256
+            x + (ux * 15 + uy * (4 + e)) / 256, y + (uy * 15 - ux * (4 + e)) / 256
+            x + (ux * 45 + uy * (4 + e)) / 256, y + (uy * 45 - ux * (4 + e)) / 256
+            x + (ux * (48 + e) + uy * 2) / 256, y + (uy * (48 + e) - ux * 2) / 256
+            x + (ux * (48 + e) - uy * 2) / 256, y + (uy * (48 + e) + ux * 2) / 256
+            x + (ux * 45 - uy * (4 + e)) / 256, y + (uy * 45 + ux * (4 + e)) / 256
+            x + (ux * 15 - uy * (4 + e)) / 256, y + (uy * 15 + ux * (4 + e)) / 256,
+        ]
+        kit.shape_of(mut pic, blade, if pass == 0 { 'k' } else { kit.tone(kit.GOLD, 6) })
+    }
+    // The edge in the light, the grain, and tape around an old crack.
+    kit.line(mut pic, x + (ux * 15 + uy * 3) / 256, y + (uy * 15 - ux * 3) / 256, x + (ux * 45 + uy * 3) / 256, y + (uy * 45 - ux * 3) / 256, kit.tone(kit.WOOD, 5))
+    kit.line(mut pic, x + (ux * 15 + uy * 4) / 256, y + (uy * 15 - ux * 4) / 256, x + (ux * 45 + uy * 4) / 256, y + (uy * 45 - ux * 4) / 256, kit.tone(kit.WOOD, 4))
+    kit.line(mut pic, x + (ux * 16 - uy * 3) / 256, y + (uy * 16 + ux * 3) / 256, x + (ux * 44 - uy * 3) / 256, y + (uy * 44 + ux * 3) / 256, kit.tone(kit.GOLD, 7))
+    for i in 0i32..2 {
+        let at: i32 = 34 + i * 3
+        kit.line(mut pic, x + (ux * at - uy * 3) / 256, y + (uy * at + ux * 3) / 256, x + (ux * at + uy * 3) / 256, y + (uy * at - ux * 3) / 256, kit.tone(kit.RED, 4))
+    }
+    rod(mut pic, x - ux * 5 / 256, y - uy * 5 / 256, x + ux * 13 / 256, y + uy * 13 / 256, 2, 2, 'k')
+    tube(mut pic, x - ux * 4 / 256, y - uy * 4 / 256, x + ux * 12 / 256, y + uy * 12 / 256, 1, 1, kit.RED, 4)
+}
+
+/// The long shadow of somebody in the low sun: from the feet down to the right, every second dot.
+pub fn long_shadow(mut pic: [u8], x: i32, y: i32, long: i32, across: i32) {
+    for i in 0..long {
+        let half: i32 = 3 + kit.sin(i * 128 / long) * 5 / 256
+        let mid: i32 = x + across * i / (long * 2)
+        for col in mid - half..mid + half + 1 {
+            let row: i32 = y + i
+            if col >= 0 && col < kit.DOTS_WIDE && row >= 0 && row < kit.DOTS_HIGH {
+                let at: u64 = (row * kit.DOTS_WIDE + col).to_u64()
+                pic[at] = kit.shaded(pic[at], if (col + row) & 1 == 0 { -2 } else { -1 })
+            }
+        }
+    }
+}

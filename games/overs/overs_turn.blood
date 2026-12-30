@@ -1,0 +1,234 @@
+// What the other side does so that the match goes on.
+//
+// From the fourth over on, whoever plays well has some grace with them. Nobody says so: the fast bowler bowls slowly, the
+// umpire has seen something, somebody lets a ball through his legs, and Farida waits with the bails. And once in a match,
+// when it is nearly over, the ball is lost.
+
+namespace overs
+
+/// How they helped last, for the picture.
+pub const SLOW_BALL: i32 = 1
+pub const CALLED: i32 = 2
+pub const LET_THROUGH: i32 = 3
+pub const HELD_BAILS: i32 = 4
+pub const HID_BALL: i32 = 5
+
+/// The first over in which they help.
+pub const TURN: i32 = 4
+
+/// After an over that went on: the better it was, the more they like it.
+fn earn_grace(mut g: Game) {
+    if g.over_no + 1 < TURN { return }
+    let more: i32 = 1 + (if g.perfects >= 2 { 1 } else { 0 }) + (if g.made >= g.plan.target + 5 { 1 } else { 0 })
+    g.grace = kit.min(g.grace + more, 3)
+}
+
+fn help(mut g: Game, how: i32) {
+    g.grace -= 1
+    g.helped = how
+    g.helped_t = 130
+}
+
+fn can_help(g: Game) -> bool { g.over_no >= TURN && g.grace > 0 }
+
+/// Late in an over, with runs missing, the fast bowler bowls slowly.
+fn maybe_gift(mut g: Game, mut d: Delivery) {
+    if !can_help(g) || g.need <= 0 || g.left > 2 || g.need > g.left * 6 || g.head.chance(1, 4) { return }
+    d.fast = 128
+    d.swing = 0
+    d.turn = 0
+    d.jump = 62
+    d.kind = d.kind & 7
+    d.pitch_z = g.head.between(760, 1080)
+    d.aim_x = if g.open & 16 != 0 { 70 } else { if g.open & 4 != 0 { -58 } else { 6 } }
+    d.is_gift = 1
+    help(mut g, SLOW_BALL)
+}
+
+/// Somebody looks at the sky while the ball goes through his legs. The answer is who it is, or -1.
+fn maybe_miss(mut g: Game) -> i32 {
+    if !can_help(g) || g.need <= 0 || g.hit.quality < GOOD_HIT || g.hit.up > 9 || g.left > 4 { return -1 }
+    let c: Chase = chase(g.ball, g.team, g.plan, grip(g), -1)
+    if c.man < 2 || c.t > 110 || g.head.chance(1, 3) { return -1 }
+    let i: u64 = c.man.to_u64()
+    g.team[i].go(c.x, c.z, g.plan.run, g.plan.slow)
+    g.team[i].does = SKY
+    g.team[i].does_t = 0
+    help(mut g, LET_THROUGH)
+    c.man
+}
+
+/// The throw is there, and they are not. She could take the bails off.
+fn spares_him(mut g: Game) -> bool {
+    if !can_help(g) || g.throw_end != 0 { return false }
+    help(mut g, HELD_BAILS)
+    g.sign = NOT_OUT
+    g.sign_t = 60
+    // They come home, and she looks somewhere else.
+    g.run_on = 0
+    score_runs(mut g, 1)
+    g.team[KEEPER.to_u64()].does = SKY
+    g.team[KEEPER.to_u64()].does_t = 0
+    g.dead_t = 70
+    true
+}
+
+/// The last ball is gone, and a few runs are missing. The umpire has seen a foot over the line.
+fn maybe_no_ball(mut g: Game) -> bool {
+    if !can_help(g) || g.need > 7 { return false }
+    help(mut g, CALLED)
+    score_runs(mut g, 1)
+    g.got = 0
+    g.left = 1
+    g.bowled -= 1
+    wait(mut g, 92)
+    g.sign = NO_BALL
+    g.sign_t = 86
+    g.call = NO_BALL
+    g.call_t = 90
+    if g.need <= 0 { g.sign = NO_BALL }
+    true
+}
+
+/// One ball too few, and it is late. The captains meet in the middle and agree that the ball is lost.
+fn maybe_lost(mut g: Game) -> bool {
+    if g.over_no < TURN + 2 || g.is_lost_once == 1 || g.need > 4 { return false }
+    g.is_lost_once = 1
+    g.helped = HID_BALL
+    g.helped_t = 400
+    wait(mut g, 0)
+    g.mode = SEARCH
+    g.t = 0
+    g.long = 330
+    for i in 0i32..11 {
+        g.team[i.to_u64()].does = SEEK
+        g.team[i.to_u64()].go(g.head.between(-7000, 7000), g.head.between(-3000, 9000), 9, i * 4)
+        g.team[i.to_u64()].does = SEEK
+    }
+    true
+}
+
+fn search(mut g: Game) {
+    for i in 0i32..11 {
+        g.team[i.to_u64()].step()
+        if g.team[i.to_u64()].fast == 0 {
+            let x: i32 = kit.clamp(g.team[i.to_u64()].x + g.head.between(-1800, 1800), -8000, 8000)
+            let z: i32 = kit.clamp(g.team[i.to_u64()].z + g.head.between(-1800, 1800), -4000, 10000)
+            g.team[i.to_u64()].go(x, z, 9, g.head.between(10, 60))
+            g.team[i.to_u64()].does = SEEK
+        }
+    }
+    if g.t == 60 || g.t == 170 { g.head.say(kit.NOTE, 64) }
+    if g.t < g.long { return }
+    earn_grace(mut g)
+    begin_over(mut g, g.over_no + 1)
+    g.head.say(kit.GOOD, 0)
+}
+
+// --------------------------------------------------------------------------------------------------------------- Things that come
+
+/// A dog of the maidan that likes the ball.
+@derive(Copy, Default)
+@repr(C)
+pub struct Dog {
+    /// 0 not here, 1 comes, 2 has the ball, 3 goes home, 4 was here.
+    pub does: i32
+    pub t: i32
+    pub x: i32
+    pub z: i32
+    pub side: i32
+}
+
+pub fn Dog.is_on(d: Dog) -> bool { d.does > 0 && d.does < 4 }
+
+pub fn Dog.has_ball(d: Dog) -> bool { d.does == 2 }
+
+/// The dog was faster than the fielder.
+fn maybe_dog(mut g: Game) -> bool {
+    if g.events & DOG == 0 || g.dog.does != 0 || g.chase.is_catch == 1 { return false }
+    g.dog = Dog { does: 2, t: 0, x: g.chase.x, z: g.chase.z, side: 1 }
+    g.head.say(kit.NOTE, 84)
+    g.head.say(kit.PICK, 80)
+    // Everybody runs after it.
+    for i in 2i32..11 { g.team[i.to_u64()].go(g.dog.x, g.dog.z, g.plan.run, i * 3) }
+    true
+}
+
+const DOG_LONG: i32 = 290
+
+fn chase_dog(mut g: Game) {
+    g.dog.t += 1
+    let t: i32 = g.dog.t
+    if g.dog.does == 2 {
+        // Around in a big bow, and always a little faster than they are.
+        let turn: i32 = t * 5 / 4 + kit.direction(g.chase.x, g.chase.z - MIDDLE)
+        let to_x: i32 = kit.cos(turn) * 5200 / 256
+        let to_z: i32 = MIDDLE + kit.sin(turn) * 5000 / 256
+        let dx: i32 = to_x - g.dog.x
+        let dz: i32 = to_z - g.dog.z
+        let far: i32 = kit.max(kit.length(dx, dz), 1)
+        let fast: i32 = kit.min(far, 58)
+        g.dog.x += dx * fast / far
+        g.dog.z += dz * fast / far
+        if kit.abs(dx) > 30 { g.dog.side = kit.sign(dx) }
+        g.ball.x = g.dog.x * FINE
+        g.ball.z = g.dog.z * FINE
+        g.ball.h = 60 * FINE
+        for i in 2i32..11 {
+            let f: Fielder = g.team[i.to_u64()]
+            f.goal_x = g.dog.x
+            f.goal_z = g.dog.z
+            f.fast = g.plan.run
+            g.team[i.to_u64()] = f
+        }
+        if t > DOG_LONG {
+            // It drops the ball in front of the nearest one.
+            let best: i32 = 2
+            let near: i32 = 99999
+            for i in 2i32..11 {
+                let f: Fielder = g.team[i.to_u64()]
+                let away: i32 = kit.length(f.x - g.dog.x, f.z - g.dog.z)
+                if away < near {
+                    near = away
+                    best = i
+                }
+            }
+            g.chase.man = best
+            g.chase.x = g.dog.x
+            g.chase.z = g.dog.z
+            g.chase.is_dive = 0
+            g.chase.t = g.t + near / g.plan.run + 4
+            g.ball.vx = 0
+            g.ball.vz = 0
+            g.ball.vh = 0
+            g.ball.h = 0
+            g.team[best.to_u64()].go(g.dog.x, g.dog.z, g.plan.run, 0)
+            g.dog.does = 3
+            g.head.say(kit.NOTE, 79)
+        }
+        return
+    }
+    // Home to the tea stall.
+    g.dog.x += 60 * g.dog.side
+    if kit.abs(g.dog.x) > 11500 { g.dog.does = 4 }
+}
+
+/// Where the kite is: it hangs over the far rope and drifts from one side to the other.
+pub fn kite_x(t: i32) -> i32 { kit.sin(t / 5) * 9 * M / 256 + kit.sin(t / 2) * M / 256 }
+
+/// How high the kite is.
+pub const KITE_H: i32 = 3000
+const KITE_Z: i32 = 11600
+
+fn fly_kite(mut g: Game) {
+    if g.kite_t == 0 || g.kite_hit > 0 || g.held >= 0 { return }
+    let z: i32 = g.ball.at_z()
+    if z < KITE_Z - 700 || z > KITE_Z + 700 || g.ball.bounces > 0 { return }
+    if kit.abs(g.ball.at_x() - kite_x(g.kite_t)) < 900 && kit.abs(g.ball.at_h() - KITE_H) < 1700 {
+        g.kite_hit = g.t
+        g.sign = KITE_HIT
+        g.sign_t = 70
+        add(mut g, 100)
+        g.head.say(kit.PICK, 88)
+    }
+}

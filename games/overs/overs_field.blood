@@ -1,0 +1,241 @@
+// The fielders: where they stand, who of them gets to a ball, and what the throw is worth.
+
+namespace overs
+
+/// One of the eleven. The first is Farida behind the stumps, the second is the bowler.
+@derive(Copy, Default)
+@repr(C)
+pub struct Fielder {
+    pub x: i32
+    pub z: i32
+    pub home_x: i32
+    pub home_z: i32
+    pub goal_x: i32
+    pub goal_z: i32
+    /// 1/256 metre in a step. 0 stands still.
+    pub fast: i32
+    /// Steps until he starts.
+    pub wait: i32
+    /// How far he has run, for his legs.
+    pub ran: i32
+    /// What he does: see below.
+    pub does: i32
+    pub does_t: i32
+    /// Where he looks: 1 to the right.
+    pub side: i32
+}
+
+pub const STAND: i32 = 0
+pub const DIVE: i32 = 1
+pub const PICK_UP: i32 = 2
+pub const THROW: i32 = 3
+pub const CATCH: i32 = 4
+pub const CHEER: i32 = 5
+/// Lets the ball through and looks at the sky.
+pub const SKY: i32 = 6
+/// Looks for the ball in the grass.
+pub const SEEK: i32 = 7
+pub const APPEAL: i32 = 8
+
+pub const KEEPER: i32 = 0
+pub const BOWLER: i32 = 1
+pub const TEAM: u64 = 11
+
+pub fn no_fielder() -> Fielder { Fielder.default() }
+
+/// The seven ways of the shots, from the left side behind the batter around to the right one.
+pub const DOORS: [i32; 7] = [-98, -66, -34, 0, 34, 66, 100]
+/// Where a man stands who does not close a way: between two of them.
+const POSTS: [i32; 6] = [-82, -50, -17, 17, 50, 83]
+
+/// How far the rope is from the batter in a direction.
+pub fn rope_at(way: i32) -> i32 {
+    let far: i32 = 5000
+    let s: i32 = kit.sin(way)
+    let c: i32 = kit.cos(way)
+    while from_middle(s * far / 256, MEET + c * far / 256) < ROPE && far < 14000 { far += 64 }
+    far
+}
+
+/// Puts the eleven on the field: some ways to the rope are open, and the others are closed. `open` gets a bit for each open way.
+pub fn set_field(mut team: [Fielder], mut h: kit.Head, p: Plan, lefty: bool) -> i32 {
+    // The ways in another order every time. Whatever is open, one way on each side of the bat always is.
+    let order: [i32; 7] = [0, 1, 2, 3, 4, 5, 6]
+    h.mix(mut order)
+    let open: i32 = 0
+    let left: i32 = p.gaps
+    let left_side: i32 = [1i32, 2, 2, 1][h.below(4).to_u64()]
+    let right_side: i32 = [4i32, 5, 4, 3][h.below(4).to_u64()]
+    open = (1i32 << left_side) | (1i32 << right_side)
+    left -= 2
+    for d in order {
+        if left > 0 && open & (1i32 << d) == 0 {
+            open |= 1i32 << d
+            left -= 1
+        }
+    }
+    put(mut team, KEEPER, 190, -560)
+    put(mut team, BOWLER, if lefty { -170 } else { 180 }, 8200)
+    let next: i32 = 2
+    for d in 0i32..7 {
+        if open & (1i32 << d) == 0 {
+            // In the way, close enough to stop one run, some further out.
+            let way: i32 = DOORS[d.to_u64()] + h.between(-3, 3)
+            let far: i32 = if h.chance(1, 3) { rope_at(way) - h.between(700, 1500) } else { h.between(4100, 5400) }
+            put_at(mut team, next, way, far)
+            next += 1
+        }
+    }
+    for _ in 0..p.slips {
+        // Beside the keeper, a little behind her.
+        put(mut team, next, 520 + (next & 1) * 330, -900)
+        next += 1
+    }
+    // The others stand between the ways, some of them near, and look after two sides.
+    let from: i32 = h.below(6)
+    while next < 11 {
+        let post: i32 = POSTS[((from + next * 5) % 6).to_u64()]
+        let far: i32 = if next & 1 == 0 { h.between(3300, 4300) } else { rope_at(post) - h.between(500, 1000) }
+        put_at(mut team, next, post + h.between(-2, 2), far)
+        next += 1
+    }
+    open
+}
+
+priv fn put(mut team: [Fielder], i: i32, x: i32, z: i32) {
+    let m: Fielder = Fielder.default()
+    m.x = x
+    m.z = z
+    m.home_x = x
+    m.home_z = z
+    m.goal_x = x
+    m.goal_z = z
+    m.side = if x > 0 { -1 } else { 1 }
+    team[i.to_u64()] = m
+}
+
+priv fn put_at(mut team: [Fielder], i: i32, way: i32, far: i32) {
+    put(mut team, i, kit.sin(way) * far / 256, MEET + kit.cos(way) * far / 256)
+}
+
+/// One step of a man towards his goal.
+pub fn Fielder.step(mut m: Fielder) {
+    m.does_t += 1
+    if m.wait > 0 {
+        m.wait -= 1
+        return
+    }
+    if m.fast == 0 { return }
+    let dx: i32 = m.goal_x - m.x
+    let dz: i32 = m.goal_z - m.z
+    let away: i32 = kit.length(dx, dz)
+    if away <= m.fast {
+        m.x = m.goal_x
+        m.z = m.goal_z
+        m.fast = 0
+        return
+    }
+    m.x += dx * m.fast / away
+    m.z += dz * m.fast / away
+    m.ran += m.fast
+    if kit.abs(dx) > 40 { m.side = kit.sign(dx) }
+}
+
+pub fn Fielder.go(mut m: Fielder, x: i32, z: i32, fast: i32, wait: i32) {
+    m.goal_x = x
+    m.goal_z = z
+    m.fast = fast
+    m.wait = wait
+    m.does = STAND
+}
+
+// ------------------------------------------------------------------------------------------------------------------ The chase
+
+/// How far a man reaches while he runs, and when he throws himself.
+const REACH: i32 = 250
+const LONG_REACH: i32 = 620
+/// How high he reaches.
+const HIGH_REACH: i32 = 600
+
+/// Who gets the ball, where and when. `man` is -1 when it goes over the rope first.
+@derive(Copy, Default)
+@repr(C)
+pub struct Chase {
+    pub man: i32
+    pub t: i32
+    pub x: i32
+    pub z: i32
+    pub h: i32
+    pub is_catch: i32
+    pub is_dive: i32
+    /// 6 when the ball flies over the rope, 4 when it rolls.
+    pub rope: i32
+}
+
+/// Follows a ball ahead of the time and finds the first man who can be there. `without` is a man who lets it through, or -1.
+pub fn chase(ball: Ball, team: [Fielder], p: Plan, grip: i32, without: i32) -> Chase {
+    let b: Ball = ball
+    let dive: Chase = Chase { man: -1, t: 0, x: 0, z: 0, h: 0, is_catch: 0, is_dive: 1, rope: 0 }
+    for t in 1i32..900 {
+        b.roll(grip)
+        let x: i32 = b.at_x()
+        let z: i32 = b.at_z()
+        let high: i32 = b.at_h()
+        if from_middle(x, z) >= ROPE {
+            if dive.man >= 0 { return dive }
+            return Chase { man: -1, t, x, z, h: high, is_catch: 0, is_dive: 0, rope: if b.bounces == 0 { 6 } else { 4 } }
+        }
+        if high > HIGH_REACH { continue }
+        // Farida and the men beside her have seen where it goes, and everybody else has to look first.
+        for i in 0i32..11 {
+            if i == without { continue }
+            let m: Fielder = team[i.to_u64()]
+            let ready: i32 = if i == BOWLER { p.slow + 14 } else { p.slow }
+            let can: i32 = kit.max(t - ready, 0) * p.run
+            let far: i32 = can + LONG_REACH
+            let dx: i32 = x - m.x
+            let dz: i32 = z - m.z
+            if kit.abs(dx) > far || kit.abs(dz) > far { continue }
+            let away: i32 = kit.length(dx, dz)
+            let is_fast: bool = t < 14 && away < 700
+            // Nobody holds a ball that comes from the bat in a blink, but it may hit him.
+            if is_fast { continue }
+            if away <= can + REACH {
+                // Whoever would need long for the ball that lies still may as well dive before.
+                if dive.man >= 0 && t - dive.t > 20 { return dive }
+                return Chase { man: i, t, x, z, h: high, is_catch: if b.bounces == 0 && high > 20 { 1 } else { 0 }, is_dive: 0, rope: 0 }
+            }
+            if dive.man < 0 && away <= far && high < 330 {
+                dive.man = i
+                dive.t = t
+                dive.x = x
+                dive.z = z
+                dive.h = high
+                dive.is_catch = if b.bounces == 0 && high > 20 { 1 } else { 0 }
+            }
+        }
+    }
+    dive
+}
+
+// ------------------------------------------------------------------------------------------------------------------ The throw
+
+/// 1/256 metre in a step: 25 metres in a second.
+pub const THROW_SPEED: i32 = 107
+/// Steps more to get up after a dive.
+pub const GET_UP: i32 = 18
+
+/// The end that is nearer to a place: 0 for the batter's stumps, 1 for the bowler's.
+pub fn near_end(x: i32, z: i32) -> i32 { if z < MIDDLE { 0 } else { 1 } }
+
+pub fn end_z(end: i32) -> i32 { if end == 0 { 0 } else { PITCH } }
+
+/// Steps that a throw from there needs.
+pub fn throw_time(x: i32, z: i32) -> i32 { kit.max(kit.length(x, z - end_z(near_end(x, z))) / THROW_SPEED, 6) }
+
+/// From one crease to the other: 17.7 metres.
+pub const RUN_LONG: i32 = 4531
+/// 1/256 metre in a step of the two who run.
+pub const RUN_SPEED: i32 = 41
+/// Steps for one run, with the turn.
+pub const RUN_TIME: i32 = 115

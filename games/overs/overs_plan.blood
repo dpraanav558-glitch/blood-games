@@ -1,0 +1,114 @@
+// What makes an over hard, all of it in one place, and what comes in which over.
+
+namespace overs
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    /// So many runs, and there is another over.
+    pub target: i32
+    /// How fast a fast ball is and how much that changes, in tenths of a metre in a second.
+    pub fast: i32
+    pub spread: i32
+    /// How many steps too early or too late a well chosen shot may be: for a perfect hit, a good one and an edge.
+    pub perfect: i32
+    pub good: i32
+    pub edge: i32
+    /// How many balls of a hundred are yorkers, short ones, bouncers and slower ones.
+    pub yorkers: i32
+    pub shorts: i32
+    pub bouncers: i32
+    pub slower: i32
+    /// The most a ball curves in the air and turns off the ground, in 1/256 metre.
+    pub swing: i32
+    pub turn: i32
+    /// Into how many of the seven directions the way to the rope is open, and how many wait beside the keeper.
+    pub gaps: i32
+    pub slips: i32
+    /// The fielders: 1/256 metre in a step, steps before they start, and then catches that they hold and edges that fly, in percent.
+    pub run: i32
+    pub slow: i32
+    /// Steps to bend down for the ball.
+    pub bend: i32
+    pub hands: i32
+    pub carry: i32
+}
+
+/// A number that goes from `first` in the over `from` to `last` in the over `to`.
+priv fn way(over: i32, from: i32, to: i32, first: i32, last: i32) -> i32 {
+    first + (last - first) * (kit.clamp(over, from, to) - from) / (to - from)
+}
+
+const TARGETS: [i32; 12] = [2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 12, 13]
+
+pub fn plan(over: i32) -> Plan {
+    let n: i32 = kit.clamp(over, 1, kit.LEVELS)
+    Plan {
+        target: if n <= 12 { TARGETS[(n - 1).to_u64()] } else { kit.min(13 + (n - 12) / 2, 26) }
+        fast: way(n, 1, 14, 158, 268) + way(n, 14, 60, 0, 60)
+        spread: way(n, 1, 12, 6, 34)
+        perfect: if n <= 3 { 3 } else { 2 }
+        good: way(n, 1, 12, 8, 5)
+        edge: way(n, 1, 12, 14, 8)
+        yorkers: way(n, 3, 16, 0, 20)
+        shorts: way(n, 1, 8, 22, 30)
+        bouncers: way(n, 4, 16, 0, 16)
+        slower: if n < 3 { 0 } else { way(n, 3, 12, 22, 30) }
+        swing: way(n, 2, 14, 0, 60)
+        turn: way(n, 2, 14, 34, 120)
+        gaps: if n <= 2 { 4 } else { if n <= 12 { 3 } else { 2 } }
+        slips: if n <= 3 { 0 } else { if n <= 8 { 1 } else { 2 } }
+        run: way(n, 1, 20, 22, 30)
+        slow: way(n, 1, 20, 30, 10)
+        bend: way(n, 1, 16, 28, 12)
+        hands: way(n, 1, 18, 34, 94)
+        carry: way(n, 1, 18, 8, 64)
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------- Who bowls when
+
+/// Their fast bowler: a long run and a high arm.
+pub const FAST: i32 = 0
+/// The old man in the lungi: three steps and a flick of the wrist.
+pub const SPINNER: i32 = 1
+/// The tall boy who bowls with his left arm.
+pub const LEFTY: i32 = 2
+
+/// Who has the ball in an over.
+pub fn bowler_of(over: i32) -> i32 {
+    if over < 5 { return if over == 2 { SPINNER } else { FAST } }
+    match (over - 5) % 4 {
+        0 => LEFTY
+        1 => SPINNER
+        2 => FAST
+        _ => if over & 4 == 0 { LEFTY } else { FAST }
+    }
+}
+
+// What else may happen on the maidan in an over. Add them up.
+pub const TRAIN: i32 = 1
+pub const KITE: i32 = 2
+pub const DOG: i32 = 4
+pub const DRIZZLE: i32 = 8
+/// The lamps go on.
+pub const LAMPS: i32 = 16
+
+/// What comes along. The first eight overs bring one thing after the other, and then they come in another order in each game.
+pub fn events_of(over: i32, seed: i32) -> i32 {
+    match over {
+        1 => 0
+        2 => TRAIN
+        3 => KITE
+        4 => DOG
+        5 => TRAIN
+        6 => DRIZZLE
+        7 => LAMPS
+        8 => KITE
+        _ => {
+            let n: i32 = kit.hash(over * 31 + (seed & 1023)).to_i32()
+            let one: i32 = 1i32 << (n % 4)
+            if n & 64 == 0 { one | TRAIN } else { one }
+        }
+    }
+}

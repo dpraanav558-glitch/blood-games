@@ -1,0 +1,83 @@
+// The evening. Everything is painted in the light of the afternoon first, and then the whole picture goes over into the light
+// of the hour. Colours that are letters shine by themselves and stay as they are: the sky, the lamps, the ball, the signs.
+
+namespace overs
+
+/// What becomes of a colour: 0 in the afternoon, 1 when the sun is low, 2 at dusk, 3 at night.
+fn evening_of(c: u8, stage: i32) -> u8 {
+    if c < 128 || stage < 1 { return c }
+    let hue: i32 = kit.hue_of(c)
+    let s: i32 = c.to_i32() & 7
+    if stage == 1 {
+        // Low sun: walls and shadows get warm.
+        if hue == kit.STONE { return if s > 2 { kit.tone(kit.SAND, s) } else { kit.tone(kit.VIOLET, s) } }
+        if hue == kit.NIGHT { return kit.tone(kit.VIOLET, s) }
+        if hue == kit.LEAF && s > 4 { return kit.tone(kit.LEAF, s) }
+        return c
+    }
+    if stage == 2 {
+        if hue == kit.STONE { return kit.tone(kit.VIOLET, s - 1) }
+        if hue == kit.SAND { return if s > 5 { kit.tone(kit.VIOLET, s) } else { kit.tone(kit.WOOD, s) } }
+        if hue == kit.NIGHT { return kit.tone(kit.NIGHT, s - 1) }
+        if hue == kit.SKIN { return kit.tone(kit.SKIN, s) }
+        return kit.tone(hue, s - 1)
+    }
+    if hue == kit.STONE || hue == kit.SAND { return kit.tone(kit.NIGHT, if s > 5 { s } else { s - 1 }) }
+    if hue == kit.WOOD { return kit.tone(kit.NIGHT, s - 2) }
+    if hue == kit.LEAF { return kit.tone(kit.SEA, s - 2) }
+    if hue == kit.SKIN { return kit.tone(kit.SKIN, s - 1) }
+    if hue == kit.NIGHT { return kit.tone(kit.NIGHT, s - 1) }
+    kit.tone(hue, s - 2)
+}
+
+fn table_of(stage: i32) -> [u8; 256] {
+    let all: [u8; 256] = [0; 256]
+    for i in 0..256 { all[i] = evening_of(i.to_u8(), stage) }
+    all
+}
+
+/// How early each dot of a square of 4 by 4 goes over into the next light.
+const SOONER: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// Puts the light of the hour over the picture. `late` goes from 0 to 192, 64 for each stage. When the lamps are on, the light
+/// stays inside of an egg around (`x`, `y`).
+fn grade(mut pic: [u8], late: i32, lamps: i32, x: i32, y: i32, rx: i32, ry: i32) {
+    if late <= 0 { return }
+    let stage: i32 = kit.min(late / 64, 2)
+    let part: i32 = (late - stage * 64) / 4
+    let now: [u8; 256] = table_of(stage)
+    let next: [u8; 256] = table_of(stage + 1)
+    let lit: [u8; 256] = table_of(1)
+    let wide: i32 = kit.DOTS_WIDE
+    for row in 0i32..kit.DOTS_HIGH {
+        // The part of this row that the lamps reach.
+        let from: i32 = wide
+        let to: i32 = wide
+        if lamps > 0 && kit.abs(row - y) < ry {
+            let half: i32 = rx * kit.root((ry * ry - (row - y) * (row - y)) * 16) / (ry * 4)
+            from = kit.clamp(x - half, 0, wide)
+            to = kit.clamp(x + half, 0, wide)
+        }
+        let at: u64 = (row * wide).to_u64()
+        let four: i32 = (row & 3) * 4
+        for col in 0i32..wide {
+            let c: u8 = pic[at]
+            if c >= 128 {
+                let soon: i32 = SOONER[(four + (col & 3)).to_u64()].to_i32()
+                let is_lit: bool = col >= from + soon * 2 && col < to - soon * 2
+                pic[at] = if is_lit { lit[c.to_u64()] } else { if soon < part { next[c.to_u64()] } else { now[c.to_u64()] } }
+            }
+            at += 1
+        }
+    }
+}
+
+/// The colours of the sky, as letters: two for the rays, one for the edge between them and one for the sun.
+fn sky_of(late: i32) -> [u8; 4] {
+    if late < 40 { return b"yzaR" }
+    if late < 80 { return b"OaoR" }
+    if late < 112 { return b"poPR" }
+    if late < 150 { return b"JpAR" }
+    if late < 178 { return b"VJVE" }
+    b"nini"
+}

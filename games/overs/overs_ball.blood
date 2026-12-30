@@ -1,0 +1,213 @@
+// The ball, from the hand of the bowler to the end of its way over the grass.
+//
+// Places are metres times 256, and x goes to the right as the batter's friends behind the stumps see it, z from the batter's
+// stumps to the bowler's, and h up. The ball itself is kept sixteen times finer, so that a slow roll is smooth and still
+// the same on every computer. Speeds are for one step of 1/60 of a second.
+
+namespace overs
+
+/// A metre.
+pub const M: i32 = 256
+/// How much finer the ball is kept.
+pub const FINE: i32 = 16
+/// What a second pulls down, for one step: 9.7 metres.
+const FALL: i32 = 11
+/// From one row of stumps to the other.
+pub const PITCH: i32 = 5150
+/// Where the batter meets the ball: 1.2 metres in front of the stumps.
+pub const MEET: i32 = 307
+/// The middle of the ground, between both ends.
+pub const MIDDLE: i32 = 2560
+/// How far the rope is from there: 38 metres.
+pub const ROPE: i32 = 9728
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Ball {
+    pub x: i32
+    pub z: i32
+    pub h: i32
+    pub vx: i32
+    pub vz: i32
+    pub vh: i32
+    /// How often it has touched the ground since it was hit or bowled.
+    pub bounces: i32
+}
+
+pub fn Ball.at_x(b: Ball) -> i32 { b.x / FINE }
+
+pub fn Ball.at_z(b: Ball) -> i32 { b.z / FINE }
+
+pub fn Ball.at_h(b: Ball) -> i32 { b.h / FINE }
+
+/// Tenths of a metre in a second as a speed of the ball.
+pub fn speed_of(tenths: i32) -> i32 { tenths * M * FINE / 600 }
+
+/// How far a place is from the middle of the ground.
+pub fn from_middle(x: i32, z: i32) -> i32 { kit.length(x, z - MIDDLE) }
+
+// ----------------------------------------------------------------------------------------------------------- In the air first
+
+/// What a bowler wants to do with a ball. Everything that follows from it is calculated.
+@derive(Copy, Default)
+@repr(C)
+pub struct Delivery {
+    pub kind: i32
+    /// How fast it leaves the hand, in tenths of a metre in a second.
+    pub fast: i32
+    /// Where it leaves the hand.
+    pub from_x: i32
+    pub from_h: i32
+    /// Where it should touch the ground, counted from the batter's stumps.
+    pub pitch_z: i32
+    /// Where it should be when it reaches the batter.
+    pub aim_x: i32
+    /// Curve in the air and off the ground.
+    pub swing: i32
+    pub turn: i32
+    /// How much of its fall it keeps when it jumps up, in percent.
+    pub jump: i32
+    // What comes out of it.
+    pub pitch_x: i32
+    /// Steps from the hand to the ground, and to the batter.
+    pub pitch_t: i32
+    pub meet_t: i32
+    /// Where it is then, and at the stumps.
+    pub meet_h: i32
+    pub late_x: i32
+    pub late_h: i32
+    pub length: i32
+    pub line: i32
+    /// The bowler wants to be kind.
+    pub is_gift: i32
+}
+
+/// The place in front of the bowler's stumps where the ball leaves the hand.
+pub const HAND_Z: i32 = 4710
+
+// Lengths: where a ball touches the ground.
+pub const YORKER: i32 = 0
+pub const FULL: i32 = 1
+pub const GOOD: i32 = 2
+pub const SHORT: i32 = 3
+pub const BOUNCER: i32 = 4
+// Lines: on which side it comes.
+pub const LEG: i32 = 0
+pub const MID: i32 = 1
+pub const OFF: i32 = 2
+
+pub fn length_of(pitch_z: i32) -> i32 {
+    if pitch_z < 435 { return YORKER }
+    if pitch_z < 1180 { return FULL }
+    if pitch_z < 1970 { return GOOD }
+    if pitch_z < 2580 { SHORT } else { BOUNCER }
+}
+
+pub fn line_of(x: i32) -> i32 { if x > 44 { OFF } else { if x < -34 { LEG } else { MID } } }
+
+/// The ball in the moment when it leaves the hand.
+pub fn Delivery.begin(d: Delivery) -> Ball {
+    let v: i32 = speed_of(d.fast)
+    let t: i32 = kit.max((HAND_Z - d.pitch_z) * FINE / v, 1)
+    let across: i32 = d.pitch_x - d.from_x
+    Ball {
+        x: d.from_x * FINE, z: HAND_Z * FINE, h: d.from_h * FINE
+        // The curve in the air grows with the square of the time, so the ball starts a little to the other side.
+        vx: across * FINE / t - d.swing * t / 2, vz: -v, vh: FALL * t / 2 - d.from_h * FINE / t, bounces: 0
+    }
+}
+
+/// One step of a ball that comes to the batter.
+pub fn Delivery.fly(d: Delivery, mut b: Ball) {
+    if b.bounces == 0 { b.vx += d.swing }
+    b.x += b.vx
+    b.z += b.vz
+    b.vh -= FALL
+    b.h += b.vh
+    if b.h <= 0 && b.vh < 0 {
+        b.h = 0
+        b.vh = -b.vh * d.jump / 100
+        if b.bounces == 0 {
+            b.vx += d.turn
+            // The ground takes some of the speed.
+            b.vz = b.vz * 87 / 100
+        }
+        b.bounces += 1
+    }
+}
+
+/// Finds out where a ball has to touch the ground so that it reaches the batter at `aim_x`, and when it does.
+pub fn Delivery.think(mut d: Delivery) {
+    d.pitch_x = d.aim_x
+    d.length = length_of(d.pitch_z)
+    // The way is a sum of parts, so the second try fits already, and the third one takes the rest away.
+    for _ in 0i32..4 {
+        let b: Ball = d.begin()
+        let t: i32 = 0
+        d.pitch_t = 0
+        while b.z > MEET * FINE && t < 400 {
+            d.fly(mut b)
+            t += 1
+            if b.bounces == 1 && d.pitch_t == 0 { d.pitch_t = t }
+        }
+        d.meet_t = t
+        d.meet_h = b.at_h()
+        let off: i32 = b.at_x() - d.aim_x
+        while b.z > 0 && t < 500 {
+            d.fly(mut b)
+            t += 1
+        }
+        d.late_x = b.at_x()
+        d.late_h = b.at_h()
+        if kit.abs(off) < 3 { break }
+        d.pitch_x -= off * (HAND_Z - d.pitch_z) / (HAND_Z - MEET)
+    }
+    d.line = line_of(d.aim_x)
+}
+
+/// Whether a ball that nobody touches knocks over the stumps.
+pub fn Delivery.is_straight(d: Delivery) -> bool { kit.abs(d.late_x) < 42 && d.late_h < 190 }
+
+// ----------------------------------------------------------------------------------------------------------------- Off the bat
+
+/// The ball leaves the bat. `way` is 0 for straight, 64 to the right and -64 to the left, `up` how steep, in the same steps.
+pub fn launch(x: i32, z: i32, h: i32, tenths: i32, way: i32, up: i32) -> Ball {
+    let v: i32 = speed_of(tenths)
+    let flat: i32 = v * kit.cos(up) / 256
+    Ball {
+        x: x * FINE, z: z * FINE, h: kit.max(h, 8) * FINE
+        vx: flat * kit.sin(way) / 256, vz: flat * kit.cos(way) / 256, vh: v * kit.sin(up) / 256, bounces: 0
+    }
+}
+
+/// One step over the ground: it flies, jumps and rolls out. `grip` is how much the grass holds it.
+pub fn Ball.roll(mut b: Ball, grip: i32) {
+    b.x += b.vx
+    b.z += b.vz
+    if b.h > 0 || b.vh > 0 {
+        b.vh -= FALL
+        b.h += b.vh
+        if b.h <= 0 {
+            b.h = 0
+            b.bounces += 1
+            // A steep fall takes more of the way than a flat one.
+            let keep: i32 = if b.vh < -500 { 62 } else { 84 }
+            b.vh = -b.vh * 46 / 100
+            b.vx = b.vx * keep / 100
+            b.vz = b.vz * keep / 100
+            if b.vh < 45 { b.vh = 0 }
+        }
+    } else {
+        let fast: i32 = kit.length(b.vx, b.vz)
+        if fast <= grip {
+            b.vx = 0
+            b.vz = 0
+        } else {
+            b.vx -= b.vx * grip / fast
+            b.vz -= b.vz * grip / fast
+        }
+    }
+}
+
+/// Whether it is over the rope.
+pub fn Ball.is_out(b: Ball) -> bool { from_middle(b.at_x(), b.at_z()) >= ROPE }
