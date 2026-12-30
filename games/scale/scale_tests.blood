@@ -1,122 +1,104 @@
-// Tests of Up the Scale: difficulty rises every song, all openings are fair, a silent player is safe at first,
-// and the robot sings through songs cleanly.
+// Tests of Up the Scale: the night gets harder, every window can be reached, water gives breath, and the turn comes.
 
 namespace scale
 
-/// Everything that makes a song hard, in one number. Must rise with every level from 1 to 100.
-priv fn weight(p: Plan) -> i32 {
-    p.speed * 2 + (50 - p.gap) * 6 + (80 - p.space) * 3 + p.notes * 8 + p.max_step * 10
-        + p.move_amp + p.blind_amp + p.wind_power + p.pond_max + p.special_share
-}
+/// Everything that makes a stage hard, in one number.
+priv fn weight(p: Plan) -> i32 { p.speed + (60 - p.gap) * 8 + (100 - p.beat) * 4 + (5000 - p.full) / 20 + p.hurt / 20 + p.share }
 
-test "every song is harder than the one before" {
-    for level in 1i32..100 {
-        assert weight(plan(level + 1)) > weight(plan(level))
+/// Plays with the robot until `ends`, or until the game is over.
+priv fn play(mut g: Game, steps: i32, ends: i32) {
+    for _ in 0..steps {
+        if g.head.over == 1 || g.turn == ends { return }
+        step(mut g, careful(g), 0, 0)
     }
-    assert weight(plan(101)) == weight(plan(100))
-    assert weight(plan(100)) > weight(plan(1)) * 2
 }
 
-test "each new thing appears alone on its first song" (seed: u64) {
-    let g: Game = Game.default()
-    for what in 1i32..13 {
-        let level: i32 = what * 8 + 1
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
-        assert g.plan.solo_new == what
-        let found: i32 = 0
-        if what == NEW_WIND {
-            assert g.wind != 0 && g.mirror == 0 && !g.plan.has(NEW_POND) && !g.plan.has(NEW_ECHO)
-            found = 1
-        } else {
-            if what == NEW_POND {
-                assert g.plan.has(NEW_POND) && g.wind == 0 && g.mirror == 0
-                found = 1
-            } else {
-                if what == NEW_MIRROR {
-                    assert g.mirror == 1 && g.wind == 0 && !g.plan.has(NEW_POND)
-                    found = 1
-                } else {
-                    if what == NEW_ECHO {
-                        assert g.plan.has(NEW_ECHO) && g.wind == 0 && g.mirror == 0
-                        found = 1
-                    } else {
-                        for i in 0..g.note_count.to_u64() {
-                            let k: i32 = g.notes[i].kind
-                            assert k == KIND_NORMAL || k == what
-                            if k == what { found += 1 }
-                        }
-                    }
-                }
-            }
+test "the night gets harder, and the turn is a relief" {
+    for stage in 1i32..100 {
+        if stage != TURN { assert weight(plan(stage + 1, false)) >= weight(plan(stage, false)) }
+    }
+    assert weight(plan(TURN, false)) > weight(plan(1, false)) + 200
+    assert weight(plan(100, false)) > weight(plan(TURN, false)) + 100
+    assert plan(TURN + SONG, false).full > plan(TURN, false).full
+    assert plan(30, true).full > plan(30, false).full && plan(30, true).hurt < plan(30, false).hurt
+}
+
+test "every line can be sung, and the two voices go together" {
+    for song in 0i32..RAGAS {
+        for line in 0i32..LINES {
+            let digits: str = line_of(song, line)
+            assert digits.len() >= 4 && digits.len() <= 7
+            for at in 0i32..digits.len().to_i32() { assert digit(digits, at) >= 0 && digit(digits, at) <= 7 }
         }
-        assert found > 0
-    }
-}
-
-test "all openings stay inside the playfield and do not overlap" (seed: u64) {
-    let g: Game = Game.default()
-    for level in 1i32..101 {
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
-        assert g.note_count >= 8 && g.note_count <= MAX_NOTES
-        let prev_end: i32 = 0
-        for i in 0i32..g.note_count {
-            let n: Note = g.notes[i.to_u64()]
-            assert n.x > prev_end
-            assert n.w >= 14 && n.gap >= 26
-            assert n.swara >= 0 && n.swara <= 7
-            assert n.end_swara >= 0 && n.end_swara <= 7
-            let cy: i32 = opening_cy(n, 0, 0, BOTTOM)
-            assert cy >= TOP + 10 && cy <= BOTTOM - 10
-            prev_end = n.x + n.w
+        for degree in 0i32..8 {
+            let far: i32 = kit.abs(with_it(song, degree))
+            assert far == 3 || far == 4 || far == 5 || far == 7 || far == 12
+            if degree > 0 { assert pitch(song, degree) > pitch(song, degree - 1) }
         }
-        assert g.song_end > prev_end
     }
 }
 
-test "nobody loses nothing in the first ten seconds" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for _ in 0..600 { g_step(mut g, 0, 0, 0) }
-    assert g.breaths == HEARTS && g.head.over == 0 && g.head.score == 0
+test "both voices are as far from the middle, and every window is between the water and the top" {
+    for degree in 0i32..8 {
+        assert height(degree) + height(7 - degree) == BOTH
+        assert height(degree) < WATER - 8 && height(degree) > TOP + 8
+    }
+    assert TOP + WATER == BOTH
 }
 
-test "the robot sings through the first song" (seed: u64) {
+test "singing costs breath, and the water gives it back" {
     let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    let steps: i32 = 0
-    while g.level() == 1 && steps < 3600 && g.head.over == 0 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
-        steps += 1
+    start(mut g, 3, 256)
+    for _ in 0..30 { step(mut g, kit.FIRE, 0, 0) }
+    let after: i32 = g.breath
+    assert after < g.plan.full
+    for _ in 0..400 {
+        step(mut g, 0, 0, 0)
+        if g.rests == 1 { break }
     }
-    assert g.level() == 2 && g.head.score > 100 && g.head.mark >= 8
+    assert g.rests == 1
+    let low: i32 = g.breath
+    for _ in 0..10 { step(mut g, 0, 0, 0) }
+    assert g.breath > low || g.breath == g.plan.full
 }
 
-test "the robot survives a mirror song" (seed: u64) {
+test "somebody who does nothing does not lose in the first ten seconds" (seed: u64) {
     let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 81 * 256)
-    assert g.mirror == 1
-    let steps: i32 = 0
-    while g.level() == 81 && steps < 5400 && g.head.over == 0 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
-        steps += 1
-    }
-    assert g.level() == 82 && g.head.over == 0
+    start(mut g, seed.to_u32(), 256)
+    for _ in 0..600 { step(mut g, 0, 0, 0) }
+    assert g.head.over == 0
 }
 
-test "music stays silent on voice 0 and plays drone on voices 1 and 2" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    let second_notes: i32 = 0
-    let bass_notes: i32 = 0
-    let drum_hits: i32 = 0
-    for b in 0u32..512 {
-        let m: u32 = g_music(g, b)
-        assert (m & 255) == kit.REST
-        if (m >> 8) & 255 > 1 { second_notes += 1 }
-        if (m >> 16) & 255 > 1 { bass_notes += 1 }
-        if (m >> 24) & 255 > 0 { drum_hits += 1 }
+test "the voice breaks in the last song, waits for a hand, and then there are two" {
+    for seed in 1u32..4 {
+        let g: Game = Game.default()
+        start(mut g, seed, 256)
+        play(mut g, 60 * 150, SILENT)
+        assert g.turn == SILENT && g.pair == 0
+        let score: u32 = g.head.score
+        // The silence lasts until somebody presses.
+        for _ in 0..200 { step(mut g, 0, 0, 0) }
+        assert g.turn == SILENT
+        play(mut g, 60 * 20, TURNED)
+        assert g.turn == TURNED && g.pair == 1 && g.breath == g.plan.full
+        assert g.head.score >= score + 500
+        play(mut g, 60 * 60, 99)
+        assert g.head.over == 0
     }
-    assert second_notes >= 64 && bass_notes >= 32 && drum_hits >= 64
+}
+
+test "a wall costs breath, and without breath the night ends" {
+    let g: Game = Game.default()
+    start(mut g, 9, 256)
+    g.wait = 0
+    g.clock = PRACTICE
+    g.breath = 1000
+    let before: i32 = g.breath
+    hurt(mut g)
+    assert g.breath < before && g.ending == 0
+    g.breath = 10
+    hurt(mut g)
+    assert g.ending > 0
+    for _ in 0..ENDS + 5 { step(mut g, 0, 0, 0) }
+    assert g.head.over == 1
 }

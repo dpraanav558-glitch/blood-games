@@ -1,0 +1,168 @@
+// The workshop behind the table: the courtyard where cloths dry, the shelf of blocks, the vats, the other printers and the
+// cat. The light goes on with the day: five cloths from morning to evening.
+
+namespace cloth
+
+/// The wall of the workshop and Ila behind the table.
+@inline(never)
+@overflow(wrap)
+fn paint_room(g: Game, mut pic: [u8], time: i32) {
+    let t: i32 = if g.head.calm == 1 { 0 } else { time }
+    let level: i32 = kit.max(g.cloth_level, 1)
+    let hour: i32 = kit.min((level - 1) % 5 + (if g.cloth_time > RESTLESS { 1 } else { 0 }), 4)
+    let wall: i32 = if hour == 0 { kit.PINK } else { if hour < 3 { kit.SAND } else { kit.GOLD } }
+    let shade: i32 = if hour == 4 { 3 } else { 5 }
+    // Lime wash, darker under the roof, with a red band above the floor.
+    kit.fill(mut pic, 0, 0, 384, UPPER, kit.tone(wall, shade))
+    kit.fill(mut pic, 0, 0, 384, 5, kit.tone(kit.WOOD, 2))
+    for i in 0i32..24 { kit.fill(mut pic, i * 17 + 3, 0, 5, 7, kit.tone(kit.WOOD, 1)) }
+    kit.fill(mut pic, 0, 7, 384, 2, kit.tone(wall, shade - 1))
+    for i in 0i32..26 {
+        let h: u32 = kit.hash(i * 13 + level / 5)
+        kit.fill(mut pic, (h % 384).to_i32(), 10 + (h / 400 % 42).to_i32(), 3 + (h % 6).to_i32(), 1, kit.tone(wall, shade - 1))
+    }
+    kit.fill(mut pic, 0, 50, 384, 6, kit.tone(kit.RED, if hour == 4 { 1 } else { 3 }))
+    // The sun comes through the roof and wanders over the wall.
+    let sun: i32 = 30 + hour * 74
+    for row in 9i32..50 { kit.fill(mut pic, sun + (row - 9) * (hour - 2) / 2, row, 22, 1, kit.tone(wall, shade + 1)) }
+    // Where everything stands changes from cloth to cloth.
+    let view: u64 = ((level - 1) % 3).to_u64()
+    courtyard(g, mut pic, [0i32, 142, 68][view], hour, t)
+    block_shelf(mut pic, [154i32, 304, 224][view], level)
+    vats(mut pic, [232i32, 72, 0][view], t)
+    printers(mut pic, [296i32, 0, 302][view], t, level)
+    let cat: i32 = [128i32, 266, 196][view]
+    kit.cat_sitting(mut pic, cat, 55, 24, if view == 1 { -1 } else { 1 }, kit.STONE, 3, kit.BY_DAY, t)
+    // Ila goes along with her hand.
+    let is_going: bool = g.step_pos > 0 && g.px != g.tx
+    let x: i32 = kit.clamp(block_x(g) * 2, 84, 336)
+    let pose: kit.Pose = if g.celebrate > 1 && g.corner != SPOILT {
+        kit.clapping(time)
+    } else {
+        if g.mood < 0 { kit.pleading(time) } else { if is_going { kit.walking(time * 5, 20) } else { kit.holding(time) } }
+    }
+    let _ = kit.person(mut pic, x, 124, 116, ila(), pose, if g.face == kit.LEFT { -1 } else { 1 })
+}
+
+/// An open arch to the courtyard, 140 wide, with the sky of the hour and the cloths on the line in the wind.
+@inline(never)
+@overflow(wrap)
+priv fn courtyard(g: Game, mut pic: [u8], x: i32, hour: i32, t: i32) {
+    let hue: i32 = if hour == 4 { kit.VIOLET } else { kit.BLUE }
+    kit.fill(mut pic, x, 4, 142, 52, kit.tone(kit.BLUE, 2))
+    kit.fill(mut pic, x + 3, 7, 136, 49, kit.tone(hue, if hour == 4 { 4 } else { 6 }))
+    kit.fill(mut pic, x + 3, 17, 136, 9, kit.tone(if hour == 4 { kit.RED } else { hue }, if hour == 4 { 5 } else { 7 }))
+    if hour == 0 || hour == 4 { kit.disc(mut pic, x + 20 + hour * 26, 18, 7, kit.tone(kit.GOLD, 6)) }
+    // The far wall of the yard, and the sand in the sun.
+    kit.fill(mut pic, x + 3, 26, 136, 14, kit.tone(kit.RED, if hour == 4 { 3 } else { 5 }))
+    for i in 0i32..9 { kit.fill(mut pic, x + 6 + i * 15, 23, 8, 3, kit.tone(kit.RED, if hour == 4 { 3 } else { 5 })) }
+    kit.fill(mut pic, x + 3, 40, 136, 16, kit.tone(kit.GOLD, if hour == 4 { 4 } else { 6 }))
+    // A neem branch from above.
+    for i in 0i32..11 {
+        let sway: i32 = kit.sin(t * 2 + i * 30) / 130
+        kit.egg(mut pic, x + 6 + i * 6 + sway, 9 + i % 3 * 3, 6, 2, kit.LEAF, 2 + i % 3)
+    }
+    kit.line(mut pic, x + 4, 12, x + 139, 14, kit.tone(kit.WOOD, 1))
+    for i in 0u64..5 {
+        let at: i32 = x + 7 + i.to_i32() * 27
+        let is_ours: bool = g.dried_level[i] > 0
+        let dyes: Dyes = dyes_of(if is_ours { g.dried_level[i] } else { 3 + i.to_i32() * 7 + g.cloth_level }, 0)
+        drying(mut pic, at, 13, dyes, is_ours && (g.dried[i] == SPOILT || g.dried[i] == SIGNED), t + i.to_i32() * 37)
+    }
+}
+
+/// A cloth on the line that the wind lifts.
+@inline(never)
+@overflow(wrap)
+priv fn drying(mut pic: [u8], x: i32, y: i32, dyes: Dyes, has_blot: bool, t: i32) {
+    for col in 0i32..22 {
+        let wave: i32 = kit.sin(t * 3 + col * 9)
+        let lift: i32 = wave * col / 1600
+        let by: i32 = if wave > 120 { 1 } else { if wave < -120 { -1 } else { 0 } }
+        let ground: u8 = kit.shaded(dyes.ground, by)
+        let main: u8 = kit.shaded(dyes.main, by)
+        let long: i32 = 34 + lift
+        kit.fill(mut pic, x + col, y, 1, long, ground)
+        kit.fill(mut pic, x + col, y + 2, 1, 2, main)
+        kit.fill(mut pic, x + col, y + long - 5, 1, 3, main)
+        if col % 6 < 2 { for k in 0i32..3 { kit.fill(mut pic, x + col, y + 8 + k * 7 + lift / 2 + col / 6 % 2 * 3, 1, 2, main) } }
+        if col % 6 == 3 { for k in 0i32..3 { kit.fill(mut pic, x + col, y + 11 + k * 7 + lift / 2, 1, 2, dyes.other) } }
+    }
+    kit.fill(mut pic, x + 1, y - 2, 3, 5, kit.tone(kit.WOOD, 5))
+    kit.fill(mut pic, x + 18, y - 2, 3, 5, kit.tone(kit.WOOD, 5))
+    if has_blot { kit.disc(mut pic, x + 5, y + 7, 3, kit.tone(kit.BLUE, 1)) }
+}
+
+/// Two boards with carved blocks, their faces to the room.
+@inline(never)
+@overflow(wrap)
+priv fn block_shelf(mut pic: [u8], x: i32, level: i32) {
+    for board in 0i32..2 {
+        let y: i32 = 27 + board * 21
+        kit.fill(mut pic, x + 1, y + 3, 72, 2, kit.tone(kit.WOOD, 1))
+        kit.fill(mut pic, x, y, 74, 3, kit.tone(kit.WOOD, 4))
+        let at: i32 = x + 3
+        for i in 0i32..5 {
+            let h: u32 = kit.hash(level / 3 * 11 + board * 5 + i)
+            let w: i32 = 10 + (h % 4).to_i32()
+            let high: i32 = 11 + (h / 7 % 5).to_i32()
+            if at + w > x + 73 { break }
+            let top: i32 = y - high
+            kit.fill(mut pic, at, top, w, high, kit.tone(kit.WOOD, 3 + i % 2))
+            kit.fill(mut pic, at, top, w, 1, kit.tone(kit.WOOD, 6))
+            kit.fill(mut pic, at + w - 1, top, 1, high, kit.tone(kit.WOOD, 1))
+            // The carved face, dark with old dye.
+            let dye: u8 = kit.tone([kit.BLUE, kit.RED, kit.NIGHT][(h / 9 % 3).to_u64()], 2)
+            let (mx, my) = (at + w / 2, top + high / 2)
+            for k in 0i32..(4 + (h / 3 % 2).to_i32() * 4) {
+                kit.fill(mut pic, mx - 1 + kit.cos(k * 32 + 32) * 3 / 256, my - 1 + kit.sin(k * 32 + 32) * 3 / 256, 2, 2, dye)
+            }
+            kit.fill(mut pic, mx - 1, my - 1, 2, 2, kit.tone(kit.SAND, 5))
+            at += w + 2
+        }
+    }
+}
+
+/// The deep vats of indigo and madder, with a stick in one.
+@inline(never)
+@overflow(wrap)
+priv fn vats(mut pic: [u8], x: i32, t: i32) {
+    for i in 0i32..2 {
+        let at: i32 = x + 17 + i * 34
+        let hue: i32 = if i == 0 { kit.BLUE } else { kit.RED }
+        kit.egg(mut pic, at, 45, 17, 14, kit.WOOD, 3)
+        kit.fill(mut pic, at - 17, 37, 35, 7, kit.tone(kit.WOOD, 3))
+        kit.egg(mut pic, at, 37, 18, 6, kit.SAND, 3)
+        kit.egg(mut pic, at, 37, 15, 4, hue, 2)
+        kit.fill(mut pic, at - 8 + kit.sin(t + i * 90) / 60, 36, 7, 1, kit.tone(hue, 5))
+        // Dye that has run down the side.
+        kit.fill(mut pic, at - 9 + i * 11, 41, 3, 9, kit.tone(hue, 2))
+        kit.disc(mut pic, at - 8 + i * 11, 50, 2, kit.tone(hue, 2))
+    }
+    let dip: i32 = kit.sin(t * 3) / 80
+    kit.rod(mut pic, x + 14 + dip, 36, x + 27 + dip * 2, 11, 1, 1, kit.tone(kit.WOOD, 5))
+}
+
+/// Two more printers at their long table. The block goes up and comes down.
+@inline(never)
+@overflow(wrap)
+priv fn printers(mut pic: [u8], x: i32, t: i32, level: i32) {
+    let dyes: Dyes = dyes_of(level + 4, 0)
+    for i in 0i32..2 {
+        let at: i32 = x + 22 + i * 42
+        let beat: i32 = (t + i * 31) % 64
+        let up: i32 = if beat < 40 { 0 } else { if beat < 52 { (beat - 40) / 2 } else { if beat < 58 { 6 } else { 63 - beat } } }
+        let look: kit.Look = if (level + i) % 2 == 0 { master() } else { kit.looks(3, kit.PLAIT, kit.SARI, kit.LEAF, 4, kit.RED, 4, kit.EARRINGS | kit.BINDI) }
+        let _ = kit.person(mut pic, at, 78 - up / 3, 66, look, kit.holding(t / 3 + i * 50), if i == 0 { 1 } else { -1 })
+        let hx: i32 = at + (if i == 0 { 13 } else { -13 })
+        kit.limb(mut pic, at + (if i == 0 { 3 } else { -3 }), 37, hx, 42 - up, 3, 2, kit.SKIN, look.skin)
+        kit.fill(mut pic, hx - 5, 42 - up, 11, 6, kit.tone(kit.WOOD, 3))
+        kit.fill(mut pic, hx - 5, 42 - up, 11, 2, kit.tone(kit.WOOD, 5))
+    }
+    kit.fill(mut pic, x + 2, 48, 84, 8, kit.tone(kit.SAND, 7))
+    kit.fill(mut pic, x + 2, 54, 84, 2, kit.tone(kit.WOOD, 2))
+    for k in 0i32..9 {
+        kit.fill(mut pic, x + 6 + k * 9, 50, 3, 3, dyes.main)
+        kit.fill(mut pic, x + 7 + k * 9, 51, 1, 1, dyes.other)
+    }
+}

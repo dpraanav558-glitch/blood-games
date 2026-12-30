@@ -1,0 +1,218 @@
+// What the player sees. First everything in full light, then the night over it, and at last what has to be seen in every
+// light: Francis, the places that wait for something, the rings of a noise, and what somebody thinks.
+
+namespace returner
+
+@overflow(wrap)
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    let level: i32 = g.level()
+    sky(g, mut pic, time)
+    if g.house.floors < 3 {
+        palm(mut pic, g.house.left * 2 + 40 + level * 37 % 90, 220, 170 - g.house.floors * 14 + level % 3 * 12, 22, time)
+        palm(mut pic, g.house.right * 2 - 30 - level * 23 % 70, 220, 150 - g.house.floors * 8, -18, time + 50)
+    }
+    garden(mut pic, g.house, level, time)
+    house(g, mut pic, level)
+    for f in g.folk { if f.kind != 0 && f.kind != GUARD { somebody(g, mut pic, f, time) } }
+    fall_of_night(g, mut pic)
+    for f in g.folk { if f.kind == GUARD { guard(g, mut pic, f, time) } }
+    after_dark(g, mut pic, time)
+    if g.plan.storm == 1 { rain(g, mut pic, time) }
+    front(mut pic, g.house, time, hour_of(g))
+    tiles(g, mut pic, time)
+    if g.niche.is_open == 1 { wall_of(g, mut pic, time) }
+    signs(g, mut pic, time)
+    g.sparks.paint_fine(mut pic)
+    g.points.paint_fine(mut pic)
+}
+
+/// Whether anybody is so close to a door that it stands open, 0 to 8.
+@overflow(wrap)
+@cold
+priv fn open_by(g: Game, floor: i32, x: i32) -> i32 {
+    let near: i32 = 99
+    if g.me.floor == floor && g.me.link == 0 && g.me.hide == 0 { near = kit.abs((g.me.x >> 8) - x) }
+    for f in g.folk { if is_walker(f.kind) && f.kind != GUARD && f.floor == floor { near = kit.min(near, kit.abs((f.x >> 8) - x)) } }
+    kit.clamp(12 - near, 0, 8)
+}
+
+@overflow(wrap)
+@cold
+priv fn house(g: Game, mut pic: [u8], level: i32) {
+    let h: House = g.house
+    let lit: u32 = lamps(g, g.folk, g.clock)
+    for floor in 0..h.floors { for i in 0..h.wide { bare_room(mut pic, h, level, floor * 3 + i, lit & (1 << (floor * 3 + i).to_u32()) != 0) } }
+    roof(mut pic, h, level)
+    // The shadow under the eaves.
+    kit.mist(mut pic, h.left * 2, floor_y(h.floors - 1) * 2 - 66, (h.right - h.left) * 2, 4, t(kit.NIGHT, 1))
+    for floor in 0..h.floors {
+        let low: i32 = floor_y(floor) * 2
+        slab(mut pic, h, floor)
+        let to: (i32, i32) = ends(h, floor)
+        let has_left: bool = floor == 0 || to.0 < h.left
+        let has_right: bool = floor == 0 || to.1 > h.right
+        outer_wall(mut pic, h.left * 2, low, -1, has_left)
+        outer_wall(mut pic, h.right * 2, low, 1, has_right)
+    }
+    // From the back to the front: stairs, furniture, doors.
+    for i in 0..h.links_long {
+        let l: Link = h.links[i.to_u64()]
+        if l.kind == STAIRS {
+            stairs(mut pic, l.foot * 2, l.head * 2, floor_y(l.floor) * 2)
+        }
+        if l.kind == LIFT { hatch(mut pic, l, g.me.link == i + 1, g.me.along) }
+        if l.kind == PIPE && l.floor == 0 {
+            let floors: i32 = 0
+            for k in 0..h.links_long { if h.links[k.to_u64()].kind == PIPE && h.links[k.to_u64()].foot == l.foot { floors += 1 } }
+            pipe(mut pic, h, l.foot, floors)
+        }
+    }
+    for k in 0..h.items_long {
+        let one: Item = h.items[k.to_u64()]
+        if one.kind == CURTAIN {
+            let deep: i32 = if is_behind(g, one) { kit.min(g.me.hidden, 10) } else { 0 }
+            curtain(mut pic, one.x * 2, floor_y(one.floor) * 2, [kit.RED, kit.VIOLET, kit.LEAF, kit.BLUE][(one.look % 4).to_u64()], deep)
+        } else {
+            item(mut pic, one)
+            if one.kind == WARDROBE && is_behind(g, one) { recipe(mut pic, one.x * 2, floor_y(one.floor) * 2 - 7, 1, WARDROBE_EYES, 0) }
+        }
+    }
+    for floor in 0..h.floors { for i in 1..h.wide {
+        let x: i32 = h.rooms[(floor * 3 + i).to_u64()].left
+        door(mut pic, x * 2, floor_y(floor) * 2, open_by(g, floor, x))
+    } }
+    for i in 0..h.creaks_long {
+        let c: i32 = h.creaks[i.to_u64()]
+        recipe(mut pic, c % 256 * 2, floor_y(c / 256) * 2 - (if g.me.creak == i + 1 { 6 } else { 8 }), 1, LOOSE_BOARD, 0)
+    }
+    for i in 0..h.spots_long {
+        let s: Spot = h.spots[i.to_u64()]
+        if s.kind >= NOTE && s.done != 1 || s.kind == HIMSELF { continue }
+        if s.grown == 1 { grown_over(mut pic, s, level) }
+        if s.hangs != 1 && s.kind < NOTE {
+            // The little table where it stood.
+            let x: i32 = s.x * 2 + (if s.grown == 1 { 15 } else { 0 })
+            let low: i32 = floor_y(s.floor) * 2 - 8
+            bar(mut pic, x - 10, low - 15, 2, 15, kit.WOOD, 3)
+            bar(mut pic, x + 8, low - 15, 2, 15, kit.WOOD, 3)
+            bar(mut pic, x - 13, low - 18, 26, 3, kit.WOOD, 5)
+        }
+        if s.done == 1 { thing(mut pic, s.x * 2 + (if s.grown == 1 { 15 } else { 0 }), thing_y(s), s.kind) }
+    }
+}
+
+@overflow(wrap)
+@inline(never)
+priv fn is_behind(g: Game, one: Item) -> bool {
+    if g.me.hide == 0 { return false }
+    let h: Hide = g.house.hides[(g.me.hide - 1).to_u64()]
+    h.floor == one.floor && h.x == one.x
+}
+
+/// The row of the middle of a thing at its place.
+@overflow(wrap)
+fn thing_y(s: Spot) -> i32 { floor_y(s.floor) * 2 - (if s.kind == NOTE { 30 } else { if s.hangs == 1 { 50 } else { 38 } }) }
+
+/// What hangs or stands now where a thing was: two people, her with a veil and flowers.
+const PHOTO_ART: str = """
+    f -14 -11 19 22 g3
+    f -14 -11 19 1 g6
+    f -12 -9 15 18 ?6
+    d -8 -3 2 s4
+    f -11 1 6 8 n1
+    d -2 -2 2 s5
+    f -4 1 6 8 W
+    f 0 -4 2 6 W
+    f -4 3 1 2 r4
+    """
+
+@overflow(wrap)
+priv fn grown_over(mut pic: [u8], s: Spot, level: i32) { recipe(mut pic, s.x * 2, thing_y(s), 1, PHOTO_ART, if level % 2 == 0 { kit.PINK } else { kit.SKIN }) }
+
+const LOOSE_BOARD: str = """
+    p 4 -7 1 6 -3 7 6 -6 7 w6
+    n -7 1 6 -3 w7
+    n -6 7 7 6 w1
+    f -4 3 1 1 w1
+    f 4 2 1 1 w1
+    """
+
+/// The lift for food: a hatch on both floors, with a rope and an arrow.
+const HATCH: str = """
+    f -12 -40 24 36 w1
+    o -12 -40 24 36 w5
+    f -9 -37 18 30 n0
+    f -1 -37 2 30 g3
+    """
+const HATCH_USED: str = """
+    f -8 -22 16 15 w3
+    f -4 -19 2 2 W
+    f 2 -19 2 2 W
+    """
+
+@overflow(wrap)
+@inline(never)
+priv fn hatch(mut pic: [u8], l: Link, is_used: bool, along: i32) {
+    for k in 0i32..2 {
+        let low: i32 = floor_y(l.floor + k) * 2 - 7
+        let x: i32 = l.foot * 2
+        recipe(mut pic, x, low, 1, HATCH, 0)
+        if is_used && (if k == 0 { along < 3000 } else { along > 7000 }) { recipe(mut pic, x, low, 1, HATCH_USED, 0) }
+        let arrow: [i32; 6] = [x - 4, low - 43, x + 4, low - 43, x, low - (if k == 0 { 48 } else { 39 })]
+        kit.shape_of(mut pic, arrow, t(kit.GOLD, 6))
+    }
+}
+
+const MOON_WINDOW: str = """
+    p 4 0 -7 24 -7 36 0 12 0 b4
+    n 12 -7 24 0 b2
+    """
+
+/// The night falls into every room where no lamp burns.
+@overflow(wrap)
+@inline(never)
+priv fn fall_of_night(g: Game, mut pic: [u8]) {
+    let lit: u32 = lamps(g, g.folk, g.clock)
+    let all: [Light; 14] = lights(g)
+    let h: House = g.house
+    for floor in 0..h.floors {
+        for i in 0..h.wide {
+            let at: i32 = floor * 3 + i
+            let box: (i32, i32, i32, i32) = box_of(h, at)
+            if lit & (1 << at.to_u32()) != 0 {
+                let x: i32 = (box.0 + box.2) / 2
+                for f in g.folk { if f.floor == floor && (f.kind == READER || f.kind == SEWER || f.kind == SLEEPER) && room_at(h, floor, f.x >> 8) == at { x = f.x >> 7 } }
+                lamp_room(mut pic, box, x, box.1 + 34)
+            } else {
+                night_room(mut pic, at, box, all)
+                // He walks there, so the floor has a light edge, and the moon lays one window on it.
+                let w: i32 = box.2 - box.0
+                let is_dark: bool = true
+                for l in all { if l.kind != 0 && l.room == at { is_dark = false } }
+                if is_dark {
+                    bar(mut pic, box.0, box.3 - 8, w, 1, kit.BLUE, 4)
+                }
+                if is_dark && w > 56 {
+                    recipe(mut pic, box.0 + 8 + at * 23 % (w - 52), box.3, 1, MOON_WINDOW, 0)
+                }
+            }
+        }
+        // The slabs and the outer walls are always outside of the light.
+        let low: i32 = floor_y(floor) * 2
+        let to: (i32, i32) = ends(h, floor)
+        // Folded shutters hang beside an opening.
+        let before: i32 = if floor == 0 || to.0 < h.left { 14 } else { 6 }
+        let after: i32 = if floor == 0 || to.1 > h.right { 14 } else { 6 }
+        night_room(mut pic, -9, (h.left * 2 - 6, low, h.right * 2 + 6, low + 8), all)
+        night_room(mut pic, -9, (h.left * 2 - before, low - 72, h.left * 2, low), all)
+        night_room(mut pic, -9, (h.right * 2, low - 72, h.right * 2 + after, low), all)
+    }
+    for i in 0..h.links_long {
+        let l: Link = h.links[i.to_u64()]
+        if l.kind == STAIRS && lit & (1 << room_at(h, l.floor, l.foot).to_u32()) == 0 {
+            let low: i32 = floor_y(l.floor) * 2 - 9
+            stroke(mut pic, l.foot * 2, low, l.head * 2, low - 80, kit.BLUE, 4)
+        }
+    }
+}
