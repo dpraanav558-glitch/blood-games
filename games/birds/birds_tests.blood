@@ -1,130 +1,155 @@
-// Tests of Four Birds: whether every row can be heard and answered, whatever the seed.
+// What must be true whatever the seed.
 
 namespace birds
 
-/// Everything that makes a morning hard, in one number. Something new counts as much as the mixture that comes after it.
-priv fn weight(p: Plan) -> i32 {
-    let tricks: i32 = if p.is_fresh == 1 { kit.min(p.newest, 1 + (p.newest + 3) / 4) } else { p.mix }
-    p.calls * 20 + (900 - p.patience) + (56 - p.beat) * 3 + tricks * 6
-}
-
-test "every morning is harder than the one before" {
-    for level in 1i32..100 { assert weight(plan(level + 1)) > weight(plan(level)) }
-    assert weight(plan(101)) == weight(plan(100)) && weight(plan(100)) > weight(plan(1)) * 4
-}
-
-/// Whether a morning has a trick.
-priv fn has_trick(p: Plan, what: i32) -> bool {
-    match what {
-        SWAPS => p.swaps > 0
-        BACKWARDS => p.is_back == 1
-        OWL => p.has_owl == 1
-        TOGETHERS => p.togethers > 0
-        SLEEPER => p.sleepy > 0
-        HATS => p.hats > 0
-        MYNAHS => p.mynahs > 0
-        LONGS => p.longs > 0
-        TWICES => p.twices > 0
-        RAIN => p.has_rain == 1
-        HALVES => p.is_half == 1
-        _ => p.late > 0
-    }
-}
-
-test "what is new comes alone, and after the last morning everything is mixed" {
-    for new in 1i32..13 {
-        let p: Plan = plan(new * 8 + 1)
-        for what in 1i32..13 {
-            // Rain needs a bird that flies away from it.
-            assert has_trick(p, what) == (what == new) || (new == RAIN && what == SWAPS)
-        }
-    }
-    let seen: [i32; 13] = [0; 13]
-    for level in 101i32..161 {
-        for what in 1i32..13 { if has_trick(plan(level), what) { seen[what.to_u64()] += 1 } }
-    }
-    for what in 1..13 { assert seen[what] > 3 }
-}
-
-test "every row can be answered" (seed: u64) {
+fn new_game(seed: u64, level: u32) -> Game {
     let g: Game = Game.default()
-    for level in 1i32..131 {
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
-        assert g.row_long <= 16 && calls_in(g, 0, g.row_long) == g.plan.calls + g.plan.late
-        for i in 0i32..g.row_long {
-            let now: Call = g.row[i.to_u64()]
-            let birds: i32 = 0
-            for who in 0i32..5 {
-                if now.who & bit(who) != 0 {
-                    birds += 1
-                    // Whoever calls is on the wires, and only the sleeper calls for nothing.
-                    assert who_at(g, place_of(g, who)) == who
-                    assert (who == g.sleeper) == (now.kind == SLEEPY)
-                }
-            }
-            assert birds == (if now.kind == TOGETHER { 2 } else { 1 })
-        }
-        // Every answer belongs to another call.
-        g.from = 0
-        g.upto = g.row_long
-        let used: [bool; 16] = [false; 16]
-        for n in 0i32..calls_in(g, 0, g.row_long) {
-            let at: u64 = nth(g, turned(g, n)).to_u64()
-            assert !used[at] && g.row[at].kind != SLEEPY
-            used[at] = true
-        }
+    start(mut g, seed.to_u32(), level * 256)
+    g
+}
+
+/// Lets the robot play for so many steps, or until the end.
+fn robot_plays(mut g: Game, steps: i32) {
+    for _ in 0..steps {
+        if g.head.over == 1 { return }
+        let press: u32 = careful(g)
+        step(mut g, press, 0, 0)
     }
 }
 
-test "the five places never share a bird or a hat" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 100 * 256)
+/// Lets the robot play until this phase begins, but not for longer than two minutes.
+fn plays_until(mut g: Game, phase: i32) {
+    for _ in 0..7200 { if g.phase != phase { robot_plays(mut g, 1) } }
+}
+
+/// The place of a bird that is wrong now.
+fn wrong_key(g: Game) -> u32 {
+    for place in 0..4 { if wanted(g).who & bit(g.birds[place]) == 0 { return KEYS[place] } }
+    0
+}
+
+test "every stage is as hard as the one before, or harder" {
+    assert plan(1).long == 3 && plan(60).long == 6 && plan(100).long >= 7
+    for s in 1i32..100 {
+        let a: Plan = plan(s)
+        let b: Plan = plan(s + 1)
+        assert b.long >= a.long - 1 && b.long <= a.long + 1 && b.long <= 9
+        assert b.beat <= a.beat && b.patience <= a.patience && b.moves >= a.moves
+        assert b.beat >= 14 && b.patience >= 180
+    }
+}
+
+test "the tune has 32 notes, stops in the air and ends at home" {
+    assert TUNE_BIRDS.len() == 32 && TUNE_LONG.len() == 32
+    for from in [0i32, SECOND_HALF] {
+        let all: i32 = 0
+        for i in from..NOTES { all += eighths(i) }
+        let long: i32 = if from == 0 { CHORUS_LONG } else { CHORUS_LONG - 280 }
+        assert SINGS_FROM + all * EIGHTH + 60 < long
+    }
+    for i in 0i32..NOTES - 1 { assert tone_of(tune_bird(i), i, 0) != HOME && tone_of(tune_bird(i), i, 0) != FLAT }
+    assert tone_of(tune_bird(31), 31, 0) == FLAT && tone_of(tune_bird(31), 31, 1) == HOME
+}
+
+test "in every song everybody has something to sing, and nobody sings four times in a row" (seed: u64) {
+    for song in 0i32..6 {
+        let counts: [i32; 4] = [0; 4]
+        let again: i32 = 0
+        let last: i32 = -1
+        for at in 0i32..NOTES {
+            let who: i32 = singer(song, (seed % 1000).to_i32(), at)
+            counts[who.to_u64()] += 1
+            again = if who == last { again + 1 } else { 1 }
+            assert again < 4
+            last = who
+        }
+        for one in counts { assert one >= 3 }
+    }
+}
+
+test "the robot never makes a mistake, hears her, gets the end and starts another song" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    let phases: i32 = 0
     for _ in 0..9000 {
-        g_step(mut g, g_robot(g) & 255, 0, 0)
-        for a in 0..5 {
-            for b in 0..a {
-                assert g.birds[a] != g.birds[b]
-                assert g.hats[a] != g.hats[b] || g.hats[a] == NOBODY
-            }
-        }
+        robot_plays(mut g, 1)
+        phases |= (1 << g.phase.to_u32()).to_i32()
+        assert g.phase != SHOW
+    }
+    assert g.head.over == 0 && g.mistakes == 0 && g.feathers == FEATHERS
+    assert g.is_heard == 1 && g.song >= 1 && g.head.mark > 60
+    assert phases & (1 << HEARS.to_u32()).to_i32() != 0 && phases & (1 << CHORUS.to_u32()).to_i32() != 0
+}
+
+test "the robot can play every stage" (seed: u64) {
+    for level in [10u32, 25, 40, 60, 80, 100, 250] {
+        let g: Game = new_game(seed, level)
+        robot_plays(mut g, 4000)
+        assert g.mistakes == 0 && g.head.over == 0
     }
 }
 
-test "a player who does nothing loses nothing for a while" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for _ in 0..1800 { g_step(mut g, 0, 0, 0) }
-    assert g.feathers == FEATHERS && g.head.over == 0 && g.head.score == 0
+test "nobody can lose in the first rows, and whoever does nothing loses in the end" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    for i in 0i32..12000 {
+        if g.head.over == 0 { step(mut g, 0, 0, 0) }
+        if i < 1200 { assert g.feathers >= FEATHERS - 1 }
+    }
+    assert g.head.over == 1 && g.head.score == 0
+    let wild: Game = new_game(seed, 1)
+    for i in 0u32..1500 { step(mut wild, if i % 2 == 0 { wild.head.next() & 127 } else { 0 }, 96, 72) }
+    assert wild.head.over == 0
 }
 
-test "one call too many costs one feather, and three end the game" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 2 * 256)
-    let steps: i32 = 0
-    let last: i32 = FEATHERS
-    while g.head.over == 0 && steps < 5000 {
-        // Always a bird that did not call.
-        let wrong: u32 = if g.phase == TURN && g.tick % 20 == 10 {
-            KEYS[((place_of(g, lowest(wanted(g).who)) + 1) % 4).to_u64()]
-        } else { 0 }
-        g_step(mut g, wrong, 0, 0)
-        assert g.feathers == last || g.feathers == last - 1
-        last = g.feathers
-        steps += 1
-    }
-    assert g.head.over == 1 && g.feathers == 0 && g.mistakes == 3
+test "a wrong bird costs a feather after the first rows, and the row comes again, not longer" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    while g.round < 2 { robot_plays(mut g, 1) }
+    plays_until(mut g, TURN)
+    let long: i32 = g.asked
+    let key: u32 = wrong_key(g)
+    step(mut g, key, 0, 0)
+    assert g.phase == SHOW && g.feathers == FEATHERS - 1 && g.chain == 0 && g.is_clean == 0
+    plays_until(mut g, TURN)
+    assert g.asked <= long && g.asked >= 3
 }
 
-test "the robot gets through the first mornings and through the last one" (seed: u64) {
-    let g: Game = Game.default()
-    for start in 0u32..2 {
-        let from: u32 = 1 + start * 99
-        g_new(mut g, seed.to_u32(), from * 256)
-        let steps: i32 = 0
-        while g.head.level < from + 2 && steps < 9000 {
-            g_step(mut g, g_robot(g) & 255, 0, 0)
-            steps += 1
-        }
-        assert g.head.level == from + 2 && g.feathers >= FEATHERS && g.head.score > 200
+test "the mynah gives the end only after a round without a mistake" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    // One mistake in every round: she listens, but the end never comes.
+    for _ in 0..12000 {
+        let is_mine: bool = g.phase == TURN && g.is_clean == 1 && g.sung > 0 && g.since == 2 && g.given == 0
+        if is_mine { g.feathers = FEATHERS }
+        let press: u32 = if is_mine { wrong_key(g) } else { careful(g) }
+        step(mut g, press, 0, 0)
+        assert g.phase != GIVES && g.is_gift == 0
     }
+    assert g.is_heard == 1 && g.song == 0
+    // And then a clean one.
+    robot_plays(mut g, 6000)
+    assert g.song > 0
+}
+
+test "a round without a mistake brings a feather back" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    g.feathers = 1
+    while g.round == 1 { robot_plays(mut g, 1) }
+    assert g.feathers == 2
+}
+
+test "a tap on a bird does the same as its arrow, and all four can be reached" {
+    for place in 0i32..4 {
+        let g: Game = new_game(3, 1)
+        g.head.x = PLACE_X[place.to_u64()]
+        g.head.y = PLACE_Y[place.to_u64()] - 14
+        assert touched(g) == place
+    }
+}
+
+test "answers in time are worth more" {
+    let slow: Game = new_game(5, 1)
+    let quick: Game = new_game(5, 1)
+    plays_until(mut quick, DONE)
+    for _ in 0..3000 {
+        if slow.phase != DONE { step(mut slow, if slow.since > 70 { careful(slow) } else { 0 }, 0, 0) }
+    }
+    assert slow.phase == DONE && quick.head.score > slow.head.score
 }
