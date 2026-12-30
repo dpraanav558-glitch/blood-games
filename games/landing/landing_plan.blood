@@ -1,9 +1,9 @@
 // How hard a world is, and what there is in it. This is the only place that asks for the number of a world, apart from
-// colours, words and music.
+// colours, words, music and the story.
 //
-// Every world has a budget of trouble, at least one point more than the one before. The things in it cost some of it, and
-// what is left goes evenly into a stronger pull, a lower limit, less fuel, higher rocks and smaller places. So every world
-// is a little harder than the last one, whatever is mixed in it.
+// What a world mixes comes from its number. How rough it is comes from one letter in ROUGH: a is kind and z is hard, and
+// after z the capitals go on from A, which only make a world heavier. The letters were chosen by letting the simulated
+// players of tools/crowd.mjs fly every world with several letters.
 
 namespace landing
 
@@ -21,17 +21,15 @@ const STARS: i32 = 10
 const WHEEL: i32 = 11
 const TIDE: i32 = 12
 
-/// How many points of trouble each of them costs, and what one more place costs.
-const COSTS: [i32; 13] = [0, 5, 5, 10, 16, 12, 14, 12, 36, 14, 18, 18, 18]
-const PLACE_COST: i32 = 5
+/// One letter for each world, ten in a row.
+const ROUGH: str = "cgkouwvwistuuuwvvuyuyzwvxxyyxwxxxvwxzywyzzBCxzzxzxzAyDBxwyyyxyxxqqnmnrmqxwvxvtxyzmoxozmywxxwxjlyByxk"
 
-const EASY_PULL: i32 = 44
-const EASY_LIMIT: i32 = 1980
-const EASY_GAIN: i32 = 360
-const EASY_RELIEF: i32 = 40
-/// What one point takes away from the limit, and from the fuel of a landing.
-const LIMIT_STEP: i32 = 14
-const GAIN_STEP: i32 = 3
+/// The numbers of the letter a, and what every further letter takes away or adds.
+const LIMIT: i32 = 2150
+const LIMIT_STEP: i32 = 54
+const GAIN: i32 = 380
+const GAIN_STEP: i32 = 6
+const PULL_STEP: i32 = 3
 
 @derive(Copy, Default)
 @repr(C)
@@ -46,6 +44,10 @@ pub struct Plan {
     relief: i32
     /// How much smaller the places are, in 1/10 of a dot on each side.
     narrow: i32
+    /// Landers for this world, with the one in the air.
+    ships: i32
+    /// How fast a landing may be that the springs still save, in percent of the limit.
+    springs: i32
     places: i32
     /// One bit for each of the things above.
     things: u32
@@ -53,20 +55,33 @@ pub struct Plan {
 
 fn Plan.has(p: Plan, what: i32) -> bool { p.things & (1 << what.to_u32()) != 0 }
 
-/// The first two dozen worlds, in which one learns to fly, get harder more quickly than the others.
-fn budget(level: i32) -> i32 { kit.ramp(level, 0, 150) + kit.min(level - 1, 24) * 5 }
+/// After the hundredth world the last forty come again, in other shapes.
+fn known(level: i32) -> i32 { if level > kit.LEVELS { 61 + (level - 101) % 40 } else { kit.max(level, 1) } }
 
-fn plan(level: i32) -> Plan {
+/// How rough a world is, from 0 to 25 for the small letters, and from 26 on for the capitals.
+fn rough(level: i32) -> i32 {
+    let letters: [u8] = ROUGH
+    let letter: i32 = letters[(known(level) - 1).to_u64()].to_i32()
+    if letter < 97 { letter - 65 + 26 } else { letter - 97 }
+}
+
+fn plan(level: i32) -> Plan { plan_with(known(level), rough(level)) }
+
+fn plan_with(level: i32, rough: i32) -> Plan {
+    // The legs, the places and the tank do not get worse than z.
+    let most: i32 = kit.min(rough, 25)
     let p: Plan = Plan.default()
     p.things = things_of(level)
     p.places = places_of(level, p)
-    let spare: i32 = budget(level) - (p.places - 2) * PLACE_COST
-    for what in WIND..TIDE + 1 { if p.has(what) { spare -= COSTS[what.to_u64()] } }
-    p.pull = EASY_PULL + (spare + 4) / 5
-    p.limit = EASY_LIMIT - (spare + 3) / 5 * LIMIT_STEP
-    p.gain = EASY_GAIN - (spare + 2) / 5 * GAIN_STEP
-    p.relief = EASY_RELIEF + (spare + 1) / 5 * 2
-    p.narrow = spare / 5
+    // In the first eight worlds there are three landers for each, and then two: the one in the air, and one more.
+    p.ships = if level < 9 { 3 } else { 2 }
+    // After the way home the worlds are heavier.
+    p.pull = kit.ramp(level, 44, 56) + kit.max(level - WAY_HOME, 0) / 2 + rough * PULL_STEP + (rough - most) * PULL_STEP * 2
+    p.limit = LIMIT - most * LIMIT_STEP
+    p.gain = GAIN - most * GAIN_STEP
+    p.relief = kit.ramp(level, 40, 80) + most
+    p.narrow = most * 2
+    p.springs = 150 - most
     p
 }
 
@@ -80,6 +95,8 @@ fn places_of(level: i32, p: Plan) -> i32 {
 fn things_of(level: i32) -> u32 {
     let newest: i32 = kit.chapter(level)
     if newest == 0 { return 0 }
+    // The way home has an open sky, for the lamps in it.
+    if level == WAY_HOME { return 1 << TANKS.to_u32() | 1 << RAFTS.to_u32() }
     let list: u32 = 1 << newest.to_u32()
     if kit.is_new(level) { return list }
     let left: i32 = if level == kit.LEVELS { 4 } else { kit.min(1 + level / 25, 3) }
