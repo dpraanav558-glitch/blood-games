@@ -97,6 +97,16 @@ const MAIN_MOODS: i32 = 4
     look(far, goal) < FAR
 }
 
+/// Turns every square of the rail of a pin that is marked as `from` into `to`.
+@inline(never) @overflow(wrap) fn rail(g: Game, k: i32, from: i32, to: i32, mut shut: [i32]) {
+    let p: Pin = g.pin(k)
+    for i in p.rail_low..p.rail_high + 1 {
+        if p.rail_low == p.rail_high || p.touched >= 0 { return }
+        let at: u64 = (p.home + i * (across(p.rail_way) + along(p.rail_way) * COLS)).to_u64()
+        if shut[at] == from { shut[at] = to }
+    }
+}
+
 /// The whole way from a square over all stops from `stop` on, square after square, into `whole`. The answer is its length,
 /// or 0 when there is none.
 @inline(never) @overflow(wrap) fn whole_way(g: Game, start: i32, stop: i32, mood: i32, is_careful: bool, mut whole: [i32]) -> i32 {
@@ -104,11 +114,14 @@ const MAIN_MOODS: i32 = 4
     let cost: [i32; 285] = [0; 285]
     let before: [i32; 285] = [0; 285]
     close(g, is_careful, mut shut)
+    // Whoever lays thread over the rail of a later pin may lock that pin in.
+    if is_careful { for k in stop..g.stops { rail(g, k, 0, 2, mut shut) } }
     let from: i32 = start
     let long: i32 = 0
     shut[from.to_u64()] = 1
     for k in stop..g.stops {
         let goal: i32 = g.pin(k).at
+        rail(g, k, 2, 0, mut shut)
         shut[goal.to_u64()] = 0
         price(g, shut, k + 1, mood, mut cost)
         if !find(g, shut, cost, from, goal, mut before) { return 0 }

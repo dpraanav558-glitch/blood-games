@@ -23,9 +23,9 @@ const SINCE: [i32; 14] = [0, 9, 17, 25, 29, 33, 41, 49, 57, 65, 73, 81, 89, 97]
 /// Steps that one square takes are 1024 divided by the speed.
 const SQUARE: i32 = 1024
 
-/// How quick the needle is in each of the hundred levels, from 0, slow, to 9. Every board has
-/// its own mixture of things, and this makes the next one a little harder than the last one.
-const PACE: str = "4444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444"
+/// How hard each of the hundred levels is, from 0 to 9: how many of the older things come along, half of the number, and how
+/// quick the needle is. Every board has its own mixture, so these were chosen by letting a crowd play them.
+const PACE: str = "4444444400859999999990944869008862070103003200609895361498489323855736549823578996796768999999999979"
 
 @derive(Copy, Default)
 @repr(C)
@@ -63,17 +63,12 @@ struct Plan {
     0
 }
 
-/// Whether a level has a thing. The newest one is always there. Of the older ones some are, another mixture in every level,
-/// and always the same one in the same level.
-@overflow(wrap) fn has_thing(level: i32, what: i32) -> bool {
-    let since: i32 = SINCE[what.to_u64()]
-    // The story ends with the board alone, and with the way behind it.
-    if level == HOME { return what == BEHIND || what == NOTES }
+/// The newest thing that a level has.
+@overflow(wrap) fn newest_of(level: i32) -> i32 {
+    let newest: i32 = 0
+    for what in 1i32..NEW_THINGS + 1 { if SINCE[what.to_u64()] <= level { newest = what } }
     // The last clue draws the board, and that has no two halves for two needles.
-    if level < since || (level == kit.LEVELS && what == SECOND) { return false }
-    if level < (if what < NEW_THINGS { SINCE[(what + 1).to_u64()] } else { 105 }) { return true }
-    let share: u32 = if what == BEHIND { 50 } else { 36 }
-    kit.hash(level * 13 + what) % 100 < share
+    if level >= kit.LEVELS { (kit.hash(level) % 9).to_i32() + 5 } else { newest }
 }
 
 @inline(never) @overflow(wrap) fn plan(level: i32) -> Plan {
@@ -83,28 +78,39 @@ struct Plan {
         if far < 60 { 8 } else { if far < 85 { 9 } else { 10 } }
     } } } }
     let news: i32 = news_of(level)
+    let hard: i32 = (PACE.byte((far - 1).to_u64()) - '0').to_i32()
     // The pin on the frame is part of the story, and always there until that has ended.
-    p.edge = if level >= SINCE[ON_FRAME.to_u64()] && (level <= HOME || has_thing(level, ON_FRAME)) { 1 } else { 0 }
-    // Not more than three or four things at once, or nobody finds the pins.
-    let things: i32 = 0
-    let most: i32 = kit.ramp(level, 2, 4)
-    for back in 0i32..NEW_THINGS {
-        let what: i32 = NEW_THINGS - back
-        if what != ON_FRAME && things < most && (news == 0 || what == news) && has_thing(level, what) && fits(p, what) {
-            things += 1
-            add(mut p, what, kit.ramp(level, 0, 9))
+    p.edge = if level >= SINCE[ON_FRAME.to_u64()] && (level <= HOME || kit.hash(level * 3) & 1 == 0) { 1 } else { 0 }
+    if level == HOME {
+        // The story ends with the board alone, and with the way behind it.
+        add(mut p, BEHIND, 0)
+    } else {
+        let newest: i32 = newest_of(level)
+        // Two needles have half a board each, and that is soon done: so they come only in every other level.
+        if newest == SECOND && level & 1 == 0 { newest = MAGNET }
+        if newest > 0 && newest != ON_FRAME { add(mut p, newest, kit.ramp(level, 0, 9)) }
+        // Some of the older things, another mixture in every level.
+        let most: i32 = if news > 0 { 0 } else { hard / 2 }
+        let from: i32 = (kit.hash(level * 13) % 13).to_i32()
+        for k in 0i32..NEW_THINGS {
+            let what: i32 = (from + k * 5) % NEW_THINGS + 1
+            if most > 0 && what < newest && what != ON_FRAME && what != SECOND && what != NOTES && fits(p, what) {
+                most -= 1
+                add(mut p, what, kit.ramp(level, 0, 9))
+            }
         }
     }
     // From the first notes on there are always some.
     if level > 9 && news == 0 { p.notes = kit.max(p.notes, 1 + kit.ramp(level, 0, 2)) }
     if p.behind == 1 { p.wall = if news == BEHIND || kit.hash(level) % 5 < 3 { 1 } else { 0 } }
     if p.second == 1 {
-        p.pins = if far < 95 { 8 } else { 10 }
+        p.pins = 10
         p.edge = 0
     }
-    let digit: u8 = PACE.byte((far - 1).to_u64())
-    p.speed = kit.ramp(level, 64, 88) + (digit - '0').to_i32() * 13
-    p.grace = kit.ramp(level, 22, 14) + (5 - (digit - '0').to_i32()) * 3 / 2 + (if far < 3 { 24 } else { 0 })
+    // The way behind the board is much to learn, so there are fewer pins at first.
+    if level >= SINCE[BEHIND.to_u64()] && level < SINCE[SCISSORS.to_u64()] { p.pins = 6 }
+    p.speed = kit.ramp(level, 76, 100) + hard * 9
+    p.grace = kit.ramp(level, 22, 14) + (5 - hard) * 3 / 2 + (if far < 3 { 24 } else { 0 })
     p.walk = kit.ramp(level, 14, 24)
     p.torch = kit.ramp(level, 48, 36)
     p
@@ -147,8 +153,7 @@ struct Plan {
     if level == HOME { return HOME_DRAWING }
     let p: Plan = plan(level)
     if p.second == 1 {
-        let from: i32 = if p.pins == 8 { 0 } else { 6 }
-        return TWINS[(from + (level + shift) % (if p.pins == 8 { 6 } else { 3 })).to_u64()]
+        return TWINS[((level / 2 + shift) % 3).to_u64()]
     }
     let first: i32 = FIRST_WITH[(p.pins - 4).to_u64()]
     let after: i32 = if p.pins == 10 { LAST_DRAWING } else { FIRST_WITH[(p.pins - 3).to_u64()] }
