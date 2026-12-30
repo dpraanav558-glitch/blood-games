@@ -1,0 +1,150 @@
+// Pings, songs, and the light that they leave on what they touch.
+
+namespace whale
+
+/// Rings in the water: the sonar of the boat, the answer of a dolphin, the answer of the whale, and her song.
+const PING: i32 = 1
+const ECHO: i32 = 2
+const ANSWER: i32 = 3
+const SONG: i32 = 4
+/// The voice at the end of the silent water.
+const OTHER: i32 = 5
+/// A note of her song that she has from the boat.
+const COPY: i32 = 6
+
+/// How long a place stays lit after a ring has touched it.
+const GLOWS: i32 = 140
+/// How far her song shows the water around her.
+const SONG_LIGHT: i32 = 78
+/// Steps between the beginnings of two songs.
+const VERSE: i32 = 330
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Ring {
+    kind: i32
+    x: i32
+    y: i32
+    at: i32
+    /// How far its light goes.
+    most: i32
+}
+
+fn no_ring() -> Ring { Ring.default() }
+
+/// How far a ring has gone, in steps.
+@overflow(wrap)
+fn Ring.far(r: Ring, now: i32) -> i32 { if r.kind < SONG { (now - r.at) * 3 } else { (now - r.at) * 3 / 2 } }
+
+/// About how long a way is. It is at most a few steps wrong, and much quicker than a root.
+@inline
+@overflow(wrap)
+fn far_of(dx: i32, dy: i32) -> i32 {
+    let a: i32 = if dx < 0 { -dx } else { dx }
+    let b: i32 = if dy < 0 { -dy } else { dy }
+    let big: i32 = if a > b { a } else { b }
+    let low: i32 = if a > b { b } else { a }
+    let slant: i32 = (big * 27 + low * 17) >> 5
+    if slant > big { slant } else { big }
+}
+
+@inline(never)
+@overflow(wrap)
+fn add_ring(mut g: Game, kind: i32, x: i32, y: i32, most: i32) {
+    g.rings[g.next_ring.to_u64()] = Ring { kind, x, y, at: g.now(), most }
+    g.next_ring = (g.next_ring + 1) % 12
+}
+
+/// The button: a ping, or from water 41 on her own song, so softly that only she hears it.
+@inline(never)
+@overflow(wrap)
+fn sound_out(mut g: Game) {
+    if g.leads() || g.ready > 0 {
+        g.head.say(kit.TICK, 48)
+        return
+    }
+    g.ready = g.plan.reload
+    g.power = kit.max(g.power - PING_TAKES, 1)
+    g.pings += 1
+    if g.level() > SILENT {
+        g.head.say(kit.NOTE, 57)
+        add_ring(mut g, ANSWER, g.whale_x >> 8, g.whale_y >> 8, 170)
+        return
+    }
+    g.head.say(kit.NOTE, 84)
+    add_ring(mut g, PING, g.x >> 8, g.y >> 8, g.plan.sight)
+    // She hears it, and remembers when.
+    if g.ping_count == 4 {
+        for i in 0u64..3 { g.ping_at[i] = g.ping_at[i + 1] }
+        g.ping_count = 3
+    }
+    g.ping_at[g.ping_count.to_u64()] = g.now()
+    g.ping_count += 1
+    if g.level() >= LANE {
+        g.rise = kit.min(g.rise + CALLED, 100)
+        if g.rise >= TOO_HIGH && g.words_left == 0 { tell(mut g, SHE_RISES, 90) }
+    }
+}
+
+/// Remembers which columns have light on them, for the robot. Whoever plays sees it.
+@inline(never)
+@overflow(wrap)
+fn rings_step(mut g: Game) {
+    let now: i32 = g.now()
+    let own: i32 = g.x >> 11
+    for i in own - 2..own + 3 { if i >= 0 && i < COLUMNS { g.seen[i.to_u64()] = now } }
+    for r in mut g.rings {
+        if r.kind != 0 {
+            let far: i32 = r.far(now)
+            if far < r.most {
+                let left: i32 = (r.x - far) >> 3
+                let right: i32 = (r.x + far) >> 3
+                if left >= 0 && left < COLUMNS { g.seen[left.to_u64()] = now }
+                if right >= 0 && right < COLUMNS { g.seen[right.to_u64()] = now }
+            }
+            if now - r.at > 260 { r.kind = 0 }
+        }
+    }
+    if g.flash > 60 { for one in mut g.seen { one = now } }
+}
+
+/// She sings: three long notes of her own, and from water 9 on the last pings of the boat behind them, with their gaps.
+@inline(never)
+@overflow(wrap)
+fn song_step(mut g: Game) {
+    let since: i32 = g.now() - g.song_at
+    if since >= VERSE && kit.abs(g.whale_vx) < 260 {
+        g.song_at = g.now()
+        since = 0
+        g.own = 3
+        for i in 0i32..3 { g.notes[i.to_u64()] = i * 34 }
+        g.note_count = 3
+        let is_shaped: bool = g.level() >= SHAPED && g.level() < SILENT
+        if is_shaped && g.ping_count > 0 {
+            let at: i32 = 68 + 46
+            for i in 0..g.ping_count {
+                if i > 0 { at += gap(g.ping_at[i.to_u64()] - g.ping_at[(i - 1).to_u64()]) }
+                g.notes[g.note_count.to_u64()] = at
+                g.tape[i.to_u64()] = at - 114
+                g.note_count += 1
+            }
+            g.tape_count = g.ping_count
+        }
+        g.ping_count = 0
+    }
+    for i in 0..g.note_count {
+        if g.notes[i.to_u64()] == since {
+            let is_own: bool = i < g.own
+            add_ring(mut g, if is_own { SONG } else { COPY }, (g.whale_x >> 8) + 30, g.whale_y >> 8, SONG_LIGHT)
+            g.head.say(kit.NOTE, if is_own { [45i32, 52, 48][i.to_u64()] } else { 79 })
+        }
+    }
+    // Far away, very low, somebody else.
+    if g.leads() && g.done > 90 && g.done % 64 == 27 {
+        add_ring(mut g, OTHER, (g.x >> 8) + 190, 104, 60)
+        g.head.say(kit.NOTE, 38)
+    }
+}
+
+/// The gap between two pings as she sings it: as long as it was, but no longer than a breath.
+fn gap(steps: i32) -> i32 { kit.clamp(steps / 4, 12, 48) }

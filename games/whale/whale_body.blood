@@ -1,0 +1,348 @@
+// The whale: a humpback, drawn column by column from her outline, so that the whole body can bend. A slow wave goes through
+// her from the head to the flukes. The light comes from above and from the left, and `lights` says how much of it there is.
+//
+// Every place on her has two numbers: how far it is from the snout to the root of the flukes (0 to 256), and how high it
+// is on her side (-128 is the back, 0 the middle, 128 the belly).
+
+namespace whale
+
+/// How high the back is over her middle line, and how low the belly is under it, in 1/1024 of her length, at 17 places from
+/// the snout to the flukes.
+const BACK: [i32; 18] = [10, 38, 54, 66, 75, 83, 90, 94, 94, 91, 84, 74, 61, 48, 36, 27, 21, 20]
+const BELLY: [i32; 18] = [18, 66, 96, 118, 132, 139, 139, 132, 119, 103, 86, 69, 53, 40, 31, 24, 20, 19]
+
+/// The light on a round flank from the back down to the belly, in sixteenths of a shade.
+const FLANK: [i32; 34] = [
+    112, 104, 92, 80, 70, 62, 56, 51, 47, 44, 41, 39, 37, 35, 34, 33, 32,
+    31, 31, 31, 32, 33, 35, 36, 37, 37, 36, 34, 31, 27, 23, 19, 16, 16,
+]
+
+@derive(Copy, Default)
+pub struct Swimmer {
+    /// The middle of her body and her length without the flukes, in dots.
+    pub x: i32
+    pub y: i32
+    pub long: i32
+    /// 1 when she swims to the right.
+    pub way: i32
+    pub time: i32
+    /// How steeply she goes up, in dots for 256 dots of her length.
+    pub tilt: i32
+    /// Where her eye looks, from -4 to 4, and how far it is closed, from 0 to 256.
+    pub look_x: i32
+    pub look_y: i32
+    pub lid: i32
+    /// The whole body in a slow bow, in dots.
+    pub bend: i32
+}
+
+/// The wave goes once through her in seven seconds.
+fn Swimmer.phase(w: Swimmer) -> i32 { w.time * 256 / 420 }
+
+/// The row of her middle line, `q` from 0 at the snout to 256 at the flukes.
+@inline(never)
+@overflow(wrap)
+fn Swimmer.line(w: Swimmer, q: i32) -> i32 {
+    let far: i32 = w.long * q / 256 * q / 256
+    let wave: i32 = far * kit.sin(w.phase() - q * 5 / 8) / 256 / 11
+    let nod: i32 = w.long * (256 - q) / 256 * kit.sin(w.phase() + 50) / 256 / 60
+    let bow: i32 = w.bend * ((q - 128) * (q - 128) - 5500) / 16384
+    w.y + wave + nod + bow - w.tilt * (128 - q) * w.long / 65536
+}
+
+fn Swimmer.column(w: Swimmer, q: i32) -> i32 { w.x + w.way * (128 - q) * w.long / 256 }
+
+/// A colour of hers under so much light.
+@overflow(wrap)
+fn on_her(hue: i32, shade: i32, light: i32) -> u8 { ink(hue, shade * (20 + light) / 132 / 16) }
+
+@inline(never)
+@overflow(wrap)
+fn light_on(lights: [i32], x: i32) -> i32 { lights[kit.clamp(x >> 3, 0, 48).to_u64()] }
+
+@inline(never)
+@overflow(wrap)
+fn paint_whale(mut pic: [u8], w: Swimmer, lights: [i32]) {
+    let long: i32 = w.long
+    let swing: i32 = kit.sin(w.phase() + 30)
+    if long < 500 { flipper(mut pic, w, 78, 60, 34 - swing / 14, long * 25 / 100, light_on(lights, w.column(100)) / 3) }
+    flukes(mut pic, w, light_on(lights, w.column(256)))
+    // The small fin far back on her back.
+    let fin: i32 = w.column(172)
+    let top: i32 = w.line(172) - long * 58 / 1024
+    let fin_light: i32 = light_on(lights, fin)
+    let hook: [i32; 10] = [
+        fin + w.way * long * 34 / 1024, top + long * 8 / 1024, fin + w.way * long * 4 / 1024, top - long * 14 / 1024,
+        fin - w.way * long * 18 / 1024, top - long * 20 / 1024, fin - w.way * long * 16 / 1024, top - long * 4 / 1024,
+        fin - w.way * long * 40 / 1024, top + long * 16 / 1024,
+    ]
+    kit.shape_of(mut pic, hook, on_her(kit.BLUE, 66, fin_light))
+
+    let from: i32 = kit.max(kit.min(w.column(0), w.column(256)), 0)
+    let to: i32 = kit.min(kit.max(w.column(0), w.column(256)) + 1, kit.DOTS_WIDE)
+    // Light from the waves runs over her back: how much of it at each height.
+    let waves: [i32; 34] = [0; 34]
+    for i in 0i32..34 { waves[i.to_u64()] = kit.sin(i * 19 - w.time / 3) }
+    for x in from..to { flank(mut pic, w, x, lights, waves) }
+
+    knobs(mut pic, w, lights)
+    eye_of(mut pic, w, light_on(lights, w.column(60)))
+    // In a picture that is nearly all head they lie outside of it.
+    if long < 500 { flipper(mut pic, w, 84, 78, 52 + swing / 9, long * 31 / 100, light_on(lights, w.column(110))) }
+}
+
+/// One column of her side.
+@inline(never)
+@overflow(wrap)
+priv fn flank(mut pic: [u8], w: Swimmer, x: i32, lights: [i32], waves: [i32]) {
+    let long: i32 = w.long
+    // In 1/16 of the 256 parts.
+    let u: i32 = kit.clamp(2048 - (x - w.x) * w.way * 4096 / long, 0, 4095)
+    let q: i32 = u >> 4
+    let k: u64 = (u >> 8).to_u64()
+    let part: i32 = u & 255
+    let up: i32 = (BACK[k] * (256 - part) + BACK[k + 1] * part) >> 8
+    let down: i32 = (BELLY[k] * (256 - part) + BELLY[k + 1] * part) >> 8
+    if k == 0 {
+        // The snout is round.
+        let round: i32 = kit.root(65536 - (256 - part) * (256 - part))
+        up = BACK[1] * round / 256
+        down = BELLY[1] * round / 256
+    }
+    up = kit.max(up * long / 1024, 1)
+    down = kit.max(down * long / 1024, 1)
+    let mid: i32 = w.line(q)
+    // Light changes softly from one eighth column to the next.
+    let one: i32 = light_on(lights, x)
+    let next: i32 = light_on(lights, x + 8)
+    let light: i32 = 20 + (one * (8 - (x & 7)) + next * (x & 7)) / 8
+    // Where the pale underside begins, with a ragged edge. In front it is the line of the mouth.
+    let is_head: bool = q < 66
+    let mouth: i32 = -18 + q * q * 52 / 4356 + (if q > 52 { (q - 52) * 2 } else { 0 })
+    let ragged: i32 = (kit.hash(q / 3 + 40) % 14).to_i32()
+    let pale: i32 = if is_head { mouth + 12 } else if q < 150 { 50 + (q - 66) / 3 + ragged } else { 78 + ragged + (q - 150) * 3 / 2 }
+    let shine: i32 = 338 - kit.sin(q * 9 + w.time / 2) - kit.sin(q * 4 - w.time / 5) / 4
+    let scars: u32 = kit.hash(q / 5 * 31) * kit.hash(q / 5 + 7)
+    let step_up: i32 = 32768 / up
+    let step_down: i32 = 32768 / down
+    let top: i32 = kit.max(mid - up, 0)
+    let last: i32 = kit.min(mid + down, kit.DOTS_HIGH - 1)
+    let mouth_wide: i32 = kit.max(900 / long, 3)
+    for y in top..last + 1 {
+        let v: i32 = if y < mid { -(((mid - y) * step_up) >> 8) } else { ((y - mid) * step_down) >> 8 }
+        let shade: i32 = FLANK[((v + 128) >> 3).to_u64()]
+        let hue: i32 = kit.BLUE
+        if v > pale {
+            hue = kit.NIGHT
+            // Long folds from the chin to the middle of the belly.
+            shade = 96 - (v - pale) * 58 / (129 - kit.min(pale, 100))
+            if q < 142 && ((v - pale) * 11 >> 4) % 11 < 3 { shade -= 36 }
+        } else if v < 6 {
+            if waves[((v + 128) >> 3).to_u64()] > shine { shade += 16 }
+        } else {
+            if (scars >> (v >> 3).to_u32()) & 7 == 5 { shade += 7 }
+        }
+        if q < 64 && q > 2 && v >= mouth && v < mouth + mouth_wide { shade = 10 }
+        dot_of(mut pic, x, y, hue, shade * light / 132)
+    }
+}
+
+/// The knobs on her upper jaw and chin that only humpbacks have.
+@inline(never)
+@overflow(wrap)
+priv fn knobs(mut pic: [u8], w: Swimmer, lights: [i32]) {
+    let r: i32 = w.long / 150
+    for i in 0i32..11 {
+        let q: i32 = 7 + i * 5 + (i & 1) * 2
+        let x: i32 = w.column(q)
+        let light: i32 = light_on(lights, x)
+        let k: u64 = (q >> 4).to_u64()
+        let up: i32 = (BACK[k] * (16 - (q & 15)) + BACK[k + 1] * (q & 15)) / 16 * w.long / 1024
+        let y: i32 = w.line(q) - up * (if i & 1 == 0 { 78 } else { 40 }) / 128
+        if r < 1 {
+            kit.dot(mut pic, x, y, on_her(kit.BLUE, 108, light))
+        } else {
+            kit.disc(mut pic, x, y + 1, r, on_her(kit.BLUE, 20, light))
+            kit.disc(mut pic, x, y, r, on_her(kit.BLUE, 66, light))
+            kit.fill(mut pic, x - r / 2, y - r / 2, kit.max(r / 2, 1), kit.max(r / 2, 1), on_her(kit.BLUE, 112, light))
+        }
+        if i > 1 && i < 6 && w.long > 150 { kit.disc(mut pic, w.column(q + 2), w.line(q + 2) + w.long * (26 + i * 5) / 1024, r / 2, on_her(kit.SAND, 84, light)) }
+    }
+}
+
+/// A dark, wet, patient eye above the corner of the mouth, with folds around it.
+@inline(never)
+@overflow(wrap)
+priv fn eye_of(mut pic: [u8], w: Swimmer, light: i32) {
+    let x: i32 = w.column(61)
+    let y: i32 = w.line(61) + w.long * 6 / 1024
+    let r: i32 = kit.max(w.long / (if w.long < 300 { 46 } else { 58 }), 2)
+    let bright: i32 = kit.max(light, 40)
+    // A light patch, and the folds of the lids.
+    for i in 0i32..3 {
+        let far: i32 = r * (16 + i * 5) / 10
+        if r > 3 || i == 0 {
+            for a in 0i32..16 {
+                let turn: i32 = 136 + a * 7
+                kit.dot(mut pic, x + kit.cos(turn) * far / 200, y + kit.sin(turn) * far * 3 / 1024, on_her(kit.BLUE, if i == 1 { 14 } else { 88 }, bright))
+            }
+        }
+    }
+    kit.egg(mut pic, x, y, r * 3 / 2, r, kit.BLUE, 1 + bright / 60)
+    kit.disc(mut pic, x, y, r - 1, 'K')
+    let few: i32 = if w.long < 300 { 8 } else { 12 }
+    let px: i32 = x + w.look_x * r / few
+    let py: i32 = y + w.look_y * r / few
+    if r > 3 {
+        kit.ball(mut pic, px, py, r * 7 / 10, kit.WOOD, 1 + bright / 40)
+        kit.disc(mut pic, px, py, r * 4 / 10, 'K')
+        kit.disc(mut pic, px + r / 4, py + r / 4, kit.max(r / 9, 1), ink(kit.BLUE, 5))
+    }
+    let glint: i32 = kit.max(r / 4, 1)
+    kit.fill(mut pic, px - r / 3, py - r / 2, glint, glint, 'W')
+    // The upper lid.
+    let shut: i32 = r * 2 * kit.clamp(w.lid, 0, 256) / 256
+    for row in 0..shut {
+        let dy: i32 = row - r
+        let half: i32 = kit.root(r * r - dy * dy) + 1
+        kit.fill(mut pic, x - half, y + dy, half * 2 + 1, 1, on_her(kit.BLUE, if row == shut - 1 { 90 } else { 52 }, bright))
+    }
+}
+
+/// One of her long flippers: from a place on her side, `angle` down from the horizontal, and pointing back.
+@inline(never)
+@overflow(wrap)
+priv fn flipper(mut pic: [u8], w: Swimmer, q: i32, low: i32, angle: i32, long: i32, light: i32) {
+    let x: i32 = w.column(q)
+    let y: i32 = w.line(q) + w.long * low / 1024
+    let wide: i32 = w.long * 34 / 1024
+    let mid: i32 = 1 + light / 34
+    let turn: i32 = kit.sin(w.phase() - 20) / 24
+    // A dark edge, the flipper over it, light along its front, and pale knobs on that.
+    for pass in 0i32..(if light < 36 { 2 } else { 3 }) {
+        let ax: i32 = x
+        let ay: i32 = y
+        for i in 0i32..7 {
+            // It bends towards its end, and the end comes late.
+            let a: i32 = angle - i * 4 - turn * i / 4
+            let bx: i32 = ax - w.way * kit.cos(a) * long / 7 / 256
+            let by: i32 = ay + kit.sin(a) * long / 7 / 256
+            let r0: i32 = wide * (if i < 2 { 7 + i } else { 10 - i }) / 9
+            let r1: i32 = wide * (if i < 1 { 8 } else { 9 - i }) / 9
+            // The way to its front edge.
+            let ex: i32 = w.way * kit.sin(a)
+            let ey: i32 = kit.cos(a)
+            if pass == 0 {
+                kit.rod(mut pic, ax, ay, bx, by, r0 + 1, r1 + 1, ink(kit.BLUE, if light > 60 { 1 } else { 0 }))
+            } else if pass == 1 {
+                kit.rod(mut pic, ax, ay, bx, by, r0, r1, ink(kit.BLUE, mid))
+            } else {
+                let c: i32 = kit.max(w.long / 150, 0)
+                let fx: i32 = r0 * 5 / 8
+                let tx: i32 = r1 * 5 / 8
+                kit.rod(mut pic, ax + ex * fx / 256, ay + ey * fx / 256, bx + ex * tx / 256, by + ey * tx / 256, r0 / 3, r1 / 3, ink(kit.BLUE, mid + 1))
+                if w.long > 60 { kit.rod(mut pic, bx + ex * r1 / 256, by + ey * r1 / 256, bx + ex * r1 / 256, by + ey * r1 / 256, c, c, on_her(kit.NIGHT, 108, light)) }
+            }
+            ax = bx
+            ay = by
+        }
+    }
+}
+
+/// The flukes: two wide wings at the end of the tail, that go up and down after everything else.
+@inline(never)
+@overflow(wrap)
+priv fn flukes(mut pic: [u8], w: Swimmer, light: i32) {
+    let x: i32 = w.column(252)
+    let y: i32 = w.line(252)
+    let beat: i32 = kit.sin(w.phase() - 196) * 44 / 256
+    let near: [i32; 14] = [14, -10, -44, 14, -92, 56, -158, 108, -146, 60, -122, 26, -92, 2]
+    let other: [i32; 14] = [14, 10, -40, -20, -84, -58, -142, -96, -134, -54, -116, -18, -92, 2]
+    for side in 0i32..2 {
+        let at: [i32; 14] = [0; 14]
+        for i in 0i32..7 {
+            let px: i32 = if side == 0 { other[(i * 2).to_u64()] } else { near[(i * 2).to_u64()] }
+            let py: i32 = if side == 0 { other[(i * 2 + 1).to_u64()] } else { near[(i * 2 + 1).to_u64()] }
+            at[(i * 2).to_u64()] = x + w.way * px * w.long / 1024
+            at[(i * 2 + 1).to_u64()] = y + (py + beat * -px / 100) * w.long / 1024
+        }
+        kit.shape_of(mut pic, at, on_her(kit.BLUE, if side == 0 { 30 } else { 48 }, light))
+        // Light on the front edge, and shadow along the back one.
+        for i in 0u64..3 {
+            let c: u8 = on_her(kit.BLUE, if side == 0 { 70 } else { 100 }, light)
+            kit.rod(mut pic, at[i * 2], at[i * 2 + 1], at[i * 2 + 2], at[i * 2 + 3], w.long / 260, w.long / 340, c)
+        }
+        kit.line(mut pic, at[6], at[7], at[8], at[9], on_her(kit.BLUE, 18, light))
+        kit.line(mut pic, at[8], at[9], at[10], at[11], on_her(kit.BLUE, 18, light))
+    }
+}
+
+/// Half of her width seen from above, in 1/1024 of her length, at 17 places from the snout to the tail.
+const WIDTH: [i32; 18] = [30, 62, 84, 100, 111, 118, 121, 119, 112, 101, 87, 71, 55, 41, 30, 22, 17, 16]
+
+/// Seen from high above: the long body, both flippers spread, and the wings of the tail. She swims up and to the right.
+@inline(never)
+@overflow(wrap)
+fn whale_from_above(mut pic: [u8], x: i32, y: i32, long: i32, time: i32, light: i32) {
+    let turn: i32 = time * 256 / 420
+    // Every part of her is a slice across a line that bends slowly to the side.
+    let lx: [i32; 129] = [0; 129]
+    let ly: [i32; 129] = [0; 129]
+    for i in 0i32..129 {
+        let bend: i32 = kit.sin(turn - i * 3 / 2) * i / 128 + (i - 64) * (i - 64) / 40
+        let along: i32 = (64 - i) * long / 128
+        let aside: i32 = bend * long / 256 / 14
+        lx[i.to_u64()] = x + (along * 196 + aside * 165) / 256
+        ly[i.to_u64()] = y + (-along * 165 + aside * 196) / 256
+    }
+    // The tail first, and then the flippers.
+    let tx: i32 = lx[126]
+    let ty: i32 = ly[126]
+    for side in 0i32..2 {
+        let s: i32 = side * 2 - 1
+        let at: [i32; 14] = [0; 14]
+        let shape: [i32; 14] = [34, 0, 4, 56, -34, 120, -84, 176, -76, 110, -58, 50, -34, 0]
+        for i in 0u64..7 {
+            let along: i32 = shape[i * 2] * long / 1024
+            let aside: i32 = shape[i * 2 + 1] * s * long / 1024
+            at[i * 2] = tx + (along * 196 + aside * 165) / 256
+            at[i * 2 + 1] = ty + (-along * 165 + aside * 196) / 256
+        }
+        kit.shape_of(mut pic, at, ink(kit.BLUE, light - side))
+        for i in 0u64..3 { kit.rod(mut pic, at[i * 2], at[i * 2 + 1], at[i * 2 + 2], at[i * 2 + 3], long / 300, long / 300, ink(kit.BLUE, light + 1)) }
+        let fx: i32 = lx[40]
+        let fy: i32 = ly[40]
+        let back: i32 = kit.sin(turn + 40) * 9 / 256
+        for i in 0i32..7 {
+            let a: i32 = 100 + 128 + s * (54 + i * 6 + back)
+            let bx: i32 = fx + kit.cos(a) * long / 22 / 256
+            let by: i32 = fy + kit.sin(a) * long / 22 / 256
+            kit.rod(mut pic, fx, fy, bx, by, long * (32 - i * 3) / 1024, long * (29 - i * 3) / 1024, ink(kit.BLUE, light - side))
+            let ex: i32 = bx + kit.cos(a - s * 64) * long * (22 - i * 2) / 262144
+            let ey: i32 = by + kit.sin(a - s * 64) * long * (22 - i * 2) / 262144
+            kit.rod(mut pic, ex, ey, ex, ey, long / 170, long / 170, ink(kit.NIGHT, light + 3))
+            fx = bx
+            fy = by
+        }
+    }
+    for pass in 0i32..4 {
+        for i in 0u64..127 {
+            let k: u64 = i / 8
+            let wide: i32 = (WIDTH[k] * (8 - (i % 8).to_i32()) + WIDTH[k + 1] * (i % 8).to_i32()) * long / 8192
+            let off: i32 = pass * wide / 7
+            let r: i32 = [wide, wide * 3 / 4, wide * 4 / 10, wide / 8][pass.to_u64()]
+            if pass < 2 || (i > 12 && i < 118) { kit.disc(mut pic, lx[i] - off, ly[i] - off, kit.max(r, 1), ink(kit.BLUE, [light - 1, light, light + 1, light + 2][pass.to_u64()])) }
+        }
+    }
+    // The edge of her jaw, the knobs, and two blowholes.
+    for i in 0i32..14 {
+        let at: u64 = (3 + i * 2).to_u64()
+        let wide: i32 = WIDTH[at / 8] * long / 1024 * 3 / 5
+        for side in 0i32..2 {
+            let s: i32 = side * 2 - 1
+            kit.disc(mut pic, lx[at] + s * wide * 165 / 256, ly[at] + s * wide * 196 / 256, if i % 3 == 0 { long / 160 } else { 0 }, ink(kit.BLUE, light + (if i % 3 == 0 { 2 } else { -2 })))
+        }
+    }
+    kit.rod(mut pic, lx[34] - 3, ly[34] - 3, lx[31] - 2, ly[31] - 2, 1, 1, 'K')
+    kit.rod(mut pic, lx[34] + 3, ly[34] + 3, lx[31] + 2, ly[31] + 2, 1, 1, 'K')
+}
