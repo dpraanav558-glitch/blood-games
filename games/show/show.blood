@@ -7,8 +7,8 @@
 // A scene is won when the time is up and everybody stands on his mark. Every run burns one of the bulbs over the stage.
 //
 // Places are steps of the grid. The stage is 24 columns of 8 steps, and a gallery runs 44 steps above it. The rules are
-// here, show_stage.blood has the people and the things on the stage, show_scenes.blood the scenes, show_book.blood the
-// prompt book with who has to be where and when, and show_make.blood the scenes that nobody wrote by hand.
+// here, show_stage.blood has the people and the things on the stage, show_scenes.blood the scenes, and show_book.blood
+// the prompt book with who has to be where and when.
 
 namespace show
 
@@ -76,7 +76,7 @@ pub struct Game {
     songs: i32
     /// Counts down while he shakes his head: he will not play her.
     refused: i32
-    /// Which try of making a scene this is. See show_make.blood.
+    /// Which try of making a scene this is. Only show_make_tests.blood uses it.
     draft: i32
     /// 1 while the book is tried out, without anybody seeing it.
     is_trial: i32
@@ -87,6 +87,8 @@ pub struct Game {
     played: [i32; 6] = [0; 6]
     kept: [i32; 6] = [0; 6]
     used: [i32; 6] = [0; 6]
+    /// How a part stood at the end of the last whole run: 1 right, 2 wrong, 0 nobody knows yet.
+    stood: [i32; 6] = [0; 6]
     tape: [u8; 8640] = [0; 8640]
     trail: [u8; 1824] = [0; 1824]
 }
@@ -117,19 +119,18 @@ fn go(mut g: Game, phase: i32) {
     for b in mut g.tape { b = 0 }
     for b in mut g.trail { b = 0 }
     build(mut g)
-    // What stands on stage at the very beginning has to be right at once.
-    while !prove(mut g) { build(mut g) }
+    let _ = prove(mut g)
     first_night(mut g)
     go(mut g, OPENS)
 }
 
 /// The next scene stands on the stage, and nobody has played anything yet.
+@overflow(wrap)
 fn first_night(mut g: Game) {
     g.bulbs_all = g.plan.bulbs + g.book.runs + (if g.head.help == 1 { 2 } else { 0 })
     g.bulbs = g.bulbs_all
     g.now = 0
     g.is_won = 0
-    g.draft = 0
     let is_last: bool = g.level() == LAST
     for p in 0..PARTS {
         // On the closing night the others know their parts. Only hers is missing.
@@ -139,6 +140,7 @@ fn first_night(mut g: Game) {
             g.kept[p] = 0
         }
         g.book.slip[p] = NEVER
+        g.stood[p] = 0
     }
     if is_last {
         g.now = HER.to_i32()
@@ -163,13 +165,11 @@ fn first_night(mut g: Game) {
         4 => { if g.clock >= REWIND { next_part(mut g) } }
         5 => fall(mut g)
         6 => {
-            // One draft in a step, so that nobody has to wait for it.
-            if g.clock > 1 {
+            if g.clock > 20 {
                 build(mut g)
-                if prove(mut g) {
-                    first_night(mut g)
-                    go(mut g, OPENS)
-                }
+                let _ = prove(mut g)
+                first_night(mut g)
+                go(mut g, OPENS)
             }
         }
         _ => {
@@ -187,6 +187,7 @@ fn is_on(g: Game, p: u64) -> bool { g.set.cast[p] != 0 && (g.played[p] == 1 || p
 /// Whether a part can be chosen. Hers is on the list before he is ready to play it.
 fn is_free(g: Game, p: u64) -> bool { g.set.cast[p] != 0 && (g.level() != LAST || p == HER || g.is_trial == 1) }
 
+@overflow(wrap)
 fn wait_in_wing(mut g: Game) {
     if g.bulbs < 1 {
         go(mut g, DARK)
@@ -226,6 +227,7 @@ fn wait_in_wing(mut g: Game) {
 }
 
 /// The next one on the list, or the one before. He goes past her with a shake of his head as long as he does not dare.
+@overflow(wrap)
 fn choose(mut g: Game, way: i32) {
     let p: i32 = g.now
     for _ in 0..PARTS {
@@ -257,6 +259,7 @@ fn rewind(mut g: Game) {
 
 /// After the time went back: a part that went well makes room for the next one that nobody has played yet, and when all
 /// have been played, for the first one that stood wrong.
+@overflow(wrap)
 fn next_part(mut g: Game) {
     let p: u64 = g.now.to_u64()
     let went_well: bool = g.spoilt == 0 && g.t >= g.long && stands_right(g, p)
@@ -270,6 +273,7 @@ fn next_part(mut g: Game) {
     go(mut g, READY)
 }
 
+@overflow(wrap)
 fn fall(mut g: Game) {
     let is_last: bool = g.level() == LAST
     let end: i32 = if is_last { CLAPPING } else { FALLING }
@@ -287,6 +291,7 @@ fn fall(mut g: Game) {
 // ------------------------------------------------------------------------------------------------------------------- A run
 
 /// Everything stands where it stands before the first step.
+@overflow(wrap)
 fn places(mut g: Game) {
     g.t = 0
     g.idle = 0
@@ -308,6 +313,7 @@ fn start_run(mut g: Game) {
 }
 
 /// What the player wants the actor to do. A finger or a mouse button on the stage calls him to that place.
+@overflow(wrap)
 fn by_hand(g: Game) -> u32 {
     let held: u32 = g.head.held & 31
     if !g.head.is_held(kit.TOUCH) || g.head.y >= 126 { return held }
@@ -325,6 +331,7 @@ fn by_hand(g: Game) -> u32 {
     held | (if g.head.x > a.x { kit.RIGHT } else { kit.LEFT })
 }
 
+@overflow(wrap)
 fn play(mut g: Game) {
     if g.head.is_pressed(kit.ALT) && g.clock > 4 {
         // Again: what was played so far stays, until somebody plays this part once more.
@@ -360,6 +367,7 @@ fn is_everybody_on(g: Game) -> bool {
 }
 
 /// One step of the scene: things move, and then everybody does what his buttons say.
+@overflow(wrap)
 fn run_step(mut g: Game, wish: u32) {
     let is_song: bool = g.song > 0
     if !is_song { things_step(mut g) }
@@ -391,6 +399,7 @@ fn run_step(mut g: Game, wish: u32) {
     follow_book(mut g)
 }
 
+@overflow(wrap)
 fn note_places(mut g: Game) {
     let at: u64 = (g.t / NOTED).to_u64()
     if at >= TRAIL { return }
@@ -415,6 +424,7 @@ fn last_cue(g: Game, p: u64) -> i32 {
     last
 }
 
+@overflow(wrap)
 fn look_at_cues(mut g: Game) {
     for i in 0..CUES {
         let c: Cue = g.set.cues[i]
@@ -432,6 +442,7 @@ fn look_at_cues(mut g: Game) {
 }
 
 /// Whether a part has met everything that it has to meet in this run.
+@overflow(wrap)
 fn stands_right(g: Game, p: u64) -> bool {
     if !is_on(g, p) { return false }
     for c in g.set.cues { if c.part == p.to_i32() + 1 && c.met != 1 { return false } }
@@ -457,6 +468,7 @@ fn is_all_right(g: Game) -> bool {
 }
 
 /// Notes down for every part when it left the book in this run.
+@overflow(wrap)
 fn end_run(mut g: Game) {
     let is_whole: bool = g.t >= g.long
     for p in 0..PARTS {
@@ -464,11 +476,13 @@ fn end_run(mut g: Game) {
             let broke: i32 = g.book.broke[p]
             if p == g.now.to_u64() && !is_whole { broke = kit.min(broke, g.t) }
             if is_whole || broke != NEVER { g.book.slip[p] = broke }
+            g.stood[p] = if is_whole { if stands_right(g, p) { 1 } else { 2 } } else { 0 }
         }
     }
 }
 
 /// The curtain wants to fall. Does everybody stand right?
+@overflow(wrap)
 fn verdict(mut g: Game) {
     let all: bool = is_all_right(g)
     end_run(mut g)

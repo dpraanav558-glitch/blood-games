@@ -34,6 +34,10 @@ fn dump(g: Game) {
         put(mut rows, if g.set.glow.up == 1 { 1 } else { 3 }, g.set.glow.x0, '[')
         put(mut rows, if g.set.glow.up == 1 { 1 } else { 3 }, g.set.glow.x1, ']')
     }
+    if g.set.narrow.x1 > g.set.narrow.x0 {
+        put(mut rows, 1, g.set.narrow.x0, '{')
+        put(mut rows, 1, g.set.narrow.x1, '}')
+    }
     for i in 0..6 {
         if g.set.spot_x[i] > 0 { put(mut rows, if g.set.spot_up[i] == 1 { 1 } else { 3 }, g.set.spot_x[i], "efgouv".byte(i)) }
         if g.set.cast[i] > 0 { put(mut rows, if g.set.mark_up[i] == 1 { 1 } else { 3 }, g.set.mark_x[i], "12345S".byte(i)) }
@@ -84,15 +88,24 @@ fn lazy(mut g: Game) -> i32 {
     all - right
 }
 
+fn draft(mut g: Game, wish: Wish) -> bool {
+    g.plan = plan(g.level())
+    empty(mut g.set)
+    let ok: bool = make(mut g, wish)
+    reset(mut g.set)
+    write_book(mut g)
+    ok && g.book.is_good == 1
+}
+
 fn best_draft(mut g: Game, level: i32, limit: i32, want: i32) {
     g.head.start(7, level.to_u32() * 256)
+    let wish: Wish = wish_of(level)
     g.draft = 0
     let found: i32 = 0
     let best: i32 = -1
     let most: i32 = -999
     while found < want && g.draft < limit {
-        build(mut g)
-        if g.book.is_good == 1 && g.long < 1100 && prove(mut g) {
+        if draft(mut g, wish) && g.long < 1100 && prove(mut g) {
             let runs: i32 = g.book.runs
             let long: i32 = g.long
             let blocked: i32 = lazy(mut g)
@@ -100,14 +113,15 @@ fn best_draft(mut g: Game, level: i32, limit: i32, want: i32) {
             found += 1
             if worth > most {
                 most = worth
-                best = g.draft - 1
+                best = g.draft
             }
         }
+        g.draft += 1
     }
-    if best < 0 { let _ = dbg("level ${level} NOTHING wants ${g.plan.wants} cast ${g.plan.cast} knots ${g.plan.knots}")
+    if best < 0 { let _ = dbg("level ${level} NOTHING wants ${wish.wants} cast ${wish.cast} knots ${wish.knots}")
         return }
     g.draft = best
-    build(mut g)
+    let _ = draft(mut g, wish)
     let _ = prove(mut g)
     let _ = dbg("DRAFT ${level} ${best} worth ${most} found ${found}")
     dump(g)
@@ -115,7 +129,7 @@ fn best_draft(mut g: Game, level: i32, limit: i32, want: i32) {
 
 test "made" {
     let g: Game = Game.default()
-    for level in 41i32..=100 { best_draft(mut g, level, 6000, 10) }
+    for level in 41i32..=100 { best_draft(mut g, level, 40000, 10) }
 }
 
 fn explain(mut g: Game, level: i32) {
@@ -140,74 +154,3 @@ test "tell why" {
     for level in 1i32..=SCENES.len().to_i32() { explain(mut g, level) }
 }
 
-fn custom(mut g: Game, level: i32, cast: i32, knots: i32, wants: u32) {
-    g.head.start(7, level.to_u32() * 256)
-    g.draft = 0
-    let found: i32 = 0
-    let best: i32 = -1
-    let most: i32 = -999
-    let shown: i32 = 0
-    for pass in 0i32..3 {
-        g.draft = 0
-        found = 0
-        let next: i32 = -1
-        let top: i32 = -999
-        while found < 12 && g.draft < 9000 {
-            g.plan = plan(level)
-            g.plan.cast = cast
-            g.plan.knots = knots
-            g.plan.wants = wants
-            empty(mut g.set)
-            let ok: bool = make(mut g)
-            g.draft += 1
-            reset(mut g.set)
-            write_book(mut g)
-            if !ok { g.book.is_good = 0 }
-            if g.book.is_good == 1 && g.long < 1150 && prove(mut g) {
-                let runs: i32 = g.book.runs
-                let long: i32 = g.long
-                let blocked: i32 = lazy(mut g)
-                let worth: i32 = blocked * 4 + runs * 2 + g.set.acts_many.to_i32() / 2 - long / 150 + (if blocked < 2 { -10 } else { 0 })
-                found += 1
-                if worth > top && (worth < most || (pass == 0)) {
-                    top = worth
-                    next = g.draft - 1
-                }
-            }
-        }
-        most = top
-        if next >= 0 {
-            g.draft = next
-            g.plan = plan(level)
-            g.plan.cast = cast
-            g.plan.knots = knots
-            g.plan.wants = wants
-            empty(mut g.set)
-            let _ = make(mut g)
-            reset(mut g.set)
-            write_book(mut g)
-            let _ = prove(mut g)
-            let _ = dbg("PICK ${pass}")
-            dump(g)
-        }
-    }
-}
-
-test "picks by wish" {
-    let g: Game = Game.default()
-    custom(mut g, 21, 3, 2, bit_of(NIGHT))
-    custom(mut g, 22, 3, 3, bit_of(NIGHT) | bit_of(GLOW))
-    custom(mut g, 23, 4, 3, bit_of(GLOW))
-    custom(mut g, 24, 4, 3, bit_of(NIGHT))
-    custom(mut g, 26, 3, 2, bit_of(LIFTS))
-    custom(mut g, 27, 3, 3, bit_of(LIFTS) | bit_of(NIGHT))
-    custom(mut g, 30, 2, 2, bit_of(HER_LAMP))
-    custom(mut g, 31, 3, 2, bit_of(HER_LAMP) | bit_of(LIFTS))
-    custom(mut g, 32, 3, 3, bit_of(HER_LAMP))
-    custom(mut g, 34, 2, 2, bit_of(SONGS))
-    custom(mut g, 35, 2, 3, bit_of(SONGS) | bit_of(HER_LAMP))
-    custom(mut g, 36, 3, 3, bit_of(SONGS) | bit_of(LIFTS))
-    custom(mut g, 37, 3, 3, bit_of(SONGS))
-    custom(mut g, 38, 3, 4, bit_of(SONGS) | bit_of(HER_LAMP) | bit_of(LIFTS))
-    custom(mut g, 39, 4, 4, bit_of(SONGS) | bit_of(HER_LAMP))
-}

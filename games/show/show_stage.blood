@@ -83,9 +83,8 @@ const LAMP_MARK: u64 = 3
 @derive(Default)
 @repr(C)
 pub struct Set {
-    /// The columns where the gallery has a floor, and where the stage has a step.
+    /// The columns where the gallery has a floor, a bit for each.
     floor: u32
-    rise: u32
     many: u64
     things: [Thing; 16] = [no_thing(); 16]
     /// Where each part comes from: 0 when it is not in this scene, 1 and 2 are left and right, 3 and 4 the same above.
@@ -138,8 +137,8 @@ pub struct Actor {
     act: i32
 }
 
-const LEFT_END: i32 = 8
-const RIGHT_END: i32 = 184
+const LEFT_END: i32 = 12
+const RIGHT_END: i32 = 180
 
 fn in_wing(side: i32) -> Actor {
     let a: Actor = Actor.default()
@@ -151,6 +150,7 @@ fn in_wing(side: i32) -> Actor {
 }
 
 /// Puts everything back to where it was at the beginning of the scene.
+@overflow(wrap)
 fn reset(mut s: Set) {
     for one in mut s.things {
         one.x = one.first_x
@@ -164,6 +164,7 @@ fn reset(mut s: Set) {
 
 // ------------------------------------------------------------------------------------------------------------------ Things
 
+@overflow(wrap)
 fn things_step(mut g: Game) {
     // What is pressed or held now.
     let active: [bool; 3] = [false; 3]
@@ -245,6 +246,7 @@ fn ladder_for(s: Set, x: i32, up: i32, to: i32) -> i32 {
 }
 
 /// Whether the light of a lamp falls on a place.
+@overflow(wrap)
 fn is_lit(s: Set, x: i32, up: i32) -> bool {
     for one in s.things {
         if one.up == up {
@@ -262,10 +264,14 @@ fn is_dark(s: Set, x: i32, up: i32) -> bool {
 
 fn is_in(z: Zone, x: i32, up: i32) -> bool { z.up == up && x > z.x0 && x < z.x1 }
 
+/// The bit of a column in a row of 24.
+fn bit_of(col: i32) -> u32 { if col < 0 || col > 23 { 0 } else { 1 << col.to_u32() } }
+
 /// Whether her light burns at this moment.
 fn glows(g: Game) -> bool { g.t >= g.set.glow.from && g.t < g.set.glow.until }
 
 /// Whether the gallery has a floor here. A bridge counts when it is down, and a lift when it is up.
+@overflow(wrap)
 fn has_floor(s: Set, x: i32) -> bool {
     if s.floor & (1 << kit.clamp(x >> 3, 0, 23).to_u32()) != 0 { return true }
     for one in s.things {
@@ -276,6 +282,7 @@ fn has_floor(s: Set, x: i32) -> bool {
 }
 
 /// Whether somebody can go from where he is to `to`, one step away.
+@overflow(wrap)
 fn can_go(g: Game, p: u64, a: Actor, to: i32) -> bool {
     if to < LEFT_END || to > RIGHT_END { return false }
     if a.rides > 0 {
@@ -312,6 +319,7 @@ fn has_crown(s: Set) -> bool {
 fn wears_crown(g: Game, p: u64) -> bool { g.actors[p].crown > 0 }
 
 /// What somebody carries goes with him.
+@overflow(wrap)
 fn carry_all(mut g: Game) {
     for p in 0..PARTS {
         let a: Actor = g.actors[p]
@@ -329,6 +337,7 @@ fn carry_all(mut g: Game) {
 // ------------------------------------------------------------------------------------------------------------------ People
 
 /// What the buttons of one step do with somebody.
+@overflow(wrap)
 fn actor_step(mut g: Game, p: u64, buttons: u32) {
     let a: Actor = g.actors[p]
     let pressed: u32 = buttons & (buttons ^ a.was)
@@ -430,6 +439,7 @@ fn actor_step(mut g: Game, p: u64, buttons: u32) {
 }
 
 /// The main button: he takes something or puts it down. She lights a lamp from afar, or sings.
+@overflow(wrap)
 fn use(mut g: Game, p: u64, mut a: Actor) {
     for one in g.set.things { if one.kind == ROPE && a.carry == 0 && one.up == a.up && kit.abs(one.x - a.x) <= 6 { return } }
     if a.carry > 0 {

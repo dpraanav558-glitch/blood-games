@@ -1,0 +1,330 @@
+// The painted cloths behind the scenes: six pictures on canvas, as they hung in every Marathi theatre.
+
+namespace show
+
+const TOP: i32 = 18
+/// Where the cloth ends and the boards begin.
+const BACK: i32 = 198
+
+/// Which cloth hangs behind a scene.
+fn cloth_of(level: i32) -> i32 {
+    if level <= LAST { return [0i32, 1, 2, 0, 4][((level - 1) / 8).to_u64()] }
+    // Afterwards they change from scene to scene, and never twice the same.
+    [5i32, 3, 0, 2, 1, 4, 3][(level % 7).to_u64()]
+}
+
+@cold @overflow(wrap)
+fn draw_cloth(mut pic: [u8], which: i32, time: i32) {
+    match which {
+        0 => palace(mut pic)
+        1 => courtyard(mut pic)
+        2 => forest(mut pic, time)
+        3 => river(mut pic, time)
+        4 => garden(mut pic, time)
+        _ => city(mut pic)
+    }
+    old_paint(mut pic)
+    // Canvas has seams, and a pole at its foot.
+    for i in 0i32..5 { kit.dim(mut pic, 38 + i * 76, TOP, 1, BACK - TOP, 1) }
+    kit.fill(mut pic, 0, BACK - 3, 384, 1, kit.tone(kit.WOOD, 4))
+    kit.fill(mut pic, 0, BACK - 2, 384, 3, kit.tone(kit.WOOD, 1))
+}
+
+/// The cloth hangs far behind the lamps, and its colours have grown old: everything on it is a little darker, and more so
+/// at the sides and on top.
+@overflow(wrap)
+fn old_paint(mut pic: [u8]) {
+    let once: [u8; 256] = [0; 256]
+    let twice: [u8; 256] = [0; 256]
+    for i in 0i32..256 {
+        let c: u8 = i.to_u8()
+        if c >= 128 && c < 224 || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
+            once[i.to_u64()] = kit.darker(c)
+            twice[i.to_u64()] = kit.darker(kit.darker(c))
+        }
+    }
+    for y in TOP..BACK {
+        let row: i32 = y * 384
+        // Darker towards the sides, with an uneven edge.
+        let edge: i32 = 70 - (y - TOP) / 4 + (kit.hash(y) & 15).to_i32()
+        through(mut pic[(row + 20).to_u64()..(row + edge).to_u64()], twice)
+        through(mut pic[(row + edge).to_u64()..(row + 384 - edge).to_u64()], once)
+        through(mut pic[(row + 384 - edge).to_u64()..(row + 364).to_u64()], twice)
+    }
+}
+
+/// The opening of an arch with a wavy edge. (`x`, `y`) is the middle of its foot.
+@cold @overflow(wrap)
+fn arch(mut pic: [u8], x: i32, y: i32, half: i32, high: i32, c: u8) {
+    let spring: i32 = y - high + half
+    kit.fill(mut pic, x - half, spring, half * 2 + 1, y - spring, c)
+    kit.shape_of(mut pic, [x - half, spring, x - half * 3 / 4, spring - half * 5 / 8, x, y - high - half / 4, x + half * 3 / 4, spring - half * 5 / 8, x + half, spring], c)
+    let r: i32 = kit.max(half / 4, 2)
+    for i in 0i32..2 {
+        let s: i32 = i * 2 - 1
+        kit.disc(mut pic, x + s * (half - r), spring - r, r, c)
+        kit.disc(mut pic, x + s * (half * 9 / 16), spring - half / 2, r, c)
+        kit.disc(mut pic, x + s * (half / 5), spring - half * 7 / 8, r, c)
+    }
+}
+
+/// The court of the king: three arches, and the evening behind them.
+@cold @overflow(wrap)
+fn palace(mut pic: [u8]) {
+    kit.sky(mut pic, 0, TOP, 384, BACK - TOP, kit.RED, 34, 20)
+    // A frieze of small windows.
+    kit.fill(mut pic, 0, 44, 384, 3, kit.tone(kit.GOLD, 2))
+    kit.fill(mut pic, 0, 47, 384, 16, kit.tone(kit.RED, 1))
+    for i in 0i32..16 {
+        let x: i32 = i * 24 + 12
+        kit.disc(mut pic, x, 54, 5, kit.tone(kit.GOLD, 2))
+        kit.disc(mut pic, x, 54, 3, kit.tone(kit.RED, 0))
+        kit.fill(mut pic, x + 11, 49, 2, 12, kit.tone(kit.GOLD, 1))
+    }
+    kit.fill(mut pic, 0, 63, 384, 2, kit.tone(kit.GOLD, 2))
+    for i in 0i32..3 {
+        let x: i32 = 64 + i * 128
+        arch(mut pic, x, BACK, 47, 120, kit.tone(kit.GOLD, 2))
+        arch(mut pic, x, BACK, 44, 116, kit.tone(kit.PINK, 2))
+        // The sky, with far domes in it.
+        for band in 0i32..5 { kit.fill(mut pic, x - 43, 110 + band * 14, 87, 14, kit.tone([kit.VIOLET, kit.PINK, kit.PINK, kit.RED, kit.GOLD][band.to_u64()], [2i32, 2, 3, 4, 4][band.to_u64()])) }
+        kit.disc(mut pic, x + 14 - i * 12, 164, 9, kit.tone(kit.GOLD, 5))
+        for k in 0i32..3 {
+            let dx: i32 = x - 28 + k * 27 + i * 3
+            let y: i32 = 172 - (k & 1) * 10
+            kit.disc(mut pic, dx, y, 8, kit.tone(kit.VIOLET, 2))
+            kit.fill(mut pic, dx - 8, y, 17, BACK - y, kit.tone(kit.VIOLET, 2))
+            kit.fill(mut pic, dx, y - 14, 1, 8, kit.tone(kit.VIOLET, 2))
+        }
+        kit.fill(mut pic, x - 43, 182, 87, 16, kit.tone(kit.VIOLET, 1))
+        // A lamp on a chain.
+        kit.fill(mut pic, x, 82, 1, 22, kit.tone(kit.GOLD, 2))
+        kit.egg(mut pic, x, 107, 6, 4, kit.GOLD, 3)
+        kit.fill(mut pic, x - 1, 101, 2, 3, kit.tone(kit.GOLD, 6))
+    }
+    // Pillars like lotus stalks.
+    for i in 0i32..4 {
+        let x: i32 = i * 128
+        kit.fill(mut pic, x - 13, 84, 26, BACK - 84, kit.tone(kit.RED, 1))
+        for k in 0i32..4 { kit.fill(mut pic, x - 11 + k * 6, 92, 4, BACK - 104, kit.tone(kit.SAND, [4i32, 5, 3, 2][k.to_u64()])) }
+        kit.egg(mut pic, x, 88, 17, 7, kit.SAND, 4)
+        kit.egg(mut pic, x, 80, 19, 6, kit.SAND, 3)
+        kit.egg(mut pic, x, BACK - 10, 17, 9, kit.SAND, 3)
+        kit.fill(mut pic, x - 17, BACK - 8, 35, 6, kit.tone(kit.SAND, 2))
+    }
+}
+
+/// The yard of an old wada: tiled roofs, carved balconies, and a tulsi in the middle.
+@cold @overflow(wrap)
+fn courtyard(mut pic: [u8]) {
+    kit.sky(mut pic, 0, TOP, 384, 80, kit.SEA, 70, 96)
+    for i in 0i32..4 { kit.egg(mut pic, 40 + i * 104, 46 + (i & 1) * 12, 26, 6, kit.SAND, 6) }
+    kit.fill(mut pic, 60, 90, 264, BACK - 90, kit.tone(kit.WOOD, 2))
+    // The far house, with its tiles in rows.
+    kit.fill(mut pic, 74, 96, 236, BACK - 96, kit.tone(kit.SAND, 5))
+    for i in 0i32..60 { kit.fill(mut pic, 76 + (kit.hash(i) % 230).to_i32(), 98 + (kit.hash(i + 80) % 98).to_i32(), 5, 3, kit.tone(kit.SAND, 4 + (i & 1) * 2)) }
+    for r in 0i32..6 {
+        kit.fill(mut pic, 66 - r * 2, 72 + r * 5, 252 + r * 4, 5, kit.tone(kit.RED, if r & 1 == 0 { 3 } else { 2 }))
+        for k in 0i32..32 { kit.fill(mut pic, 68 + k * 8 + (r & 1) * 4 - r, 72 + r * 5, 2, 4, kit.tone(kit.RED, 4)) }
+    }
+    kit.fill(mut pic, 54, 102, 276, 4, kit.tone(kit.WOOD, 2))
+    // The balcony of the upper floor.
+    for i in 0i32..6 {
+        let x: i32 = 88 + i * 41
+        kit.fill(mut pic, x, 110, 26, 34, kit.tone(kit.WOOD, 1))
+        kit.fill(mut pic, x + 2, 112, 10, 32, kit.tone(kit.SEA, 2))
+        kit.fill(mut pic, x + 14, 112, 10, 32, kit.tone(kit.SEA, 3))
+        kit.fill(mut pic, x - 8, 104, 4, 50, kit.tone(kit.WOOD, 3))
+    }
+    kit.fill(mut pic, 74, 140, 236, 3, kit.tone(kit.WOOD, 4))
+    for i in 0i32..39 { kit.fill(mut pic, 76 + i * 6, 143, 2, 10, kit.tone(kit.WOOD, 3)) }
+    kit.fill(mut pic, 74, 153, 236, 4, kit.tone(kit.WOOD, 2))
+    for i in 0i32..4 {
+        arch(mut pic, 106 + i * 58, BACK, 15, 42, kit.tone(kit.WOOD, 2))
+        arch(mut pic, 107 + i * 58, BACK, 12, 38, kit.tone(kit.WOOD, 0))
+    }
+    // Two near houses at the sides, with crumbling plaster.
+    for i in 0i32..2 {
+        let x: i32 = i * 316
+        kit.fill(mut pic, x, 84, 68, BACK - 84, kit.tone(kit.GOLD, 4 - i))
+        for k in 0i32..70 {
+            let n: i32 = i * 70 + k
+            kit.fill(mut pic, x + (kit.hash(n) % 64).to_i32(), 86 + (kit.hash(n + 200) % 108).to_i32(), 4, 3, kit.tone(kit.GOLD, 3 + (k & 1) * 2 - i))
+        }
+        for r in 0i32..5 { kit.fill(mut pic, x * 308 / 316 - i * r, 60 + r * 6, 78 + r, 6, kit.tone(kit.RED, 2 + (r & 1))) }
+        kit.fill(mut pic, x + 18, 112, 30, 36, kit.tone(kit.WOOD, 2))
+        for k in 0i32..4 { kit.fill(mut pic, x + 21 + k * 7, 114, 2, 32, kit.tone(kit.WOOD, 4)) }
+        kit.fill(mut pic, x + 14, 156, 36, 42, kit.tone(kit.WOOD, 1))
+        for k in 0i32..2 { kit.fill(mut pic, x + 17 + k * 16, 159, 14, 39, kit.tone(kit.BLUE, 3 - k)) }
+    }
+    // The tulsi stands in the sun.
+    kit.fill(mut pic, 172, 174, 40, 24, kit.tone(kit.SAND, 3))
+    kit.fill(mut pic, 172, 174, 40, 3, kit.tone(kit.SAND, 6))
+    kit.fill(mut pic, 180, 156, 24, 19, kit.tone(kit.RED, 3))
+    kit.fill(mut pic, 180, 156, 6, 19, kit.tone(kit.RED, 4))
+    kit.fill(mut pic, 176, 153, 32, 4, kit.tone(kit.SAND, 5))
+    kit.disc(mut pic, 192, 165, 4, kit.tone(kit.GOLD, 5))
+    for i in 0i32..9 { kit.ball(mut pic, 178 + (kit.hash(i) % 28).to_i32(), 134 + (kit.hash(i + 40) % 16).to_i32(), 6, kit.LEAF, 3) }
+}
+
+/// The forest where the king gets lost, by night.
+@cold @overflow(wrap)
+fn forest(mut pic: [u8], time: i32) {
+    kit.sky(mut pic, 0, TOP, 384, BACK - TOP, kit.NIGHT, 14, 58)
+    kit.disc(mut pic, 274, 66, 21, kit.tone(kit.NIGHT, 4))
+    kit.disc(mut pic, 274, 66, 18, kit.tone(kit.SAND, 6))
+    kit.disc(mut pic, 268, 61, 4, kit.tone(kit.SAND, 5))
+    kit.disc(mut pic, 280, 72, 3, kit.tone(kit.SAND, 5))
+    // Three rows of trees, each darker and nearer.
+    for row in 0i32..3 {
+        let many: i32 = 11 - row * 2
+        for i in 0..many {
+            let n: i32 = row * 31 + i
+            let x: i32 = i * 384 / many + (kit.hash(n) % 22).to_i32() - 8
+            let r: i32 = 4 + row * 3
+            let c: i32 = 3 - row
+            kit.rod(mut pic, x, BACK, x + (kit.hash(n + 7) % 13).to_i32() - 6, 30, r, r * 2 / 3, kit.tone(kit.NIGHT, c))
+            if row > 0 {
+                kit.fill(mut pic, x - r + 1, 70, 1, BACK - 80, kit.tone(kit.NIGHT, c + 1))
+                kit.rod(mut pic, x, 96 + row * 16, x + 30, 60 + row * 10, r / 2, 1, kit.tone(kit.NIGHT, c))
+                kit.rod(mut pic, x, 110 + row * 12, x - 26, 78 + row * 8, r / 2, 1, kit.tone(kit.NIGHT, c))
+            }
+        }
+        for i in 0i32..13 {
+            let n: i32 = row * 57 + i
+            kit.egg(mut pic, i * 32 + (kit.hash(n) % 20).to_i32() - 8, 24 + row * 7 + (kit.hash(n + 3) % 14).to_i32(), 26, 12 + (kit.hash(n + 5) % 6).to_i32(), kit.LEAF, 2 - row)
+        }
+    }
+    for i in 0i32..17 { kit.egg(mut pic, i * 24, BACK + 2, 17, 10 + (kit.hash(i + 90) % 9).to_i32(), kit.LEAF, 1) }
+    // Eyes of something that is only painted, and glow-worms that somebody has sewn on.
+    for i in 0i32..2 { kit.fill(mut pic, 92 + i * 7, 184, 3, 2, kit.tone(kit.GOLD, 5)) }
+    for i in 0i32..12 {
+        let on: i32 = kit.sin(time * 2 + i * 47)
+        if on > 40 { kit.fill(mut pic, 24 + (kit.hash(i * 7) % 336).to_i32(), 90 + (kit.hash(i * 7 + 1) % 100).to_i32(), 2, 2, kit.tone(kit.GOLD, if on > 170 { 7 } else { 5 })) }
+    }
+}
+
+/// The steps down to the river, when the lamps are put on the water.
+@cold @overflow(wrap)
+fn river(mut pic: [u8], time: i32) {
+    for band in 0i32..6 { kit.blend(mut pic, 0, TOP + band * 18, 384, 18, kit.tone([kit.NIGHT, kit.VIOLET, kit.VIOLET, kit.PINK, kit.RED, kit.GOLD][band.to_u64()], [2i32, 2, 3, 3, 4, 4][band.to_u64()]), kit.tone([kit.VIOLET, kit.VIOLET, kit.PINK, kit.RED, kit.GOLD, kit.GOLD][band.to_u64()], [2i32, 3, 3, 4, 4, 5][band.to_u64()])) }
+    kit.fill(mut pic, 0, 126, 384, 6, kit.tone(kit.GOLD, 5))
+    kit.disc(mut pic, 126, 116, 15, kit.tone(kit.GOLD, 6))
+    // Temples on the other side.
+    for i in 0i32..6 {
+        let x: i32 = 20 + i * 70
+        let high: i32 = 34 + (kit.hash(i + 12) % 28).to_i32()
+        let c: u8 = kit.tone(kit.VIOLET, 2)
+        kit.shape_of(mut pic, [x - 15, 132, x - 12, 132 - high / 2, x - 4, 132 - high, x + 4, 132 - high, x + 12, 132 - high / 2, x + 15, 132], c)
+        kit.fill(mut pic, x, 124 - high, 1, 10, c)
+        kit.fill(mut pic, x + 1, 124 - high, 6, 3, kit.tone(kit.RED, 4))
+        for k in 0i32..4 { kit.fill(mut pic, x - 11 + k, 128 - k * high / 5, 23 - k * 2, 1, kit.tone(kit.VIOLET, 3)) }
+        kit.fill(mut pic, x + 18, 118, 30, 14, kit.tone(kit.VIOLET, 1))
+    }
+    kit.sky(mut pic, 0, 132, 384, 44, kit.BLUE, 44, 22)
+    for i in 0i32..46 {
+        let y: i32 = 134 + (kit.hash(i) % 40).to_i32()
+        let x: i32 = (kit.hash(i + 60) % 384).to_i32() + kit.sin(time + i * 20) / 100
+        kit.fill(mut pic, x, y, 10, 1, if i % 3 == 0 { kit.tone(kit.GOLD, 5) } else { kit.tone(kit.BLUE, 4) })
+    }
+    // Little lamps on leaves drift by.
+    for i in 0i32..9 {
+        let x: i32 = kit.around(i * 47 + time / 9, 400) - 8
+        let y: i32 = 144 + (kit.hash(i + 33) % 26).to_i32()
+        kit.fill(mut pic, x - 3, y + 1, 7, 2, kit.tone(kit.LEAF, 2))
+        kit.fill(mut pic, x, y - 2, 2, 3, kit.tone(kit.GOLD, 7))
+        kit.fill(mut pic, x - 1, y + 4, 4, 1, kit.tone(kit.GOLD, 4))
+    }
+    // The steps.
+    for i in 0i32..4 {
+        kit.fill(mut pic, 0, 174 + i * 8, 384, 8, kit.tone(kit.STONE, 3 - i / 2))
+        kit.fill(mut pic, 0, 174 + i * 8, 384, 2, kit.tone(kit.STONE, 5 - i / 2))
+        for k in 0i32..9 { kit.fill(mut pic, k * 46 + i * 13, 176 + i * 8, 1, 6, kit.tone(kit.STONE, 1)) }
+    }
+    // A boat that has been painted a little too big.
+    kit.shape_of(mut pic, [226, 158, 318, 158, 300, 172, 242, 172], kit.tone(kit.WOOD, 1))
+    kit.shape_of(mut pic, [222, 154, 322, 154, 314, 160, 232, 160], kit.tone(kit.WOOD, 3))
+    kit.fill(mut pic, 268, 108, 2, 46, kit.tone(kit.WOOD, 2))
+    kit.shape_of(mut pic, [271, 110, 300, 146, 271, 148], kit.tone(kit.SAND, 4))
+}
+
+/// The garden of the last act: a swing under jasmine, in the light of the moon.
+@cold @overflow(wrap)
+fn garden(mut pic: [u8], time: i32) {
+    kit.sky(mut pic, 0, TOP, 384, BACK - TOP, kit.SEA, 8, 44)
+    for i in 0i32..40 {
+        let on: i32 = kit.sin(time + i * 31)
+        kit.fill(mut pic, (kit.hash(i) % 384).to_i32(), 20 + (kit.hash(i + 50) % 90).to_i32(), if i % 5 == 0 { 2 } else { 1 }, 1, kit.tone(kit.SEA, if on > 60 { 7 } else { 4 }))
+    }
+    kit.disc(mut pic, 88, 74, 29, kit.tone(kit.SEA, 3))
+    kit.disc(mut pic, 88, 74, 25, kit.tone(kit.SAND, 7))
+    kit.disc(mut pic, 80, 68, 6, kit.tone(kit.SAND, 6))
+    kit.disc(mut pic, 96, 82, 5, kit.tone(kit.SAND, 6))
+    // Hedges and a wall with small pillars.
+    for i in 0i32..14 { kit.egg(mut pic, i * 30, 172, 24, 20 + (kit.hash(i + 4) % 12).to_i32(), kit.LEAF, 1) }
+    kit.fill(mut pic, 0, 184, 384, 22, kit.tone(kit.NIGHT, 3))
+    kit.fill(mut pic, 0, 182, 384, 3, kit.tone(kit.NIGHT, 5))
+    for i in 0i32..20 { kit.fill(mut pic, 6 + i * 20, 188, 7, 18, kit.tone(kit.NIGHT, 4)) }
+    // The frame of the swing, with flowers all around.
+    for i in 0i32..2 {
+        kit.rod(mut pic, 142 + i * 100, 202, 150 + i * 84, 70, 4, 4, kit.tone(kit.WOOD, 1))
+        kit.rod(mut pic, 141 + i * 100, 202, 149 + i * 84, 70, 1, 1, kit.tone(kit.WOOD, 3))
+    }
+    kit.rod(mut pic, 144, 70, 240, 70, 5, 5, kit.tone(kit.WOOD, 1))
+    let sway: i32 = kit.sin(time) * 4 / 256
+    for i in 0i32..2 { kit.line(mut pic, 166 + i * 52, 74, 166 + i * 52 + sway, 156, kit.tone(kit.GOLD, 4)) }
+    kit.fill(mut pic, 158 + sway, 156, 68, 5, kit.tone(kit.WOOD, 4))
+    kit.fill(mut pic, 158 + sway, 160, 68, 2, kit.tone(kit.WOOD, 1))
+    for i in 0i32..34 {
+        let along: i32 = i * 112 / 34
+        let y: i32 = 62 + (kit.hash(i + 9) % 14).to_i32()
+        kit.ball(mut pic, 136 + along, y, 6, kit.LEAF, 2)
+    }
+    for i in 0i32..30 {
+        let x: i32 = 134 + (kit.hash(i + 200) % 116).to_i32()
+        let y: i32 = 58 + (kit.hash(i + 300) % 22).to_i32()
+        kit.fill(mut pic, x, y, 3, 3, kit.tone(kit.SAND, 7))
+        kit.dot(mut pic, x + 1, y + 1, kit.tone(kit.GOLD, 5))
+    }
+    for i in 0i32..6 { for k in 0i32..5 + (i & 1) * 3 { kit.fill(mut pic, 142 + i * 20, 76 + k * 5, 3, 3, kit.tone(kit.SAND, 6)) } }
+}
+
+/// The roofs of Girgaon, as somebody painted them from the roof of this theatre.
+@cold @overflow(wrap)
+fn city(mut pic: [u8]) {
+    for band in 0i32..4 { kit.blend(mut pic, 0, TOP + band * 22, 384, 22, kit.tone([kit.BLUE, kit.BLUE, kit.PINK, kit.PINK][band.to_u64()], [4i32, 5, 5, 6][band.to_u64()]), kit.tone([kit.BLUE, kit.PINK, kit.PINK, kit.GOLD][band.to_u64()], [5i32, 5, 6, 6][band.to_u64()])) }
+    kit.fill(mut pic, 0, 106, 384, 14, kit.tone(kit.SEA, 5))
+    for i in 0i32..14 { kit.fill(mut pic, i * 29 + 4, 109 + (i & 3) * 3, 14, 1, kit.tone(kit.SEA, 7)) }
+    // Far houses, and then a chawl with its long balconies.
+    for i in 0i32..13 {
+        let high: i32 = 20 + (kit.hash(i + 70) % 30).to_i32()
+        kit.fill(mut pic, i * 31, 128 - high, 28, 80, kit.tone(kit.PINK, 4 + (i & 1)))
+        for k in 0i32..6 { kit.fill(mut pic, i * 31 + 5 + (k % 2) * 11, 132 - high + k / 2 * 9, 5, 5, kit.tone(kit.VIOLET, 4)) }
+    }
+    kit.fill(mut pic, 40, 112, 190, BACK - 112, kit.tone(kit.GOLD, 5))
+    kit.shape_of(mut pic, [30, 114, 58, 94, 212, 94, 240, 114], kit.tone(kit.RED, 3))
+    for r in 0i32..3 { kit.line(mut pic, 52 - r * 7, 98 + r * 6, 218 + r * 7, 98 + r * 6, kit.tone(kit.RED, 2)) }
+    for floor in 0i32..3 {
+        let y: i32 = 116 + floor * 30
+        kit.fill(mut pic, 40, y, 190, 20, kit.tone(kit.WOOD, 2))
+        for i in 0i32..7 {
+            kit.fill(mut pic, 46 + i * 27, y + 3, 12, 17, kit.tone([kit.SEA, kit.BLUE, kit.LEAF][((i + floor) % 3).to_u64()], 3))
+            kit.fill(mut pic, 39 + i * 32, y, 3, 30, kit.tone(kit.WOOD, 4))
+            // Washing over the rail.
+            if (kit.hash(floor * 9 + i) & 3) != 0 { kit.fill(mut pic, 44 + i * 27, y + 18, 9, 9, kit.tone([kit.RED, kit.SAND, kit.PINK, kit.VIOLET, kit.GOLD][(kit.hash(floor * 9 + i + 30) % 5).to_u64()], 5)) }
+        }
+        kit.fill(mut pic, 38, y + 18, 194, 2, kit.tone(kit.WOOD, 5))
+        kit.fill(mut pic, 38, y + 27, 194, 3, kit.tone(kit.SAND, 5))
+    }
+    // A water tank, a wire with crows, and a kite.
+    kit.fill(mut pic, 270, 118, 86, BACK - 118, kit.tone(kit.SEA, 4))
+    kit.fill(mut pic, 270, 118, 86, 4, kit.tone(kit.SEA, 6))
+    for i in 0i32..6 { kit.fill(mut pic, 280 + (i % 3) * 25, 132 + i / 3 * 30, 14, 18, kit.tone(kit.SEA, 2)) }
+    kit.fill(mut pic, 286, 96, 34, 22, 'k')
+    kit.fill(mut pic, 287, 97, 32, 20, kit.tone(kit.STONE, 2))
+    kit.fill(mut pic, 289, 97, 4, 20, kit.tone(kit.STONE, 4))
+    kit.line(mut pic, 212, 92, 288, 100, 'k')
+    for i in 0i32..3 { kit.egg(mut pic, 236 + i * 11, 91 + i, 3, 3, kit.NIGHT, 1) }
+    kit.shape_of(mut pic, [330, 38, 340, 50, 330, 64, 320, 50], kit.tone(kit.RED, 4))
+    kit.line(mut pic, 330, 64, 316, 96, kit.tone(kit.SAND, 7))
+}
