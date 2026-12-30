@@ -48,6 +48,9 @@ const BRINGS: i32 = 330
 const CLOSES: i32 = 80
 /// After this many steps a press goes on.
 const SKIPS: i32 = 80
+/// How long it stays dark, and when the candle burns.
+const CUTS: i32 = 420
+const CANDLE: i32 = 50
 /// How long the beam has to be still before the packet is made.
 const STILL: i32 = 20
 /// How many steps Tara takes to the shelf and back, and when the weight stands there.
@@ -67,6 +70,8 @@ const PAID: i32 = 6
 /// Paid for the last time: the name is crossed out.
 const CROSSED: i32 = 7
 const ANGRY: i32 = 8
+/// Exact, and all of it in one pour.
+const PERFECT: i32 = 9
 
 @derive(Default)
 @repr(C)
@@ -130,6 +135,10 @@ pub struct Game {
     /// The draught: steps until the next one, and how long it has been blowing.
     gust_in: i32
     gust: i32
+
+    /// The current fails: steps until it does, and how long it has been dark.
+    cut_in: i32
+    cut: i32
 
     /// The notebook.
     book: [Entry; 6] = [no_entry(); 6]
@@ -204,6 +213,8 @@ fn start(mut g: Game, seed: u32, wish: u32) {
     g.spin = 0
     g.gust_in = 500
     g.gust = 0
+    g.cut_in = 200
+    g.cut = 0
     for one in mut g.book { one = no_entry() }
     g.names = 0
     g.page = 0
@@ -252,6 +263,8 @@ fn step(mut g: Game, buttons: u32, x: i32, y: i32) {
         }
         PACKING => {
             queue_step(mut g)
+            // It is in the paper now, and the pan with the weights goes down.
+            if g.now == 4 { g.spice = 0 }
             scale_step(mut g, false)
             if g.now >= (if g.is_neat == 1 { PACKS_EXACT } else { PACKS }) { after_packing(mut g) }
         }
@@ -290,6 +303,7 @@ fn queue_step(mut g: Game) {
         g.head.level = level.to_u32()
         g.plan = plan(level)
     }
+    dark_step(mut g)
     for i in 0..g.many {
         let at: u64 = i.to_u64()
         if g.guests[at].since < 1000 { g.guests[at].since += 1 }
@@ -306,6 +320,23 @@ fn queue_step(mut g: Game) {
     }
     g.next -= 1
     if g.next <= 0 && g.many < ROOM && g.phase != CLOSING { enter(mut g) }
+}
+
+/// Late in the evening the current fails now and then. Nothing changes but the light: Tara has a candle.
+fn dark_step(mut g: Game) {
+    if g.cut > 0 {
+        g.cut = if g.cut >= CUTS { 0 } else { g.cut + 1 }
+        if g.cut == CANDLE { g.head.say(kit.TICK, 60) }
+        if g.cut == 0 { g.head.say(kit.PICK, 60) }
+        return
+    }
+    if g.stage() < FAILS || hour(g.clock) != NIGHT_TIME { return }
+    g.cut_in -= 1
+    if g.cut_in <= 0 {
+        g.cut = 1
+        g.cut_in = g.head.between(900, 1500)
+        g.head.say(kit.THUD, 45)
+    }
 }
 
 /// Somebody has had enough.
@@ -328,6 +359,13 @@ fn walk_out(mut g: Game, i: i32) {
         return
     }
     if i == 0 { next_order(mut g) }
+}
+
+/// What still has to be done with the little weights, seen from what is written on the slips: how many are missing. The
+/// pinch only counts while its slip lies there.
+fn Game.littles_missing(g: Game) -> i32 {
+    let owed: i32 = if g.slip > 0 { owed_now(g, g.guests[0]) } else { 0 }
+    (g.guests[0].grams + owed - g.big) / LITTLE - g.little
 }
 
 /// The hand of the one who plays, and then the scale.
@@ -414,7 +452,8 @@ fn hand_over(mut g: Game) {
     g.is_neat = if is_exact && is_right { 1 } else { 0 }
     let points: i32 = if is_exact { 100 } else { 60 }
     // All in one go, without a second try.
-    if is_exact && g.pours == 1 && g.pinches == 0 { points += 50 }
+    let is_perfect: bool = is_exact && g.pours == 1 && g.pinches == 0
+    if is_perfect { points += 50 }
     points += 40 * guest.wait / kit.max(guest.full, 1)
     g.guests[0].mood = GOOD
     if is_right {
@@ -424,7 +463,7 @@ fn hand_over(mut g: Game) {
         if owed > 0 {
             points += pay(mut g, guest.who)
         } else {
-            tell(mut g, if is_exact { EXACT } else { GOOD })
+            tell(mut g, if is_perfect { PERFECT } else { if is_exact { EXACT } else { GOOD } })
             g.head.say(kit.PICK, 64 + kit.min(g.chain, 12))
         }
     } else {

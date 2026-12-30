@@ -55,6 +55,7 @@ fn lane(mut pic: [u8], time: i32, now: i32, is_wet: bool, wind: i32) {
     kit.sky(mut pic, 0, 152, DOOR, 44, if is_wet { kit.NIGHT } else { kit.SAND }, 78 - less * 14, 58 - less * 12)
     for i in 0i32..14 { kit.fill(mut pic, (kit.hash(i) % 110).to_i32(), 155 + (kit.hash(i + 50) % 36).to_i32(), 7, 1, kit.shaded(kit.tone(if is_wet { kit.NIGHT } else { kit.SAND }, 4 - kit.min(less, 3)), -1)) }
     passers(mut pic, time, less, is_wet)
+    if dark { kit.dim(mut pic, 0, 60, DOOR, 136, 1) }
     if is_wet {
         for i in 0i32..40 {
             let n: i32 = kit.hash(i * 3).to_i32()
@@ -65,7 +66,7 @@ fn lane(mut pic: [u8], time: i32, now: i32, is_wet: bool, wind: i32) {
     }
 }
 
-fn house(mut pic: [u8], x: i32, y: i32, wide: i32, hue: i32, shade: i32, dark: bool, seed: i32) {
+@inline(never) fn house(mut pic: [u8], x: i32, y: i32, wide: i32, hue: i32, shade: i32, dark: bool, seed: i32) {
     kit.fill(mut pic, x, y, wide, 142 - y, kit.tone(hue, shade))
     kit.fill(mut pic, x, y, wide, 3, kit.tone(hue, shade - 2))
     kit.fill(mut pic, x - 2, y - 3, wide + 4, 3, kit.tone(hue, shade + 1))
@@ -101,19 +102,11 @@ fn passers(mut pic: [u8], time: i32, less: i32, is_wet: bool) {
     let x: i32 = if round & 2 == 0 { far * 200 / 420 - 60 } else { 180 - far * 200 / 420 }
     let way: i32 = if round & 2 == 0 { 1 } else { -1 }
     if x < -60 || x > 180 { return }
-    let shirt: i32 = [kit.RED, kit.BLUE, kit.GOLD, kit.SEA][(round & 3).to_u64()]
-    let look: kit.Look = kit.looks(3, kit.SHORT_HAIR, if is_cart { kit.LUNGI } else { kit.SHIRT }, shirt, kit.max(5 - less, 1), kit.NIGHT, kit.max(3 - less, 1), 0)
     if is_cart {
         // Sacks on a long flat cart with two big wheels.
-        let front: i32 = x + way * 46
+        let front: i32 = x + way * 50
         kit.shadow(mut pic, front, 184, 40, 4)
-        let pose: kit.Pose = kit.walking(time * 5, 30)
-        pose.lean = 22
-        pose.near_arm = 62
-        pose.near_hand = 80
-        pose.far_arm = 60
-        pose.far_hand = 78
-        kit.person(mut pic, x, 184, 70, look, pose, way)
+        walker(mut pic, x, 185, 84, PORTER, time * 5, way, true)
         for i in 0i32..5 {
             let at_x: i32 = front - 24 + i % 3 * 24 + i / 3 * 12
             let at_y: i32 = 148 - i / 3 * 13
@@ -129,11 +122,13 @@ fn passers(mut pic: [u8], time: i32, less: i32, is_wet: bool) {
         }
     } else {
         kit.shadow(mut pic, x, 182, 12, 3)
-        let b: kit.Bones = kit.person(mut pic, x, 182, 78, look, kit.walking(time * 4, 24), way)
+        let who: i32 = [CLERK, AUNT, PORTER, AUNT][((round >> 1) & 3).to_u64()]
+        let at: (i32, i32) = walker(mut pic, x, 184, 84, who, time * 4, way, false)
         if is_wet {
-            let ux: i32 = b.head_x + way * 6
-            kit.rod(mut pic, b.near_hand_x, b.near_hand_y, ux, b.head_y - 14, 0, 0, 'k')
-            for i in 0i32..13 { kit.fill(mut pic, ux - kit.root(576 - i * i * 4), b.head_y - 10 - i, kit.root(576 - i * i * 4) * 2, 1, kit.tone(kit.NIGHT, 1 + i / 5)) }
+            let ux: i32 = x + way * 6
+            let top: i32 = 84
+            stroke(mut pic, at.0, at.1, ux, top, 1, 'k')
+            for i in 0i32..13 { kit.fill(mut pic, ux - kit.root(576 - i * i * 4), top - i, kit.root(576 - i * i * 4) * 2, 1, kit.tone(kit.NIGHT, 1 + i / 5)) }
         }
     }
 }
@@ -169,7 +164,7 @@ fn wall(mut pic: [u8], now: i32) {
         }
     }
     // The lamp over the scale.
-    if now == NIGHT_TIME || now == EVENING { kit.glow(mut pic, HANGS_X, 104, if now == EVENING { 70 } else { 94 }) }
+    if now == NIGHT_TIME || now == EVENING { kit.shine(mut pic, HANGS_X, 100, if now == EVENING { 84 } else { 104 }, if now == EVENING { 1 } else { 2 }) }
     // The post of the door.
     kit.sky(mut pic, DOOR - 8, 0, 20, COUNTER, kit.WOOD, 50 - less * 2, 34 - less * 2)
     kit.fill(mut pic, DOOR - 8, 0, 2, COUNTER, kit.tone(kit.WOOD, 5 - less / 4))
@@ -196,6 +191,9 @@ fn shelf(mut pic: [u8], has_weight: bool, time: i32) {
     if has_weight {
         kit.glow(mut pic, 316, y - 14, 24)
         weight_of(mut pic, 316, y - 1, 26, 21, 0, true)
+        // The card says what it really weighs.
+        kit.panel(mut pic, 302, y - 12, 28, 13, kit.tone(kit.SAND, 7), 'k')
+        kit.tiny_count(mut pic, 316, y - 10, 450, 0, kit.tone(kit.RED, 3))
         if time % 150 < 24 { sparkle(mut pic, 310, y - 18, time % 150) }
     }
     // Somebody who is remembered every morning.
@@ -211,7 +209,7 @@ fn shelf(mut pic: [u8], has_weight: bool, time: i32) {
     }
 }
 
-fn sparkle(mut pic: [u8], x: i32, y: i32, step: i32) {
+@inline(never) fn sparkle(mut pic: [u8], x: i32, y: i32, step: i32) {
     let long: i32 = if step < 12 { step / 2 } else { (24 - step) / 2 }
     kit.fill(mut pic, x - long, y, long * 2 + 1, 1, 'W')
     kit.fill(mut pic, x, y - long, 1, long * 2 + 1, 'W')
@@ -251,7 +249,7 @@ fn fan(mut pic: [u8], x: i32, y: i32, time: i32, calm: bool) {
 }
 
 /// The counter, and in front of it the five sacks. The one that is wanted now has a bright card.
-fn counter(mut pic: [u8], wanted: i32, now: i32) {
+@inline(never) fn counter(mut pic: [u8], wanted: i32, now: i32) {
     let less: i32 = if now == NIGHT_TIME { 1 } else { 0 }
     kit.sky(mut pic, 0, COUNTER, kit.DOTS_WIDE, 13, kit.WOOD, 96 - less * 14, 82 - less * 14)
     kit.fill(mut pic, 0, COUNTER - 1, kit.DOTS_WIDE, 1, 'k')
@@ -264,7 +262,7 @@ fn counter(mut pic: [u8], wanted: i32, now: i32) {
 /// The order of the sacks from left to right.
 const SACKS: [i32; 5] = [TURMERIC, CUMIN, CHILLI, CORIANDER, CARDAMOM]
 
-fn sacks(mut pic: [u8], wanted: i32, now: i32) {
+@inline(never) fn sacks(mut pic: [u8], wanted: i32, now: i32) {
     let less: i32 = if now == NIGHT_TIME { 1 } else { 0 }
     for i in 0i32..5 {
         let spice: i32 = SACKS[i.to_u64()]

@@ -23,16 +23,32 @@ namespace weight
     kaka_works(mut pic, g, time)
     sacks(mut pic, wanted, now)
     packing(mut pic, g)
+    if g.cut > 0 { in_the_dark(mut pic, g, time, calm) }
     if g.phase == PAGE {
         page_opens(mut pic, g)
     } else {
         if g.look > 0 { open_book(mut pic, g, 228, 30 + (12 - g.look) * (12 - g.look) * 2, g.names, if g.many > 0 { guest.who } else { -1 }) }
         if g.phase == BACK { brings_back(mut pic, g) } else { slip(mut pic, g, time) }
+        if g.phase == WEIGHING && g.look == 0 { hints(mut pic, g, time) }
     }
     signs(mut pic, g, time)
     g.sparks.paint_fine(mut pic)
     g.points.paint_fine(mut pic)
     if g.shaking > 0 && !calm { kit.shake(mut pic, kit.sin(g.shaking * 40) * 3 / 256, kit.cos(g.shaking * 56) * 2 / 256) }
+}
+
+/// No current. First there is only the light of the computer, and then a candle on Tara's desk.
+fn in_the_dark(mut pic: [u8], g: Game, time: i32, calm: bool) {
+    let flicker: i32 = if calm { 0 } else { kit.sin(time * 11) * 2 / 256 + kit.sin(time * 7) * 2 / 256 }
+    let r: i32 = if g.cut < CANDLE { 26 } else { kit.min(26 + (g.cut - CANDLE) * 3, 88) + flicker }
+    if g.cut < CUTS - 4 { kit.lamp(mut pic, HANGS_X, 138, r, 0, kit.DOTS_HIGH) }
+    if g.cut >= CANDLE {
+        kit.fill(mut pic, 187, 155, 6, 13, 'k')
+        kit.fill(mut pic, 188, 156, 4, 12, kit.tone(kit.SAND, 7))
+        kit.fill(mut pic, 188, 156, 1, 12, 'W')
+        kit.egg(mut pic, 190, 149 + flicker / 2, 3, 5, kit.GOLD, 6)
+        kit.fill(mut pic, 189, 148 + flicker / 2, 2, 5, 'W')
+    }
 }
 
 /// Where somebody in the queue stands.
@@ -138,8 +154,6 @@ fn kaka_sits(mut pic: [u8], g: Game, time: i32) {
     }
     let jump: i32 = if g.sneeze >= TICKLES && g.sneeze < TICKLES + 10 { 4 } else { 0 }
     bust(mut pic, pen(346 - jump, 116 + jump, 27, -1), KAKA, mood, 1, time)
-    if g.sneeze > 8 && g.sneeze < TICKLES { kit.text_edged_mid(mut pic, 326, 62, if g.sneeze < 26 { "AH" } else { "AAH" }, 'W', 'k') }
-    if g.sneeze >= TICKLES && g.sneeze < SNEEZES - 10 { kit.text_edged_mid(mut pic, 322, 62, "CHHI!", 'Y', 'k') }
 }
 
 /// The arm that does the work: with the scoop, or with two fingers for a pinch.
@@ -285,6 +299,35 @@ fn slip(mut pic: [u8], g: Game, time: i32) {
     kit.bar(mut pic, x + 5, y + 36, 90, 4, left, 100, c, kit.tone(kit.SAND, 4))
 }
 
+/// For somebody who has never been here. Whoever knows what to do is quicker than these.
+fn hints(mut pic: [u8], g: Game, time: i32) {
+    let idles: bool = g.flow == 0 && g.falling == 0 && g.pinch == 0
+    let less: i32 = g.brass() - g.spice - g.falling
+    let missing: i32 = g.littles_missing()
+    if missing != 0 && g.now > (if g.slip > 0 { 14 } else { 50 }) && (g.slip > 0 || g.served < 14) {
+        points_at(mut pic, 149, 190, time, if missing > 0 { "ADD >" } else { "< TAKE" })
+        return
+    }
+    if g.served < 3 {
+        if idles && g.pours == 0 && g.now > 45 { points_at(mut pic, 296, 104, time, "HOLD") }
+        // A little before the last moment, because a hand needs its time.
+        if g.pouring > 20 && less < still_comes(g, g.flow) + g.flow * 9 { points_at(mut pic, 296, 78, 0, "LET GO!") }
+        if idles && g.pours > 0 && less > g.plan.close && g.now > 60 { points_at(mut pic, 296, 104, time, "A BIT MORE") }
+    }
+    if idles && less < -g.plan.close && g.served < 14 && g.spice > 0 { points_at(mut pic, 264, 196, time, "PINCH OFF") }
+}
+
+/// A hand that points down to something, and a word over it.
+fn points_at(mut pic: [u8], x: i32, y: i32, time: i32, words: str) {
+    let up: i32 = kit.abs(kit.sin(time * 5)) * 5 / 256
+    kit.shape_of(mut pic, [x - 9, y - 13 - up, x + 9, y - 13 - up, x, y - up], 'k')
+    kit.shape_of(mut pic, [x - 6, y - 12 - up, x + 6, y - 12 - up, x, y - 4 - up], 'Y')
+    kit.fill(mut pic, x - 4, y - 19 - up, 9, 7, 'k')
+    kit.fill(mut pic, x - 3, y - 18 - up, 7, 7, 'Y')
+    let half: i32 = words.len().to_i32() * kit.TEXT / 2
+    kit.text_edged_mid(mut pic, kit.clamp(x, half + 4, kit.DOTS_WIDE - half - 4), y - 37 - up, words, 'Y', 'k')
+}
+
 /// Everything that is only a sign: how many have left angry, and the word about the last packet.
 fn signs(mut pic: [u8], g: Game, time: i32) {
     for i in 0..g.most() {
@@ -308,6 +351,7 @@ fn signs(mut pic: [u8], g: Game, time: i32) {
     if g.word_left > 0 && g.phase != PAGE && g.look == 0 {
         let up: i32 = kit.min(g.word_left / 4, 4)
         let (words, c): (str, u8) = match g.word {
+            PERFECT => ("PERFECT!", 'C')
             EXACT => ("EXACT!", 'G')
             GOOD => ("GOOD", 'W')
             SHORT => ("TOO LITTLE!", 'R')
@@ -318,7 +362,16 @@ fn signs(mut pic: [u8], g: Game, time: i32) {
             _ => ("GONE!", 'R')
         }
         kit.text_edged_mid(mut pic, HANGS_X, 96 - up, words, c, 'k')
+        if g.chain > 2 && g.word != ANGRY && g.word != SHORT {
+            // How many right ones in a row.
+            let x: i32 = HANGS_X - (kit.long(g.chain) * 8 + 72) / 2
+            kit.fill(mut pic, x - 3, 75, kit.long(g.chain) * 8 + 77, 14, 'k')
+            kit.tiny_count(mut pic, x, 77, g.chain, -1, 'W')
+            kit.tiny(mut pic, x + kit.long(g.chain) * 8 + 4, 77, "IN A ROW", kit.tone(kit.SAND, 6))
+        }
     }
+    if g.sneeze > 8 && g.sneeze < TICKLES { kit.text_edged_mid(mut pic, 326, 62, if g.sneeze < 26 { "AH" } else { "AAH" }, 'W', 'k') }
+    if g.sneeze >= TICKLES && g.sneeze < SNEEZES - 10 { kit.text_edged_mid(mut pic, 322, 62, "CHHI!", 'Y', 'k') }
     if g.phase == CLOSING {
         // The shutter comes down.
         let down: i32 = kit.min(g.now * kit.DOTS_HIGH / (CLOSES - 14), kit.DOTS_HIGH)
