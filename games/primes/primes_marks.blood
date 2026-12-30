@@ -1,0 +1,226 @@
+// The red pen of Mrs Salvi. It hunts the plane over the page and always misses by a little. But every line that it draws
+// leads to the number that is best to hit, and from the fourth page on it underlines that number.
+
+namespace primes
+
+/// A line of the red pen, in steps of the grid. It grows from its first end while the pen draws it.
+@derive(Copy, Default)
+@repr(C)
+struct Line {
+    x: i32
+    y: i32
+    /// Its direction in 1/256, its whole length and how much of it is drawn.
+    dx: i32
+    dy: i32
+    long: i32
+    drawn: i32
+    /// Steps until it fades. 0 when there is none.
+    left: i32
+}
+
+fn no_line() -> Line { Line.default() }
+
+/// How long a finished line stays.
+const STAYS: i32 = 300
+
+const RESTS: i32 = 0
+const HUNTS: i32 = 1
+const DRAWS: i32 = 2
+const UNDERLINES: i32 = 3
+
+/// Where the pen waits, above the page.
+const REST_X: i32 = 38_000
+const REST_Y: i32 = -5_200
+
+@derive(Copy, Default)
+@repr(C)
+struct Pen {
+    x: i32
+    y: i32
+    state: i32
+    time: i32
+    /// The line that it draws, and whether the plane has been close to its tip already.
+    line: i32
+    is_near: i32
+    /// The number that it has underlined, or -1, for how long, and how much of the line is there.
+    marked: i32
+    marked_left: i32
+    under: i32
+}
+
+@inline(never)
+fn pen_goes(mut g: Game, x: i32, y: i32, part: i32) {
+    g.pen.x += (x - g.pen.x) / part
+    g.pen.y += (y - g.pen.y) / part
+}
+
+fn pen_begins(mut g: Game, state: i32) {
+    g.pen.state = state
+    g.pen.time = 0
+}
+
+fn pen_step(mut g: Game) {
+    for l in mut g.lines { if l.left > 0 && l.drawn >= l.long { l.left -= 1 } }
+    if !knows(g.page, RED_PEN) { return }
+    g.pen.time += 1
+    if g.pen.marked >= 0 {
+        g.pen.under = kit.min(g.pen.under + 1, 20)
+        g.pen.marked_left -= 1
+        if g.pen.marked_left <= 0 { g.pen.marked = -1 }
+    }
+    match g.pen.state {
+        RESTS => {
+            pen_goes(mut g, REST_X, REST_Y, 14)
+            if g.pen.time > g.plan.pen_gap && g.gone == 0 && best_next(g) >= 0 {
+                pen_begins(mut g, HUNTS)
+                g.head.say(kit.SWISH, 60)
+            }
+        }
+        HUNTS => {
+            // Always a little behind.
+            pen_goes(mut g, g.plane.x - g.plane.vx * 8, g.plane.y - g.plane.vy * 8, 13)
+            if g.pen.time > 64 { choose_line(mut g) }
+        }
+        DRAWS => draw_line(mut g)
+        _ => {
+            if g.pen.marked >= 0 {
+                let t: Thing = g.things[g.pen.marked.to_u64()]
+                pen_goes(mut g, t.x + (g.pen.under - 8) * 256, t.y + (size_of_thing(t) + 3) * 256, 3)
+            }
+            if g.pen.time > 40 { pen_begins(mut g, RESTS) }
+        }
+    }
+}
+
+/// The number that costs the plane the least time.
+@inline(never)
+fn best_next(g: Game) -> i32 {
+    let best: i32 = -1
+    let least: i32 = 100_000
+    for i in 0i32..THINGS.to_i32() {
+        let t: Thing = g.things[i.to_u64()]
+        if t.kind == NUMBER {
+            let cost: i32 = cost_of(g, t)
+            if cost < least {
+                least = cost
+                best = i
+            }
+        }
+    }
+    best
+}
+
+fn choose_line(mut g: Game) {
+    let to: i32 = best_next(g)
+    if to < 0 || g.gone > 0 {
+        pen_begins(mut g, RESTS)
+        return
+    }
+    if knows(g.page, POINTS) && (g.fresh > 0 || g.head.chance(3, 4)) {
+        g.fresh = 0
+        g.pen.marked = to
+        g.pen.marked_left = 540
+        g.pen.under = 0
+        g.head.say(kit.TICK, 70)
+        pen_begins(mut g, UNDERLINES)
+        return
+    }
+    let t: Thing = g.things[to.to_u64()]
+    let dx: i32 = gap_x(g.plane.x, t.x) >> 8
+    let dy: i32 = gap_y(g.plane.y, t.y) >> 8
+    let away: i32 = kit.max(kit.length(dx, dy), 1)
+    let l: Line = Line { x: 0, y: 0, dx: dx * 256 / away, dy: dy * 256 / away, long: 0, drawn: 0, left: STAYS }
+    // Beside the plane, on the side where the pen is.
+    let side: i32 = if (g.pen.x - g.plane.x) / 256 * l.dy - (g.pen.y - g.plane.y) / 256 * l.dx > 0 { 1 } else { -1 }
+    for turn in 0i32..2 {
+        l.x = (g.plane.x >> 8) + l.dy * side * 14 / 256 - l.dx * 8 / 256
+        l.y = (g.plane.y >> 8) - l.dx * side * 14 / 256 - l.dy * 8 / 256
+        l.long = kit.clamp(away, 40, 74)
+        while l.long > 0 && !is_on_page(l.x + l.dx * l.long / 256, l.y + l.dy * l.long / 256) { l.long -= 2 }
+        if l.long >= 24 && is_on_page(l.x, l.y) { break }
+        side = -side
+        l.long = 0
+        if turn == 1 { break }
+    }
+    let free: i32 = -1
+    for i in 0i32..LINES { if g.lines[i.to_u64()].left == 0 { free = i } }
+    if l.long < 24 || free < 0 {
+        pen_begins(mut g, RESTS)
+        return
+    }
+    g.lines[free.to_u64()] = l
+    g.pen.line = free
+    g.pen.is_near = 0
+    pen_begins(mut g, DRAWS)
+}
+
+fn is_on_page(x: i32, y: i32) -> bool { x > 3 && x < WIDTH / 256 - 3 && y > 3 && y < HEIGHT / 256 - 3 }
+
+fn draw_line(mut g: Game) {
+    let at: u64 = g.pen.line.to_u64()
+    let l: Line = g.lines[at]
+    pen_goes(mut g, (l.x * 256 + l.dx * l.drawn), (l.y * 256 + l.dy * l.drawn), 2)
+    if g.pen.time < 10 { return }
+    l.drawn = kit.min(l.drawn + 2, l.long)
+    g.lines[at] = l
+    if l.drawn % 24 == 0 { g.head.say(kit.TICK, 70) }
+    // Whoever flies along beside the tip is quick.
+    if g.pen.is_near == 0 && g.gone == 0 && l.drawn > 26 && far(g.plane.x, g.plane.y, g.pen.x, g.pen.y) < 17 {
+        g.pen.is_near = 1
+        g.head.score += 50
+        float(mut g, g.pen.x, g.pen.y - 2500, 50)
+        g.head.say(kit.GOOD, 72)
+        tell(mut g, CLOSE, 80)
+    }
+    if l.drawn >= l.long { pen_begins(mut g, RESTS) }
+}
+
+/// The number in this place of the list has been hit. Whoever does what the pen says gets on quicker.
+fn follow_the_pen(mut g: Game, i: u64) {
+    if g.pen.marked != i.to_i32() { return }
+    g.pen.marked = -1
+    g.chain = kit.min((if g.chain_left > 0 { g.chain } else { 0 }) + 2, 8)
+    g.chain_left = 260
+    g.head.score += 40
+    float(mut g, g.things[i].x, g.things[i].y - 3000, 40)
+    g.head.say(kit.GOOD, 69)
+    tell(mut g, THAT_ONE, 90)
+}
+
+// ---- Things that bounce ----
+
+/// Something that floats, for the things that turn it around: a number, the plane or a dot of ink.
+@derive(Copy, Default)
+@repr(C)
+struct Body {
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    r: i32
+}
+
+/// Turns something around when it meets a red line or the ruler.
+@inline(never)
+fn around_things(g: Game, before: Body) -> Body {
+    let b: Body = before
+    for l in g.lines { if l.left > 0 && l.drawn > 4 { b = off_the_line(l, b) } }
+    if lies_there(g.page) == RULER { b = off_the_ruler(g, b) }
+    b
+}
+
+fn off_the_line(l: Line, before: Body) -> Body {
+    let b: Body = before
+    let x: i32 = (b.x >> 8) - l.x
+    let y: i32 = (b.y >> 8) - l.y
+    let along: i32 = (x * l.dx + y * l.dy) / 256
+    let aside: i32 = (y * l.dx - x * l.dy) / 256
+    if along < -b.r / 2 || along > l.drawn + b.r / 2 || kit.abs(aside) > b.r + 1 { return b }
+    // Its way towards the line, and only when it does not leave already.
+    let into: i32 = (b.vy * l.dx - b.vx * l.dy) / 256
+    let side: i32 = if aside < 0 { -1 } else { 1 }
+    if into * side >= 0 { return b }
+    b.vx += into * 2 * l.dy / 256
+    b.vy -= into * 2 * l.dx / 256
+    b
+}
