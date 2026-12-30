@@ -1,0 +1,218 @@
+// What the number of a floor decides: how hard it is, how old its pages are, which department it belongs to, and which
+// number stands on its pages.
+
+namespace source
+
+// What is new, in the order in which it comes: the first one on floor 9, and one more on every eighth floor.
+const BEETLES: i32 = 1
+/// Two doors with a page beside each of them, and only one of the pages has the right number.
+const FORKS: i32 = 2
+const LOCK: i32 = 3
+const WHEELS: i32 = 4
+const DRAUGHT: i32 = 5
+const MOTHS: i32 = 6
+const WORM: i32 = 7
+const DARK_ROOM: i32 = 8
+const WET_INK: i32 = 9
+const TWO_SOURCES: i32 = 10
+const STAMP: i32 = 11
+const MACHINE: i32 = 12
+/// Mr Pinto on his stool, with a word of advice. He is never dangerous, and only sits in a first room.
+const PINTO: i32 = 13
+
+/// From here on some doors have pages with numbers that are not the same.
+const TURN: i32 = 17
+/// From here on it is no statistic any more but a telephone number, so every digit counts, and every side door lies.
+const SCRAP: i32 = 29
+/// The last floor of the story. Below it stands the telephone.
+const LAST: i32 = 40
+/// The number. In the report it has got two mistakes and two commas.
+const FIRST_HALF: i32 = 247
+const OTHER_HALF: i32 = 153
+
+/// Everything that the number of a floor decides. Shares are in percent, speeds in 1/256 of a step of the grid, times in
+/// steps of the clock.
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    /// Doors between the first room and the source, and rooms that are not on the way.
+    way: i32
+    sides: i32
+    /// The most blots in one room, how long they lie still between two leaps, how long they take to gather for one, how
+    /// far they leap and how far they see, and how many of them are big ones.
+    blots: i32
+    rest: i32
+    gather: i32
+    fast: i32
+    sees: i32
+    big: i32
+    /// In how many rooms there is a beetle, or a moth.
+    beetles: i32
+    moths: i32
+    /// How long a full lamp burns, in percent of the time that the shortest way takes. And how many drops a splash costs.
+    lasts: i32
+    splash: i32
+    /// How many rooms have something special in them.
+    special: i32
+    /// How many floors have a locked door, and how many have two sources.
+    locks: i32
+    doubles: i32
+    /// How many doors lie at least.
+    forks: i32
+}
+
+/// A number that goes from floor 1 over 20 and 40 to 100, with a value for each of them: quicker in the story, and slower
+/// after it.
+@inline(never)
+@overflow(wrap)
+fn slope(level: i32, first: i32, early: i32, middle: i32, last: i32) -> i32 {
+    // Quickest at the very beginning, when everybody learns the most.
+    if level < 20 { return early - (early - first) * (20 - level) * (20 - level) / 361 }
+    if level < 40 { return early + (middle - early) * (level - 20) / 20 }
+    middle + (last - middle) * (kit.min(level, kit.LEVELS) - 40) / 60
+}
+
+@overflow(wrap)
+fn plan(level: i32) -> Plan {
+    let part: i32 = kit.chapter(level)
+    // Where something else is new, nothing distracts from it.
+    let is_quiet: bool = kit.is_new(level) && part != LOCK && part != TWO_SOURCES
+    let way: i32 = kit.ramp(level, 26, 56) / 10
+    Plan {
+        way: way
+        sides: kit.min(1 + level / 12, 8 - way)
+        blots: slope(level, 10, 28, 34, 42) / 10
+        rest: slope(level, 84, 56, 50, 45)
+        gather: slope(level, 40, 34, 30, 27)
+        fast: slope(level, 300, 360, 390, 430)
+        sees: slope(level, 50, 74, 86, 104)
+        big: slope(level, 0, 20, 32, 50)
+        beetles: if part >= BEETLES { slope(level, 30, 40, 45, 55) } else { 0 }
+        moths: if part >= MOTHS { slope(level, 25, 25, 30, 45) } else { 0 }
+        lasts: slope(level, 600, 238, 238, 272)
+        splash: slope(level, 420, 800, 800, 620)
+        special: if part >= WHEELS { kit.ramp(level, 25, 75) } else { 0 }
+        locks: if part < LOCK || is_quiet { 0 } else { if level == LOCK * 8 + 1 { 100 } else { 35 } }
+        doubles: if part < TWO_SOURCES || is_quiet { 0 } else { if level == TWO_SOURCES * 8 + 1 { 100 } else { 35 } }
+        forks: if level >= SCRAP { 2 } else { if level >= TURN { 1 } else { 0 } }
+    }
+}
+
+/// How old the pages of a floor are. The first ones are from this year, and those in Mr Pinto's hand from thirty years ago.
+@inline(never)
+@overflow(wrap)
+fn year_of(level: i32) -> i32 {
+    if level > LAST { return 1930 + (kit.hash(level * 31) % 52).to_i32() }
+    if level < TURN { return 2026 - (level - 1) * 30 / 16 }
+    1996 - (level - TURN) * 44 / (LAST - TURN)
+}
+
+/// A mistake of somebody who copies: two of three digits have changed places. `which` is 0, 1 or 2.
+@inline(never)
+@overflow(wrap)
+fn swapped(n: i32, which: i32) -> i32 {
+    let a: i32 = n / 100
+    let b: i32 = n / 10 % 10
+    let c: i32 = n % 10
+    match which {
+        0 => b * 100 + a * 10 + c
+        1 => a * 100 + c * 10 + b
+        _ => c * 100 + b * 10 + a
+    }
+}
+
+/// Three digits that are all different. For the floors after the story, where other numbers wait.
+@overflow(wrap)
+priv fn some_digits(n: i32) -> i32 {
+    let a: i32 = 1 + (kit.hash(n) % 9).to_i32()
+    let b: i32 = (a + (kit.hash(n + 5) % 4).to_i32()) % 9 + 1
+    let c: i32 = (b + 4 + (kit.hash(n + 9) % 2).to_i32()) % 9 + 1
+    let last: i32 = if c == a { c % 9 + 1 } else { c }
+    a * 100 + b * 10 + (if last == b { last % 9 + 1 } else { last })
+}
+
+/// The oldest page of a floor has these three digits of the number, first the ones in front and then the others. The
+/// deeper one goes, the fewer mistakes are left in it.
+@inline(never)
+@overflow(wrap)
+fn half_of(level: i32, half: i32) -> i32 {
+    if level > LAST { return some_digits(level * 40 + half * 17) }
+    if half == 0 { return if level < TURN { swapped(FIRST_HALF, 1) } else { FIRST_HALF } }
+    if level < SCRAP { swapped(OTHER_HALF, 1) } else { OTHER_HALF }
+}
+
+/// Which three digits the pages of a floor show.
+fn half_at(level: i32) -> i32 { (level + 1) & 1 }
+
+/// The name over the door of a department, for every eight floors.
+fn name_of(level: i32) -> str {
+    match kit.chapter(level) {
+        0 => "RECORD ROOM"
+        1 => "TAX FILES"
+        2 => "OLD REPORTS"
+        3 => "MAP STORE"
+        4 => "PORT LEDGERS"
+        5 => "TRAM OFFICE"
+        6 => "COTTON MILLS"
+        7 => "GOODS YARD"
+        8 => "TELEGRAMS"
+        9 => "INK STORE"
+        10 => "HIGH COURT"
+        11 => "STAMP OFFICE"
+        _ => "PRINT ROOM"
+    }
+}
+
+/// Whether Mr Pinto sits in the first room of a floor: wherever something is new, and once in between.
+fn has_pinto(level: i32) -> bool { level % 8 == 1 || (level % 8 == 5 && level < LAST) }
+
+/// What he says, in two lines.
+@inline(never)
+@overflow(wrap)
+fn hint_of(level: i32, line: i32) -> str {
+    let which: i32 = kit.min((level - 1) / 4, 24)
+    let both: (str, str) = match which {
+        0 => ("FOLLOW THE RED", "THREAD, MISS.")
+        1 => ("MIND YOUR LAMP.", "OIL IS DEAR.")
+        2 => ("BEETLES! KNOCK", "THEM OVER.")
+        3 => ("NOBODY EVER", "COMES DOWN HERE.")
+        4 => ("TWO PAGES? TAKE", "YOUR OWN NUMBER.")
+        5 => ("I COPIED IT TOO.", "I NEVER ASKED.")
+        6 => ("LOCKED. THE KEY", "IS ON YOUR MAP.")
+        7 => ("NOW EVERY DIGIT", "COUNTS, MISS.")
+        8 => ("LEAN ON THE", "SHELF WITH WHEELS.")
+        9 => ("WE ARE NEARLY", "THERE, MISS.")
+        10 => ("A DRAUGHT! SHUT", "THE WINDOW.")
+        12 => ("MOTHS DRINK OIL.", "SWAT THEM.")
+        14 => ("A BOOKWORM. HIT", "ITS TAIL.")
+        16 => ("NO LIGHT? FIND", "THE SWITCH.")
+        18 => ("WET INK, MISS.", "YOU WILL SLIDE.")
+        20 => ("TWO SOURCES.", "READ THEM BOTH.")
+        22 => ("THE BIG STAMP!", "MIND ITS SHADOW.")
+        _ => ("THAT MACHINE", "COPIES BLOTS.")
+    }
+    if line == 0 { both.0 } else { both.1 }
+}
+
+/// Who calls on the floors after the story: each number down there is somebody's.
+@overflow(wrap)
+fn call_of(level: i32) -> str {
+    match (kit.hash(level * 7 + 3) % 16).to_i32() {
+        0 => "THE RAIN HAS COME!"
+        1 => "IT IS A GIRL!"
+        2 => "I PASSED, AAI!"
+        3 => "COME HOME SOON."
+        4 => "SEND MANGOES!"
+        5 => "WE KEPT YOUR ROOM."
+        6 => "FORGIVE ME, BHAI."
+        7 => "DINNER IS READY."
+        8 => "HAPPY BIRTHDAY!"
+        9 => "THE GOAT IS BACK."
+        10 => "I MISS YOU."
+        11 => "SHE SAID YES!"
+        12 => "BABA CAN WALK!"
+        13 => "SING IT AGAIN."
+        14 => "WE HAVE A PHONE!"
+        _ => "WHO IS IT? YOU!"
+    }
+}

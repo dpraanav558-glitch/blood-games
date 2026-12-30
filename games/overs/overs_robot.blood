@@ -1,59 +1,70 @@
-// What a careful village cricketer would press.
+// What somebody who has played on this maidan for eleven summers would do.
 
 namespace overs
 
-@export("g_robot") pub fn g_robot(g: Game) -> u32 {
-    if g.head.over == 1 || g.mode == MODE_LOST { return 0 }
+/// What a shot would bring if it is `off` steps late, in tenths of a run. Below 0 it is a wicket.
+priv fn worth(g: Game, shot: i32, is_loft: bool, off: i32) -> i32 {
+    let d: Delivery = g.d
+    let suit: i32 = suits(shot, d.length, d.line)
+    let how: i32 = timing(g.plan, off, suit, is_loft, g.head.help)
+    if how == MISSED { return if d.is_straight() { -90 } else { 0 } }
+    // Nobody knows what chance will do, so this is a ball in the middle of it.
+    let h: Hit = meet(g.plan, shot, suit, how, off, is_loft, 30583)
+    if h.is_behind == 1 { return -90 }
+    let c: Chase = chase(launch(d.aim_x, MEET, d.meet_h, h.tenths, h.way, h.up), g.team, g.plan, grip(g), -1)
+    if c.rope == 4 { return 42 + suit }
+    if c.rope == 6 { return if g.need > g.left * 3 { 60 + suit } else { 44 + suit } }
+    if c.is_catch == 1 { return -g.plan.hands * 3 / 2 }
+    let long: i32 = c.t + g.plan.bend + c.is_dive * GET_UP + throw_time(c.x, c.z)
+    // A ball that rolls far and is stopped late brings more.
+    (long - 24) / RUN_TIME * 10 + kit.min(long, 400) / 60 + suit
+}
 
-    // Wait long enough on cards so --news 40 shows the NEW card cleanly, then skip.
-    if g.mode == MODE_CARD {
-        let wait: i32 = if kit.is_new(g.match_num) { 52 } else { 22 }
-        return if g.mode_t >= wait && (g.head.held & kit.FIRE) == 0 { kit.FIRE } else { 0 }
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { robot(g) }
+
+fn robot(g: Game) -> u32 {
+    if g.head.over == 1 { return 0 }
+    let is_free: bool = g.head.held & (kit.FIRE | kit.ALT) == 0
+    if g.mode == FLIGHT {
+        let t: i32 = g.t + 1
+        if g.press_t >= 0 || t < ideal(g) || t > ideal(g) + 2 || !is_free { return 0 }
+        let best: i32 = BLOCK
+        let most: i32 = -1000
+        let up: bool = false
+        for shot in 0i32..9 {
+            for high in 0i32..2 {
+                // Nobody hits every ball in the right step, so the steps around it count as well.
+                let one: i32 = worth(g, shot, high == 1, 0) * 2 + worth(g, shot, high == 1, -3) + worth(g, shot, high == 1, 3)
+                if one > most {
+                    most = one
+                    best = shot
+                    up = high == 1
+                }
+            }
+        }
+        return keys_of(best) | (if up { kit.ALT } else { kit.FIRE })
     }
-    if g.mode == MODE_OVER {
-        return if g.mode_t >= 26 && (g.head.held & kit.FIRE) == 0 { kit.FIRE } else { 0 }
+    if g.mode == AWAY && g.t > 20 && g.dead_t == 0 && g.chase.rope == 0 && is_free {
+        if g.chase.is_catch == 1 && g.is_dropped == 0 { return 0 }
+        let spare: i32 = to_spare(g)
+        if spare > 12 && (g.run_on == 0 || (g.run_next == 0 && g.run_back == 0)) { return kit.FIRE }
+        // Back again when it was a mistake.
+        if g.run_on == 1 && g.run_back == 0 && g.run_pos < RUN_LONG / 3 && spare + RUN_TIME < -6 { return kit.DOWN }
     }
-    if g.mode == MODE_BONUS {
-        return if g.mode_t >= 44 && (g.head.held & kit.FIRE) == 0 { kit.FIRE } else { 0 }
+    0
+}
+
+/// The keys for a shot.
+pub fn keys_of(shot: i32) -> u32 {
+    match shot {
+        1 => kit.UP
+        2 => kit.UP | kit.RIGHT
+        3 => kit.RIGHT
+        4 => kit.DOWN | kit.RIGHT
+        5 => kit.DOWN
+        6 => kit.DOWN | kit.LEFT
+        7 => kit.LEFT
+        8 => kit.UP | kit.LEFT
+        _ => 0
     }
-    if g.mode == MODE_FINALE {
-        return if g.mode_t >= 110 && (g.head.held & kit.FIRE) == 0 { kit.FIRE } else { 0 }
-    }
-    if g.mode == MODE_DOG {
-        return if g.dog_cool == 0 && g.dog_runs < 3 && (g.head.held & kit.FIRE) == 0 { kit.FIRE } else { 0 }
-    }
-    if g.mode != MODE_FLIGHT || g.shot_done == 1 { return 0 }
-
-    // Aim for err == -2 (inside the PERFECT window, while giving the delayed `person` player a fair late-cut chance).
-    let err: i32 = g.flight_step - g.ideal_step
-    if err != -2 { return 0 }
-
-    // Toe ball: dig it out with DOWN.
-    if g.ball_kind == BALL_TOE { return kit.DOWN }
-
-    // Bouncer: hook it high for six!
-    if g.ball_kind == BALL_BOUNCE { return kit.UP }
-
-    // Choose the best shot by reading the field map, the Wall, the Wind, and any Target board.
-    let left_ok: bool = g.wall_sector != 1
-    let right_ok: bool = g.wall_sector != 3
-    let high_sec: i32 = kit.clamp(2 + g.wind, 1, 3)
-    let high_ok: bool = g.wall_sector != high_sec
-
-    // Go for the bonus kite or a big six when high is safe and we want runs!
-    if high_ok && g.kite_active == 1 && g.kite_x > 26 && g.kite_x < 166 { return kit.FIRE }
-
-    // Hit the target board if it is on a safe side.
-    if g.target_sector == 1 && left_ok { return kit.LEFT }
-    if g.target_sector == 3 && right_ok { return kit.RIGHT }
-    if g.target_sector == high_sec && high_ok { return kit.FIRE }
-
-    // On harder chases, lift clean sixes when straight/drifted sector is free of the Wall.
-    let need_rate: i32 = (g.plan.target - g.runs) * 10 / kit.max(g.balls_left, 1)
-    if high_ok && (need_rate >= 24 || g.match_num >= 9) { return kit.FIRE }
-
-    // Otherwise beat the field: hit to the side with fewer fielders.
-    if left_ok && (!right_ok || sector_count(g, 1) <= sector_count(g, 3)) { return kit.LEFT }
-    if right_ok { return kit.RIGHT }
-    kit.FIRE
 }
