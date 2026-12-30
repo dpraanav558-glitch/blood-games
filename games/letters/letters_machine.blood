@@ -1,0 +1,462 @@
+// The table with the machine: the sheet with its lines, the ribbon, and the words on the bars.
+
+namespace letters
+
+const PAPER_X: i32 = 30
+const PAPER_W: i32 = 324
+const PAPER_Y: i32 = 138
+/// The left end of the lines, the top of the line that is written now, and the way from line to line.
+const TEXT_X: i32 = 36
+const LINE_Y: i32 = 189
+const PITCH: i32 = 22
+/// Where the paper goes behind the machine.
+const ROLLER_Y: i32 = 208
+
+/// The middle of each bar's word, and its top when it is up.
+const BAR_X: [i32; 3] = [66, 192, 318]
+const BAR_Y: [i32; 3] = [231, 225, 231]
+const PLATE_W: i32 = 120
+const PLATE_H: i32 = 26
+
+/// Which letter of the machine is broken, or 0.
+@inline(never) fn broken(g: Game) -> u8 { if g.plan.has(STUCK) { "EAORNTIS".byte((g.level() % 8).to_u64()) } else { 0 } }
+
+/// Writes `n` letters from a place of a table. The broken letter leaves a mark.
+@overflow(wrap) @inline(never) fn put(mut pic: [u8], x: i32, y: i32, place: i32, n: i32, c: u8, missing: u8) {
+    if n < 1 { return }
+    let from: u64 = (place & 65535).to_u64()
+    let words: str = table((place >> 16) & 255)[from..from + n.to_u64()]
+    if missing == 0 { return write(mut pic, x, y, words, c) }
+    for i in 0..n {
+        let k: u64 = i.to_u64()
+        if words.byte(k) == missing {
+            fill(mut pic, x + i * kit.TEXT + 2, y + 6, 6, 2, kit.tone(kit.RED, 4))
+        } else {
+            write(mut pic, x + i * kit.TEXT, y, words[k..k + 1], c)
+        }
+    }
+}
+
+/// How many letters wide the gap of a line is: as wide as the longest word on the bars, so that it gives nothing away.
+@inline(never) fn gap_wide(l: Line) -> i32 {
+    if l.said != 0 { return long_of(l.said) }
+    kit.max(kit.max(long_of(l.left), long_of(l.up)), kit.max(long_of(l.right), 3))
+}
+
+// ------------------------------------------------------------------------------------------------------------------- Paper
+
+/// The colours of a sheet: its hue and shade, its lines, and the ink.
+@inline(never) fn sheet_hue(g: Game) -> i32 {
+    if g.is_copy == 1 && g.phase != SHOWS { return kit.VIOLET }
+    match g.kind.to_u8() {
+        'T' => kit.GOLD
+        'R' => kit.BLUE
+        _ => kit.SAND
+    }
+}
+
+@inline(never) fn ink_of(g: Game) -> u8 {
+    if g.kind == READ.to_i32() { return kit.tone(kit.BLUE, 1) }
+    kit.tone(kit.NIGHT, 0)
+}
+
+/// An empty sheet that stands in the machine. `up` is how far it has been pulled out.
+@overflow(wrap) @inline(never) fn paper(g: Game, mut pic: [u8], up: i32) {
+    let top: i32 = PAPER_Y - up
+    let hue: i32 = sheet_hue(g)
+    let c: u8 = hued(hue, 7)
+    // Its shadow on the table, and the sheet with a rolled edge on top.
+    shade(mut pic, PAPER_X + 5, top - 3, PAPER_W, 4, 1)
+    fill(mut pic, PAPER_X - 1, top, PAPER_W + 2, ROLLER_Y - top, 'k')
+    fill(mut pic, PAPER_X, top, PAPER_W, ROLLER_Y - top, c)
+    fill(mut pic, PAPER_X, top - 1, PAPER_W, 1, 'k')
+    fill(mut pic, PAPER_X, top, PAPER_W, 2, 'W')
+    fill(mut pic, PAPER_X, top + 2, PAPER_W, 1, hued(hue, 6))
+    fill(mut pic, PAPER_X + PAPER_W - 3, top + 3, 3, ROLLER_Y - top - 3, hued(hue, 6))
+    sprinkle(mut pic, PAPER_X, ROLLER_Y - 6, PAPER_W, 6, hued(hue, 6))
+    match g.kind.to_u8() {
+        // A page of a school book.
+        'C' => {
+            for i in 0..times(pic, 4) { fill(mut pic, PAPER_X, LINE_Y + 17 - i * PITCH, if LINE_Y + 17 - i * PITCH > top { PAPER_W } else { 0 }, 1, kit.tone(kit.BLUE, 6)) }
+            fill(mut pic, PAPER_X + 3, top, 1, ROLLER_Y - top, kit.tone(kit.RED, 6))
+        }
+        // The form of the telegraph office.
+        'T' => {
+            for i in 0..times(pic, 3) { fill(mut pic, PAPER_X + 4, LINE_Y + 17 - i * PITCH, PAPER_W - 8, 1, kit.tone(kit.GOLD, 5)) }
+            frame(mut pic, PAPER_X + 3, top + 3, PAPER_W - 6, ROLLER_Y - top, kit.tone(kit.GOLD, 4))
+        }
+        // An airmail letter that somebody has written far away.
+        'R' => {
+            for i in 0..times(pic, 27) { fill(mut pic, PAPER_X + i * 12, top, 7, 3, hued(if i & 1 == 0 { kit.RED } else { kit.BLUE }, 4)) }
+            fill(mut pic, PAPER_X + PAPER_W / 2, top + 3, 1, ROLLER_Y - top - 3, kit.tone(kit.BLUE, 6))
+        }
+        _ => {}
+    }
+}
+
+/// The lines that stand on the sheet.
+@overflow(wrap) @inline(never) fn lines_on(g: Game, mut pic: [u8]) {
+    // While the carriage goes back the sheet moves up by one line.
+    let up: i32 = if g.phase == TURNS { PITCH * kit.min(g.clock, 10) / 10 } else { 0 }
+    let missing: u8 = broken(g)
+    let ink: u8 = ink_of(g)
+    for back in 0..times(pic, 3) {
+        let n: i32 = g.row - back
+        let y: i32 = LINE_Y - back * PITCH - up
+        if n >= 0 && y > PAPER_Y + 2 { one_line(g, mut pic, n, y, ink, missing) }
+    }
+    if g.row == 0 || (g.row == 1 && g.phase != TURNS) { small_head(g, mut pic, LINE_Y - (g.row + 1) * PITCH - up) }
+}
+
+/// The letter goes by once more. The words that the copy will ask for are marked.
+@overflow(wrap) @inline(never) fn letter_goes_by(g: Game, mut pic: [u8]) {
+    let scroll: i32 = kit.clamp((g.clock - 14) * PITCH / SHOW_LINE, 0, (g.count - 1) * PITCH)
+    for i in 0..g.count {
+        let y: i32 = LINE_Y + i * PITCH - scroll
+        if y > PAPER_Y + 2 && y < LINE_Y + 8 {
+            for k in 0..g.words {
+                let w: Word = g.list[k.to_u64()]
+                if w.line == i { fill(mut pic, TEXT_X + w.col * kit.TEXT - 2, y - 2, long_of(w.place) * kit.TEXT + 1, 18, kit.tone(kit.VIOLET, 6)) }
+            }
+            one_line(g, mut pic, i, y, kit.tone(kit.NIGHT, 0), 0)
+        }
+    }
+    // The carbon copy comes up in front of it at the end.
+    let left: i32 = 30 + g.count * SHOW_LINE - g.clock
+    if left < 12 {
+        fill(mut pic, PAPER_X, PAPER_Y + left * 6, PAPER_W, ROLLER_Y - PAPER_Y - left * 6, kit.tone(kit.VIOLET, 7))
+        fill(mut pic, PAPER_X, PAPER_Y + left * 6, PAPER_W, 2, 'W')
+    }
+}
+
+/// The lines of the carbon copy, with a gap for every word that is still to come. When the carbon is worn, only the places
+/// of the other letters can be seen.
+@overflow(wrap) @inline(never) fn copy_on_paper(g: Game, mut pic: [u8]) {
+    let word: Word = g.list[kit.min(g.now, g.words - 1).to_u64()]
+    // A new line comes up from below.
+    let is_new: bool = g.now > 0 && g.list[(g.now - 1).to_u64()].line != word.line && g.phase == ASKS
+    let low: i32 = if is_new { kit.max(8 - g.clock, 0) * PITCH * (word.line - g.list[(g.now - 1).to_u64()].line) / 8 } else { 0 }
+    for back in 0..times(pic, 4) {
+        let n: i32 = word.line - back
+        let y: i32 = LINE_Y - back * PITCH + low
+        if n >= 0 && y > PAPER_Y + 2 && y < LINE_Y + 6 { copied_line(g, mut pic, n, y) }
+    }
+}
+
+/// How many letters wide a gap of the copy is. It says nothing about the word.
+const COPY_GAP: i32 = 3
+
+@overflow(wrap) @inline(never) fn copied_line(g: Game, mut pic: [u8], n: i32, y: i32) {
+    let l: Line = g.lines[n.to_u64()]
+    let x: i32 = TEXT_X
+    let col: i32 = 0
+    let is_worn: bool = g.plan.is_worn == 1
+    while col < long_line(l) {
+        let k: i32 = 0
+        while k < g.words && (g.list[k.to_u64()].line != n || g.list[k.to_u64()].col != col) { k += 1 }
+        if k < g.words {
+            let place: i32 = g.list[k.to_u64()].place
+            if k < g.now || (k == g.now && g.phase == TYPES && g.clock >= HIT) {
+                put(mut pic, x, y, place, long_of(place), kit.tone(kit.VIOLET, 1), 0)
+                x += long_of(place) * kit.TEXT
+            } else {
+                fill(mut pic, x - 1, y - 2, COPY_GAP * kit.TEXT, 18, if k == g.now { kit.tone(kit.GOLD, 6) } else { kit.tone(kit.VIOLET, 6) })
+                fill(mut pic, x - 1, y + 14, COPY_GAP * kit.TEXT, 2, if k == g.now { kit.tone(kit.GOLD, 3) } else { kit.tone(kit.VIOLET, 5) })
+                x += COPY_GAP * kit.TEXT
+            }
+            col += long_of(place)
+        } else {
+            let place: i32 = place_in(l, col)
+            if is_worn {
+                if is_letter(sign_at(place)) { fill(mut pic, x + 2, y + 9, 6, 2, kit.tone(kit.VIOLET, 5)) }
+            } else {
+                put(mut pic, x, y, place, 1, kit.tone(kit.VIOLET, 4), 0)
+            }
+            x += kit.TEXT
+            col += 1
+        }
+    }
+}
+
+/// The number of the letter and its title, small, over the first line.
+@overflow(wrap) @inline(never) fn small_head(g: Game, mut pic: [u8], y: i32) {
+    if y < PAPER_Y + 3 { return }
+    let c: u8 = hued(if g.kind == WIRE.to_i32() { kit.WOOD } else { kit.STONE }, 3)
+    let from: u64 = (g.title & 65535).to_u64()
+    let to: u64 = from + long_row(g.title).to_u64()
+    kit.tiny(mut pic, TEXT_X, y, table(g.title >> 16)[from..to], c)
+    fill(mut pic, TEXT_X, y + 13, 312, 1, c)
+}
+
+/// How many letters stand from here to the end of a row.
+@inline(never) fn long_row(place: i32) -> i32 {
+    let n: i32 = 0
+    while sign_at(place + n) != '\n' { n += 1 }
+    n
+}
+
+@overflow(wrap) @inline(never) fn one_line(g: Game, mut pic: [u8], n: i32, y: i32, ink: u8, missing: u8) {
+    let l: Line = g.lines[n.to_u64()]
+    let is_now: bool = n == g.row && g.phase != TURNS && g.phase != SENDS
+    let before: i32 = gap_of(l.text)
+    let gap: i32 = gap_wide(l)
+    let tail: i32 = tail_of(l.text)
+    let done: i32 = if is_now { g.ink } else { 999 }
+    // What the client says stands there in pencil until the machine has typed it.
+    let pencil: u8 = hued(kit.BLUE, if sheet_hue(g) == kit.BLUE { 2 } else { 3 })
+    let t: i32 = g.head.time.to_i32()
+    if is_now && g.plan.has(SIGNS) && l.said == 0 {
+        // Nobody says anything: only what one can guess stands there, dot by dot.
+        fill(mut pic, TEXT_X, y + 13, 312, 1, kit.tone(kit.STONE, 5))
+    }
+    let first: i32 = kit.min(done, before)
+    put(mut pic, TEXT_X, y, l.text, first, ink, missing)
+    let gap_x: i32 = TEXT_X + before * kit.TEXT
+    let tail_x: i32 = gap_x + gap * kit.TEXT
+    let typed: i32 = kit.clamp(done - before - long_of(l.said), 0, tail)
+    if is_now {
+        pencilled(g, mut pic, TEXT_X, y, l.text, first, before, pencil, missing)
+        pencilled(g, mut pic, tail_x, y, l.text + before + 1, typed, tail, pencil, missing)
+    }
+    put(mut pic, tail_x, y, l.text + before + 1, typed, ink, missing)
+    if l.said == 0 {
+        // The gap.
+        let is_lit: bool = t / 16 % 2 == 0 || g.head.calm == 1
+        let hue: i32 = if l.kind == CHOICE { kit.STONE } else { kit.GOLD }
+        fill(mut pic, gap_x - 1, y - 2, gap * kit.TEXT, 18, hued(hue, 6))
+        fill(mut pic, gap_x - 1, y + 14, gap * kit.TEXT, 2, hued(hue, if is_lit { 3 } else { 4 }))
+        return
+    }
+    let said: i32 = kit.clamp(done - before, 0, long_of(l.said))
+    put(mut pic, gap_x, y, l.said, said, ink, missing)
+    if is_now && g.phase == MINDS {
+        // The word is crossed out.
+        for i in 0..kit.min((g.clock - 10) / 2, long_of(l.said)) { write(mut pic, gap_x + i * kit.TEXT, y, "X", kit.tone(kit.RED, 4)) }
+    }
+}
+
+/// The part of a line that is only dictated. A bus, the rain or silence can hide it.
+@overflow(wrap) @inline(never) fn pencilled(g: Game, mut pic: [u8], x: i32, y: i32, text: i32, from: i32, to: i32, c: u8, missing: u8) {
+    if from >= to { return }
+    if g.plan.has(RAINS) && g.phase == ASKS {
+        // One letter after the other runs away.
+        for i in from..to {
+            let gone: i32 = 70 + (kit.hash(text * 3 + i) % 110).to_i32()
+            if g.clock < gone { put(mut pic, x + i * kit.TEXT, y + kit.max(g.clock - gone + 12, 0) / 3, text + i, 1, if g.clock > gone - 14 { kit.tone(kit.BLUE, 5) } else { c }, missing) }
+        }
+        return
+    }
+    put(mut pic, x + from * kit.TEXT, y, text + from, to - from, c, missing)
+}
+
+/// Blots on the sheet, one for each wrong word. They stay where they fell.
+@overflow(wrap) @inline(never) fn blots_on(g: Game, mut pic: [u8]) {
+    for i in 0..g.blots {
+        let n: i32 = kit.hash(g.level() * 9 + i).to_i32()
+        let x: i32 = 70 + (n % 240)
+        let y: i32 = 156 + (n / 240) % 34
+        // The newest one spreads.
+        let r: i32 = if i == g.blots - 1 && g.jam > 0 { kit.clamp(g.jam_long() - g.jam + 1, 1, 8) } else { 8 }
+        blot(mut pic, x, y, r, n)
+    }
+}
+
+/// A blot with arms and little drops around it.
+@overflow(wrap) @inline(never) fn blot(mut pic: [u8], x: i32, y: i32, r: i32, seed: i32) {
+    let c: u8 = kit.tone(kit.NIGHT, 1)
+    disc(mut pic, x, y, r, c)
+    for i in 0..times(pic, 9) {
+        let a: i32 = i * 28 + seed % 28
+        let far: i32 = r + 1 + (kit.hash(seed + i) % (r + 1).to_u32()).to_i32()
+        kit.rod(mut pic, x, y, x + kit.cos(a) * far / 256, y + kit.sin(a) * far / 256, r / 3, 1, c)
+        if i % 3 == 0 { disc(mut pic, x + kit.cos(a) * (far + 6) / 256, y + kit.sin(a) * (far + 6) / 256, 1, c) }
+    }
+    fill(mut pic, x - r / 2, y - r / 2, kit.max(r / 3, 1), kit.max(r / 4, 1), kit.tone(kit.NIGHT, 5))
+}
+
+// ----------------------------------------------------------------------------------------------------------------- Machine
+
+/// The body of the machine, the ribbon and the keys.
+@overflow(wrap) @inline(never) fn machine(g: Game, mut pic: [u8]) {
+    let t: i32 = g.head.time.to_i32()
+    // The carriage with its roller, and the two knobs.
+    let jolt: i32 = if g.phase == ASKS || g.phase == TYPES { g.ink & 1 } else { 0 }
+    let slide: i32 = if g.phase == TURNS && g.head.calm == 0 { kit.sin(kit.min(g.clock, 16) * 8) * 6 / 256 } else { -jolt }
+    for side in 0..times(pic, 2) {
+        let x: i32 = if side == 0 { 14 + slide } else { 370 + slide }
+        kit.limb(mut pic, x - 8 + side * 4, 201, x + 4 + side * 4, 201, 3, 3, kit.STONE, 5)
+        fill(mut pic, x - 7, 191, 14, 20, 'k')
+        for k in 0..times(pic, 12) { fill(mut pic, x - 6 + k, 192, 1, 18, hued(kit.NIGHT, [2i32, 4, 3, 5, 3, 4, 3, 2, 3, 2, 1, 1][k.to_u64()])) }
+    }
+    // The lever that turns the sheet.
+    let push: i32 = if g.phase == TURNS { kit.min(g.clock, 8) } else { 0 }
+    kit.limb(mut pic, 20 + slide, 194, 8 + push + slide, 172 + push / 2, 2, 2, kit.STONE, 6)
+    ball(mut pic, 8 + push + slide, 171 + push / 2, 4, kit.RED, 4)
+    // The body: dark green enamel with a line of gold.
+    fill(mut pic, 0, ROLLER_Y, 384, 80, 'k')
+    fill(mut pic, 0, ROLLER_Y + 1, 384, 79, kit.tone(kit.LEAF, 1))
+    fill(mut pic, 0, ROLLER_Y + 1, 384, 1, kit.tone(kit.LEAF, 5))
+    fill(mut pic, 0, ROLLER_Y + 2, 384, 2, kit.tone(kit.LEAF, 3))
+    fill(mut pic, 0, ROLLER_Y + 4, 384, 2, kit.tone(kit.LEAF, 2))
+    // A thin line of gold with a flower at each side, and two screws.
+    for side in 0..times(pic, 2) {
+        let x: i32 = side * 340
+        frame(mut pic, x + 4, 238, 36, 44, kit.tone(kit.GOLD, 3))
+        fill(mut pic, x + 4, 238, 3, 3, kit.tone(kit.LEAF, 1))
+        fill(mut pic, x + 37, 238, 3, 3, kit.tone(kit.LEAF, 1))
+        pearl(mut pic, x + 22, 230, 2, kit.STONE, 5)
+    }
+    // The basket in which the bars lie, all of them on one bolt far below.
+    for dy in 0..times(pic, 62) {
+        let half: i32 = 178 * kit.root((62 * 62 - dy * dy) * 16) / (62 * 4)
+        let y: i32 = 288 - dy
+        fill(mut pic, 192 - half - 2, y, 2, 1, kit.tone(kit.GOLD, 4))
+        fill(mut pic, 192 + half + 1, y, 2, 1, kit.tone(kit.GOLD, 3))
+        fill(mut pic, 192 - half, y, half * 2 + 1, 1, hued(kit.NIGHT, if dy > 50 { 0 } else { 1 }))
+    }
+    for i in 0..times(pic, 23) {
+        let a: i32 = 132 + i * 5 + 2
+        let far: i32 = 300
+        stroke(mut pic, 192 + kit.cos(a) * 40 / 256, far + kit.sin(a) * 26 / 256, 192 + kit.cos(a) * 172 / 256, far + kit.sin(a) * 66 / 256, kit.tone(kit.NIGHT, 3))
+        fill(mut pic, 192 + kit.cos(a) * 172 / 256 - 1, far + kit.sin(a) * 66 / 256, 3, 3, kit.tone(kit.NIGHT, 5))
+    }
+    ribbon(g, mut pic, t)
+}
+
+/// The ribbon is the time: it runs from the left spool to the right one.
+@overflow(wrap) @inline(never) fn ribbon(g: Game, mut pic: [u8], time: i32) {
+    let all: i32 = kit.max(g.ribbon_all, 1)
+    let left: i32 = if g.phase == ARRIVES || g.is_own() { all } else { g.ribbon }
+    let runs: bool = g.phase == ASKS && !g.is_own() && g.jam == 0
+    let is_low: bool = left * 4 < all && g.phase == ASKS
+    let wide: i32 = 296 * kit.max(left, 0) / all
+    let y: i32 = ROLLER_Y + 3
+    fill(mut pic, 43, y - 1, 298, 10, 'k')
+    fill(mut pic, 44, y, 296, 8, kit.tone(kit.STONE, 6))
+    // Black above and red below, as every ribbon. The part that is used up is pale.
+    let red: u8 = if is_low && (time / 8 & 1 == 0 || g.head.calm == 1) { kit.tone(kit.RED, 6) } else { kit.tone(kit.RED, 4) }
+    fill(mut pic, 44, y, wide, 4, kit.tone(kit.NIGHT, 2))
+    fill(mut pic, 44, y + 4, wide, 4, red)
+    fill(mut pic, 44, y, wide, 1, kit.tone(kit.NIGHT, 5))
+    if wide > 0 { fill(mut pic, 44 + wide, y - 2, 2, 12, kit.tone(kit.GOLD, 6)) }
+    for side in 0..times(pic, 2) {
+        let x: i32 = if side == 0 { 28 } else { 356 }
+        let full: i32 = if side == 0 { left } else { all - left }
+        pearl(mut pic, x, ROLLER_Y + 9, 14, kit.STONE, 4)
+        disc(mut pic, x, ROLLER_Y + 9, 5 + 8 * kit.clamp(full, 0, all) / all, kit.tone(kit.NIGHT, 1))
+        ball(mut pic, x, ROLLER_Y + 9, 4, kit.STONE, 6)
+        let a: i32 = if runs { time * 3 } else { 0 }
+        for i in 0..times(pic, 3) { fill(mut pic, x + kit.cos(a + i * 85) * 3 / 256, ROLLER_Y + 9 + kit.sin(a + i * 85) * 3 / 256, 2, 2, 'k') }
+    }
+}
+
+/// One thin bar after the other jumps from the basket to the place where the machine types.
+@overflow(wrap) @inline(never) fn type_bar(g: Game, mut pic: [u8]) {
+    if g.is_copy == 1 { return }
+    let l: Line = g.line()
+    let goal: i32 = if g.phase == TYPES { long_line(l) } else { gap_of(l.text) }
+    if (g.phase != TYPES || g.clock <= HIT) && g.phase != ASKS || g.ink >= goal { return }
+    let from: i32 = 192 + (kit.hash(g.ink * 3 + g.row) % 220).to_i32() - 110
+    let x: i32 = TEXT_X + g.ink * kit.TEXT + 6
+    tube(mut pic, from, 262, x, ROLLER_Y + 6, 1, 1, kit.STONE, 6)
+    fill(mut pic, x - 5, ROLLER_Y - 3, 11, 9, 'k')
+    fill(mut pic, x - 4, ROLLER_Y - 2, 9, 7, kit.tone(kit.STONE, 6))
+}
+
+// -------------------------------------------------------------------------------------------------------- Words on the bars
+
+/// The three words. They rise, one of them strikes, and a wrong one breaks off.
+@overflow(wrap) @inline(never) fn bars(g: Game, mut pic: [u8]) {
+    if g.phase != ASKS && !(g.phase == TYPES && g.clock <= HIT) { return }
+    let l: Line = g.line()
+    // Up with a little swing over the end.
+    let c: i32 = g.clock
+    let rise: i32 = if g.phase == TYPES { 0 } else { if c < 8 { 56 - c * 8 } else { if c < 12 { -(12 - c) } else { 0 } } }
+    for bar in 0..times(pic, 3) {
+        let word: i32 = l.word(bar)
+        if word != 0 && !(g.phase == TYPES && bar == g.bar) { word_plate(g, mut pic, l, bar, word, rise) }
+    }
+    if g.jam > 0 && g.jammed >= 0 { falls_off(g, mut pic) }
+    if g.phase == TYPES { swings(g, mut pic, l) }
+}
+
+/// Where a word stands. Two true words stand nearer to each other, and higher.
+@inline(never) fn plate_x(l: Line, bar: i32) -> i32 { if l.kind == CHOICE { 192 + (bar - 1) * 78 } else { BAR_X[bar.to_u64()] } }
+
+@overflow(wrap) @inline(never) fn word_plate(g: Game, mut pic: [u8], l: Line, bar: i32, word: i32, rise: i32) {
+    let x: i32 = plate_x(l, bar)
+    let shake: i32 = if g.jam > 0 && g.head.calm == 0 { kit.sin(g.jam * 40) * 2 / 256 } else { 0 }
+    let y: i32 = BAR_Y[bar.to_u64()] + rise + (if l.kind == CHOICE { -2 } else { 0 })
+    let is_near: bool = g.head.held & kit.NEAR != 0 && g.jam == 0 && bar_at(g, g.head.x, g.head.y) == bar
+    kit.limb(mut pic, 192 + (bar - 1) * 22, 300, x, y + PLATE_H - 2, 3, 3, kit.NIGHT, 5)
+    plate(mut pic, x - PLATE_W / 2 + shake, y, PLATE_W, is_near)
+    // When the bars fall back, only their empty plates are left.
+    let is_blank: bool = g.plan.has(HIDES) && g.phase == ASKS && g.clock > 110 && l.kind != CHOICE
+    let n: i32 = long_of(word)
+    if !is_blank { put(mut pic, x - n * kit.TEXT / 2 + 1 + shake, y + 6, word, n, kit.tone(kit.NIGHT, 0), broken(g)) }
+    // In a telegram every word costs a coin.
+    if l.kind == SHORT {
+        let coins: i32 = 1
+        for i in 0..n { if sign_at(word + i) == ' ' { coins += 1 } }
+        for i in 0..coins { ball(mut pic, x - coins * 6 + 6 + i * 12, y + PLATE_H + 1, 5, kit.GOLD, 5) }
+    }
+    arrow_key(g, mut pic, x, y + PLATE_H + 15, bar)
+}
+
+/// The type at the end of a bar: an ivory plate in a steel frame.
+@overflow(wrap) @inline(never) fn plate(mut pic: [u8], x: i32, y: i32, w: i32, is_near: bool) {
+    fill(mut pic, x + 1, y - 1, w - 2, PLATE_H + 3, 'k')
+    fill(mut pic, x - 1, y + 1, w + 2, PLATE_H - 1, 'k')
+    fill(mut pic, x, y, w, PLATE_H, kit.tone(kit.STONE, 5))
+    fill(mut pic, x, y, w, 1, kit.tone(kit.STONE, 7))
+    fill(mut pic, x, y + PLATE_H - 2, w, 2, kit.tone(kit.STONE, 3))
+    fill(mut pic, x + 2, y + 2, w - 4, PLATE_H - 5, if is_near { kit.tone(kit.GOLD, 7) } else { kit.tone(kit.SAND, 7) })
+    fill(mut pic, x + 2, y + 2, w - 4, 1, 'W')
+    fill(mut pic, x + 2, y + PLATE_H - 5, w - 4, 2, kit.tone(kit.SAND, 5))
+}
+
+/// A round key with an arrow on it: the button that belongs to a bar.
+@overflow(wrap) @inline(never) fn arrow_key(g: Game, mut pic: [u8], x: i32, y: i32, bar: i32) {
+    let button: u32 = match bar {
+        0 => kit.LEFT
+        1 => kit.UP
+        _ => kit.RIGHT
+    }
+    // On the first line of all the keys call for a finger.
+    let calls: bool = g.level() == 1 && g.row == 0 && g.clock > 60 && (g.clock / 10 + bar * 2) % 6 < 2
+    let down: i32 = if g.head.held & button != 0 || calls { 2 } else { 0 }
+    disc(mut pic, x, y + 2, 10, 'k')
+    disc(mut pic, x, y + down, 9, kit.tone(kit.STONE, 6))
+    disc(mut pic, x, y + down, 7, if calls { kit.tone(kit.RED, 4) } else { kit.tone(kit.NIGHT, 2) })
+    for i in 0..times(pic, 5) {
+        match bar {
+            0 => fill(mut pic, x - 4 + i, y + down - i, 1, i * 2 + 1, kit.tone(kit.SAND, 7))
+            1 => fill(mut pic, x - i, y + down - 3 + i, i * 2 + 1, 1, kit.tone(kit.SAND, 7))
+            _ => fill(mut pic, x + 4 - i, y + down - i, 1, i * 2 + 1, kit.tone(kit.SAND, 7))
+        }
+    }
+}
+
+/// The wrong word breaks off and falls into the machine.
+@overflow(wrap) @inline(never) fn falls_off(g: Game, mut pic: [u8]) {
+    let c: i32 = g.jam_long() - g.jam
+    let l: Line = g.line()
+    let x: i32 = plate_x(l, g.jammed)
+    let y: i32 = BAR_Y[g.jammed.to_u64()] - 10 + (c - 5) * (c - 5) / 3
+    if y > 300 { return }
+    plate(mut pic, x - PLATE_W / 2, y, PLATE_W, false)
+    for i in 0..times(pic, 4) { stroke(mut pic, x - 30 + i * 18, y + 2, x - 24 + i * 18 - i % 2 * 9, y + PLATE_H - 4, kit.tone(kit.STONE, 2)) }
+}
+
+/// The right word flies to the gap.
+@overflow(wrap) @inline(never) fn swings(g: Game, mut pic: [u8], l: Line) {
+    let c: i32 = kit.min(g.clock, HIT)
+    let n: i32 = long_of(l.said)
+    let from_x: i32 = plate_x(l, g.bar)
+    let to_x: i32 = TEXT_X + (if g.is_copy == 1 { g.list[g.now.to_u64()].col } else { gap_of(l.text) }) * kit.TEXT + n * kit.TEXT / 2
+    let x: i32 = from_x + (to_x - from_x) * c / HIT
+    let y: i32 = BAR_Y[g.bar.to_u64()] + (LINE_Y - 6 - BAR_Y[g.bar.to_u64()]) * c / HIT - kit.sin(c * 128 / HIT) * 12 / 256
+    kit.limb(mut pic, 192 + (g.bar - 1) * 22, 300, x, y + PLATE_H, 3, 3, kit.NIGHT, 6)
+    plate(mut pic, x - n * kit.TEXT / 2 - 6, y, n * kit.TEXT + 12, true)
+    put(mut pic, x - n * kit.TEXT / 2 + 1, y + 6, l.said, n, kit.tone(kit.NIGHT, 0), 0)
+}

@@ -1,0 +1,246 @@
+// The pictures that clients have in mind, and the things that anybody can lose, sell or dream of. Each one is a list of
+// shapes in letters_shapes.blood, in a box of 64 by 52 dots. Here they are painted: first the dark edge, then the shape.
+
+namespace letters
+
+/// The names of the pictures. The first ones, up to THING_COUNT, are things that go into any line behind A, THE and MY.
+const THINGS: str = "MANGO/BUCKET/KITE/CAT/FAN/LADDER/BELL/TRAIN/SHIP/CLOCK/LAMP/KEY/RADIO/SHOE/FISH/COW/PEN/BOOK/DRUM/POT/CAKE/DOOR/PARROT/CAMEL/CANDLE/CHAIR/SHIRT/TAXI/LOCK/PIGEON/MAP/TRUNK/SACK/BICYCLE/PLANE/HORN/LEAKING/HAMMER/CALENDAR/WEDDING/EYES/STOP/CHAI/BULB/BILL/TWINS/SMILE/CRADLE/TOOTH/NIGHT/RAIN/TYPEWRITER/HAND/PHOTO/ONION/UP/CART/TAP/JAR/COIN/GLASSES/SCHOOL/CHILD/FLOWER/UMBRELLA/KNEE/SHELL/TOWER/SHAWL/HOUSE/BOSS/ROAD/BANGLES/LIZARD/SNOW/SOCKS/BRIDGE/MAT/SPOOL/WIND/WOOL/SWEATER/RICE/FIRE/CROW/PUMP/DROP/ZERO/DOCTOR/SOLDIER/BREAD/WINDOW/PALM/LETTER/GOAT/FEVER/DOG/BUTTON/STAR/MEDAL/CRICKET"
+const THING_COUNT: i32 = 36
+/// The one that turns.
+const FAN: i32 = 4
+
+// The kinds of shapes.
+const EGG: i32 = 1
+const BAR: i32 = 2
+const BOX: i32 = 3
+const FOUR: i32 = 4
+const DAB: i32 = 5
+const THIN: i32 = 6
+const RING: i32 = 7
+const FACE: i32 = 8
+const NO_EDGE: i32 = 9
+const MOVES: i32 = 10
+
+/// How many numbers belong to a shape.
+@inline(never) fn numbers_of(kind: i32) -> i32 {
+    match kind {
+        2 => 7
+        4 => 9
+        8 => 6
+        9 => 0
+        10 => 2
+        _ => 5
+    }
+}
+
+/// Where the list of a picture begins.
+@inline(never) fn shapes_of(icon: i32) -> i32 {
+    let at: i32 = 0
+    let left: i32 = icon
+    while left > 0 {
+        let kind: i32 = SHAPES[at.to_u64()].to_i32()
+        if kind == 0 {
+            left -= 1
+            at += 1
+        } else {
+            at += numbers_of(kind) + 1
+        }
+    }
+    at
+}
+
+/// The picture number `icon` with its upper left corner at (`x`, `y`).
+@overflow(wrap) @inline(never) fn paint_icon(mut pic: [u8], x: i32, y: i32, icon: i32, time: i32) {
+    if icon < 0 { return }
+    let first: i32 = shapes_of(icon)
+    for pass in 0..times(pic, 2) {
+        let is_edge: bool = pass == 0
+        let at: i32 = first
+        let dx: i32 = x
+        let dy: i32 = y
+        let is_soft: bool = false
+        while SHAPES[at.to_u64()] != 0 {
+            let kind: i32 = SHAPES[at.to_u64()].to_i32()
+            if kind == MOVES {
+                let n: i32 = SHAPES[(at + 2).to_u64()].to_i32()
+                dx = x
+                dy = y
+                match SHAPES[(at + 1).to_u64()] {
+                    1 => { dx += (time / 9 + n) % 2 * 2 }
+                    2 => { dy += (time / 2 + n * 7) % 17 }
+                    3 => { dy -= (time / 7 + n) % 2 }
+                    4 => { dx += kit.sin(time * 4) * 3 / 256 }
+                    5 => { dy += (time / 14 + n) % 2 }
+                    _ => {}
+                }
+            } else {
+                if kind == NO_EDGE {
+                    is_soft = true
+                } else {
+                    if !is_edge || !is_soft { shape(mut pic, dx, dy, kind, at + 1, is_edge) }
+                    is_soft = false
+                }
+            }
+            at += numbers_of(kind) + 1
+        }
+        if icon == FAN {
+            for i in 0..times(pic, 3) {
+                let a: i32 = time * 9 + i * 85
+                let tip_x: i32 = x + 32 + kit.cos(a) * 25 / 256
+                let tip_y: i32 = y + 22 + kit.sin(a) * 9 / 256
+                if is_edge { kit.rod(mut pic, x + 32, y + 22, tip_x, tip_y, 4, 6, 'k') } else { kit.limb(mut pic, x + 32, y + 22, tip_x, tip_y, 3, 5, kit.BLUE, 5) }
+            }
+            if !is_edge { egg(mut pic, x + 32, y + 22, 7, 5, kit.STONE, 5) }
+        }
+    }
+}
+
+/// One shape, or its edge. Its numbers begin at `at`.
+@overflow(wrap) @inline(never) fn shape(mut pic: [u8], x: i32, y: i32, kind: i32, at: i32, is_edge: bool) {
+    let n: [i32; 9] = [0; 9]
+    for i in 0..numbers_of(kind) { n[i.to_u64()] = SHAPES[(at + i).to_u64()].to_i32() }
+    let c: u8 = SHAPES[(at + numbers_of(kind) - 1).to_u64()]
+    let hue: i32 = kit.hue_of(c)
+    let mid: i32 = c.to_i32() & 7
+    let ax: i32 = x + n[0]
+    let ay: i32 = y + n[1]
+    match kind {
+        1 => { if is_edge { flat_egg(mut pic, ax, ay, n[2] + 1, n[3] + 1, 'k') } else { egg(mut pic, ax, ay, n[2], n[3], hue, mid) } }
+        2 => {
+            let bx: i32 = x + n[2]
+            let by: i32 = y + n[3]
+            if is_edge { kit.rod(mut pic, ax, ay, bx, by, n[4] + 1, n[5] + 1, 'k') } else { kit.limb(mut pic, ax, ay, bx, by, n[4], n[5], hue, mid) }
+        }
+        3 => solid(mut pic, ax, ay, n[2], n[3], hue, mid, is_edge)
+        4 => {
+            let corners: [i32; 8] = [ax, ay, x + n[2], y + n[3], x + n[4], y + n[5], x + n[6], y + n[7]]
+            if is_edge {
+                for i in 0u64..4 {
+                    let j: u64 = (i + 1) % 4
+                    kit.rod(mut pic, corners[i * 2], corners[i * 2 + 1], corners[j * 2], corners[j * 2 + 1], 1, 1, 'k')
+                }
+            } else {
+                shape_of(mut pic, corners, c)
+            }
+        }
+        5 => { if !is_edge { fill(mut pic, ax, ay, n[2], n[3], c) } }
+        6 => { if !is_edge { stroke(mut pic, ax, ay, x + n[2], y + n[3], c) } }
+        7 => {
+            if is_edge {
+                ring(mut pic, ax, ay, n[2] + 1, 'k')
+                ring(mut pic, ax, ay, n[2] - n[3], 'k')
+            } else {
+                for i in 0..n[3] { ring(mut pic, ax, ay, n[2] - i, kit.shaded(c, 1 - i)) }
+            }
+        }
+        _ => small_face(mut pic, ax, ay, n[2], n[3].to_u8(), n[4].to_u8(), n[5] == 1, is_edge)
+    }
+}
+
+/// A round bar with light on it and a dark edge, both in one go: from (`x0`, `y0`) with the radius `r0` to (`x1`, `y1`) with
+/// `r1`. Hands, arms and fingers are made of these.
+@overflow(wrap) @inline(never) fn tube(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, hue: i32, mid: i32) {
+    let dark: u8 = hued(hue, mid - 1)
+    let plain: u8 = hued(hue, mid)
+    let light: u8 = hued(hue, mid + 1)
+    let most: i32 = kit.max(r0, r1) + 1
+    let dx: i32 = x1 - x0
+    let dy: i32 = y1 - y0
+    let all: i32 = kit.max(dx * dx + dy * dy, 1)
+    let long: i32 = kit.root(all) + 1
+    let left: i32 = kit.max(kit.min(x0, x1) - most, 0)
+    let right: i32 = kit.min(kit.max(x0, x1) + most + 1, kit.DOTS_WIDE)
+    if left >= right { return }
+    for row in kit.max(kit.min(y0, y1) - most, 0)..kit.min(kit.max(y0, y1) + most + 1, kit.DOTS_HIGH) {
+        let ey: i32 = row - y0
+        let cross: i32 = (left - x0) * dy - ey * dx
+        let along: i32 = (left - x0) * dx + ey * dy
+        let was_in: bool = false
+        for col in left..right {
+            if cross <= (most + 1) * long && cross >= -(most + 1) * long {
+                // The nearest place on the line, in 1/256 of its length, and how far away it is in 1/16 of a dot.
+                let t: i32 = if along <= 0 { 0 } else { if along >= all { 256 } else { along * 256 / all } }
+                let ax: i32 = ((col - x0) * 256 - dx * t) >> 4
+                let ay: i32 = (ey * 256 - dy * t) >> 4
+                let r: i32 = (r0 * 256 + (r1 - r0) * t + 96) >> 4
+                let away: i32 = ax * ax + ay * ay
+                if away <= (r + 16) * (r + 16) {
+                    let shine: i32 = ax * 40 + ay * 52
+                    let c: u8 = if away > r * r { 'k' } else { if shine > 34 * r { dark } else { if shine < -30 * r { light } else { plain } } }
+                    pic[(row * kit.DOTS_WIDE + col).to_u64()] = c
+                    was_in = true
+                } else {
+                    if was_in { break }
+                }
+            }
+            cross += dy
+            along += dx
+        }
+    }
+}
+
+/// Makes a box of the picture darker, `times` times. It asks for every colour only once, so it is quick for big boxes.
+@overflow(wrap) @inline(never) fn shade(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, times: i32) {
+    let turned: [u8; 256] = [0; 256]
+    for i in 0i32..256 {
+        let c: u8 = i.to_u8()
+        for _ in 0..times { c = kit.darker(c) }
+        turned[i.to_u64()] = c
+    }
+    for row in kit.max(y, 0)..kit.min(y + h, kit.DOTS_HIGH) {
+        let from: i32 = row * kit.DOTS_WIDE
+        for col in kit.max(x, 0)..kit.min(x + w, kit.DOTS_WIDE) { pic[(from + col).to_u64()] = turned[pic[(from + col).to_u64()].to_u64()] }
+    }
+}
+
+/// A ball with a dark edge.
+@overflow(wrap) @inline(never) fn pearl(mut pic: [u8], x: i32, y: i32, r: i32, hue: i32, mid: i32) {
+    disc(mut pic, x, y, r + 1, 'k')
+    ball(mut pic, x, y, r, hue, mid)
+}
+
+/// A box with light from the upper left and a dark edge.
+@inline(never) fn slab(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, mid: i32) {
+    solid(mut pic, x, y, w, h, hue, mid, true)
+    solid(mut pic, x, y, w, h, hue, mid, false)
+}
+
+/// A box with light from the upper left, or only its edge.
+@overflow(wrap) @inline(never) fn solid(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, mid: i32, is_edge: bool) {
+    if is_edge {
+        fill(mut pic, x - 1, y, w + 2, h, 'k')
+        fill(mut pic, x, y - 1, w, h + 2, 'k')
+        return
+    }
+    let low: i32 = kit.max(h / 8, 1)
+    let side: i32 = kit.max(w / 6, 1)
+    fill(mut pic, x, y, w, h, hued(hue, mid))
+    fill(mut pic, x, y, w, low, hued(hue, mid + 1))
+    fill(mut pic, x + w - side, y, side, h, hued(hue, mid - 1))
+    fill(mut pic, x, y + h - low, w, low, hued(hue, mid - 1))
+}
+
+@overflow(wrap) @inline(never) priv fn small_face(mut pic: [u8], x: i32, y: i32, r: i32, skin: u8, hair: u8, is_glad: bool, is_edge: bool) {
+    if is_edge { return flat_egg(mut pic, x, y - r / 4, r + 1, r + 1, 'k') }
+    egg(mut pic, x, y - r / 4, r, r, kit.hue_of(hair), hair.to_i32() & 7)
+    egg(mut pic, x, y + r / 8, r * 7 / 8, r * 7 / 8, kit.SKIN, skin.to_i32() & 7)
+    fill(mut pic, x - r * 7 / 8, y - r * 3 / 4, r * 7 / 4, r / 3, hair)
+    let eye: i32 = kit.max(r / 5, 2)
+    fill(mut pic, x - r / 2, y - 1, 2, eye, 'k')
+    fill(mut pic, x + r / 2 - 1, y - 1, 2, eye, 'k')
+    let lip: u8 = kit.tone(kit.RED, 3)
+    if is_glad {
+        fill(mut pic, x - r / 3, y + r / 2, r * 2 / 3, 2, lip)
+        fill(mut pic, x - r / 3 - 1, y + r / 2 - 1, 2, 2, lip)
+        fill(mut pic, x + r / 3, y + r / 2 - 1, 2, 2, lip)
+    } else {
+        fill(mut pic, x - r / 4, y + r / 2, r / 2, 1, kit.shaded(skin, -3))
+    }
+}
+
+@overflow(wrap) @inline(never) fn flat_egg(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, c: u8) {
+    for dy in -ry..ry + 1 {
+        let half: i32 = rx * kit.root((ry * ry - dy * dy) * 64 + 32 * ry) / (ry * 8)
+        fill(mut pic, x - half, y + dy, half * 2 + 1, 1, c)
+    }
+}
