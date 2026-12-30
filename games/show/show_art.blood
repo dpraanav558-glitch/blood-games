@@ -5,9 +5,17 @@ namespace show
 @export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
     let time: i32 = g.head.time.to_i32()
     draw_cloth(mut pic, cloth_of(g.level()), if g.head.calm == 1 { 0 } else { time })
+    // The drop cloth sinks into the dusk of the back of the stage.
+    let dusk: [u8; 256] = [0; 256]
+    for i in 0i32..256 {
+        let c: u8 = i.to_u8()
+        dusk[i.to_u64()] = if c >= 128 && c < 224 || c >= 'A' && c <= 'z' { kit.darker(c) } else { c }
+    }
+    through(mut pic[(TOP * 384).to_u64()..(BACK * 384).to_u64()], dusk)
     draw_boards(mut pic)
     draw_set(mut pic, g, time)
     draw_marks(mut pic, g, time)
+    draw_follow(mut pic, g)
     draw_people(mut pic, g, time)
     draw_darkness(mut pic, g)
     draw_her_light(mut pic, g, time)
@@ -90,7 +98,7 @@ fn draw_gallery(mut pic: [u8], g: Game) {
 @cold @overflow(wrap)
 fn draw_set(mut pic: [u8], g: Game, time: i32) {
     // What hangs behind the gallery first.
-    for one in g.set.things { if one.kind == DOOR && one.up == 0 { draw_door(mut pic, one) } }
+    for one in g.set.things { if one.kind == DOOR && one.up == 0 { draw_door(mut pic, one, tall_of(g.set)) } }
     for one in g.set.things { if one.kind == LIFT { draw_lift(mut pic, one) } }
     draw_gallery(mut pic, g)
     for one in g.set.things {
@@ -99,18 +107,37 @@ fn draw_set(mut pic: [u8], g: Game, time: i32) {
             2 => draw_rope(mut pic, one, time)
             3 => { if one.up == 1 { draw_bridge(mut pic, one) } }
             5 => draw_ladder(mut pic, one)
-            6 => { if one.holder == 0 { draw_lantern(mut pic, one.x * 2, row_of_floor(one.up) + 2, time) } }
+            6 => {
+                if one.holder == 0 {
+                    draw_stool(mut pic, one.x * 2, row_of_floor(one.up))
+                    draw_lantern(mut pic, one.x * 2, row_of_floor(one.up) - 11, time)
+                }
+            }
             7 => draw_samai(mut pic, one.x * 2, row_of_floor(one.up) + 2, one.open >= 30, time)
             8 => {
                 if one.holder == 0 {
                     let y: i32 = row_of_floor(one.up)
-                    kit.egg(mut pic, one.x * 2, y - 2, 11, 5, kit.RED, 3)
-                    draw_crown(mut pic, one.x * 2, y - 6 + kit.sin(time * 2) / 200, 7)
+                    draw_stool(mut pic, one.x * 2, y)
+                    kit.egg(mut pic, one.x * 2, y - 14, 11, 5, kit.RED, 3)
+                    draw_crown(mut pic, one.x * 2, y - 18 + kit.sin(time * 2) / 200, 7)
                 }
             }
             _ => {}
         }
     }
+}
+
+/// A small property stool: what waits to be picked up stands on it.
+@cold @overflow(wrap)
+fn draw_stool(mut pic: [u8], x: i32, y: i32) {
+    kit.shadow(mut pic, x + 4, y + 4, 14, 3)
+    for i in 0i32..2 {
+        box(mut pic, x - 10 + i * 17, y - 10, 5, 15, 'k')
+        box(mut pic, x - 9 + i * 17, y - 9, 3, 13, kit.tone(kit.WOOD, 4))
+    }
+    box(mut pic, x - 13, y - 13, 27, 6, 'k')
+    box(mut pic, x - 12, y - 12, 25, 2, kit.tone(kit.WOOD, 6))
+    box(mut pic, x - 12, y - 10, 25, 2, kit.tone(kit.WOOD, 3))
 }
 
 /// Whether the marks can be read now. In the rain they fade after a moment, and on the closing night there are none.
@@ -232,6 +259,7 @@ fn draw_one(mut pic: [u8], g: Game, p: u64, is_now: bool, time: i32) {
     let a: Actor = seen_at(g, p)
     let x: i32 = a.x * 2
     let y: i32 = FEET - a.y * 2
+    let high: i32 = tall_of(g.set)
     let pose: kit.Pose = if g.song > 0 && p != HER { pose_of(g, p, a, 0) } else { pose_of(g, p, a, time) }
     let way: i32 = if a.face < 0 { -1 } else { 1 }
     if g.is_won == 1 && (g.phase == TOLD || g.phase == FALLS) && a.mode == WALKS {
@@ -261,11 +289,17 @@ fn draw_one(mut pic: [u8], g: Game, p: u64, is_now: bool, time: i32) {
     if a.mode != CLIMBS { kit.shadow(mut pic, x + 3, y + 2, 14, 3) }
     if a.mode == WALKS {
         // Whatever the legs do, the lower foot is on the floor.
-        let feet: kit.Bones = kit.bones(x, y, 72, pose, way)
+        let feet: kit.Bones = kit.bones(x, y, high, pose, way)
         y += y - kit.max(feet.near_foot_y, feet.far_foot_y)
     }
     let crowned: bool = !has_crown(g.set) || a.crown > 0
-    let b: kit.Bones = draw_actor(mut pic, p, x, y, 72, way, pose, !is_now, crowned)
+    // What is around him is kept, to find afterwards which dots are his.
+    let was: [u8; 11200] = [0; 11200]
+    let x0: i32 = kit.clamp(x - 40, 0, 384 - 80)
+    let y0: i32 = kit.clamp(y - high - 26, 0, 288 - 140)
+    for row in 0i32..140 { for i in 0i32..80 { was[(row * 80 + i).to_u64()] = pic[((y0 + row) * 384 + x0 + i).to_u64()] } }
+    let b: kit.Bones = draw_actor(mut pic, p, x, y, high, way, pose, !is_now, crowned)
+    finish_figure(mut pic, was, x0, y0, is_now)
     if a.carry > 0 {
         let what: Thing = g.set.things[(a.carry - 1).to_u64()]
         if what.kind == LAMP { draw_lantern(mut pic, b.near_hand_x, b.near_hand_y + 18, time) } else { draw_crown(mut pic, b.near_hand_x, b.near_hand_y, 7) }
@@ -284,6 +318,61 @@ fn draw_one(mut pic: [u8], g: Game, p: u64, is_now: bool, time: i32) {
 }
 
 // ------------------------------------------------------------------------------------------------------------ Dark and light
+
+
+/// The one who is played gets a warm edge from the follow spot. An earlier Vasant is an echo: a pale edge instead of the
+/// dark one, lighter clothes, and the stage shows through him.
+@cold @overflow(wrap)
+fn finish_figure(mut pic: [u8], was: [u8; 11200], x0: i32, y0: i32, is_now: bool) {
+    for row in 1i32..140 {
+        for i in 0i32..80 {
+            let k: u64 = (row * 80 + i).to_u64()
+            let at: u64 = ((y0 + row) * 384 + x0 + i).to_u64()
+            let c: u8 = pic[at]
+            if c == was[k] { continue }
+            if is_now {
+                if c == 'k' && pic[at - 384] == was[k - 80] { pic[at] = kit.tone(kit.GOLD, 6) }
+            } else {
+                if (x0 + i + (y0 + row) * 3) & 7 == 0 { pic[at] = was[k] } else {
+                    pic[at] = if c == 'k' { kit.tone(kit.STONE, 6) } else { kit.lighter(c) }
+                }
+            }
+        }
+    }
+}
+
+/// The follow spot: a round of light behind him and a pool at his feet.
+@cold @overflow(wrap)
+fn draw_follow(mut pic: [u8], g: Game) {
+    if g.phase == BUILDS || g.phase == FALLS || g.phase == TOLD { return }
+    let p: u64 = g.now.to_u64()
+    if !is_on(g, p) { return }
+    let a: Actor = seen_at(g, p)
+    let x: i32 = a.x * 2
+    let y: i32 = FEET - a.y * 2
+    let high: i32 = tall_of(g.set)
+    oval_light(mut pic, x, y - high / 2 - 4, 36, high / 2 + 16, 0)
+    oval_light(mut pic, x, y + 2, 34, 9, 6)
+}
+
+@cold @overflow(wrap)
+fn oval_light(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, soft: i32) {
+    for dy in -ry..ry + 1 {
+        let row: i32 = y + dy
+        if row < TOP || row >= 240 { continue }
+        let w: i32 = rx * kit.root(ry * ry - dy * dy) / ry
+        for px in kit.max(x - w, 16)..kit.min(x + w + 1, 368) {
+            if soft == 0 {
+                // A soft round of light: thinner and thinner towards its edge.
+                let near: i32 = kit.min(px - x + w, x + w - px)
+                let thin: i32 = if near < 14 { 7 } else { 3 }
+                if (px + row * 2 + (if thin == 7 { (row / 2) * 2 } else { 0 })) & thin != 0 { continue }
+            } else if (px - x + w < soft || x + w - px < soft) && (px + row) & 1 == 0 { continue }
+            let at: u64 = (row * 384 + px).to_u64()
+            pic[at] = kit.lighter(pic[at])
+        }
+    }
+}
 
 /// Darkens a box, except for what lies in the light of a lamp or close to somebody.
 @overflow(wrap)
@@ -321,7 +410,7 @@ fn shade(mut pic: [u8], g: Game, x0: i32, y0: i32, x1: i32, y1: i32, by: i32, se
                 let a: Actor = seen_at(g, p)
                 lx[many] = a.x * 2
                 ly[many] = FEET - a.y * 2 - 30
-                lr[many] = if p == g.now.to_u64() { 58 } else { 42 }
+                lr[many] = if p == g.now.to_u64() { 64 } else { 42 }
                 many += 1
             }
         }
@@ -408,23 +497,35 @@ fn draw_her_light(mut pic: [u8], g: Game, time: i32) {
     let x: i32 = z.x0 + z.x1
     let half: i32 = z.x1 - z.x0
     let is_on: bool = if g.phase == READY || g.phase == OPENS || g.phase == GOES_BACK { z.from == 0 } else { glows(g) }
-    // The lamp hangs above.
-    box(mut pic, x - 1, 20, 3, 18, 'k')
-    box(mut pic, x - 7, 37, 15, 10, 'k')
-    box(mut pic, x - 6, 38, 13, 6, kit.tone(kit.STONE, 3))
-    box(mut pic, x - 5, 44, 11, 3, if is_on { kit.tone(kit.SAND, 7) } else { kit.tone(kit.STONE, 1) })
-    flat_ring(mut pic, x, y, half, 6, kit.tone(kit.SAND, if is_on { 7 } else { 4 }))
+    // The lamp can hangs above, with its two barn doors.
+    box(mut pic, x - 1, 18, 3, 18, 'k')
+    kit.shape_of(mut pic, [x - 7, 34, x + 7, 34, x + 10, 47, x - 10, 47], 'k')
+    kit.shape_of(mut pic, [x - 5, 36, x + 5, 36, x + 8, 45, x - 8, 45], kit.tone(kit.STONE, 3))
+    box(mut pic, x - 5, 36, 3, 9, kit.tone(kit.STONE, 5))
+    for i in 0i32..2 {
+        let s: i32 = i * 2 - 1
+        kit.shape_of(mut pic, [x + s * 9, 45, x + s * 16, 52, x + s * 13, 55, x + s * 6, 47], 'k')
+        kit.line(mut pic, x + s * 9, 47, x + s * 13, 52, kit.tone(kit.STONE, 4))
+    }
+    box(mut pic, x - 7, 46, 15, 3, if is_on { kit.tone(kit.PINK, 7) } else { kit.tone(kit.STONE, 1) })
+    flat_ring(mut pic, x, y, half, 6, kit.tone(kit.PINK, if is_on { 7 } else { 3 }))
     if !is_on { return }
     // It flickers before it goes out.
     let is_last: bool = g.phase == RUNS && z.until - g.t < 40 && (g.t / 4) & 1 == 0 && g.head.calm == 0
     if is_last { return }
-    for row in 47..y {
-        let w: i32 = 5 + (half - 5) * (row - 47) / (y - 47)
+    // Her light has a colour that nothing else on the stage has.
+    let rose: [u8; 256] = [0; 256]
+    for i in 0i32..256 { rose[i.to_u64()] = i.to_u8() }
+    for hue in [kit.WOOD, kit.RED, kit.GOLD, kit.LEAF, kit.SEA, kit.BLUE, kit.VIOLET, kit.SAND, kit.STONE, kit.NIGHT, kit.SKIN] {
+        for s in 0i32..8 { rose[kit.tone(hue, s).to_u64()] = kit.tone(kit.PINK, kit.min(s + 2, 7)) }
+    }
+    for row in 49..y {
+        let w: i32 = 7 + (half - 7) * (row - 49) / (y - 49)
         for px in kit.max(x - w, 0)..kit.min(x + w + 1, 384) {
             let is_edge: bool = px - x + w < 4 || x + w - px < 4
             if !is_edge || (px + row) & 1 == 0 {
                 let at: u64 = (row * 384 + px).to_u64()
-                pic[at] = kit.lighter(pic[at])
+                pic[at] = if (px + row) & 1 == 0 { rose[pic[at].to_u64()] } else { kit.lighter(pic[at]) }
             }
         }
     }
@@ -432,7 +533,7 @@ fn draw_her_light(mut pic: [u8], g: Game, time: i32) {
         let w: i32 = half * kit.root((36 - dy * dy) * 64) / 48
         for px in kit.max(x - w, 0)..kit.min(x + w + 1, 384) {
             let at: u64 = ((y + dy) * 384 + px).to_u64()
-            pic[at] = kit.lighter(kit.lighter(pic[at]))
+            pic[at] = rose[kit.lighter(pic[at]).to_u64()]
         }
     }
     // Petals of jasmine fall through it, though nobody is there.
@@ -460,7 +561,7 @@ fn draw_song(mut pic: [u8], g: Game, time: i32) {
     if g.song < 1 { return }
     let a: Actor = g.actors[HER]
     let x: i32 = a.x * 2
-    let y: i32 = FEET - a.y * 2 - 44
+    let y: i32 = FEET - a.y * 2 - tall_of(g.set) * 6 / 10
     if g.head.calm == 0 {
         for i in 0i32..3 { kit.ring(mut pic, x, y, 24 + ((SONG - g.song) * 3 + i * 44) % 132, kit.tone(kit.PINK, 6 - i)) }
     }
