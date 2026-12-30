@@ -29,8 +29,9 @@ all of it before you begin, it is short.
   dots is a good height for a hero.
 - **Things:** `kit.limb`, `kit.egg`, `kit.ball`, `kit.shape_of`, `kit.sky`, `kit.grain`, `kit.shadow`, `kit.shine`. Or draw
   letters in half the size and let `kit.double` smooth them.
-- **Backdrops:** `kit/places.blood` has houses, trains, taxis, trees, clouds, rain and more. Use them, and add what your
-  place needs to your own game.
+- **Backdrops:** `tools/PLACES.md` lists more than a hundred backdrops and things of India that the kit can paint: skies,
+  houses, trains, taxis, trees, rooms, lamps. Use them, and add what your place needs to your own game. They cost time: a
+  whole backdrop about 1 ms.
 - **Words in the picture:** `kit.text` (14 dots high) and `kit.tiny` (10 dots high). Nothing smaller, a phone shows one dot as
   one point. Few words.
 - The score, the best score and the help are written by the page. In the picture you show what is needed to play.
