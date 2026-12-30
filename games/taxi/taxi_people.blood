@@ -1,0 +1,269 @@
+// The people at the kerb and what they carry, the doors where they live, a wedding, and the depot at the end of the night.
+
+namespace taxi
+
+/// The people at the strips, and the doors.
+@overflow(wrap)
+fn paint_kerb(g: Game, mut pic: [u8], road: Way_ahead, i: u64, time: i32) {
+    let eye: i32 = g.z - AHEAD
+    let from: i32 = road.far[i - 1]
+    let to: i32 = road.far[i]
+    if g.last == TO_DEPOT || g.last == RIDING {
+        let far: i32 = g.depot() - eye + 7 * M
+        if far >= from && far < to { paint_depot(mut pic, road, i, far) }
+    }
+    if g.home > 0 && g.home - eye >= from && g.home - eye < to { paint_door(g, mut pic, road.at(i, g.home - eye)) }
+    if g.stall > 0 && g.stall - eye >= from && g.stall - eye < to { paint_paan(mut pic, road.at(i, g.stall - eye)) }
+    // Somebody who gets in walks to the car, and somebody who gets out comes from its door.
+    let here: i32 = AHEAD + 330
+    if g.mode == BOARD || g.mode == DEPOT {
+        let long: i32 = if g.mode == BOARD { 48 } else { 80 }
+        let goes: i32 = kit.clamp((g.t - long / 3) * 384 / long, 0, 256)
+        let place: i32 = between(g.rider.z - eye, here, goes)
+        if g.t < long && place >= from && place < to { paint_person(mut pic, road.at(i, place), between(-KERB - 90, -KERB + 20, goes), g.rider.who, if goes > 0 && goes < 256 { time * 9 } else { 0 }, 1, time) }
+    }
+    let gone: i32 = if g.mode == HOME { (g.t - 60) * 5 / 2 } else { (g.t - 20) * 3 }
+    if gone > 0 && gone < 256 && (g.mode == PAY || g.mode == HOME) {
+        // From the car to the door.
+        let place: i32 = between(here, kit.max(g.home - eye - 90, here + 40), gone)
+        if place >= from && place < to { paint_person(mut pic, road.at(i, place), between(-KERB + 20, -KERB - 230, gone), g.rider.who, time * 9, -1, time) }
+    }
+    for w in g.waits {
+        let far: i32 = w.z - eye
+        if w.z > 0 && far >= from && far < to && g.mode != BOARD && g.mode != DEPOT { paint_person(mut pic, road.at(i, far), -KERB - 90, w.who, 0, 1, time) }
+    }
+}
+
+/// Somebody at the kerb with what they carry. When `steps` is 0 they stand, and wave to a taxi when they look to it.
+@overflow(wrap)
+@inline(never)
+fn paint_person(mut pic: [u8], s: Spot, across: i32, who: i32, steps: i32, way: i32, time: i32) {
+    let high: i32 = s.wide(236)
+    let x: i32 = s.at(across)
+    let k: kit.Look = look_of(who)
+    if high < 9 {
+        s.box(mut pic, across - 24, 0, 48, 180, kit.tone(k.top_hue, k.top_shade))
+        s.box(mut pic, across - 20, 180, 40, 46, kit.tone(kit.NIGHT, 0))
+        return
+    }
+    shadow(mut pic, x, s.y, high / 5, kit.max(high / 20, 1))
+    let pose: kit.Pose = if steps != 0 { kit.walking(steps, 26) } else { kit.standing(time) }
+    if steps == 0 && way > 0 && who != DRUMMER && who != DRIVER {
+        // The arm goes up and down.
+        let up: i32 = kit.sin(time * 5) / 12
+        pose.far_arm = 116 + up / 2
+        pose.far_hand = 128 + up
+    }
+    if who >= GIRL && who <= DRUMMER || who == BAKER {
+        pose.near_arm = 22
+        pose.near_hand = 74
+    }
+    let b: kit.Bones = kit.person(mut pic, x, s.y, high, k, pose, way)
+    carry(mut pic, who, b.near_hand_x + way * kit.max(high / 14, 1), b.near_hand_y, kit.max(high / 14, 1), b)
+}
+
+/// What somebody holds. `u` is a hand wide.
+@overflow(wrap)
+@inline(never)
+fn carry(mut pic: [u8], who: i32, x: i32, y: i32, u: i32, b: kit.Bones) {
+    match who {
+        GIRL => {
+            // A pot with a small tree.
+            for k in 0i32..few(5) { disc(mut pic, x + (k - 2) * u * 3 / 4, y - u * 3 - (k & 1) * u, u, kit.tone(kit.LEAF, 4 + (k & 1))) }
+            box(mut pic, x - u, y - u, u * 2 + 1, u * 2, kit.tone(kit.SKIN, 4))
+            box(mut pic, x - u - 1, y - u - 1, u * 2 + 3, kit.max(u / 2, 1), kit.tone(kit.SKIN, 5))
+        }
+        EGGS => for k in 0i32..few(3) {
+            // Three trays.
+            box(mut pic, x - u * 2, y - k * u * 3 / 2, u * 4, u, kit.tone(kit.STONE, 4))
+            for e in 0i32..few(4) { disc(mut pic, x - u * 3 / 2 + e * u, y - k * u * 3 / 2 - 1, u / 2, kit.tone(kit.SAND, 7)) }
+        }
+        DRUMMER => {
+            rod(mut pic, x - u * 2, y, x + u * 2, y, u * 3 / 2 + 1, u * 3 / 2 + 1, 'k')
+            limb(mut pic, x - u * 2, y, x + u * 2, y, u * 3 / 2, u * 3 / 2, kit.WOOD, 5)
+            disc(mut pic, x + u * 2, y, u * 5 / 4, kit.tone(kit.SAND, 6))
+        }
+        BAKER => {
+            box(mut pic, x - u * 2, y - u * 2, u * 4, u * 3, kit.tone(kit.SAND, 7))
+            box(mut pic, x - u / 2, y - u * 2, u, u * 3, kit.tone(kit.PINK, 4))
+            box(mut pic, x - u, y - u * 3, u * 2, u, kit.tone(kit.PINK, 5))
+        }
+        FISHER => {
+            // A flat basket on her head.
+            let top: i32 = b.head_y - b.head_r
+            box(mut pic, b.head_x - u * 3, top - u * 2, u * 6, u * 2, kit.tone(kit.WOOD, 5))
+            for k in 0i32..few(3) { rod(mut pic, b.head_x - u * 2 + k * u * 2, top - u * 2, b.head_x - u + k * u * 2, top - u * 3, u / 3, 0, kit.tone(kit.SEA, 6)) }
+        }
+        GRANDPA => rod(mut pic, x - u, y, x, y + u * 4, 0, 0, kit.tone(kit.WOOD, 5))
+        // His lunch, in three boxes that he has carried since the morning.
+        DRIVER => for k in 0i32..few(3) { box(mut pic, x - u * 2, y + u + k * u, u * 2 + 1, kit.max(u - 1, 1), kit.tone(kit.STONE, 6)) }
+        _ => {
+            box(mut pic, x - u * 2, y, u * 5 / 2, u * 5 / 2, kit.tone(if who == BOY { kit.RED } else { kit.WOOD }, 3))
+            box(mut pic, x - u * 2, y, u * 5 / 2, 1, kit.tone(kit.WOOD, 6))
+        }
+    }
+}
+
+/// The door of the house where somebody lives: two pillars, and light behind the glass.
+@overflow(wrap)
+fn paint_door(g: Game, mut pic: [u8], s: Spot) {
+    let x: i32 = -KERB - 330
+    // On the last ride there is no light before he has gone in.
+    let is_lit: bool = g.last == 0 || g.last == DONE
+    s.box(mut pic, x - 30, 0, 260, 400, kit.tone(kit.SAND, 3))
+    s.box(mut pic, x - 30, 370, 260, 30, kit.tone(kit.SAND, 6))
+    s.box(mut pic, x - 30, 0, 26, 370, kit.tone(kit.SAND, 5))
+    s.box(mut pic, x + 14, 0, 172, 300, kit.tone(kit.WOOD, 1))
+    s.box(mut pic, x + 24, 0, 152, 290, if is_lit { kit.tone(kit.GOLD, 6) } else { kit.tone(kit.NIGHT, 2) })
+    s.box(mut pic, x + 24, 230, 152, 60, if is_lit { kit.tone(kit.GOLD, 7) } else { kit.tone(kit.NIGHT, 3) })
+    s.box(mut pic, x + 98, 0, 6, 290, kit.tone(kit.WOOD, 2))
+    s.box(mut pic, x + 24, 224, 152, 8, kit.tone(kit.WOOD, 2))
+    s.box(mut pic, x - 40, 0, 280, 18, kit.tone(kit.STONE, 5))
+    if s.lane > 7000 {
+        // Marigolds over the door.
+        for k in 0i32..few(8) { disc(mut pic, s.at(x + 24 + k * 22), s.up(292 - kit.sin(k * 18) / 14), kit.max(s.wide(12), 1), kit.tone(if k & 1 == 0 { kit.GOLD } else { kit.RED }, 5)) }
+    }
+    if is_lit && s.lane > 3000 { kit.glow(mut pic, s.at(x + 100), s.up(150), kit.min(s.wide(230), 60)) }
+}
+
+/// A stall as small as a cupboard: green leaves, jars, a lamp, and somebody who folds them.
+@overflow(wrap)
+fn paint_paan(mut pic: [u8], s: Spot) {
+    let x: i32 = -KERB - 330
+    s.box(mut pic, x, 0, 220, 130, kit.tone(kit.LEAF, 3))
+    for k in 0i32..few(4) { s.box(mut pic, x + 10 + k * 54, 14, 42, 100, kit.tone(kit.LEAF, 2)) }
+    s.box(mut pic, x, 130, 220, 220, kit.tone(kit.GOLD, 5))
+    s.box(mut pic, x + 14, 130, 192, 190, kit.tone(kit.GOLD, 7))
+    if s.lane > 5000 {
+        for k in 0i32..few(6) { s.box(mut pic, x + 20 + k * 31, 260, 20, 40, kit.tone([kit.RED, kit.LEAF, kit.PINK, kit.SEA, kit.WOOD, kit.RED][k.to_u64()], 4)) }
+        disc(mut pic, s.at(x + 110), s.up(215), s.wide(32), kit.tone(kit.NIGHT, 0))
+        disc(mut pic, s.at(x + 110), s.up(208), s.wide(26), kit.tone(kit.SKIN, 4))
+        s.box(mut pic, x + 66, 134, 88, 50, kit.tone(kit.SEA, 4))
+        for k in 0i32..few(5) { disc(mut pic, s.at(x + 24 + k * 42), s.up(138), s.wide(18), kit.tone(kit.LEAF, 5 - (k & 1))) }
+    }
+    s.box(mut pic, x - 14, 330, 248, 90, kit.tone(kit.RED, 3))
+    s.box(mut pic, x - 6, 338, 232, 74, kit.tone(kit.RED, 4))
+    if s.lane > 10000 { kit.tiny_mid(mut pic, s.at(x + 110), s.up(376) - 5, "PAAN", kit.tone(kit.GOLD, 7)) }
+    if s.lane > 3000 { kit.glow(mut pic, s.at(x + 110), s.up(290), kit.min(s.wide(200), 40)) }
+}
+
+/// Somebody seen from behind who walks, dances or plays.
+@overflow(wrap)
+@inline(never)
+fn paint_back(mut pic: [u8], x: i32, y: i32, high: i32, hue: i32, wrap: i32, step: i32) {
+    let u: i32 = high / 10
+    let lift: i32 = kit.sin(step) * high / 6000
+    let hop: i32 = kit.abs(kit.sin(step)) * high / 5200
+    rod(mut pic, x - u, y - high / 2, x - u, y - kit.max(lift, 0), u * 3 / 4, u / 2, kit.tone(kit.SAND, 5))
+    rod(mut pic, x + u, y - high / 2, x + u, y - kit.max(-lift, 0), u * 3 / 4, u / 2, kit.tone(kit.SAND, 4))
+    rod(mut pic, x, y - high * 72 / 100 - hop, x, y - high * 44 / 100 - hop, u * 9 / 5 + 1, u * 2 + 1, 'k')
+    limb(mut pic, x, y - high * 72 / 100 - hop, x, y - high * 44 / 100 - hop, u * 9 / 5, u * 2, hue, 4)
+    ball(mut pic, x, y - high * 91 / 100 - hop, kit.max(u * 5 / 4, 1), wrap, if wrap == kit.NIGHT { 1 } else { 5 })
+}
+
+/// A row of a wedding: the band, the groom on his horse, dancers, and lamps on both sides of all of them.
+@overflow(wrap)
+fn paint_wedding(mut pic: [u8], s: Spot, line: i32, time: i32) {
+    let high: i32 = s.wide(220)
+    for side in 0i32..few(2) {
+        // Heavy lamps that are carried on the head.
+        let u: i32 = side * 500 - 378
+        if high > 12 { paint_back(mut pic, s.at(u), s.y, high * 9 / 10, kit.SAND, kit.NIGHT, time * 5 + side * 90) }
+        s.box(mut pic, u - 8, 200, 16, 90, kit.tone(kit.GOLD, 4))
+        for k in 0i32..few(5) { disc(mut pic, s.at(u - 48 + k * 24), s.up(300 + (2 - kit.abs(k - 2)) * 26), kit.max(s.wide(13), 1), if (time / 7 + k + line) % 3 > 0 { 'W' } else { kit.tone(kit.GOLD, 5) }) }
+        if s.lane > 4000 { kit.glow(mut pic, s.at(u), s.up(310), kit.min(s.wide(110), 30)) }
+    }
+    if high < 12 {
+        s.box(mut pic, -320, 0, 420, 190, kit.tone(kit.RED, 4))
+        return
+    }
+    if line == 1 {
+        // The groom under a parasol. His horse is white, and it dances too.
+        let x: i32 = s.at(-128)
+        let hop: i32 = kit.abs(kit.sin(time * 6)) * high / 7000
+        let mid: i32 = s.y - high * 44 / 100 - hop
+        for k in 0i32..few(2) { rod(mut pic, x - high / 9 + k * high * 2 / 9, s.y - high / 3, x - high / 9 + k * high * 2 / 9, s.y - (if k == time / 20 % 2 { hop * 2 } else { 0 }), high / 22, high / 26, kit.tone(kit.STONE, 6)) }
+        disc(mut pic, x, mid, high * 21 / 100 + 1, 'k')
+        ball(mut pic, x, mid, high * 21 / 100, kit.SAND, 6)
+        rod(mut pic, x, mid, x + kit.sin(time * 3) / 80, mid + high * 30 / 100, high / 26, high / 18, kit.tone(kit.STONE, 4))
+        box(mut pic, x - high * 18 / 100, mid - high * 22 / 100, high * 36 / 100, high / 9, kit.tone(kit.RED, 4))
+        paint_back(mut pic, x, s.y - high * 36 / 100 - hop, high * 9 / 10, kit.GOLD, kit.RED, 0)
+        let top: i32 = s.y - high * 158 / 100 - hop
+        rod(mut pic, x + high / 4, top, x + high / 5, s.y - high * 70 / 100, 0, 0, kit.tone(kit.GOLD, 6))
+        for r in 0..high / 6 { box(mut pic, x + high / 4 - r * 2, top + r, r * 4, 1, if r * 6 / high & 1 == 1 || r > high / 6 - 3 { kit.tone(kit.GOLD, 6) } else { kit.tone(kit.PINK, 4) }) }
+        for k in 0i32..few(2) { paint_back(mut pic, s.at(-300 + k * 344), s.y, high, if k == 0 { kit.PINK } else { kit.SEA }, kit.NIGHT, time * 6 + k * 70) }
+        return
+    }
+    for k in 0i32..few(4) {
+        let x: i32 = s.at(k * 118 - 306)
+        let is_band: bool = line == 0
+        paint_back(mut pic, x, s.y, high, if is_band { kit.RED } else { [kit.PINK, kit.SEA, kit.VIOLET, kit.LEAF][((k + line) % 4).to_u64()] }, if is_band { kit.RED } else { if (k + line) % 3 == 0 { kit.GOLD } else { kit.NIGHT } }, time * (if is_band { 5 } else { 8 }) + k * 60)
+        if is_band {
+            // Gold on the shoulders, a horn, a big drum.
+            box(mut pic, x - high / 5, s.y - high * 74 / 100, high * 2 / 5, kit.max(high / 36, 1), kit.tone(kit.GOLD, 6))
+            if k == 1 { ball(mut pic, x + high / 5, s.y - high * 118 / 100, high / 7, kit.GOLD, 5) }
+            if k == 2 { disc(mut pic, x - high / 5, s.y - high * 58 / 100, high / 6, kit.tone(kit.SAND, 6)) }
+        } else {
+            // Arms up.
+            let up: i32 = kit.sin(time * 8 + k * 70) * high / 5000
+            for side in 0i32..few(2) { rod(mut pic, x + (side * 2 - 1) * high / 6, s.y - high * 72 / 100, x + (side * 2 - 1) * high / 4, s.y - high * 104 / 100 - up, high / 28, high / 30, kit.tone(kit.SKIN, 4)) }
+        }
+    }
+}
+
+/// The red bus: 0 its shadow and black, 1 dark red, 2 glass, 3 red, 4 light red, 5 cream, 6 the platform, 7 steps, 8 brass,
+/// 9 the lamps, 10 the bumper.
+const BUS: [i16; 218] = [
+    12, 0, -118, 0, -20, 118, 0, -20, 118, 0, 256, -118, 0, 256, 4, 0, -100, 100, 0, 40,
+    12, 101, 112, 30, 0, 112, 440, 0, 112, 440, 256, 112, 30, 256,
+    12, 102, 112, 130, 10, 112, 215, 10, 112, 215, 246, 112, 130, 246,
+    12, 102, 112, 300, 10, 112, 385, 10, 112, 385, 246, 112, 300, 246,
+    12, 101, 112, 120, 80, 112, 390, 80, 112, 390, 92, 112, 120, 92,
+    12, 101, 112, 120, 170, 112, 390, 170, 112, 390, 182, 112, 120, 182,
+    12, 5, -112, 444, 0, 112, 444, 0, 112, 444, 256, -112, 444, 256,
+    4, 3, -112, 112, 30, 444, 4, 4, -112, -104, 40, 440, 4, 1, 104, 112, 30, 440, 4, 5, -112, 112, 436, 446, 4, 5, -112, 112, 240, 258,
+    4, 0, -84, 84, 312, 396, 4, 2, -78, 78, 318, 390, 4, 6, -106, 10, 56, 232,
+    4, 7, -60, 10, 56, 66, 4, 7, -44, 10, 96, 106, 4, 7, -28, 10, 136, 146, 4, 7, -12, 10, 176, 186,
+    4, 8, -98, -92, 56, 232, 4, 0, 28, 90, 130, 214, 4, 2, 34, 84, 136, 208, 4, 8, 26, 92, 60, 90,
+    4, 9, -108, -72, 60, 84, 4, 9, 72, 108, 60, 84, 4, 10, -114, 114, 26, 42,
+]
+
+/// Two decks from behind, with stairs at its open corner, and words on its board.
+@overflow(wrap)
+@inline(never)
+fn paint_bus(mut pic: [u8], road: Way_ahead, i: u64, far: i32, across: i32, words: str, is_lit: bool) {
+    let near: Spot = road.at(i, far)
+    let m: Model = model_of(near, road.find(far + 3000), across, 0)
+    let colours: [u8; 11] = [
+        'k', kit.tone(kit.RED, 2), if is_lit { kit.tone(kit.GOLD, 6) } else { kit.tone(kit.NIGHT, 2) }, kit.tone(kit.RED, 4), kit.tone(kit.RED, 6), kit.tone(kit.SAND, 6)
+        if is_lit { kit.tone(kit.GOLD, 5) } else { kit.tone(kit.NIGHT, 1) }, kit.tone(kit.STONE, 5), kit.tone(kit.GOLD, 6), if is_lit { 'R' } else { kit.tone(kit.RED, 2) }, kit.tone(kit.STONE, 4),
+    ]
+    m.all(mut pic, BUS, colours)
+    let wide: i32 = words.len().to_i32() * 8 + 6
+    let x: i32 = m.x(0, 0)
+    let y: i32 = m.y(280, 0)
+    if near.wide(216) > wide {
+        box(mut pic, x - wide / 2, y - 7, wide, 14, 'k')
+        kit.tiny_mid(mut pic, x, y - 5, words, if is_lit { 'Y' } else { kit.tone(kit.SAND, 4) })
+    } else { m.face(mut pic, -80, 80, 266, 296, 'k') }
+}
+
+/// Where the last passenger waits.
+fn Game.depot(g: Game) -> i32 { if g.last == TO_DEPOT && g.mode == DRIVE { g.waits[0].z } else { g.rider.z } }
+
+/// The depot: a wall with a gate, one lamp, and a bus that has gone to sleep.
+@overflow(wrap)
+fn paint_depot(mut pic: [u8], road: Way_ahead, i: u64, far: i32) {
+    let s: Spot = road.at(i, far)
+    s.box(mut pic, -KERB - 1000, 0, 700, 300, kit.tone(kit.STONE, 2))
+    s.box(mut pic, -KERB - 1000, 290, 700, 20, kit.tone(kit.STONE, 5))
+    s.box(mut pic, -KERB - 640, 0, 46, 520, kit.tone(kit.STONE, 4))
+    s.box(mut pic, -KERB - 640, 0, 12, 520, kit.tone(kit.STONE, 6))
+    s.box(mut pic, -KERB - 980, 500, 420, 100, kit.tone(kit.GOLD, 5))
+    if s.lane > 7000 { kit.tiny_mid(mut pic, s.at(-KERB - 770), s.up(550) - 5, "BUS DEPOT", 'k') }
+    paint_bus(mut pic, road, i, far, -KERB - 210, "LAST BUS", false)
+    let x: i32 = s.at(-KERB - 54)
+    s.box(mut pic, -KERB - 60, 0, 12, 560, kit.tone(kit.NIGHT, 0))
+    disc(mut pic, x, s.up(560), kit.max(s.wide(26), 1), kit.tone(kit.GOLD, 7))
+    if s.lane > 2500 { kit.glow(mut pic, x, s.up(530), kit.min(s.wide(260), 60)) }
+}

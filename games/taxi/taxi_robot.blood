@@ -1,14 +1,14 @@
-// What a careful driver would do: he looks which lane is free for longest, and brakes when none is.
+// What a careful driver would do: look which lane is free for longest, and brake when none is.
 
 namespace taxi
 
 @export("g_robot") pub fn g_robot(g: Game) -> u32 {
-    if g.mode != DRIVE || g.clock == 0 && g.v == 0 { return 0 }
-    let s: Stop = g.stops[g.next.to_u64()]
-    let to_stop: i32 = s.z - g.z
+    if g.mode != DRIVE || g.clock == 0 && g.v == 0 && g.last == 0 { return 0 }
+    let stop: i32 = g.next_strip()
+    let to_stop: i32 = if stop == 0 { VIEW } else { stop - g.z }
     // How many steps each lane is free at a good speed: left, middle, right.
     let free: [i32; 3] = [0; 3]
-    for i in 0i32..3 { free[i.to_u64()] = free_steps(g, (i - 1) * LANE, kit.max(g.v, g.plan.top * 3 / 4)) }
+    for i in 0i32..3 { free[i.to_u64()] = free_steps(g, (i - 1) * LANE, kit.max(g.v, g.top() * 3 / 4)) }
 
     let now: i32 = if g.across() < -LANE / 2 { 0 } else { if g.across() > LANE / 2 { 2 } else { 1 } }
     let best: i32 = now
@@ -20,11 +20,6 @@ namespace taxi
         if i == now { worth += 14 }
         // The right lane is for those who come towards us.
         if i == 2 { worth -= 60 }
-        if g.fork != 0 && g.branch == 0 && g.fork - g.z < 90 * M {
-            // The long road is for those who have time.
-            let is_long: bool = g.clock > 40 * 60
-            if is_long == (i == 0) { worth += 60 }
-        }
         if worth > most {
             most = worth
             best = i
@@ -35,23 +30,45 @@ namespace taxi
     let is_clear: bool = free[0] > to_stop * 16 / kit.max(g.v, 1000)
     if to_stop < 50 * M || (to_stop < 120 * M && is_clear && free[1] > 40) { best = 0 }
     let to: i32 = (best - 1) * LANE + (if best == 0 { 10 } else { 0 })
-    let dodge: i32 = around_hole(g, to)
+    let goal: i32 = around_hole(g, to)
+    if g.last == RIDING { return press_softly(g, goal) }
     // Where the car will be when the wheel is straight again.
-    let grip: i32 = if g.plan.has(RAIN) { 7 } else { 26 }
-    let soon: i32 = g.across() + g.vx * kit.abs(g.vx) / (grip * 32) - g.curve(g.z) * (g.v / 16) / 440
+    let grip: i32 = if g.plan.has(RAIN) { 9 } else { 26 }
+    let soon: i32 = g.across() + g.vx * kit.abs(g.vx) / (grip * 32) - g.curve(g.z) * (g.v / 16) / 460
     let press: u32 = 0
-    if soon < dodge - 14 { press = kit.RIGHT }
-    if soon > dodge + 14 { press = kit.LEFT }
+    if soon < goal - 24 { press = kit.RIGHT }
+    if soon > goal + 24 { press = kit.LEFT }
     // While it changes lanes, both of them count.
     let here: i32 = free_steps(g, (now - 1) * LANE, g.v)
     if best != now { here = kit.min(here, free_steps(g, (best - 1) * LANE, g.v) + 30) }
     if is_too_fast(g, here) { press |= kit.DOWN }
+    // A short word to somebody who sleeps on the road, or who is in the way everywhere.
+    if g.horn == 0 && should_honk(g, here) { press |= kit.FIRE }
     press
 }
 
-/// There is only one way past a band: on the right.
+fn Game.top(g: Game) -> i32 { if g.last == RIDING { LAST_TOP } else { g.plan.top } }
+
+/// Short touches of the wheel, so that he goes on sleeping.
+fn press_softly(g: Game, goal: i32) -> u32 {
+    let off: i32 = goal - g.across() - g.vx * kit.abs(g.vx) / 160
+    if kit.abs(off) < 30 { return 0 }
+    let side: i32 = kit.sign(off)
+    if g.vx * side > 84 { return 0 }
+    if side < 0 { kit.LEFT } else { kit.RIGHT }
+}
+
+fn should_honk(g: Game, free: i32) -> bool {
+    if g.has_rider == 1 && (g.rider.need == ASLEEP || g.last > 0) { return false }
+    for t in g.things {
+        if t.kind == DOG && t.t == 0 && t.z > g.z + 30 * M && t.z < g.z + 60 * M && kit.abs(t.x - g.across()) < 130 { return true }
+    }
+    free < 30 && g.v > 700 && g.v < FLOW * 5 / 4
+}
+
+/// There is only one way past a wedding: on the right.
 fn is_behind_parade(g: Game) -> bool {
-    for t in g.things { if t.kind == PARADE && t.z > g.z - 20 * M && t.z < g.z + 75 * M { return true } }
+    for t in g.things { if t.kind == PARADE && t.z > g.z - 20 * M && t.z < g.z + 80 * M { return true } }
     false
 }
 
@@ -60,11 +77,11 @@ fn free_steps(g: Game, x: i32, v: i32) -> i32 {
     let least: i32 = 999
     for c in g.cars {
         let away: i32 = c.z - g.z
-        // A three-wheeler that blinks is in both lanes.
+        // A taxi that blinks is in both lanes.
         let is_there: bool = kit.abs(c.x - x) < half_width(c.kind) + 74 || kit.abs(c.to - x) < half_width(c.kind) + 74
-            || (c.kind == WHEELER && c.t > 0 && c.t < 46 && x < 100)
+            || (c.kind == OTHER_TAXI && c.t > 0 && c.t < 46 && x < 100)
         if c.kind != 0 && is_there && away > -5 * M {
-            let faster: i32 = v - (if c.kind == BUS && c.t > 0 { kit.min(c.v, 300) } else { c.v })
+            let faster: i32 = v - (if c.kind == COACH && c.t > 0 { kit.min(c.v, 300) } else { c.v })
             if away < 4 * M { least = 0 } else { if faster > 0 { least = kit.min(least, (away - 4 * M) * 16 / faster) } }
         }
     }
@@ -72,11 +89,18 @@ fn free_steps(g: Game, x: i32, v: i32) -> i32 {
         let away: i32 = t.z - g.z
         if t.kind != 0 && away < 160 * M && away + t.long > -3 * M {
             let steps: i32 = kit.max(away - 4 * M, 0) * 16 / kit.max(v, 1000)
+            if t.kind == POLICE {
+                // Two lines, and another lane is open at each.
+                if away > -M && x != t.x { least = kit.min(least, steps) }
+                if x != -LANE - t.x { least = kit.min(least, kit.max(away + ZIGZAG - 4 * M, 0) * 16 / kit.max(v, 1000)) }
+                continue
+            }
             let is_shut: bool = match t.kind {
                 WORKS => x == t.x
                 PARADE => x < LANE
                 TIDE => x > -LANE && is_wet_soon(t.t, steps, t.long * 16 / kit.max(v, 1000))
                 HOLE => kit.abs(x - t.x) < 60 && away > 0
+                DOG => kit.abs(x - t.x) < 60 && away > 0
                 _ => false
             }
             if is_shut { least = kit.min(least, steps) }
@@ -94,13 +118,12 @@ fn is_wet_soon(t: i32, from: i32, long: i32) -> bool {
     false
 }
 
-/// The way past a hole or a cow in its own lane.
+/// The way past a hole, a dog or a stall in its own lane.
 fn around_hole(g: Game, x: i32) -> i32 {
     for t in g.things {
         let away: i32 = t.z - g.z
         if away > 0 && away < 60 * M {
-            if t.kind == HOLE && kit.abs(x - t.x) < 110 { return if t.x > x { t.x - 112 } else { t.x + 112 } }
-            if (t.kind == COW || t.kind == CART) && x < -100 { return t.x + 150 }
+            if (t.kind == HOLE || t.kind == DOG) && kit.abs(x - t.x) < 116 { return if t.x > x { t.x - 124 } else { t.x + 124 } }
         }
     }
     x
@@ -111,17 +134,19 @@ fn is_too_fast(g: Game, free: i32) -> bool {
     for t in g.things {
         let away: i32 = t.z - g.z
         if away > 0 {
-            // The way that the brakes need: v * v / (2 * 70), in the units of the road.
+            // The way that the brakes need: v * v / (2 * 70), in the units of the road, and a little more.
             let extra: i32 = g.v - GENTLE
-            if t.kind == BREAKERS && extra > 0 && away < extra * ((g.v + GENTLE) / 32) / 70 + 3 * M { return true }
+            if t.kind == BREAKERS && extra > 0 && away < extra * ((g.v + GENTLE) / 32) / 70 + 5 * M { return true }
             if t.kind == LIGHTS && t.done == 1 {
-                let steps: i32 = away * 16 / kit.max(g.v, 1)
+                let steps: i32 = away * 16 / kit.max(g.v, 900)
                 // It will still be red, or red again.
                 if (t.t - steps > GREEN - 12 || t.t < steps + 5) && away < (g.v / 16) * (g.v / 140) + 14 * M { return true }
             }
             if t.kind == PARADE && away < 24 * M && g.across() < 196 && g.v > 500 { return true }
-            if t.kind == TIDE && free < 45 && away > 0 && g.across() > -150 { return true }
+            if t.kind == TIDE && away < 60 * M && free < 45 && g.across() > -150 { return true }
         }
+        // Between the two barriers one goes slowly.
+        if t.kind == POLICE && away > -ZIGZAG && away < 30 * M && g.v > 1700 { return true }
     }
     false
 }
