@@ -1,0 +1,142 @@
+// Round bars, row by row. The two fighters and the crew are made of some two hundred of them in every picture, and a bar
+// that is painted in whole rows costs a tenth of one that looks at every dot.
+
+namespace stunt
+
+/// Where a bar begins and ends in each row, from the row `top` on. An empty row has its left end behind its right one.
+const ROWS: i32 = 128
+
+@derive(Copy)
+struct Span {
+    top: i32
+    rows: i32
+    from: [i16; 128]
+    to: [i16; 128]
+}
+
+/// How wide half a disc is, for every radius up to 12 and every row from its middle on: 13 numbers for each radius.
+const HALVES: [u8; 169] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    3, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    4, 4, 3, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+    5, 5, 4, 4, 3, 1, 0, 0, 0, 0, 0, 0, 0,
+    6, 6, 5, 5, 4, 3, 2, 0, 0, 0, 0, 0, 0,
+    7, 7, 6, 6, 6, 5, 4, 2, 0, 0, 0, 0, 0,
+    8, 8, 8, 7, 7, 6, 5, 4, 2, 0, 0, 0, 0,
+    9, 9, 9, 8, 8, 7, 7, 6, 4, 2, 0, 0, 0,
+    10, 10, 10, 10, 9, 9, 8, 7, 6, 5, 2, 0, 0,
+    11, 11, 11, 11, 10, 10, 9, 8, 7, 6, 5, 2, 0,
+    12, 12, 12, 11, 11, 11, 10, 9, 9, 8, 6, 5, 2,
+]
+
+@overflow(wrap) @inline(never) fn half_of(r: i32, row: i32) -> i32 {
+    if r <= 12 { HALVES[(r * 13 + kit.abs(row)).to_u64()].to_i32() } else { kit.root(r * r + r / 2 - row * row) }
+}
+
+@overflow(wrap) @inline(never) fn wider(mut s: Span, row: i32, from: i32, to: i32) {
+    let at: i32 = row - s.top
+    if at < 0 || at >= s.rows { return }
+    let i: u64 = at.to_u64()
+    if from < s.from[i].to_i32() { s.from[i] = from.to_i16() }
+    if to > s.to[i].to_i32() { s.to[i] = to.to_i16() }
+}
+
+@overflow(wrap) @inline(never) fn side_of(mut s: Span, x0: i32, y0: i32, x1: i32, y1: i32) {
+    // From above to below, in 1/256 of a dot.
+    let is_down: bool = y1 >= y0
+    let ax: i32 = if is_down { x0 } else { x1 }
+    let ay: i32 = if is_down { y0 } else { y1 }
+    let bx: i32 = if is_down { x1 } else { x0 }
+    let by: i32 = if is_down { y1 } else { y0 }
+    let first: i32 = (ay + 128) >> 8
+    let last: i32 = (by + 128) >> 8
+    let step: i32 = (bx - ax) * 64 / kit.max((by - ay) / 4, 1)
+    let x: i32 = ax + (first * 256 - ay) * step / 256
+    for row in first..last + 1 {
+        let col: i32 = (kit.clamp(x, kit.min(ax, bx), kit.max(ax, bx)) + 128) >> 8
+        wider(mut s, row, col, col)
+        x += step
+    }
+}
+
+/// The rows of a bar from one place to another with the radii `r0` and `r1`.
+@overflow(wrap) @inline(never) fn span_of(x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32) -> Span {
+    let top: i32 = kit.max(kit.min(y0 - r0, y1 - r1), 0)
+    let end: i32 = kit.min(kit.max(y0 + r0, y1 + r1), kit.DOTS_HIGH - 1)
+    let s: Span = Span { top, rows: kit.clamp(end - top + 1, 0, ROWS), from: [9999; 128], to: [-9999; 128] }
+    for dy in -r0..r0 + 1 {
+        let half: i32 = half_of(r0, dy)
+        wider(mut s, y0 + dy, x0 - half, x0 + half)
+    }
+    if x0 == x1 && y0 == y1 { return s }
+    for dy in -r1..r1 + 1 {
+        let half: i32 = half_of(r1, dy)
+        wider(mut s, y1 + dy, x1 - half, x1 + half)
+    }
+    let dx: i32 = x1 - x0
+    let dy: i32 = y1 - y0
+    let long: i32 = kit.max(kit.root((dx * dx + dy * dy) * 16), 1)
+    // The two sides lie across the way, as far out as the radii.
+    let nx: i32 = -dy * 1024 / long
+    let ny: i32 = dx * 1024 / long
+    for one in 0i32..2 {
+        let sign: i32 = one * 2 - 1
+        side_of(
+            mut s, x0 * 256 + nx * sign * (r0 * 8 + 2) / 8, y0 * 256 + ny * sign * (r0 * 8 + 2) / 8, x1 * 256 + nx * sign * (r1 * 8 + 2) / 8
+            y1 * 256 + ny * sign * (r1 * 8 + 2) / 8,
+        )
+    }
+    s
+}
+
+@overflow(wrap) @inline(never) fn row_of(mut pic: [u8], row: i32, from: i32, to: i32, c: u8) {
+    let left: i32 = kit.max(from, 0)
+    let right: i32 = kit.min(to, kit.DOTS_WIDE - 1)
+    if right >= left {
+        kit.clear(mut pic[(row * kit.DOTS_WIDE + left).to_u64()..(row * kit.DOTS_WIDE + right + 1).to_u64()], c)
+    }
+}
+
+/// A round bar in one colour.
+@overflow(wrap) @inline(never) fn rod(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, c: u8) {
+    let s: Span = span_of(x0, y0, x1, y1, r0, r1)
+    for i in 0..s.rows { row_of(mut pic, s.top + i, s.from[i.to_u64()].to_i32(), s.to[i.to_u64()].to_i32(), c) }
+}
+
+/// A round bar with light from the upper left.
+@overflow(wrap) @inline(never) fn limb(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, hue: i32, shade: i32) {
+    let s: Span = span_of(x0, y0, x1, y1, r0, r1)
+    // The same bar a bit further down leaves the lit edge free, and a bit further up the dark one.
+    let r: i32 = kit.max(r0, r1)
+    let lx: i32 = (r + 2) / 4
+    let ly: i32 = (r * 2 + 3) / 5
+    let light: u8 = kit.tone(hue, shade + 1)
+    let plain: u8 = kit.tone(hue, shade)
+    let dark: u8 = kit.tone(hue, shade - 1)
+    for i in 0..s.rows {
+        let from: i32 = s.from[i.to_u64()].to_i32()
+        let to: i32 = s.to[i.to_u64()].to_i32()
+        if to < from { continue }
+        let row: i32 = s.top + i
+        row_of(mut pic, row, from, to, light)
+        // What the bar further down covers.
+        let up: i32 = i - ly
+        if up >= 0 && up < s.rows {
+            let a: i32 = kit.max(from, s.from[up.to_u64()].to_i32() + lx)
+            let b: i32 = kit.min(to, s.to[up.to_u64()].to_i32() + lx)
+            row_of(mut pic, row, a, b, dark)
+            let low: i32 = i + ly
+            if low < s.rows {
+                row_of(mut pic, row, kit.max(a, s.from[low.to_u64()].to_i32() - lx), kit.min(b, s.to[low.to_u64()].to_i32() - lx), plain)
+            }
+        }
+    }
+}
+
+/// The same with a dark edge around it.
+@overflow(wrap) @inline(never) fn bar_of(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, hue: i32, shade: i32) {
+    rod(mut pic, x0, y0, x1, y1, r0 + 1, r1 + 1, 'k')
+    limb(mut pic, x0, y0, x1, y1, r0, r1, hue, shade)
+}

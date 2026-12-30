@@ -1,0 +1,389 @@
+// What the two do at this moment of the game: which stance, which face, and where.
+
+namespace stunt
+
+/// Where they stand in the picture.
+const STAR_AT: i32 = 128
+const VICKY_AT: i32 = 240
+const GROUND: i32 = 236
+/// Where the thing stands that he falls into.
+const PROP_AT: i32 = 326
+/// Where his hips come down, so that he lies in the middle of it.
+const LIES_AT: i32 = 304
+
+/// An actor at one moment.
+@derive(Copy, Default)
+@repr(C)
+pub struct Moment {
+    s: Stance
+    x: i32
+    way: i32
+    face: i32
+}
+
+/// A stance that is held, a bit less from step to step, and then goes back to another one.
+@overflow(wrap) @inline(never) fn held(from: Stance, to: Stance, since: i32, holds: i32, goes: i32) -> Stance {
+    if since < holds { from } else { blend(from, to, soft_end((since - holds) * 256 / goes)) }
+}
+
+@overflow(wrap) @inline(never) fn star_now(g: Game) -> Moment {
+    let t: i32 = g.head.time.to_i32()
+    let guard: Stance = star_guard(t)
+    let m: Moment = Moment { s: guard, x: STAR_AT, way: 1, face: STAR_CALM }
+    let is_tired: bool = tired_in(g.film) > 20
+    match g.act {
+        PLAY => star_fights(g, mut m, guard)
+        FLY => {
+            // The hero stands where he has won.
+            let won: Stance = star_win(t)
+            m.s = if g.act_time < 14 { star_hit(FALL) } else { blend(star_hit(FALL), won, soft_end((g.act_time - 14) * 14)) }
+            if g.act_time > 92 { m.s = blend(won, guard, (g.act_time - 92) * 12) }
+            m.face = if g.act_time < 14 { STAR_LOUD } else { STAR_CALM }
+            if is_tired && g.act_time > 50 && g.act_time < 96 {
+                // Nobody looks at him now, so he leans on his blade.
+                let rest: Stance = stance(24, 40, 30, 20, 40, -8, -26, 24, -4, 6)
+                m.s = blend(won, rest, soft_end((g.act_time - 50) * 14))
+                if g.act_time > 84 { m.s = blend(rest, guard, (g.act_time - 84) * 22) }
+                m.face = STAR_HURT
+            }
+        }
+        CUT => {
+            match g.result {
+                HIT_HIM => {
+                    m.s = held(pose(NOSE), guard, g.act_time, 66, 24)
+                    m.face = if g.act_time < 70 { STAR_HURT } else { STAR_CALM }
+                }
+                DROPPED_HIM => {
+                    m.s = star_falling(256)
+                    m.face = STAR_HURT
+                }
+                TOO_LATE | MISSED => {
+                    // That was not meant to happen.
+                    let sorry: Stance = stance(20, 10, 20, 60, 70, -14, -20, 26, -4, 0)
+                    m.s = held(star_hit(if g.result == TOO_LATE { FALL } else { g.last.kind }), sorry, g.act_time, 12, 20)
+                    m.face = if g.act_time < 12 { STAR_LOUD } else { STAR_HURT }
+                }
+                _ => {}
+            }
+        }
+        CAUGHT => {
+            m.s = blend(star_falling(kit.clamp(256 - g.close * 5, 90, 256)), star_held(t), soft_end(g.act_time * 10))
+            m.face = if g.act_time < 30 { STAR_HURT } else { STAR_GONE }
+        }
+        _ => {}
+    }
+    m
+}
+
+/// The star in the middle of an exchange.
+@overflow(wrap) @inline(never) fn star_fights(g: Game, mut m: Moment, guard: Stance) {
+    let t: i32 = g.head.time.to_i32()
+    let b: Blow = g.blow()
+    // What is left of the blow before.
+    let was: Stance = match g.last.kind {
+        HIGH | SIDE | LOW => {
+            if g.result == MISSED { held(star_hit(g.last.kind), guard, g.since, 8, 18) } else {
+                if g.since < 3 { star_hit(g.last.kind) } else { held(blend(star_hit(g.last.kind), star_back(g.last.kind), (g.since - 2) * 60), guard, g.since, 8, 18) }
+            }
+        }
+        STRIKE => if g.result == STOPPED { held(star_startled(), guard, g.since, 22, 16) } else { guard }
+        // The signal needs a moment until it is over him.
+        SIGNAL => if g.since < 12 { blend(guard, pose(V_DUCKS), g.since * 24) } else { held(pose(V_DUCKS), guard, g.since, 26, 14) }
+        _ => guard
+    }
+    if g.since > 60 { was = guard }
+    m.s = was
+    if g.since < 4 && g.last.kind < FALL { m.face = STAR_LOUD }
+    if g.wait > 0 { return }
+    let left: i32 = g.left >> 8
+    let gone: i32 = b.wind - left
+    match b.kind {
+        STRIKE => {
+            if g.swing == 0 {
+                m.s = blend(was, star_open(t), soft_end(g.late * 18))
+            } else {
+                // He sees it come, and holds still. That is his job.
+                m.s = blend(star_open(t), star_startled(), soft_start((g.swing_time - g.plan.reach + 26) * 10))
+                if g.swing_time > g.plan.reach - 16 { m.face = STAR_LOUD }
+            }
+        }
+        WHISPER => {
+            m.s = blend(was, pose(NEAR_EAR), soft_end(gone * 10))
+            if gone > 30 && gone < 124 { m.face = if t / 7 % 2 == 0 { STAR_CALM } else { STAR_LOUD } }
+        }
+        CATCH => {
+            if left >= 46 {
+                m.s = blend(was, star_wind(HIGH), soft_end(gone * 12))
+                m.face = STAR_HURT
+            } else {
+                let p: i32 = (46 * 256 - g.left) / 46
+                m.s = blend(star_wind(HIGH), star_falling(256), soft_start(p) / 2 + p / 2)
+                m.face = STAR_HURT
+            }
+        }
+        BEHIND | CAMERA => {}
+        SIGNAL => {}
+        THROW => {
+            m.s = if left > 28 { blend(was, star_wind(THROW), soft_end(gone * 15)) } else { held(star_hit(THROW), guard, 28 - left, 8, 14) }
+            if left < 28 && left > 18 { m.face = STAR_LOUD }
+        }
+        _ => star_blow(g, mut m, was, b, left, gone)
+    }
+}
+
+/// He blinks, and does not move.
+@overflow(wrap) @inline(never) fn star_startled() -> Stance {
+    let s: Stance = stance(-20, -30, 10, 50, 120, -26, -24, 20, -20, 20)
+    s.ahead = -5
+    s
+}
+
+/// A blow with everything that goes before it.
+@overflow(wrap) @inline(never) fn star_blow(g: Game, mut m: Moment, was: Stance, b: Blow, left: i32, gone: i32) {
+    let t: i32 = g.head.time.to_i32()
+    let is_big: bool = b.kind == FALL
+    // First where he seems to go, and then where he goes.
+    let turned_at: i32 = g.plan.turn
+    let up: Stance = star_wind(if b.seems != 0 && left > turned_at { b.seems } else { b.kind })
+    let ready: Stance = if b.seems != 0 && left <= turned_at { blend(star_wind(b.seems), up, soft_end((turned_at - left) * 34)) } else { up }
+    let long: i32 = kit.max(b.wind, 1)
+    // The arm goes back quickly, and then further and further, like a spring.
+    let quick: i32 = kit.min(14, long / 2)
+    let s: Stance = blend(was, ready, soft_end(gone * 256 / quick))
+    let stretch: i32 = kit.clamp(gone * 10 / long, 0, 10)
+    s.lean -= stretch / 2
+    s.near_arm += if b.kind == HIGH || is_big { stretch } else { -stretch }
+    s.ahead -= stretch / 3
+    if is_big {
+        // He bends his knees first, and hangs in the air at the top.
+        let crouch: Stance = stance(16, -30, -30, -40, -30, 14, -70, 62, -20, -60)
+        if left > long * 2 / 5 {
+            s = blend(was, crouch, soft_end((long - left) * 256 / kit.max(long * 2 / 5, 1)))
+        } else {
+            let rise: i32 = long * 2 / 5 - left
+            s = blend(crouch, ready, soft_end(rise * 20))
+            s.air = kit.sin(kit.clamp(rise * 128 / kit.max(long * 2 / 5, 1), 0, 128)) * 44 / 256
+        }
+        m.face = STAR_LOUD
+    }
+    if b.mood == TIRED && left < 21 {
+        // The knee: he goes down, and comes up again with all he has.
+        let down: i32 = if left > 9 { soft_end((21 - left) * 50) } else { 256 }
+        let air: i32 = s.air
+        s = blend(s, star_knee(t), down * 3 / 4)
+        s.air = air * left / 21
+        m.face = STAR_HURT
+    }
+    let near: i32 = if b.mood == TIRED { 9 } else { 7 }
+    if left < near {
+        s = blend(s, star_hit(b.kind), soft_start((near - left) * 256 / near) / 3 + (near - left) * 170 / near)
+        if b.mood != TIRED { m.face = STAR_LOUD }
+    }
+    m.s = s
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Vicky
+
+@overflow(wrap) @inline(never) fn vicky_now(g: Game) -> Moment {
+    let t: i32 = g.head.time.to_i32()
+    let guard: Stance = vicky_guard(t)
+    let m: Moment = Moment { s: guard, x: VICKY_AT, way: -1, face: VICKY_CALM }
+    match g.act {
+        PLAY => vicky_fights(g, mut m, guard)
+        FLY => vicky_falls(g, mut m)
+        CUT => {
+            match g.result {
+                TOO_EARLY => {
+                    // He sits down before anything has touched him.
+                    let sits: Stance = stance(-30, 30, 60, -30, -60, 60, 40, 74, 50, 90)
+                    sits.turn = -20
+                    let p: i32 = soft_start(g.act_time * 12)
+                    m.s = blend(guard, sits, p)
+                    m.x += p / 14
+                    m.face = VICKY_HURT
+                    if g.act_time > 60 { m.s = blend(sits, pose(V_KNEELS), (g.act_time - 60) * 10) }
+                }
+                HIT_HIM | DROPPED_HIM => {
+                    // Both hands on his head.
+                    let oh: Stance = stance(-6, 118, 190, 118, 190, -20, -14, 22, -8, -20)
+                    m.s = held(if g.result == HIT_HIM { vicky_strikes(256) } else { pose(V_LUNGES) }, oh, g.act_time, 4, 12)
+                    m.face = VICKY_LOUD
+                }
+                _ => {
+                    let p: i32 = kit.min(g.act_time, 20)
+                    m.s = if g.act_time < 20 { blend(pose(V_STAGGERS), pose(V_LIES), soft_start(p * 13)) } else { held(pose(V_LIES), pose(V_KNEELS), g.act_time, 58, 24) }
+                    m.x += p * 2
+                    m.face = VICKY_HURT
+                }
+            }
+        }
+        CAUGHT => {
+            m.s = blend(pose(V_LUNGES), vicky_holds(t), soft_end((g.act_time - 6) * 12))
+            // The glue lets go, and everybody sees who he is.
+            m.face = if g.act_time < 46 { VICKY_LOUD } else { VICKY_BARE_FACE }
+        }
+        WRAP => {
+            m.s = blend(pose(V_KNEELS), vicky_sits(), soft_end(g.act_time * 8))
+            m.x += 20
+        }
+        _ => {}
+    }
+    m
+}
+
+@overflow(wrap) @inline(never) fn vicky_fights(g: Game, mut m: Moment, guard: Stance) {
+    let t: i32 = g.head.time.to_i32()
+    let b: Blow = g.blow()
+    let was: Stance = guard
+    if g.since < 60 {
+        match g.result {
+            MET | EXACT => {
+                let kind: i32 = g.last.kind
+                let met: Stance = match kind {
+                    HIGH | THROW => vicky_meets(HIGH)
+                    LOW => vicky_meets(LOW)
+                    SIGNAL => pose(V_DUCKS)
+                    CAMERA => pose(V_HIDES)
+                    _ => vicky_meets(SIDE)
+                }
+                // The blow pushes him back a little.
+                if g.since < 6 && kind != CAMERA && kind != SIGNAL { met.ahead -= 4 - g.since / 2 }
+                let long: i32 = if kind == CAMERA { 20 } else { 8 }
+                was = held(met, guard, g.since, long, 12)
+                if (kind == BEHIND || kind == CAMERA) && g.since < long + 4 { m.way = 1 }
+            }
+            MISSED | LOOKED_SLOW => {
+                was = held(pose(V_STAGGERS), guard, g.since, 16, 16)
+                if g.since < 26 { m.face = VICKY_HURT }
+            }
+            STOPPED => {
+                let at: Stance = vicky_strikes(256 - g.close * 166 / kit.max(g.plan.reach, 1))
+                was = held(at, guard, g.since, 22, 16)
+                if g.since < 22 { m.face = VICKY_LOUD }
+            }
+            _ => {}
+        }
+    }
+    m.s = was
+    if g.guard != NONE {
+        let is_signal: bool = b.kind == SIGNAL && g.wait == 0
+        let is_camera: bool = b.kind == CAMERA && g.wait == 0
+        let to: Stance = if is_signal && g.guard == LOW { pose(V_DUCKS) } else { if is_camera && g.guard == BEHIND { pose(V_HIDES) } else { vicky_meets(g.guard) } }
+        m.s = blend(was, to, 130 + g.guard_time * 64)
+        m.way = if g.guard == BEHIND { 1 } else { -1 }
+        m.face = VICKY_CALM
+        return
+    }
+    if g.wait > 0 { return }
+    let gone: i32 = b.wind - (g.left >> 8)
+    match b.kind {
+        STRIKE => {
+            if g.swing == 1 {
+                m.s = vicky_strikes(kit.min(g.swing_time * 256 / kit.max(g.plan.reach, 1), 270))
+                m.face = VICKY_LOUD
+            } else {
+                // He feels for the handle.
+                m.s.near_hand += kit.sin(t * 10) / 40
+            }
+        }
+        FALL => {
+            // He opens up, so that the blow finds its way.
+            let open: Stance = stance(-6, 50, 110, -30, 30, -16, -26, 30, -14, 150)
+            m.s = blend(was, open, soft_end(gone * 9))
+            if g.left < 16 * 256 { m.face = VICKY_LOUD }
+        }
+        WHISPER => {
+            let near: Stance = stance(18, 70, 112, 40, 70, -36, -40, 42, 2, 128)
+            near.ahead = 2
+            m.s = blend(was, near, soft_end(gone * 10))
+        }
+        CATCH => {
+            if g.left < 46 * 256 {
+                let start: Stance = stance(10, 40, 60, 50, 80, -20, -40, 44, -10, 80)
+                start.ahead = 4
+                m.s = blend(was, start, soft_end((46 * 256 - g.left) / 20))
+                m.face = VICKY_LOUD
+            }
+        }
+        _ => {}
+    }
+}
+
+/// How high he flies, `t` steps after the blow, and how far he is on his way to the prop.
+@overflow(wrap) @inline(never) fn vicky_falls(g: Game, mut m: Moment) {
+    let t: i32 = g.act_time
+    let far: i32 = LIES_AT - VICKY_AT
+    m.face = VICKY_LOUD
+    if t < LANDS {
+        let p: i32 = t * 256 / LANDS
+        // The better the moment, the higher he goes.
+        let high: i32 = 46 - kit.min(g.close, 20)
+        m.x = VICKY_AT + far * p / 256
+        let s: Stance = blend(pose(V_FLIES), pose(V_LIES), soft_start(p))
+        s.air = kit.sin(p / 2) * high / 256 + 34 * p / 256
+        let turn: i32 = -66
+        match g.style {
+            HIGH => {
+                // Head over heels, backwards.
+                turn = -66 - 256
+                s.air += kit.sin(p / 2) * 18 / 256
+                s.near_leg = 70
+                s.far_leg = 84
+                s.near_foot = -20
+                s.far_foot = -10
+            }
+            SIDE => {
+                // Like a top.
+                if t / 5 % 2 == 0 { m.way = 1 }
+                turn = if m.way == 1 { 60 } else { -60 }
+                s.near_arm = 88
+                s.near_hand = 92
+                s.far_arm = -88
+                s.far_hand = -92
+                s.tails = -30
+            }
+            BEHIND => {
+                // He dives, head first.
+                m.way = 1
+                turn = 74
+                s.near_arm = 110
+                s.near_hand = 116
+                s.far_arm = 104
+                s.far_hand = 108
+                s.near_leg = -12
+                s.far_leg = 6
+                s.near_foot = -26
+                s.far_foot = -12
+            }
+            LOW => {
+                // On his knees, and over.
+                s.air = 34 * p / 256
+                s.near_leg = 20
+                s.near_foot = -80
+                s.far_leg = 34
+                s.far_foot = -70
+            }
+            _ => {}
+        }
+        s.turn = turn * (p + soft_start(p)) / 512
+        m.s = s
+        return
+    }
+    // He lies between the pieces, and does not move until the crew has clapped.
+    m.x = VICKY_AT + far
+    m.face = VICKY_HURT
+    let bounce: i32 = if t < LANDS + 12 { kit.sin((t - LANDS) * 128 / 12) * 7 / 256 } else { 0 }
+    m.s = pose(V_LIES)
+    if g.style == BEHIND { m.way = 1 }
+    m.s.air = 6 + bounce
+    if t > 82 {
+        let up: Stance = pose(V_KNEELS)
+        m.s = blend(pose(V_LIES), up, soft_end((t - 82) * 24))
+        m.face = VICKY_CALM
+        if t > 94 {
+            let p: i32 = (t - 94) * 256 / (FLY_LONG - 94)
+            m.x = VICKY_AT + far * (256 - p) / 256
+            m.s = blend(up, runs(t * 16), (t - 94) * 60)
+        }
+    }
+}

@@ -1,0 +1,541 @@
+// The body of an actor, about 110 dots high: bones, clothes and what he holds. It can turn head over heels.
+//
+// All places are dots of the picture. An angle of 0 hangs straight down, 64 points forward, 128 up and -64 back.
+
+namespace stunt
+
+const THIGH: i32 = 25
+const SHIN: i32 = 25
+const SPINE: i32 = 33
+const UPPER_ARM: i32 = 18
+const LOWER_ARM: i32 = 17
+
+/// How somebody stands. The angles of the arms and legs belong to a body that is upright: when it turns, they turn with it.
+@derive(Copy, Default)
+@repr(C)
+pub struct Stance {
+    /// How far he is in front of his place, and how high his lowest point is above the floor.
+    ahead: i32
+    air: i32
+    /// The whole body: 64 lies on its belly, -64 on its back.
+    turn: i32
+    lean: i32
+    nod: i32
+    near_arm: i32
+    near_hand: i32
+    far_arm: i32
+    far_hand: i32
+    near_leg: i32
+    near_foot: i32
+    far_leg: i32
+    far_foot: i32
+    /// What he holds in the near hand. It does not turn with the body.
+    blade: i32
+    /// How far the tails of a coat fly behind.
+    tails: i32
+}
+
+/// A stance from its angles: the back, the near arm, the far arm, the near leg, the far leg, and the blade.
+@overflow(wrap) @inline(never) fn stance(lean: i32, na: i32, nh: i32, fa: i32, fh: i32, nl: i32, nf: i32, fl: i32, ff: i32, blade: i32) -> Stance {
+    Stance {
+        ahead: 0, air: 0, turn: 0, lean, nod: 0, near_arm: na, near_hand: nh, far_arm: fa, far_hand: fh, near_leg: nl
+        near_foot: nf, far_leg: fl, far_foot: ff, blade, tails: 0
+    }
+}
+
+@overflow(wrap) fn part_way(a: i32, b: i32, part: i32) -> i32 { a + (b - a) * part / 256 }
+
+/// Between two stances: `part` of 256.
+@overflow(wrap) @inline(never) fn blend(a: Stance, b: Stance, part: i32) -> Stance {
+    let p: i32 = kit.clamp(part, 0, 256)
+    Stance {
+        ahead: part_way(a.ahead, b.ahead, p)
+        air: part_way(a.air, b.air, p)
+        turn: part_way(a.turn, b.turn, p)
+        lean: part_way(a.lean, b.lean, p)
+        nod: part_way(a.nod, b.nod, p)
+        near_arm: part_way(a.near_arm, b.near_arm, p)
+        near_hand: part_way(a.near_hand, b.near_hand, p)
+        far_arm: part_way(a.far_arm, b.far_arm, p)
+        far_hand: part_way(a.far_hand, b.far_hand, p)
+        near_leg: part_way(a.near_leg, b.near_leg, p)
+        near_foot: part_way(a.near_foot, b.near_foot, p)
+        far_leg: part_way(a.far_leg, b.far_leg, p)
+        far_foot: part_way(a.far_foot, b.far_foot, p)
+        blade: part_way(a.blade, b.blade, p)
+        tails: part_way(a.tails, b.tails, p)
+    }
+}
+
+/// Fast at first and slow in the end, and the other way round: both from 0 to 256.
+@overflow(wrap) fn soft_end(p: i32) -> i32 { let q: i32 = 256 - kit.clamp(p, 0, 256); 256 - q * q / 256 }
+@overflow(wrap) fn soft_start(p: i32) -> i32 { let q: i32 = kit.clamp(p, 0, 256); q * q / 256 }
+
+// What belongs to a costume. Add them up.
+/// A coat with long tails.
+const TAILS: u32 = 1
+const CAPE: u32 = 2
+const STRIPES: u32 = 4
+/// The shirt is open down to the sash.
+const OPEN: u32 = 8
+/// Cartridges across the chest.
+const BELTS: u32 = 16
+/// Sleeves that end at the elbow.
+const ROLLED: u32 = 32
+/// Gold on the edges.
+const TRIM: u32 = 64
+const BUTTONS: u32 = 128
+
+// What he holds.
+const EMPTY: i32 = 0
+const SABRE: i32 = 1
+const STICK: i32 = 2
+const PIN: i32 = 3
+const LADLE: i32 = 4
+const OAR: i32 = 5
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Costume {
+    skin: i32
+    coat: i32
+    coat_shade: i32
+    low: i32
+    low_shade: i32
+    boot: i32
+    boot_shade: i32
+    sash: i32
+    sash_shade: i32
+    /// 0 for none, or a hat from 1 to 5, and its colour.
+    hat: i32
+    hat_hue: i32
+    hat_shade: i32
+    holds: i32
+    signs: u32
+}
+
+/// The places that something can be put on.
+@derive(Copy, Default)
+@repr(C)
+pub struct Joints {
+    hip_x: i32
+    hip_y: i32
+    neck_x: i32
+    neck_y: i32
+    head_x: i32
+    head_y: i32
+    near_x: i32
+    near_y: i32
+    far_x: i32
+    far_y: i32
+    tip_x: i32
+    tip_y: i32
+    knee_x: i32
+    knee_y: i32
+}
+
+@overflow(wrap) @inline(never) fn off_x(angle: i32, long: i32, way: i32) -> i32 { (kit.sin(angle) * long * way + (if kit.sin(angle) * way < 0 { -128 } else { 128 })) / 256 }
+
+@overflow(wrap) @inline(never) fn off_y(angle: i32, long: i32) -> i32 { (kit.cos(angle) * long + (if kit.cos(angle) < 0 { -128 } else { 128 })) / 256 }
+
+/// How high the hips are above the lowest point of the body.
+@overflow(wrap) @inline(never) fn hip_height(s: Stance) -> i32 {
+    let near: i32 = off_y(s.near_leg - s.turn, THIGH) + off_y(s.near_foot - s.turn, SHIN) + 3
+    let far: i32 = off_y(s.far_leg - s.turn, THIGH) + off_y(s.far_foot - s.turn, SHIN) + 3
+    let knees: i32 = kit.max(off_y(s.near_leg - s.turn, THIGH), off_y(s.far_leg - s.turn, THIGH)) + 5
+    let head: i32 = -off_y(s.turn + s.lean, SPINE + 15) + 11
+    kit.max(kit.max(kit.max(near, far), knees), kit.max(head, 9))
+}
+
+/// Where the joints are, for somebody whose place is `x`. Nothing is painted.
+@overflow(wrap) @inline(never) fn joints(x: i32, floor: i32, s: Stance, way: i32, long: i32) -> Joints {
+    let j: Joints = Joints.default()
+    j.hip_x = x + s.ahead * way
+    j.hip_y = floor - hip_height(s) - s.air
+    let back: i32 = s.turn + s.lean
+    // The spine points up, so the angle goes the other way round.
+    j.neck_x = j.hip_x + off_x(back, SPINE, way)
+    j.neck_y = j.hip_y - off_y(back, SPINE)
+    j.head_x = j.neck_x + off_x(back + s.nod, 4, way) + way
+    j.head_y = j.neck_y - off_y(back + s.nod, 4)
+    let elbow_x: i32 = j.neck_x + off_x(s.near_arm - s.turn, UPPER_ARM, way)
+    let elbow_y: i32 = j.neck_y + 4 + off_y(s.near_arm - s.turn, UPPER_ARM)
+    j.near_x = elbow_x + off_x(s.near_hand - s.turn, LOWER_ARM, way)
+    j.near_y = elbow_y + off_y(s.near_hand - s.turn, LOWER_ARM)
+    j.far_x = j.neck_x + off_x(s.far_arm - s.turn, UPPER_ARM, way) + off_x(s.far_hand - s.turn, LOWER_ARM, way)
+    j.far_y = j.neck_y + 4 + off_y(s.far_arm - s.turn, UPPER_ARM) + off_y(s.far_hand - s.turn, LOWER_ARM)
+    j.tip_x = j.near_x + off_x(s.blade, long, way)
+    j.tip_y = j.near_y + off_y(s.blade, long)
+    j.knee_x = j.hip_x + off_x(s.far_leg - s.turn, THIGH, way)
+    j.knee_y = j.hip_y + off_y(s.far_leg - s.turn, THIGH)
+    j
+}
+
+/// How long the thing in his hand is.
+@overflow(wrap) fn long_of(holds: i32) -> i32 {
+    match holds {
+        EMPTY => 0
+        PIN => 34
+        LADLE => 40
+        OAR => 54
+        _ => 46
+    }
+}
+
+/// An actor with his feet on the floor. `face` is one of the heads below.
+@overflow(wrap) @inline(never) fn actor(mut pic: [u8], x: i32, floor: i32, s: Stance, way: i32, c: Costume, face: i32) -> Joints {
+    let j: Joints = joints(x, floor, s, way, long_of(c.holds))
+    if c.signs & CAPE != 0 { cape(mut pic, j, s, way, c) }
+    if c.signs & TAILS != 0 { tail(mut pic, j, s, way, c, 0) }
+    arm(mut pic, j, s, way, c, false)
+    leg(mut pic, j, s, way, c, floor, false)
+    leg(mut pic, j, s, way, c, floor, true)
+    if c.signs & TAILS != 0 { tail(mut pic, j, s, way, c, 1) }
+    chest(mut pic, j, s, way, c)
+    rod(mut pic, j.neck_x, j.neck_y, j.head_x, j.head_y, 5, 5, kit.tone(kit.SKIN, c.skin - 2))
+    head(mut pic, j.head_x, j.head_y, s.turn + (s.lean + s.nod) / 2, way, face, c)
+    weapon(mut pic, j, s, way, c.holds)
+    arm(mut pic, j, s, way, c, true)
+    j
+}
+
+@overflow(wrap) @inline(never) fn leg(mut pic: [u8], j: Joints, s: Stance, way: i32, c: Costume, floor: i32, is_near: bool) {
+    let a: i32 = -s.turn + (if is_near { s.near_leg } else { s.far_leg })
+    let b: i32 = -s.turn + (if is_near { s.near_foot } else { s.far_foot })
+    let shade: i32 = if is_near { 0 } else { -1 }
+    let hx: i32 = j.hip_x + (if is_near { -way * 2 } else { way * 3 })
+    let kx: i32 = hx + off_x(a, THIGH, way)
+    let ky: i32 = j.hip_y + off_y(a, THIGH)
+    let fx: i32 = kx + off_x(b, SHIN, way)
+    let fy: i32 = ky + off_y(b, SHIN)
+    // A foot on the floor is flat, one in the air hangs from its leg.
+    let is_flat: bool = fy > floor - 8 && kit.abs(b) < 60
+    let toe_x: i32 = if is_flat { fx + way * 9 } else { fx + off_x(b + 50, 9, way) }
+    let toe_y: i32 = if is_flat { fy } else { fy + off_y(b + 50, 9) }
+    rod(mut pic, fx, fy - 1, toe_x, toe_y, 5, 4, 'k')
+    rod(mut pic, kx, ky, fx, fy, 7, 5, 'k')
+    rod(mut pic, hx, j.hip_y, kx, ky, 10, 7, 'k')
+    limb(mut pic, hx, j.hip_y, kx, ky, 9, 6, c.low, c.low_shade + shade)
+    limb(mut pic, kx, ky, fx, fy, 6, 4, c.low, c.low_shade + shade)
+    // A boot up to the middle of the shin, with a cuff.
+    let mx: i32 = (kx * 5 + fx * 4) / 9
+    let my: i32 = (ky * 5 + fy * 4) / 9
+    limb(mut pic, mx, my, fx, fy - 1, 6, 5, c.boot, c.boot_shade + shade)
+    limb(mut pic, fx, fy - 1, toe_x, toe_y, 4, 3, c.boot, c.boot_shade + shade)
+    limb(mut pic, mx - off_y(b, 5), my + off_x(b, 5, way), mx + off_y(b, 5), my - off_x(b, 5, way), 1, 1, c.boot, c.boot_shade + shade + 1)
+}
+
+@overflow(wrap) @inline(never) fn arm(mut pic: [u8], j: Joints, s: Stance, way: i32, c: Costume, is_near: bool) {
+    let a: i32 = -s.turn + (if is_near { s.near_arm } else { s.far_arm })
+    let shade: i32 = if is_near { 0 } else { -1 }
+    let back: i32 = s.turn + s.lean
+    // The shoulders are a bit in front of the spine and behind it.
+    let side: i32 = if is_near { -8 } else { 8 }
+    let sx: i32 = j.neck_x + off_y(back, side) * way - off_x(back, 4, way)
+    let sy: i32 = j.neck_y + 4 + off_x(back, side, 1)
+    let hx: i32 = if is_near { j.near_x } else { j.far_x }
+    let hy: i32 = if is_near { j.near_y } else { j.far_y }
+    let ex: i32 = j.neck_x + off_x(a, UPPER_ARM, way) + off_y(back, side / 2) * way
+    let ey: i32 = j.neck_y + 4 + off_y(a, UPPER_ARM)
+    let is_rolled: bool = c.signs & ROLLED != 0
+    rod(mut pic, ex, ey, hx, hy, 5, 4, 'k')
+    rod(mut pic, sx, sy, ex, ey, 7, 6, 'k')
+    if is_rolled {
+        limb(mut pic, ex, ey, hx, hy, 4, 3, kit.SKIN, c.skin + shade)
+    } else {
+        limb(mut pic, ex, ey, hx, hy, 4, 4, c.coat, c.coat_shade + shade)
+    }
+    limb(mut pic, sx, sy, ex, ey, 6, 5, c.coat, c.coat_shade + shade)
+    // The cuff.
+    let cx: i32 = if is_rolled { ex + (hx - ex) / 5 } else { ex + (hx - ex) * 3 / 4 }
+    let cy: i32 = if is_rolled { ey + (hy - ey) / 5 } else { ey + (hy - ey) * 3 / 4 }
+    let cuff_hue: i32 = if c.signs & TRIM != 0 { kit.GOLD } else { c.coat }
+    limb(mut pic, cx, cy, cx + kit.sign(hx - ex) * 2, cy + kit.sign(hy - ey) * 2, 5, 5, cuff_hue, if c.signs & TRIM != 0 { 4 + shade } else { c.coat_shade + 1 + shade })
+    // The fist.
+    kit.disc(mut pic, hx, hy, 5, 'k')
+    kit.ball(mut pic, hx, hy, 4, kit.SKIN, c.skin + shade)
+}
+
+/// The corners of the upper body: `along` goes from the hips to the neck, `over` from the spine to the front.
+@overflow(wrap) @inline(never) fn on_chest(j: Joints, s: Stance, way: i32, along: i32, over: i32) -> (i32, i32) {
+    let back: i32 = s.turn + s.lean
+    (j.hip_x + off_x(back, along, way) + off_y(back, over) * way, j.hip_y - off_y(back, along) + off_x(back, over, 1))
+}
+
+/// A shape with four corners on the upper body.
+@overflow(wrap) @inline(never) fn patch(mut pic: [u8], j: Joints, s: Stance, way: i32, at: [i32], colour: u8) {
+    let out: [i32; 32] = [0; 32]
+    let many: u64 = at.len() / 2
+    for i in 0..many {
+        let p: (i32, i32) = on_chest(j, s, way, at[i * 2], at[i * 2 + 1])
+        out[i * 2] = p.0
+        out[i * 2 + 1] = p.1
+    }
+    kit.shape_of(mut pic, out[0..many * 2], colour)
+}
+
+@overflow(wrap) @inline(never) fn chest(mut pic: [u8], j: Joints, s: Stance, way: i32, c: Costume) {
+    // Which side of the body the light falls on: it comes from the left, and he may stand on his head.
+    let light: i32 = if kit.cos(s.turn + s.lean) * way > 0 { -1 } else { 1 }
+    patch(mut pic, j, s, way, [-7, -10, 4, -10, 20, -15, 31, -14, 37, -5, 37, 5, 31, 14, 20, 16, 4, 10, -7, 10], 'k')
+    let coat: u8 = kit.tone(c.coat, c.coat_shade)
+    patch(mut pic, j, s, way, [-6, -9, 4, -9, 20, -14, 30, -13, 36, -4, 36, 4, 30, 13, 20, 14, 4, 9, -6, 9], coat)
+    // Light and shade.
+    patch(mut pic, j, s, way, [6, 8 * light, 20, 13 * light, 30, 12 * light, 34, 5 * light, 30, 7 * light, 19, 9 * light], kit.shaded(coat, 1))
+    patch(mut pic, j, s, way, [-6, -9 * light, 4, -9 * light, 20, -14 * light, 30, -13 * light, 28, -8 * light, 12, -5 * light, -6, -4 * light], kit.shaded(coat, -1))
+    if c.signs & STRIPES != 0 {
+        for i in -2i32..3 {
+            let a: (i32, i32) = on_chest(j, s, way, 0, i * 4)
+            let b: (i32, i32) = on_chest(j, s, way, 33, i * 5)
+            rod(mut pic, a.0, a.1, b.0, b.1, 0, 1, kit.tone(kit.SAND, 6))
+        }
+    }
+    if c.signs & OPEN != 0 {
+        // The chest of a star, down to the sash.
+        patch(mut pic, j, s, way, [36, -2, 34, 9, 6, 6, 5, 3], kit.tone(kit.SKIN, c.skin))
+        patch(mut pic, j, s, way, [35, 4, 33, 8, 22, 8, 24, 4], kit.tone(kit.SKIN, c.skin + 1))
+        let a: (i32, i32) = on_chest(j, s, way, 21, 3)
+        let b: (i32, i32) = on_chest(j, s, way, 20, 8)
+        kit.line(mut pic, a.0, a.1, b.0, b.1, kit.tone(kit.SKIN, c.skin - 2))
+        let e: (i32, i32) = on_chest(j, s, way, 36, -3)
+        let d: (i32, i32) = on_chest(j, s, way, 5, 3)
+        rod(mut pic, e.0, e.1, d.0, d.1, 1, 0, kit.shaded(coat, 2))
+        let g: (i32, i32) = on_chest(j, s, way, 34, 10)
+        let h: (i32, i32) = on_chest(j, s, way, 5, 7)
+        rod(mut pic, g.0, g.1, h.0, h.1, 1, 0, kit.shaded(coat, 1))
+    } else {
+        // A collar, and the edge where the coat closes.
+        let edge: u8 = if c.signs & TRIM != 0 { kit.tone(kit.GOLD, 5) } else { kit.shaded(coat, -2) }
+        let a: (i32, i32) = on_chest(j, s, way, 34, 6)
+        let b: (i32, i32) = on_chest(j, s, way, 4, 5)
+        rod(mut pic, a.0, a.1, b.0, b.1, 1, 0, edge)
+        patch(mut pic, j, s, way, [39, -5, 39, 7, 33, 9, 32, -4], kit.shaded(coat, 1))
+        let e: (i32, i32) = on_chest(j, s, way, 33, -4)
+        let f: (i32, i32) = on_chest(j, s, way, 33, 9)
+        kit.line(mut pic, e.0, e.1, f.0, f.1, edge)
+    }
+    if c.signs & BUTTONS != 0 {
+        for i in 0i32..4 {
+            let a: (i32, i32) = on_chest(j, s, way, 9 + i * 6, 1 - i / 2)
+            let b: (i32, i32) = on_chest(j, s, way, 9 + i * 6, 9 + i / 2)
+            kit.fill(mut pic, a.0, a.1, 2, 2, kit.tone(kit.GOLD, 6))
+            kit.fill(mut pic, b.0, b.1, 2, 2, kit.tone(kit.GOLD, 5))
+        }
+    }
+    if c.signs & BELTS != 0 {
+        for side in 0i32..2 {
+            let a: (i32, i32) = on_chest(j, s, way, 32, if side == 0 { -11 } else { 11 })
+            let b: (i32, i32) = on_chest(j, s, way, 3, if side == 0 { 9 } else { -8 })
+            rod(mut pic, a.0, a.1, b.0, b.1, 2, 2, kit.tone(kit.WOOD, 1))
+            for i in 0i32..7 { kit.fill(mut pic, a.0 + (b.0 - a.0) * i / 7, a.1 + (b.1 - a.1) * i / 7 - 1, 2, 3, kit.tone(kit.GOLD, 5 + (i & 1))) }
+        }
+    }
+    // The sash, with its two ends.
+    let a: (i32, i32) = on_chest(j, s, way, 1, -9)
+    let b: (i32, i32) = on_chest(j, s, way, 1, 9)
+    rod(mut pic, a.0, a.1, b.0, b.1, 4, 4, 'k')
+    limb(mut pic, a.0, a.1, b.0, b.1, 3, 3, c.sash, c.sash_shade)
+    let k: (i32, i32) = on_chest(j, s, way, 0, -7)
+    for i in 0i32..2 {
+        let ex: i32 = k.0 + off_x(-s.turn / 2 - 10 - s.tails - i * 12, 17 - i * 3, way)
+        let ey: i32 = k.1 + off_y(-s.turn / 2 - 10 - s.tails - i * 12, 17 - i * 3)
+        bar_of(mut pic, k.0, k.1, ex, ey, 1, 2, c.sash, c.sash_shade - i)
+    }
+    kit.disc(mut pic, k.0, k.1, 3, 'k')
+    kit.ball(mut pic, k.0, k.1, 2, c.sash, c.sash_shade + 1)
+}
+
+/// The tails of a coat, the far one and the near one.
+@overflow(wrap) @inline(never) fn tail(mut pic: [u8], j: Joints, s: Stance, way: i32, c: Costume, side: i32) {
+    let from: (i32, i32) = on_chest(j, s, way, 4, if side == 1 { -9 } else { 9 })
+    let mid: (i32, i32) = on_chest(j, s, way, 3, if side == 1 { 2 } else { -2 })
+    let hang: i32 = -s.turn / 2 - s.tails + (if side == 1 { (s.near_leg - 16) / 2 } else { s.far_leg * 2 / 3 })
+    let low_x: i32 = from.0 + off_x(hang - 6, 34, way)
+    let low_y: i32 = from.1 + off_y(hang - 6, 34)
+    let in_x: i32 = mid.0 + off_x(hang + (if side == 1 { 4 } else { 0 }), 31, way)
+    let in_y: i32 = mid.1 + off_y(hang + (if side == 1 { 4 } else { 0 }), 31)
+    let coat: u8 = kit.tone(c.coat, c.coat_shade - (if side == 1 { 0 } else { 2 }))
+    rod(mut pic, from.0, from.1, low_x, low_y, 2, 3, 'k')
+    rod(mut pic, mid.0, mid.1, in_x, in_y, 2, 3, 'k')
+    rod(mut pic, low_x, low_y, in_x, in_y, 2, 2, 'k')
+    let cloth: [i32; 8] = [from.0, from.1, mid.0, mid.1, in_x, in_y, low_x, low_y]
+    kit.shape_of(mut pic, cloth, coat)
+    rod(mut pic, from.0, from.1, low_x, low_y, 1, 2, coat)
+    rod(mut pic, mid.0, mid.1, in_x, in_y, 1, 1, kit.shaded(coat, -1))
+    kit.line(mut pic, (from.0 + mid.0) / 2, (from.1 + mid.1) / 2, (low_x + in_x) / 2, (low_y + in_y) / 2, kit.shaded(coat, -1))
+    kit.line(mut pic, (from.0 * 3 + mid.0) / 4 + 1, (from.1 * 3 + mid.1) / 4, (low_x * 3 + in_x) / 4 + 1, (low_y * 3 + in_y) / 4, kit.shaded(coat, 1))
+    rod(mut pic, low_x, low_y, in_x, in_y, 1, 1, if c.signs & TRIM != 0 { kit.tone(kit.GOLD, 4) } else { kit.shaded(coat, -1) })
+}
+
+/// A cape hangs from the shoulders, and is red inside.
+@overflow(wrap) @inline(never) fn cape(mut pic: [u8], j: Joints, s: Stance, way: i32, c: Costume) {
+    let a: (i32, i32) = on_chest(j, s, way, 34, -9)
+    let b: (i32, i32) = on_chest(j, s, way, 34, 6)
+    let hang: i32 = -s.turn / 2 - s.tails - 8
+    let points: [i32; 10] = [
+        a.0, a.1, b.0, b.1,
+        b.0 + off_x(hang + 10, 60, way), b.1 + off_y(hang + 10, 60),
+        a.0 + off_x(hang - 4, 70, way), a.1 + off_y(hang - 4, 70),
+        a.0 + off_x(hang - 16, 66, way), a.1 + off_y(hang - 16, 66),
+    ]
+    for i in 0u64..5 {
+        let k: u64 = (i + 1) % 5
+        rod(mut pic, points[i * 2], points[i * 2 + 1], points[k * 2], points[k * 2 + 1], 2, 2, 'k')
+    }
+    kit.shape_of(mut pic, points, kit.tone(kit.RED, 2))
+    for i in 0i32..4 {
+        let top_x: i32 = a.0 + (b.0 - a.0) * i / 4
+        let top_y: i32 = a.1 + (b.1 - a.1) * i / 4
+        let low_x: i32 = points[8] + (points[4] - points[8]) * i / 4
+        let low_y: i32 = points[9] + (points[5] - points[9]) * i / 4 + 3
+        rod(mut pic, top_x, top_y, low_x, low_y, 1, 2, kit.tone(kit.RED, 1 + (i & 1) * 2))
+    }
+    rod(mut pic, a.0, a.1, points[8], points[9], 2, 3, kit.tone(c.coat, c.coat_shade))
+}
+
+/// What he holds, from his fist to its tip.
+@overflow(wrap) @inline(never) fn weapon(mut pic: [u8], j: Joints, s: Stance, way: i32, holds: i32) {
+    if holds == EMPTY { return }
+    let x: i32 = j.near_x
+    let y: i32 = j.near_y
+    let bx: i32 = x - off_x(s.blade, 8, way)
+    let by: i32 = y - off_y(s.blade, 8)
+    match holds {
+        STICK => {
+            bar_of(mut pic, x - off_x(s.blade, 16, way), y - off_y(s.blade, 16), j.tip_x, j.tip_y, 1, 1, kit.WOOD, 5)
+            for i in 1i32..4 { kit.disc(mut pic, x + (j.tip_x - x) * i / 4, y + (j.tip_y - y) * i / 4, 1, kit.tone(kit.WOOD, 3)) }
+        }
+        PIN => {
+            bar_of(mut pic, bx, by, j.tip_x, j.tip_y, 1, 1, kit.WOOD, 3)
+            bar_of(mut pic, x + (j.tip_x - x) / 4, y + (j.tip_y - y) / 4, x + (j.tip_x - x) * 5 / 6, y + (j.tip_y - y) * 5 / 6, 4, 4, kit.WOOD, 5)
+        }
+        LADLE => {
+            bar_of(mut pic, bx, by, j.tip_x, j.tip_y, 1, 1, kit.NIGHT, 5)
+            kit.disc(mut pic, j.tip_x, j.tip_y, 8, 'k')
+            kit.ball(mut pic, j.tip_x, j.tip_y, 7, kit.NIGHT, 5)
+            kit.disc(mut pic, j.tip_x - 1, j.tip_y - 1, 3, kit.tone(kit.NIGHT, 3))
+        }
+        OAR => {
+            bar_of(mut pic, x - off_x(s.blade, 18, way), y - off_y(s.blade, 18), j.tip_x, j.tip_y, 1, 1, kit.WOOD, 4)
+            bar_of(mut pic, x + (j.tip_x - x) * 5 / 8, y + (j.tip_y - y) * 5 / 8, j.tip_x, j.tip_y, 2, 5, kit.RED, 4)
+        }
+        _ => {
+            // A sabre bends a little.
+            let mx: i32 = (x + j.tip_x) / 2 + off_x(s.blade - 64, 4, way)
+            let my: i32 = (y + j.tip_y) / 2 + off_y(s.blade - 64, 4)
+            rod(mut pic, bx, by, x, y, 2, 2, 'k')
+            rod(mut pic, x, y, mx, my, 3, 3, 'k')
+            rod(mut pic, mx, my, j.tip_x, j.tip_y, 3, 1, 'k')
+            rod(mut pic, x, y, mx, my, 2, 2, kit.tone(kit.NIGHT, 6))
+            rod(mut pic, mx, my, j.tip_x, j.tip_y, 2, 0, kit.tone(kit.NIGHT, 6))
+            kit.line(mut pic, x, y, mx, my, kit.tone(kit.NIGHT, 4))
+            kit.line(mut pic, mx, my, j.tip_x, j.tip_y, 'W')
+            // The guard of the hand.
+            let gx: i32 = x + off_x(s.blade, 5, way)
+            let gy: i32 = y + off_y(s.blade, 5)
+            bar_of(mut pic, gx - off_x(s.blade + 64, 5, way), gy - off_y(s.blade + 64, 5), gx + off_x(s.blade + 64, 5, way), gy + off_y(s.blade + 64, 5), 1, 1, kit.GOLD, 4)
+        }
+    }
+}
+
+// The faces.
+const STAR_CALM: i32 = 0
+const STAR_LOUD: i32 = 1
+const STAR_HURT: i32 = 2
+const STAR_GONE: i32 = 3
+const VICKY_CALM: i32 = 4
+const VICKY_LOUD: i32 = 5
+const VICKY_HURT: i32 = 6
+const VICKY_BARE_FACE: i32 = 7
+const COUSIN_FACE: i32 = 8
+
+/// A head on its neck, with the hat of the costume.
+@overflow(wrap) @inline(never) fn head(mut pic: [u8], x: i32, y: i32, angle: i32, way: i32, face: i32, c: Costume) {
+    let art: str = match face {
+        STAR_CALM => STAR
+        STAR_LOUD => STAR_SHOUT
+        STAR_HURT => STAR_PAIN
+        STAR_GONE => STAR_SOFT
+        VICKY_CALM => VICKY
+        VICKY_LOUD => VICKY_SHOUT
+        VICKY_HURT => VICKY_PAIN
+        VICKY_BARE_FACE => VICKY_BARE
+        _ => COUSIN
+    }
+    turned(mut pic, x, y, art, 9, 26, angle, way, c.skin, c.hat_hue, c.hat_shade)
+    match c.hat {
+        1 => turned(mut pic, x, y, TURBAN, 10, 33, angle, way, c.skin, c.hat_hue, c.hat_shade)
+        2 => turned(mut pic, x, y, CAP, 10, 32, angle, way, c.skin, c.hat_hue, c.hat_shade)
+        3 => turned(mut pic, x, y, BRIM, 10, 33, angle, way, c.skin, c.hat_hue, c.hat_shade)
+        4 => turned(mut pic, x, y, CAPTAIN, 10, 33, angle, way, c.skin, c.hat_hue, c.hat_shade)
+        5 => turned(mut pic, x, y, BIGTURBAN, 11, 34, angle, way, c.skin, c.hat_hue, c.hat_shade)
+        _ => {}
+    }
+}
+
+/// The colour of a letter in the heads.
+@overflow(wrap) @inline(never) fn dyed_as(letter: u8, skin: i32, hue: i32, shade: i32) -> u8 {
+    if letter >= '1' && letter <= '5' {
+        let one: u8 = '3'
+        return kit.tone(kit.SKIN, skin + letter.to_i32() - one.to_i32())
+    }
+    match letter {
+        'k' => 'k'
+        'a' => kit.tone(kit.NIGHT, 0)
+        'b' => kit.tone(kit.NIGHT, 1)
+        'c' => kit.tone(kit.NIGHT, 2)
+        'd' => kit.tone(kit.NIGHT, 4)
+        'R' => kit.tone(hue, shade - 1)
+        'r' => kit.tone(hue, shade)
+        'p' => kit.tone(hue, shade + 1)
+        'w' | 't' => kit.tone(kit.SAND, 7)
+        'x' => kit.tone(kit.WOOD, 1)
+        'm' => kit.tone(kit.RED, 1)
+        'y' => kit.tone(kit.GOLD, 5)
+        'z' => kit.tone(kit.GOLD, 7)
+        _ => letter
+    }
+}
+
+/// A small picture that is turned around one of its dots, (`px`, `py`), which comes to lie at (`x`, `y`).
+@overflow(wrap) @inline(never) fn turned(mut pic: [u8], x: i32, y: i32, art: str, px: i32, py: i32, angle: i32, way: i32, skin: i32, hue: i32, shade: i32) {
+    let signs: [u8] = art
+    let across: i32 = kit.wide(art)
+    let down: i32 = (signs.len().to_i32() + 1) / (across + 1)
+    // What every letter becomes.
+    let dyes: [u8; 128] = [0; 128]
+    for i in 48u8..123 { dyes[i.to_u64()] = dyed_as(i, skin, hue, shade) }
+    let co: i32 = kit.cos(angle)
+    let si: i32 = kit.sin(angle)
+    // The box around the turned picture.
+    let left: i32 = 999
+    let right: i32 = -999
+    let top: i32 = 999
+    let low: i32 = -999
+    for i in 0i32..4 {
+        let u: i32 = (if i & 1 == 0 { 0 } else { across }) - px
+        let v: i32 = (if i < 2 { 0 } else { down }) - py
+        let cx: i32 = ((u * co - v * si) >> 8) * way
+        let cy: i32 = (u * si + v * co) >> 8
+        left = kit.min(left, cx - 1)
+        right = kit.max(right, cx + 1)
+        top = kit.min(top, cy - 1)
+        low = kit.max(low, cy + 1)
+    }
+    for row in kit.max(y + top, 0)..kit.min(y + low + 1, kit.DOTS_HIGH) {
+        let dy: i32 = row - y
+        let first: i32 = kit.max(x + left, 0)
+        let u: i32 = (first - x) * way * co + dy * si + 128 + px * 256
+        let v: i32 = dy * co - (first - x) * way * si + 128 + py * 256
+        for col in first..kit.min(x + right + 1, kit.DOTS_WIDE) {
+            let a: i32 = u >> 8
+            let b: i32 = v >> 8
+            if a >= 0 && a < across && b >= 0 && b < down {
+                let letter: u8 = signs[(b * (across + 1) + a).to_u64()]
+                if letter != '.' { pic[(row * kit.DOTS_WIDE + col).to_u64()] = dyes[letter.to_u64()] }
+            }
+            u += way * co
+            v -= way * si
+        }
+    }
+}

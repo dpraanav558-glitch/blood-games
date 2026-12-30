@@ -1,0 +1,269 @@
+// Everybody who is not in the film: the director in his chair, the crew at the edge of the light, and the signs of the
+// studio, which tell the player what counts.
+
+namespace stunt
+
+/// How much they clap now, from 0 to 256.
+@overflow(wrap) fn claps(g: Game) -> i32 {
+    match g.act {
+        FLY => if g.act_time > LANDS - 6 && g.act_time < 104 { 256 } else { 0 }
+        CAUGHT => if g.act_time > 50 { 256 } else { 0 }
+        PLAY => if g.since < 26 && (g.result == STOPPED || g.result == EXACT) && g.applause > 50 { 128 } else { 0 }
+        _ => 0
+    }
+}
+
+/// Whether the red lamp burns: the next blow is the one to fall for.
+@overflow(wrap) fn is_red(g: Game) -> bool { g.act == PLAY && (g.blow().kind == FALL || (g.blow().kind == CATCH && g.left < 46 * 256)) && g.wait == 0 }
+
+@overflow(wrap) @inline(never) fn crew(g: Game, mut pic: [u8]) {
+    let t: i32 = g.head.time.to_i32()
+    let much: i32 = claps(g)
+    // The sound man with his furry microphone on a long pole.
+    let dip: i32 = kit.sin(t) * 3 / 256 + (if much > 200 { 3 } else { 0 })
+    rod(mut pic, 384, 74, 304, 52 + dip, 1, 1, 'k')
+    kit.line(mut pic, 384, 73, 304, 51 + dip, kit.tone(kit.NIGHT, 5))
+    bar_of(mut pic, 290, 54 + dip, 304, 53 + dip, 5, 5, kit.STONE, 3)
+    for i in 0i32..5 { kit.line(mut pic, 287 + i * 4, 47 + dip + (i & 1), 285 + i * 4, 44 + dip, kit.tone(kit.STONE, 4)) }
+    // Six people in the dark. The light of the set lies on their heads and shoulders.
+    for i in 0i32..6 {
+        let x: i32 = [96i32, 138, 186, 232, 286, 346][i.to_u64()]
+        let bob: i32 = kit.sin(t * 2 + i * 47) * 2 / 256
+        let y: i32 = 273 + bob + (i & 1) * 3 - (if much > 200 { kit.abs(kit.sin(t * 6 + i * 30)) * 3 / 256 } else { 0 })
+        watcher(mut pic, x, y, i, t, if g.applause > i * 12 || much == 256 { much } else { 0 })
+    }
+    director(g, mut pic, t)
+}
+
+/// Somebody seen from behind.
+@overflow(wrap) @inline(never) fn watcher(mut pic: [u8], x: i32, y: i32, who: i32, t: i32, much: i32) {
+    let hue: i32 = [kit.BLUE, kit.PINK, kit.LEAF, kit.SAND, kit.VIOLET, kit.WOOD][who.to_u64()]
+    let shade: i32 = if who == 3 { 2 } else { 1 }
+    let rim: u8 = kit.tone(hue, shade + 3)
+    let hair: u8 = kit.tone(kit.NIGHT, 1)
+    // Hands that clap over the head.
+    if much > 0 {
+        let gap: i32 = kit.abs(kit.sin(t * 9 + who * 40)) * 7 / 256
+        for side in 0i32..2 {
+            let s: i32 = side * 2 - 1
+            let hx: i32 = x + s * (2 + gap)
+            bar_of(mut pic, x + s * 13, y + 8, hx + s, y - 16, 3, 2, hue, shade + 1)
+            bar_of(mut pic, hx, y - 18, hx, y - 22, 2, 1, kit.SKIN, 4)
+        }
+    }
+    rod(mut pic, x - 12, y + 17, x + 12, y + 17, 10, 10, 'k')
+    rod(mut pic, x - 12, y + 17, x + 12, y + 17, 9, 9, rim)
+    rod(mut pic, x - 11, y + 19, x + 13, y + 19, 9, 9, kit.tone(hue, shade))
+    rod(mut pic, x, y + 4, x, y + 9, 5, 6, kit.tone(kit.SKIN, 2))
+    kit.disc(mut pic, x, y, 10, 'k')
+    kit.disc(mut pic, x, y, 9, kit.tone(kit.NIGHT, 4))
+    kit.disc(mut pic, x + 1, y + 2, 8, hair)
+    match who {
+        0 => {
+            // The light man wears a cap.
+            limb(mut pic, x - 5, y - 4, x + 4, y - 5, 5, 5, kit.RED, 3)
+            rod(mut pic, x + 7, y - 2, x + 13, y - 2, 1, 1, kit.tone(kit.RED, 2))
+        }
+        1 => {
+            // The one for the faces has flowers in her bun.
+            kit.disc(mut pic, x - 1, y - 9, 7, 'k')
+            kit.disc(mut pic, x - 1, y - 9, 6, kit.tone(kit.NIGHT, 3))
+            kit.disc(mut pic, x, y - 8, 5, hair)
+            for i in 0i32..5 { kit.disc(mut pic, x - 7 + i * 3, y - 3 - (i * (4 - i)) / 3, 1, kit.tone(kit.SAND, 7)) }
+        }
+        2 => {
+            // Headphones.
+            kit.ring(mut pic, x, y - 1, 10, kit.tone(kit.STONE, 5))
+            limb(mut pic, x - 10, y + 1, x - 10, y + 5, 2, 2, kit.STONE, 4)
+            limb(mut pic, x + 10, y + 1, x + 10, y + 5, 2, 2, kit.STONE, 4)
+        }
+        3 => {
+            // The boy with the tea.
+            if much == 0 {
+                bar_of(mut pic, x + 20, y + 4, x + 27, y + 4, 5, 6, kit.STONE, 5)
+                bar_of(mut pic, x + 33, y + 2, x + 37, y - 3, 1, 0, kit.STONE, 5)
+                kit.line(mut pic, x + 19, y - 1, x + 24, y - 7, kit.tone(kit.STONE, 6))
+                kit.line(mut pic, x + 24, y - 7, x + 30, y - 1, kit.tone(kit.STONE, 6))
+            }
+        }
+        4 => {
+            limb(mut pic, x - 4, y - 5, x + 4, y - 5, 5, 5, kit.SAND, 5)
+            kit.fill(mut pic, x - 9, y - 1, 19, 2, kit.tone(kit.SAND, 3))
+        }
+        _ => for i in 0i32..5 { kit.disc(mut pic, x - 8 + i * 4, y - 5 - (i & 1) * 3, 4, if i < 2 { kit.tone(kit.NIGHT, 3) } else { hair }) }
+    }
+}
+
+/// The director sits in a chair of cloth, and his hand says when.
+@overflow(wrap) @inline(never) fn director(g: Game, mut pic: [u8], t: i32) {
+    let x: i32 = 38
+    let y: i32 = 240
+    let is_up: bool = is_red(g)
+    let dark: u8 = kit.tone(kit.NIGHT, 2)
+    // The arm with the loudhailer.
+    let up: i32 = if is_up { kit.min((g.blow().wind - (g.left >> 8)) * 3, 30) } else { 0 }
+    let hx: i32 = x + 25 + (if is_up { 0 } else { kit.sin(t * 2) * 2 / 256 })
+    let hy: i32 = y + 14 - up - (if is_up { kit.sin(t * 16) * 2 / 256 } else { 0 })
+    bar_of(mut pic, x + 11, y + 15, hx - 4, hy + 6, 5, 4, kit.SEA, 2)
+    // Its wide end looks at the two.
+    let lift: i32 = up / 5
+    for i in 0i32..13 { rod(mut pic, hx + i, hy - 2 - i * lift / 12, hx + i, hy + 2 - i * lift / 12, 1 + i / 3, 1 + i / 3, 'k') }
+    for i in 0i32..13 { rod(mut pic, hx + i, hy - 2 - i * lift / 12, hx + i, hy + 2 - i * lift / 12, i / 3, i / 3, kit.tone(kit.RED, if i > 9 { 5 } else { 4 })) }
+    kit.disc(mut pic, hx + 2, hy + 6, 4, 'k')
+    kit.ball(mut pic, hx + 2, hy + 6, 3, kit.SKIN, 4)
+    // His back, his head, his cap.
+    bar_of(mut pic, x - 8, y + 24, x + 10, y + 22, 11, 11, kit.SEA, 2)
+    kit.disc(mut pic, x + 3, y + 2, 11, 'k')
+    kit.ball(mut pic, x + 3, y + 2, 10, kit.STONE, 4)
+    kit.egg(mut pic, x + 9, y + 4, 6, 7, kit.SKIN, 4)
+    kit.disc(mut pic, x + 3, y + 5, 2, kit.tone(kit.SKIN, 5))
+    rod(mut pic, x - 5, y - 4, x + 9, y - 6, 6, 6, 'k')
+    limb(mut pic, x - 5, y - 4, x + 9, y - 6, 5, 5, kit.SAND, 5)
+    bar_of(mut pic, x + 12, y - 3, x + 20, y - 2, 1, 1, kit.SAND, 4)
+    // The cloth of the chair, with a word on it.
+    rod(mut pic, x - 24, y + 28, x - 24, 288, 2, 2, kit.tone(kit.WOOD, 3))
+    rod(mut pic, x + 26, y + 28, x + 26, 288, 2, 2, kit.tone(kit.WOOD, 2))
+    kit.fill(mut pic, x - 35, y + 26, 72, 21, 'k')
+    kit.fill(mut pic, x - 34, y + 27, 70, 19, kit.tone(kit.RED, 2))
+    kit.fill(mut pic, x - 34, y + 27, 70, 2, kit.tone(kit.RED, 4))
+    kit.tiny_mid(mut pic, x + 1, y + 33, "DIRECTOR", kit.tone(kit.SAND, 6))
+    kit.fill(mut pic, x - 24, 287, 50, 1, dark)
+}
+
+/// What a player has to know: the takes, the lamp, and the applause.
+@overflow(wrap) @inline(never) fn signs(g: Game, mut pic: [u8]) {
+    let t: i32 = g.head.time.to_i32()
+    // The takes that are left, as little clapperboards.
+    let most: i32 = TAKES + g.head.help.to_i32()
+    kit.panel(mut pic, 15, 23, most * 21 + 6, 24, 'k', kit.tone(kit.GOLD, 3))
+    for i in 0..most {
+        let x: i32 = 20 + i * 21
+        if i < g.takes {
+            // The one that is in danger shakes.
+            let y: i32 = if g.takes == 1 && t / 4 % 8 == 0 { 30 } else { 31 }
+            kit.fill(mut pic, x, y, 17, 12, kit.tone(kit.SAND, 6))
+            kit.fill(mut pic, x + 1, y + 4, 15, 7, kit.tone(kit.NIGHT, 2))
+            kit.fill(mut pic, x + 3, y + 6, 8, 1, kit.tone(kit.SAND, 6))
+            kit.fill(mut pic, x + 3, y + 8, 5, 1, kit.tone(kit.SAND, 6))
+            for k in 0i32..4 { rod(mut pic, x + 1 + k * 4, y - 2, x + 3 + k * 4, y - 4, 1, 1, if k & 1 == 0 { kit.tone(kit.SAND, 7) } else { kit.tone(kit.RED, 4) }) }
+        } else {
+            kit.frame(mut pic, x, 31, 17, 12, kit.tone(kit.NIGHT, 3))
+            kit.line(mut pic, x + 2, 33, x + 14, 40, kit.tone(kit.NIGHT, 3))
+        }
+    }
+    // The applause: two hands, how many times it counts, and how much there is.
+    kit.panel(mut pic, 296, 23, 73, 24, 'k', kit.tone(kit.GOLD, 3))
+    let many: i32 = times(g)
+    let beat: i32 = if g.since < 8 { 1 } else { 0 }
+    hands(mut pic, 307, 33, 3 - beat * 2)
+    kit.text(mut pic, 319, 27, "X", kit.tone(kit.SAND, 6))
+    kit.count(mut pic, 331, 27, many, -1, kit.tone(kit.GOLD, 6))
+    for i in 0i32..10 {
+        let is_lit: bool = g.applause > i * 10
+        let x: i32 = 346 + (i % 5) * 4
+        let y: i32 = 40 - (i / 5) * 8
+        kit.fill(mut pic, x, y - 4, 3, 6, if is_lit { kit.tone(kit.GOLD, 4 + i / 4) } else { kit.tone(kit.NIGHT, 2) })
+    }
+    // Below this a mistake costs a take.
+    if g.applause < SHELTER && g.act == PLAY && t / 12 & 1 == 0 { kit.frame(mut pic, 297, 24, 71, 22, kit.tone(kit.RED, 4)) }
+    // The sign over the set.
+    let word: i32 = if g.act == CUT { 2 } else { if is_red(g) { 1 } else { 0 } }
+    let hue: i32 = if word == 0 { kit.LEAF } else { kit.RED }
+    rod(mut pic, 164, 20, 164, 26, 0, 0, kit.tone(kit.STONE, 4))
+    rod(mut pic, 220, 20, 220, 26, 0, 0, kit.tone(kit.STONE, 4))
+    kit.panel(mut pic, 149, 24, 87, 23, if word == 0 { kit.tone(kit.LEAF, 0) } else { kit.tone(kit.RED, if word == 1 { 4 } else { 2 }) }, 'k')
+    kit.frame(mut pic, 151, 26, 83, 19, kit.tone(hue, if word == 1 { 6 } else { 2 }))
+    match word {
+        1 => kit.text_mid(mut pic, 192, 29, if g.blow().kind == CATCH { "CATCH" } else { "FALL" }, kit.tone(kit.SAND, 7))
+        2 => kit.text_mid(mut pic, 192, 29, "CUT", kit.tone(kit.RED, 6))
+        _ => kit.text_mid(mut pic, 192, 29, "ROLL", kit.tone(kit.LEAF, 4))
+    }
+    if word == 1 && g.head.calm == 0 && t / 6 & 1 == 0 { kit.glow(mut pic, 192, 36, 48) }
+}
+
+/// Two small hands that clap.
+@overflow(wrap) fn hands(mut pic: [u8], x: i32, y: i32, gap: i32) {
+    for side in 0i32..2 {
+        let s: i32 = side * 2 - 1
+        limb(mut pic, x + s * (2 + gap), y + 7, x + s * (1 + gap), y, 2, 1, kit.SKIN, 5 - side)
+        kit.fill(mut pic, x + s * (3 + gap) - 1, y + 8, 3, 3, kit.tone(kit.RED, 4))
+    }
+}
+
+/// A round sign over Vicky's head that shows the button, and a ring that closes until the moment is there. It only comes
+/// the first few times that something happens.
+@overflow(wrap) @inline(never) fn badge(g: Game, mut pic: [u8]) {
+    if g.act != PLAY || g.wait > 0 { return }
+    let b: Blow = g.blow()
+    if b.kind == WHISPER { return }
+    let is_new: bool = b.kind == CATCH || g.seen[b.kind.to_u64()] < 3 || (b.mood != PLAIN && g.seen[KINDS.to_u64() + 2 - b.mood.to_u64()] < 3) || g.head.help == 1
+    let left: i32 = if b.kind == STRIKE { if g.swing == 1 { g.plan.reach - g.swing_time } else { 40 } } else { steps_left(g) }
+    // A blow that pretends is not given away.
+    if !is_new || (b.seems != 0 && g.left > g.plan.turn * 256) || (b.kind == CATCH && g.left >= 46 * 256) { return }
+    let x: i32 = if b.kind == CATCH { 184 } else { VICKY_AT + 2 }
+    let y: i32 = 88
+    let is_now: bool = left < 5
+    let hue: i32 = if b.kind >= FALL && (b.kind == FALL || b.kind == STRIKE || b.kind == CATCH) { kit.RED } else { kit.GOLD }
+    let r: i32 = 15 + kit.clamp(left, 0, 40) / 2
+    if b.kind != STRIKE || g.swing == 1 {
+        kit.ring(mut pic, x, y, r + 1, 'k')
+        kit.ring(mut pic, x, y, r, kit.tone(hue, if is_now { 7 } else { 5 }))
+    }
+    kit.disc(mut pic, x, y, 14, 'k')
+    kit.ball(mut pic, x, y, 12, hue, if is_now { 5 } else { 3 })
+    let ink: u8 = if is_now { 'k' } else { 'W' }
+    match answer_to(b.kind) {
+        kit.UP => arrow(mut pic, x, y, 0, -1, ink)
+        kit.DOWN => arrow(mut pic, x, y, 0, 1, ink)
+        kit.LEFT => arrow(mut pic, x, y, -1, 0, ink)
+        kit.RIGHT => arrow(mut pic, x, y, 1, 0, ink)
+        _ => {
+            // The one big button.
+            kit.disc(mut pic, x, y, 7, ink)
+            kit.disc(mut pic, x, y, 5, kit.tone(hue, if is_now { 6 } else { 4 }))
+            if b.kind == STRIKE { kit.text_edged_mid(mut pic, x, y - 34, if g.swing == 0 { "HOLD" } else { "LET GO" }, kit.tone(kit.SAND, 7), 'k') }
+        }
+    }
+}
+
+@overflow(wrap) fn arrow(mut pic: [u8], x: i32, y: i32, dx: i32, dy: i32, c: u8) {
+    rod(mut pic, x - dx * 6, y - dy * 6, x + dx * 2, y + dy * 2, 2, 2, c)
+    for i in 0i32..7 {
+        let far: i32 = 8 - i
+        if dx == 0 { kit.fill(mut pic, x - i, y + dy * far, i * 2 + 1, 1, c) } else { kit.fill(mut pic, x + dx * far, y - i, 1, i * 2 + 1, c) }
+    }
+}
+
+/// The words in the middle: how it was.
+@overflow(wrap) @inline(never) fn words(g: Game, mut pic: [u8]) {
+    if g.words_left == 0 || g.words == NO_WORDS { return }
+    let up: i32 = kit.max(g.words_left - 40, 0) / 3
+    let is_good: bool = g.words == PERFECT || g.words == GOOD_FALL || g.words == LOOKS_QUICK || g.words == CAUGHT_WORD || g.words == TAKE_BACK
+    let c: u8 = if is_good { kit.tone(kit.GOLD, 6) } else { kit.tone(kit.RED, 6) }
+    let line: str = match g.words {
+        PERFECT => "PERFECT"
+        GOOD_FALL => "GOOD"
+        EARLY_FALL => "TOO EARLY"
+        OUCH => "TOO LATE"
+        HIT_STAR => "YOU HIT THE STAR"
+        LOOKS_QUICK => "HE LOOKS QUICK"
+        LOOKS_SLOW => "HE LOOKS SLOW"
+        CUT_WORD => if g.takes > 0 { "ONCE MORE" } else { "THAT WAS ALL" }
+        CAUGHT_WORD => "HE HAS HIM"
+        TAKE_BACK => "ONE MORE TAKE"
+        NO_BLOW => "HE WAITS"
+        FACE_SEEN => "FACE IN SHOT"
+        _ => "HE IS HURT"
+    }
+    let has_more: bool = g.words == PERFECT || g.words == GOOD_FALL
+    let half: i32 = line.len().to_i32() * 6 + 6
+    kit.dim(mut pic, 192 - half, 51 + up, half * 2, if has_more { 39 } else { 21 }, 2)
+    kit.text_edged_mid(mut pic, 192, 54 + up, line, c, 'k')
+    if has_more {
+        // How far the blade was away.
+        let cm: i32 = 1 + g.close * 2
+        let wide: i32 = kit.long(cm) * 12 + 30
+        kit.count_edged(mut pic, 192 - wide / 2, 72 + up, cm, -1, kit.tone(kit.SAND, 7), 'k')
+        kit.text_edged(mut pic, 192 - wide / 2 + kit.long(cm) * 12 + 6, 72 + up, "CM", kit.tone(kit.SAND, 7), 'k')
+    }
+}
