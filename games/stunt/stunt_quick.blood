@@ -6,7 +6,6 @@ namespace stunt
 /// Where a bar begins and ends in each row, from the row `top` on. An empty row has its left end behind its right one.
 const ROWS: i32 = 128
 
-@derive(Copy)
 struct Span {
     top: i32
     rows: i32
@@ -140,3 +139,40 @@ const HALVES: [u8; 169] = [
     rod(mut pic, x0, y0, x1, y1, r0 + 1, r1 + 1, 'k')
     limb(mut pic, x0, y0, x1, y1, r0, r1, hue, shade)
 }
+
+/// A shape with straight sides in one colour, in whole rows. No row of it may have a gap.
+@overflow(wrap) @inline(never) fn flat(mut pic: [u8], at: [i32], c: u8) {
+    let from: [i16; 288] = [999; 288]
+    let to: [i16; 288] = [-999; 288]
+    let corners: u64 = at.len() / 2
+    let first: i32 = 287
+    let last: i32 = 0
+    for i in 0..corners {
+        let k: u64 = if i + 1 == corners { 0 } else { i + 1 }
+        let is_down: bool = at[i * 2 + 1] <= at[k * 2 + 1]
+        let a: u64 = if is_down { i } else { k }
+        let b: u64 = if is_down { k } else { i }
+        let top: i32 = at[a * 2 + 1]
+        let rows: i32 = at[b * 2 + 1] - top
+        let step: i32 = (at[b * 2] - at[a * 2]) * 256 / kit.max(rows, 1)
+        if rows == 0 && top >= 0 && top < 288 { wide_row(mut from, mut to, top, at[a * 2], at[b * 2]) }
+        for row in kit.max(-top, 0)..kit.min(rows, 287 - top) + 1 {
+            let x: i32 = (at[a * 2] * 256 + step * row + 128) >> 8
+            wide_row(mut from, mut to, top + row, x, x)
+        }
+        first = kit.min(first, kit.max(top, 0))
+        last = kit.max(last, kit.min(top + rows, 287))
+    }
+    for row in first..last + 1 { row_of(mut pic, row, from[row.to_u64()].to_i32(), to[row.to_u64()].to_i32(), c) }
+}
+
+@overflow(wrap) fn wide_row(mut from: [i16], mut to: [i16], row: i32, a: i32, b: i32) {
+    let i: u64 = row.to_u64()
+    let low: i16 = kit.clamp(kit.min(a, b), -900, 900).to_i16()
+    let high: i16 = kit.clamp(kit.max(a, b), -900, 900).to_i16()
+    if low < from[i] { from[i] = low }
+    if high > to[i] { to[i] = high }
+}
+
+/// A small ball with light on it, for everything of which there are many.
+@overflow(wrap) @inline(never) fn round(mut pic: [u8], x: i32, y: i32, r: i32, hue: i32, shade: i32) { limb(mut pic, x, y, x, y, r, r, hue, shade) }

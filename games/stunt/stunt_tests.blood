@@ -1,0 +1,194 @@
+// Tests of Stunt Double: whether the fight is fair, whatever the seed.
+
+namespace stunt
+
+/// A game of its own that begins with a film.
+fn start(mut g: Game, seed: u64, film: i32) { begin_run(mut g, seed.to_u32(), (film * FILM_STAGES + 1).to_u32() * 256) }
+
+/// Plays with the hands of the robot until something else goes on, or for `most` steps.
+fn robot_until(mut g: Game, act: i32, most: i32) -> i32 {
+    let steps: i32 = 0
+    while g.act != act && steps < most && g.head.over == 0 {
+        let press: u32 = advice(g)
+        go_on(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+    steps
+}
+
+/// And until a blow of this kind has begun.
+fn robot_until_blow(mut g: Game, kind: i32, mood: i32, most: i32) -> bool {
+    for _ in 0..most {
+        if g.act == PLAY && g.wait == 0 && g.blow().kind == kind && (mood < 0 || g.blow().mood == mood) { return true }
+        let press: u32 = advice(g)
+        go_on(mut g, press & 255, 0, 0)
+    }
+    false
+}
+
+/// Everything that makes a stage hard, in one number.
+fn weight(p: Plan) -> i32 {
+    (20 - p.guard) * 8 + (12 - p.late) * 10 + (40 - p.early) * 2 + (12 - p.grace) * 8 + 70 - p.wind + (8 - p.gap) * 12 + p.blows * 10 + 40 - p.turn
+        + p.pairs + p.feints + 60 - p.reach + (10 - p.mercy) * 6 + p.boo
+}
+
+test "every stage is as hard as the one before, and nearly always harder" {
+    let same: i32 = 0
+    for level in 1i32..100 {
+        assert weight(plan(level + 1)) >= weight(plan(level))
+        // Nothing jumps.
+        assert weight(plan(level + 1)) - weight(plan(level)) < 40
+        if weight(plan(level + 1)) == weight(plan(level)) { same += 1 }
+    }
+    assert same < 25 && weight(plan(100)) > weight(plan(1)) * 2
+    let last: Plan = plan(100)
+    assert last.guard > 2 && last.late > 0 && last.early > 8 && last.grace > 0 && last.mercy > 0 && last.reach > 20 && last.turn > 14
+}
+
+test "nobody loses anything in the first ten seconds" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 0)
+    for _ in 0..600 { go_on(mut g, 0, 0, 0) }
+    assert g.takes == TAKES && g.head.over == 0 && g.applause > SHELTER
+}
+
+test "somebody who does nothing gets to the end" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 0)
+    let steps: i32 = 0
+    while g.head.over == 0 && steps < 9000 {
+        go_on(mut g, 0, 0, 0)
+        steps += 1
+    }
+    assert g.head.over == 1 && steps > 1200
+}
+
+test "the robot falls through seven films and catches the star" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 0)
+    let steps: i32 = robot_until(mut g, CAUGHT, 18000)
+    assert g.act == CAUGHT && g.film == SEASON - 1 && g.takes == TAKES && steps > 9000
+    robot_until(mut g, SLATE, 1000)
+    // A new season begins, and the palace is there again.
+    assert g.act == SLATE && g.film == SEASON && g.set == PALACE
+}
+
+test "every blow lands on a beat, and there is time to see it" (seed: u64) {
+    let g: Game = Game.default()
+    let seen: i32 = 0
+    for film in 0i32..7 {
+        start(mut g, seed, film)
+        for _ in 0..1500 {
+            let press: u32 = advice(g)
+            go_on(mut g, press & 255, 0, 0)
+            if g.act == PLAY && g.blow().kind != STRIKE {
+                let b: Blow = g.blow()
+                assert g.due % 15 == 0 || g.last.kind == MISSED
+                assert steps_of(b, b.wind * 256) >= 16
+                // The real blow is there early enough.
+                assert b.seems == 0 || (b.wind > g.plan.turn - 6 && b.seems != b.kind)
+                seen += 1
+            }
+        }
+    }
+    assert seen > 4000
+}
+
+test "his own blow hurts when nobody stops it" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 2)
+    assert robot_until_blow(mut g, STRIKE, -1, 4000)
+    let before: i32 = g.takes
+    for _ in 0..90 { if g.act == PLAY { go_on(mut g, kit.FIRE, 0, 0) } }
+    assert g.act == CUT && g.result == HIT_HIM && g.takes == before - 1 && g.applause == 0
+}
+
+test "a tap is no blow" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 2)
+    assert robot_until_blow(mut g, STRIKE, -1, 4000)
+    let score: u32 = g.head.score
+    for i in 0u32..8 { go_on(mut g, if i < 3 { kit.FIRE } else { 0 }, 0, 0) }
+    assert g.act == PLAY && g.swing == 0 && g.blow().kind == STRIKE && g.head.score == score
+}
+
+test "a fall can come too early and too late" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 1)
+    assert robot_until_blow(mut g, FALL, -1, 4000)
+    go_on(mut g, kit.FIRE, 0, 0)
+    assert g.act == CUT && g.result == TOO_EARLY && g.takes == TAKES - 1
+    start(mut g, seed, 1)
+    assert robot_until_blow(mut g, FALL, -1, 4000)
+    for _ in 0..160 { if g.act == PLAY { go_on(mut g, 0, 0, 0) } }
+    assert g.act == CUT && g.result == TOO_LATE && g.takes == TAKES - 1
+}
+
+test "the closer the blade, the more it is worth" (seed: u64) {
+    let before: u32 = 0
+    for early in 0i32..4 {
+        let g: Game = Game.default()
+        start(mut g, seed, 1)
+        assert robot_until_blow(mut g, FALL, -1, 4000)
+        while steps_left(g) > 24 - early * 7 { go_on(mut g, 0, 0, 0) }
+        let score: u32 = g.head.score
+        go_on(mut g, kit.FIRE, 0, 0)
+        assert g.act == FLY && g.head.score - score > before
+        before = g.head.score - score
+    }
+}
+
+test "whoever is quicker than a tired star makes him look slow" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 5)
+    let kind: i32 = 0
+    // Whichever of the three blows is the first tired one.
+    for _ in 0..6000 {
+        if g.act == PLAY && g.wait == 0 && g.blow().kind < FALL && g.blow().mood == TIRED && g.left < 21 * 256 && g.left > 19 * 256 && g.guard == NONE && g.stiff == 0 {
+            kind = g.blow().kind
+            break
+        }
+        let press: u32 = advice(g)
+        go_on(mut g, press & 255, 0, 0)
+    }
+    assert kind != 0
+    let takes: i32 = g.takes
+    let applause: i32 = g.applause
+    // The blow would land in twenty steps now, if his knee were a young one.
+    for i in 0i32..60 { if g.since > 3 || i < 40 { go_on(mut g, if i == 12 { answer_to(kind) } else { 0 }, 0, 0) } }
+    assert g.last.kind == kind && g.result == LOOKED_SLOW
+    assert g.applause < applause || g.takes < takes
+}
+
+test "all arrows at once are no answer" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 0)
+    let steps: u32 = 0
+    while g.head.over == 0 && steps < 14000 {
+        // One arrow after the other, as fast as a hand can.
+        go_on(mut g, if steps & 1 == 0 { [kit.UP, kit.LEFT, kit.DOWN, kit.RIGHT][(steps / 2 % 4).to_u64()] } else { 0 }, 0, 0)
+        steps += 1
+    }
+    assert g.head.over == 1 && g.head.mark < 3
+}
+
+test "a finger on the picture means the same as the keys" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 0)
+    let met: i32 = 0
+    for _ in 0..2600 {
+        let press: u32 = advice(g) & 255
+        let y: i32 = if press & kit.UP != 0 { 30 } else { if press & kit.DOWN != 0 { 120 } else { 80 } }
+        go_on(mut g, if press == 0 { kit.NEAR } else { kit.NEAR | kit.TOUCH }, 80, y)
+        if g.since == 0 && g.result == EXACT { met += 1 }
+    }
+    assert met > 6 && g.takes == TAKES && g.head.mark >= 1
+}
+
+test "a helping hand gives one take more" {
+    let g: Game = Game.default()
+    begin_run(mut g, 7, 256 + 2)
+    assert g.takes == TAKES + 1
+    begin_run(mut g, 7, 256)
+    assert g.takes == TAKES
+}
