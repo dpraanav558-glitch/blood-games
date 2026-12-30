@@ -1,73 +1,295 @@
-// Tests of Three Overs: difficulty rises on every match, new things arrive alone, and the robot can win.
+// Tests of Three Overs: that a ball does what a ball does, that the numbers of a match look like cricket, that the other side
+// helps only when it should, and that the robot plays well.
 
 namespace overs
 
-/// Everything that makes a match harder, in one number.
-priv fn weight(p: Plan) -> i32 {
-    p.target * 4 + p.speed * 2 + p.spread + p.stump_pct + p.trick_pct
-}
-
-test "every match is harder than the one before" {
-    for lv in 1i32..100 { assert weight(plan(lv + 1)) > weight(plan(lv)) }
-    assert weight(plan(101)) == weight(plan(100)) && weight(plan(100)) > weight(plan(1)) * 2
-}
-
-test "each new thing arrives alone in its own match" {
-    for what in 1i32..13 {
-        let lv: i32 = what * 8 + 1
-        let p: Plan = plan(lv)
-        assert p.features == (1u32 << what.to_u32())
-    }
-}
-
-test "every field formation leaves at least one open gap" (seed: u64) {
+priv fn begin(seed: u32, over: u32) -> Game {
     let g: Game = Game.default()
-    for lv in 1i32..101 {
-        g_new(mut g, seed.to_u32(), lv.to_u32() * 256)
-        let left: i32 = sector_count(g, 1)
-        let mid: i32 = sector_count(g, 2)
-        let right: i32 = sector_count(g, 3)
-        assert left + mid + right == 5
-        assert left <= 1 || mid <= 1 || right <= 1
-    }
+    start(mut g, seed, over * 256)
+    g
 }
 
-test "a player who does nothing loses nothing in the first ten seconds" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for _ in 0..600 { g_step(mut g, 0, 0, 0) }
-    assert g.head.over == 0 && g.wickets == WICKETS && g.head.score == 0
-}
-
-test "the robot wins the first match" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
+/// Goes on with the robot until the ball comes.
+priv fn until_flight(mut g: Game) {
     let steps: i32 = 0
-    while g.head.level == 1 && g.head.over == 0 && steps < 3600 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
+    while g.mode != FLIGHT && g.head.over == 0 && steps < 9000 {
+        step(mut g, robot(g), 0, 0)
         steps += 1
     }
-    assert g.head.level == 2 && g.head.score >= 120 && g.head.mark >= 4
 }
 
-test "the robot can start directly at match 40 and win it" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 40 * 256)
-    assert g.head.level == 40 && g.wickets == WICKETS && g.head.score == 0
-    let steps: i32 = 0
-    while g.head.level == 40 && g.head.over == 0 && steps < 5400 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
+// ------------------------------------------------------------------------------------------------------------------- The ball
+
+test "a bowled ball reaches the batter where the bowler wants it" (seed: u64) {
+    let h: kit.Head = kit.Head.default()
+    h.start(seed.to_u32(), 0)
+    for _ in 0..60 {
+        let d: Delivery = Delivery.default()
+        d.fast = h.between(118, 330)
+        d.from_x = if h.chance(1, 2) { 88 } else { -88 }
+        d.pitch_z = h.between(150, 2820)
+        d.aim_x = h.between(-90, 120)
+        d.swing = h.between(-1, 1)
+        d.turn = h.between(-120, 120)
+        d.jump = 60
+        d.think()
+        let b: Ball = d.begin()
+        for _ in 0..d.meet_t { d.fly(mut b) }
+        assert kit.abs(b.at_x() - d.aim_x) < 12
+        assert kit.abs(b.at_z() - MEET) < 170
+        // It touches the ground close to where he looked, once.
+        assert b.bounces <= 2 && (b.bounces >= 1 || d.pitch_z < MEET + 170)
+        assert d.meet_t > 25 && d.meet_t < 130 && d.meet_h >= 0 && d.meet_h < 640
+    }
+}
+
+test "a short ball comes higher than a full one" {
+    let heights: [i32; 3] = [0; 3]
+    let places: [i32; 3] = [700, 1500, 2300]
+    for i in 0..3 {
+        let d: Delivery = Delivery { fast: 230, from_x: 88, pitch_z: places[i], jump: 62, ..Delivery.default() }
+        d.think()
+        heights[i] = d.meet_h
+    }
+    assert heights[0] < heights[1] && heights[1] < heights[2]
+    // One of them would hit the stumps, which are 0.71 metres high, and one passes over them.
+    assert heights[0] < 160 && heights[2] > 180
+}
+
+test "a hit ball flies, jumps and rolls out" {
+    let b: Ball = launch(0, MEET, 100, 250, 0, 29)
+    let top: i32 = 0
+    let first: i32 = 0
+    let t: i32 = 0
+    while (b.vx != 0 || b.vz != 0 || b.h > 0) && t < 3000 {
+        b.roll(5)
+        t += 1
+        top = kit.max(top, b.at_h())
+        if b.bounces > 0 && first == 0 { first = b.at_z() }
+    }
+    // 25 metres in a second at 41 degrees: about 60 metres far and 14 metres high.
+    assert t < 3000 && top > 11 * M && top < 17 * M && first > 52 * M && first < 70 * M
+    // The same along the ground gets out of breath.
+    let low: Ball = launch(0, MEET, 100, 150, 0, 2)
+    for _ in 0..1200 { low.roll(5) }
+    assert low.vz == 0 && low.at_z() > 18 * M && low.at_z() < 32 * M
+}
+
+// ------------------------------------------------------------------------------------------------------------------ The shots
+
+test "every ball has a shot that is made for it" {
+    for length in 0i32..5 {
+        for line in 0i32..3 {
+            let best: i32 = 0
+            for shot in 0i32..9 { best = kit.max(best, suits(shot, length, line)) }
+            assert best == 2
+        }
+    }
+}
+
+test "a well timed shot is never worse than a badly timed one" {
+    for over in 1i32..40 {
+        let p: Plan = plan(over)
+        for suit in 0i32..3 {
+            for up in 0i32..2 {
+                let was: i32 = PERFECT
+                for off in 0i32..22 {
+                    let late: i32 = timing(p, off, suit, up == 1, 0)
+                    assert late <= was && late == timing(p, -off, suit, up == 1, 0)
+                    was = late
+                }
+                assert was == MISSED
+            }
+        }
+        // What suits a ball has the wider window.
+        assert timing(p, p.good, 2, false, 0) >= GOOD_HIT && timing(p, p.good, 0, false, 0) < GOOD_HIT
+    }
+}
+
+test "early goes to the left and late to the right" {
+    let p: Plan = plan(3)
+    for shot in 1i32..9 {
+        if shot == BLOCK { continue }
+        let early: Hit = meet(p, shot, 2, GOOD_HIT, -4, false, 0)
+        let late: Hit = meet(p, shot, 2, GOOD_HIT, 4, false, 0)
+        assert early.way < late.way
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------ The field
+
+test "every field has eleven on the ground and a way through" (seed: u64) {
+    for over in 1u32..30 {
+        let g: Game = begin(seed.to_u32() + over, over)
+        let ways: i32 = 0
+        for i in 0i32..7 { if g.open & (1i32 << i) != 0 { ways += 1 } }
+        assert ways == g.plan.gaps
+        for f in g.team { assert from_middle(f.x, f.z) < ROPE }
+        // A perfect hit along the ground through an open way is worth it.
+        let gone: i32 = 0
+        for shot in 1i32..9 {
+            if shot == BLOCK { continue }
+            for i in 0i32..7 {
+                if DOORS[i.to_u64()] == WAYS[shot.to_u64()] && g.open & (1i32 << i) != 0 {
+                    let h: Hit = meet(g.plan, shot, 2, PERFECT, 0, false, 30583)
+                    let c: Chase = chase(launch(20, MEET, 120, h.tenths, h.way, h.up), g.team, g.plan, 5, -1)
+                    if c.rope == 4 || c.t > 70 { gone += 1 }
+                }
+            }
+        }
+        assert gone >= 1
+    }
+}
+
+test "whoever is sent to a ball gets there in time" (seed: u64) {
+    let g: Game = begin(seed.to_u32(), 6)
+    for shot in 1i32..9 {
+        let h: Hit = meet(g.plan, shot, 1, GOOD_HIT, 3, false, (seed * 7919 & 65535).to_i32())
+        let c: Chase = chase(launch(0, MEET, 120, h.tenths, h.way, h.up), g.team, g.plan, 5, -1)
+        if c.man < 0 { continue }
+        let f: Fielder = g.team[c.man.to_u64()]
+        f.go(c.x, c.z, g.plan.run, g.plan.slow)
+        for _ in 0..c.t { f.step() }
+        assert kit.length(f.x - c.x, f.z - c.z) < 900
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------ The match
+
+test "nobody loses in the first ten seconds, and doing nothing ends the match" (seed: u64) {
+    let g: Game = begin(seed.to_u32(), 1)
+    for _ in 0..600 { step(mut g, 0, 0, 0) }
+    assert g.head.over == 0 && g.head.score == 0
+    let steps: i32 = 600
+    while g.head.over == 0 && steps < 9600 {
+        step(mut g, 0, 0, 0)
         steps += 1
     }
-    assert g.head.level == 41 && g.head.over == 0
+    assert g.head.over == 1 && g.head.score == 0 && steps > 600
 }
 
-test "left arm mirrors the bowler starting side" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 57 * 256)
-    assert has_feat(g.plan, F_LEFT) && g.bowler_arm == 1
-    g_new(mut g, seed.to_u32(), 1 * 256)
-    assert g.bowler_arm == -1
+test "the numbers on the board belong together" (seed: u64) {
+    let g: Game = begin(seed.to_u32(), 1)
+    let points: u32 = 0
+    for i in 0..7000 {
+        // Somebody whose hands are not always there.
+        let act: u32 = robot(g)
+        if (i / 97) % 3 == 1 { act = 0 }
+        step(mut g, act, 0, 0)
+        if g.head.over == 1 { break }
+        assert g.head.score >= points && g.head.score >= (g.runs * 10).to_u32()
+        points = g.head.score
+        assert g.head.mark == g.runs.to_u32() && g.wickets >= 0 && g.wickets <= 3 && g.left >= 0 && g.left <= 6
+        assert g.need == g.plan.target - g.made && g.head.level == g.over_no.to_u32()
+    }
+}
+
+test "the robot scores in every over and is never stuck" (seed: u64) {
+    let g: Game = begin(seed.to_u32(), 1)
+    let steps: i32 = 0
+    let quiet: i32 = 0
+    let was: i32 = 0
+    while g.over_no < 4 && g.head.over == 0 && steps < 14000 {
+        step(mut g, robot(g), 0, 0)
+        steps += 1
+        quiet = if g.bowled == was { quiet + 1 } else { 0 }
+        was = g.bowled
+        // No ball takes longer than twenty seconds.
+        assert quiet < 1200
+    }
+    assert g.over_no == 4 && g.runs > 25
+}
+
+test "a finger that swipes and lifts hits the ball there" (seed: u64) {
+    let g: Game = begin(seed.to_u32(), 1)
+    until_flight(mut g)
+    while g.t < ideal(g) - 12 { step(mut g, 0, 0, 0) }
+    for i in 0i32..11 { step(mut g, kit.NEAR | kit.TOUCH, 90 + i * 2, 70 - i * 2) }
+    assert g.press_t < 0 && g.aim == COVER && g.aim_up == 0
+    step(mut g, kit.NEAR, 112, 48)
+    assert g.press_t == g.t && g.shot == COVER && g.is_loft == 0 && kit.abs(g.off) <= 1
+}
+
+// ------------------------------------------------------------------------------------------------------------------- The turn
+
+test "the other side does not help before the fourth over" (seed: u64) {
+    let g: Game = begin(seed.to_u32(), 1)
+    let steps: i32 = 0
+    let early: i32 = 0
+    while g.over_no < TURN && g.head.over == 0 && steps < 14000 {
+        step(mut g, robot(g), 0, 0)
+        steps += 1
+        if g.over_no < TURN { early += g.helped + g.grace }
+    }
+    assert g.over_no == TURN && early == 0
+}
+
+test "with a few runs missing the umpire has seen something, and then the ball is lost" {
+    let g: Game = begin(5, 7)
+    until_flight(mut g)
+    g.grace = 1
+    g.need = 3
+    g.left = 0
+    g.made = g.plan.target - 3
+    assert maybe_no_ball(mut g)
+    assert g.left == 1 && g.need == 2 && g.grace == 0 && g.sign == NO_BALL && g.mode == WAIT
+    // Without grace there is only one thing left, and only once.
+    g.left = 0
+    assert !maybe_no_ball(mut g)
+    assert maybe_lost(mut g) && g.mode == SEARCH
+    let over: i32 = g.over_no
+    for _ in 0..400 { step(mut g, 0, 0, 0) }
+    assert g.over_no == over + 1 && g.mode == WAIT
+    g.need = 2
+    assert !maybe_lost(mut g)
+}
+
+test "whoever plays better is helped more" {
+    let g: Game = begin(5, 5)
+    g.grace = 0
+    g.perfects = 0
+    g.made = g.plan.target
+    earn_grace(mut g)
+    let little: i32 = g.grace
+    g.grace = 0
+    g.perfects = 4
+    g.made = g.plan.target + 8
+    earn_grace(mut g)
+    assert g.grace > little && little >= 1
+}
+
+// ------------------------------------------------------------------------------------------------------------------- The plan
+
+test "it gets harder smoothly, and something new comes every over" {
+    for over in 1i32..99 {
+        let a: Plan = plan(over)
+        let b: Plan = plan(over + 1)
+        assert b.target >= a.target - 4 && b.target - a.target <= 5
+        assert bowler_of(over) != bowler_of(over + 1) || b.target >= a.target
+        assert b.fast >= a.fast && b.fast - a.fast < 20
+        assert b.perfect <= a.perfect && b.good <= a.good && b.edge <= a.edge && a.good - b.good < 2
+        assert b.gaps <= a.gaps && b.run >= a.run && b.slow <= a.slow
+    }
+    // From the first to the eighth over each one has something that the one before did not have.
+    for over in 1i32..8 { assert events_of(over, 0) != events_of(over + 1, 0) || bowler_of(over) != bowler_of(over + 1) }
+}
+
+test "every dot of the game and of the five scenes is painted" {
+    let g: Game = begin(3, 1)
+    let pic: [u8; 110592] = [0; 110592]
+    for number in 1u32..6 {
+        for p in mut pic { p = 0 }
+        g_scene(number, 90, 0, mut pic)
+        let empty: i32 = 0
+        for p in pic { if p == 0 { empty += 1 } }
+        assert empty == 0
+    }
+    for _ in 0..3 {
+        for _ in 0..70 { step(mut g, robot(g), 0, 0) }
+        for p in mut pic { p = 0 }
+        g_paint(g, mut pic)
+        let empty: i32 = 0
+        for p in pic { if p == 0 { empty += 1 } }
+        assert empty == 0
+    }
 }

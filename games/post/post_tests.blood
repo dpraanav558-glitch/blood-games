@@ -1,0 +1,178 @@
+// Tests of Monsoon Post: that the streets can be crossed, that things are where they seem to be, that the letter gets wet when it
+// should, and that a day of the robot comes to the steps of the post office.
+
+namespace post
+
+priv fn open(seed: u32, stage: u32) -> Game {
+    let g: Game = Game.default()
+    start(mut g, seed, stage * 256)
+    g
+}
+
+/// Goes on with the robot until `stop` says that it is enough, or for `most` steps. Returns the steps.
+priv fn go_on(mut g: Game, most: i32, stop: fn(Game) -> bool) -> i32 {
+    let steps: i32 = 0
+    while steps < most && g.head.over == 0 && !stop(g) {
+        step(mut g, robot(g), 0, 0)
+        steps += 1
+    }
+    steps
+}
+
+// ------------------------------------------------------------------------------------------------------------------ The streets
+
+test "every street ends at a house or at the post office" (seed: u64) {
+    let h: kit.Head = kit.Head.default()
+    h.start(seed.to_u32(), 0)
+    let rows: [Row; 40] = [no_row(); 40]
+    let m: Maker = Maker.default()
+    m.stage = 1
+    m.left = plan(1).rows
+    m.before = INSIDE
+    let ends: i32 = 0
+    for _ in 0..600 {
+        let stage: i32 = m.stage
+        m.make(mut rows, mut h)
+        let r: Row = rows[((m.next - 1) % KEPT).to_u64()]
+        assert r.stage == stage
+        if r.kind == HOUSE || r.kind == WALL {
+            ends += 1
+            assert (r.kind == WALL) == (part_of(stage) == SION)
+            assert !r.is_blocked(right_column(r))
+        }
+        if r.kind == RIVER || r.kind == ROAD {
+            // Whatever goes around is out of the picture when it changes sides.
+            assert r.many > 1 && r.many * r.gap >= 192 + r.half * 2 + 20
+            assert r.gap > r.half * 2 && r.v != 0
+        }
+        if r.kind == STONES { assert r.taken != 4095 }
+        if r.who > 0 { assert r.is_blocked(r.who - 1) && r.kind == GROUND }
+    }
+    assert ends > 15
+}
+
+test "nobody is shut in on a pavement" (seed: u64) {
+    let h: kit.Head = kit.Head.default()
+    h.start(seed.to_u32(), 0)
+    let rows: [Row; 40] = [no_row(); 40]
+    let m: Maker = Maker.default()
+    m.stage = 2
+    m.left = plan(2).rows
+    m.before = INSIDE
+    let before: Row = no_row()
+    let pieces: i32 = 0
+    for _ in 0..400 {
+        m.make(mut rows, mut h)
+        let r: Row = rows[((m.next - 1) % KEPT).to_u64()]
+        if (before.kind == GROUND || before.kind == STONES) && (r.kind == GROUND || r.kind == STONES) {
+            // From each piece of the pavement, and from all stones, one can go up somewhere.
+            let is_open: bool = false
+            for c in 0i32..COLUMNS + 1 {
+                if before.is_blocked(c) || before.has_hole(c) {
+                    if !is_open && !before.is_blocked(c - 1) && !before.has_hole(c - 1) { pieces += 1 }
+                    is_open = false
+                } else {
+                    if !r.is_blocked(c) && !r.has_hole(c) { is_open = true }
+                }
+            }
+        }
+        before = r
+    }
+    assert pieces == 0
+}
+
+test "it gets harder from day to day" {
+    for stage in 1i32..80 {
+        let a: Plan = plan(stage)
+        let b: Plan = plan(stage + 1)
+        assert b.speed >= a.speed && b.drift >= a.drift && b.space <= a.space && b.sea >= a.sea && b.half <= a.half
+        assert b.flood <= a.flood && b.fall >= a.fall && b.band >= a.band
+    }
+    assert plan(80).speed > plan(1).speed * 2 && plan(1).fall * 5 < FULL
+}
+
+test "a wind moves things softly and never back" {
+    let last: i32 = blown(30, 0)
+    for t in 1i32..3000 {
+        let now: i32 = blown(30, t)
+        assert now >= last && now - last < 200
+        last = now
+    }
+}
+
+// -------------------------------------------------------------------------------------------------------------------- The letter
+
+test "the first ten seconds never end a game" (seed: u64) {
+    let g: Game = open(seed.to_u32(), 1)
+    for i in 0u32..600 { step(mut g, if (i / 7) & 1 == 0 { kit.UP } else { 0 }, 0, 0) }
+    assert g.head.over == 0
+}
+
+test "somebody who stands still is caught by the water, and then the ink runs" {
+    let g: Game = open(3, 1)
+    let steps: i32 = 0
+    while g.head.over == 0 && steps < 9000 {
+        step(mut g, 0, 0, 0)
+        steps += 1
+    }
+    assert g.head.over == 1 && steps > 1200 && steps < 2600
+    assert g.head.mark == 0
+}
+
+test "a fall costs ink, and a bag saves it once" {
+    let g: Game = open(5, 3)
+    fall(mut g)
+    assert g.ink == FULL - g.plan.fall && g.mode == WADING
+    let h: Game = open(5, 3)
+    h.bag = 1
+    fall(mut h)
+    assert h.ink == FULL && h.bag == 2
+}
+
+test "a finger can do all that the keys can" {
+    let g: Game = open(7, 1)
+    let n: i32 = g.feet.n
+    // A tap is a hop ahead.
+    for i in 0..30 { step(mut g, if i > 3 && i < 8 { kit.TOUCH | kit.NEAR } else { kit.NEAR }, 96, 70) }
+    assert g.feet.n == n + 1 || g.mode != STANDING
+    // A swipe goes to the side.
+    let h: Game = open(7, 1)
+    let x: i32 = h.feet.x
+    for i in 0i32..30 { step(mut h, if i > 3 && i < 14 { kit.TOUCH | kit.NEAR } else { kit.NEAR }, 96 + kit.clamp(i - 3, 0, 10) * 2, 70) }
+    assert h.feet.x == x + SQUARE * ONE && h.feet.n == n
+}
+
+// ------------------------------------------------------------------------------------------------------------- The way and its end
+
+test "the robot reads the signs and comes to the next address" (seed: u64) {
+    let g: Game = open(seed.to_u32(), 1)
+    go_on(mut g, 9000, { g => g.head.level >= 3 })
+    assert g.head.mark >= 2 && g.head.level >= 3
+}
+
+test "the last address is the post office, and there it finds his name" {
+    let g: Game = open(11, 7)
+    go_on(mut g, 9000, { g => g.mode == FOUND })
+    assert g.mode == FOUND
+    let r: Row = g.row(g.feet.n + 1)
+    assert r.kind == WALL && hole_words(right_column(r), column_of(g.feet.x)) == "SADIQ"
+    assert g.ink == FULL
+    go_on(mut g, 900, { g => g.head.level == 8 })
+    assert g.head.level == 8 && day_of(8) == 1
+}
+
+test "the boy always lands where it is dry" (seed: u64) {
+    let g: Game = open(seed.to_u32(), 4)
+    let seen: i32 = 0
+    for _ in 0..2400 {
+        step(mut g, robot(g), 0, 0)
+        if g.boy.mode == WAITS && g.boy.t == 1 {
+            seen += 1
+            let r: Row = g.row(g.boy.feet.n)
+            assert r.kind != RIVER || g.boy.feet.on >= 0
+            assert r.kind != STONES || !r.has_hole(column_of(g.boy.feet.x))
+        }
+        if g.head.over == 1 { break }
+    }
+    assert seen > 0
+}

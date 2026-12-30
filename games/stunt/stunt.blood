@@ -1,0 +1,384 @@
+// Stunt Double: Vicky Salvi loses film fights for a living, against the same star every time.
+//
+// A run is a row of films, and every film is a fight in three exchanges. In an exchange the star attacks high, from the
+// side or low, and Vicky meets each blow at the moment when it arrives. Then the director raises a hand, and the next blow
+// is the one to fall for: the later he lets go, the closer it looks, and the more it is worth. Now and then he strikes
+// himself, and has to stop his blade in front of the star's nose.
+//
+// The applause carries everything: it multiplies the points, and a mistake costs applause first. Only somebody without
+// applause loses one of the three takes. A fall that nobody can believe, a fall that comes too late and a star who is
+// really hit cost a take at once.
+//
+// With the years the star gets tired: his knee gives way, and his blows come late. Then Vicky has to be late as well. In
+// the seventh film the star wants to fall himself, falls too early, and somebody has to catch him.
+//
+// Moments are counted in steps, 60 to a second. The music has 120 beats in a minute, so a beat is 30 steps, and the blows
+// land on it.
+//
+// The rules are here and in stunt_fight.blood. stunt_plan.blood says how hard it is and writes the exchanges.
+// The picture begins in stunt_art.blood: stunt_now.blood says who stands how, stunt_body.blood paints them, stunt_sets.blood
+// and stunt_places.blood are the sets, and stunt_scenes.blood tells the story.
+
+namespace stunt
+
+const TAKES: i32 = 3
+const FULL: i32 = 100
+/// Somebody who has less applause than this loses a take when he makes a mistake.
+const SHELTER: i32 = 20
+/// How many films until the last one, and how many exchanges a film has.
+const SEASON: i32 = 7
+const EXCHANGES: i32 = 3
+/// Steps of a run that count as one stage of the difficulty.
+const STAGE: i32 = 200
+/// About so many stages pass in one film.
+const FILM_STAGES: i32 = 8
+
+// What is going on.
+/// The clapperboard: a new film.
+const SLATE: i32 = 0
+/// The fight itself.
+const PLAY: i32 = 1
+/// Vicky flies, lands, and gets up again.
+const FLY: i32 = 2
+/// Something went wrong, and a take is gone.
+const CUT: i32 = 3
+/// The star lies in his arm, and the camera looks at him.
+const CAUGHT: i32 = 4
+/// No take is left.
+const WRAP: i32 = 5
+
+/// How long they last.
+const SLATE_LONG: i32 = 96
+const FLY_LONG: i32 = 118
+const CUT_LONG: i32 = 96
+const CAUGHT_LONG: i32 = 450
+const WRAP_LONG: i32 = 110
+
+// The sets. The five in the middle come in another order every season.
+const PALACE: i32 = 0
+const SHOP: i32 = 1
+const TRAIN: i32 = 2
+const HARBOUR: i32 = 3
+const CAMP: i32 = 4
+const RAIN: i32 = 5
+const TERRACE: i32 = 6
+
+// What a blow is. The first three are answered with an arrow.
+const NONE: i32 = 0
+const HIGH: i32 = 1
+const SIDE: i32 = 2
+const LOW: i32 = 3
+/// The blow to fall for.
+const FALL: i32 = 4
+/// Vicky's own blow.
+const STRIKE: i32 = 5
+/// Something flies through the air, and is cut in two.
+const THROW: i32 = 6
+/// The star's young cousin comes from behind.
+const BEHIND: i32 = 7
+/// The camera swings around, and must not see his face.
+const CAMERA: i32 = 8
+/// A signal goes over the roof of the train.
+const SIGNAL: i32 = 9
+/// The blades are crossed, and the star says something.
+const WHISPER: i32 = 10
+/// The star falls, too early.
+const CATCH: i32 = 11
+const KINDS: i32 = 12
+
+// How a blow comes.
+const PLAIN: i32 = 0
+/// The film runs slower in the middle of it.
+const SLOW: i32 = 1
+/// The star's knee gives way.
+const TIRED: i32 = 2
+
+// How the last blow ended.
+const MET: i32 = 1
+const EXACT: i32 = 2
+const MISSED: i32 = 3
+/// Vicky was there before the star, and everybody saw it.
+const LOOKED_SLOW: i32 = 4
+/// A fall, a stop of the own blade, or a catch: `close` says how good.
+const FELL: i32 = 5
+const STOPPED: i32 = 6
+const HIT_HIM: i32 = 7
+const TOO_EARLY: i32 = 8
+const TOO_LATE: i32 = 9
+const CAUGHT_HIM: i32 = 10
+const DROPPED_HIM: i32 = 11
+/// The own blow never came.
+const LET_GO: i32 = 12
+
+// The words in the picture.
+const NO_WORDS: i32 = 0
+const PERFECT: i32 = 1
+const GOOD_FALL: i32 = 2
+const EARLY_FALL: i32 = 3
+const OUCH: i32 = 4
+const HIT_STAR: i32 = 5
+const LOOKS_QUICK: i32 = 6
+const LOOKS_SLOW: i32 = 7
+const CUT_WORD: i32 = 8
+const CAUGHT_WORD: i32 = 9
+const TAKE_BACK: i32 = 10
+const NO_BLOW: i32 = 11
+const FACE_SEEN: i32 = 12
+const DROPPED: i32 = 13
+
+/// One blow of an exchange.
+@derive(Copy, Default)
+@repr(C)
+pub struct Blow {
+    kind: i32
+    /// What it looks like at first, when he pretends. 0 for an honest blow.
+    seems: i32
+    mood: i32
+    /// Steps from the first movement until it lands, when nothing slows it down.
+    wind: i32
+    /// Steps between the blow before and this one.
+    gap: i32
+}
+
+@inline(never) fn no_blow() -> Blow { Blow.default() }
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+    /// What is going on, and for how many steps already.
+    act: i32
+    act_time: i32
+    /// Steps of this run, for the difficulty.
+    played: i32
+    /// Films that are finished, the exchange of the film from 0 to 2, and where the film plays.
+    film: i32
+    exchange: i32
+    set: i32
+    order: [i32; 5] = [0; 5]
+    takes: i32
+    applause: i32
+    /// The falls of this film that were good, and the ways he fell: one bit for each.
+    good_falls: i32
+    styles: i32
+    line: [Blow; 14] = [no_blow(); 14]
+    line_long: i32
+    line_at: i32
+    /// Steps until the blow begins, then how much of it is left in 1/256 of a step, and how late it is.
+    wait: i32
+    left: i32
+    late: i32
+    /// When it should land, as a step of the game.
+    due: i32
+    /// The guard that Vicky holds, for how many steps already, and for how many he cannot move after it.
+    guard: i32
+    guard_time: i32
+    stiff: i32
+    /// His own blow: 0 before, 1 on its way, and for how many steps.
+    swing: i32
+    swing_time: i32
+    /// How the last blow ended, what it was, and how many steps ago.
+    result: i32
+    last: Blow
+    since: i32
+    /// Steps between the fall and the blade.
+    close: i32
+    style: i32
+    /// How often every kind has been there in this run, for the arrows that help.
+    seen: [i32; 16] = [0; 16]
+    /// Steps that the first exchange waits for a button.
+    patience: i32
+    words: i32
+    words_left: i32
+    shaking: i32
+    /// Steps that the lamps still flare.
+    flash: i32
+    /// The backdrop that is ready in `back`, plus 1.
+    painted: i32
+    /// The set without the people. It is painted once for each film, and copied into every picture.
+    back: [u8; 110592] = [0; 110592]
+}
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) { begin_run(mut g, seed, wish) }
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { go_on(mut g, buttons, x, y) }
+
+@inline(never) fn begin_run(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(14)
+    g.points.start()
+    g.takes = TAKES + g.head.help.to_i32()
+    g.applause = 60
+    g.film = kit.min((g.level() - 1) / FILM_STAGES, 60)
+    g.played = (g.level() - 1) * STAGE
+    g.words = NO_WORDS
+    g.words_left = 0
+    g.shaking = 0
+    g.flash = 0
+    g.painted = 0
+    g.exchange = 0
+    g.close = 0
+    g.style = 0
+    g.result = 0
+    g.last = Blow.default()
+    g.since = 999
+    for i in 0..16 { g.seen[i] = if g.film > 0 { 9 } else { 0 } }
+    for one in mut g.line { one = Blow.default() }
+    for i in 0..5 { g.order[i] = i.to_i32() + 1 }
+    g.head.mix(mut g.order)
+    begin_film(mut g)
+}
+
+fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
+
+/// Whether this is the film in which the star wants to fall.
+@inline(never) fn is_last_film(g: Game) -> bool { g.film % SEASON == SEASON - 1 }
+
+@inline(never) fn tell(mut g: Game, words: i32, steps: i32) {
+    g.words = words
+    g.words_left = steps
+}
+
+@inline(never) fn go_to(mut g: Game, act: i32) {
+    g.act = act
+    g.act_time = 0
+}
+
+/// How many times the points count.
+@inline(never) fn times(g: Game) -> i32 { 1 + g.applause / 25 }
+
+@inline(never) fn win(mut g: Game, points: i32, x: i32, y: i32) {
+    let all: i32 = points * times(g)
+    g.head.score += all.to_u32()
+    g.points.show(x, y, all, kit.tone(kit.GOLD, 6))
+}
+
+@inline(never) fn cheer(mut g: Game, much: i32) { g.applause = kit.clamp(g.applause + much, 0, FULL) }
+
+/// A mistake. True when it costs a take.
+@inline(never) fn boo(mut g: Game) -> bool {
+    g.head.say(kit.BAD, 60)
+    // In the first film a missed blow never costs a take. Only a bad fall does.
+    if g.applause >= SHELTER || g.film == 0 {
+        g.applause = kit.max(g.applause - g.plan.boo, 0)
+        return false
+    }
+    true
+}
+
+@inline(never) fn lose_take(mut g: Game) {
+    g.takes -= 1
+    g.applause = 0
+}
+
+@inline(never) fn begin_film(mut g: Game) {
+    let place: i32 = g.film % SEASON
+    g.set = if place == 0 { PALACE } else { if place == SEASON - 1 { TERRACE } else { g.order[(place - 1).to_u64()] } }
+    g.exchange = 0
+    g.good_falls = 0
+    g.styles = 0
+    go_to(mut g, SLATE)
+    rest(mut g)
+}
+
+/// Nobody moves.
+@inline(never) fn rest(mut g: Game) {
+    g.guard = NONE
+    g.guard_time = 0
+    g.stiff = 0
+    g.swing = 0
+    g.swing_time = 0
+    g.wait = 0
+    g.left = 0
+    g.late = 0
+    g.patience = 0
+    g.line_at = 0
+    g.line_long = 0
+}
+
+@inline(never) fn begin_exchange(mut g: Game) {
+    rest(mut g)
+    go_to(mut g, PLAY)
+    g.plan = plan(g.level())
+    // The page gives a hand after three losses in a row.
+    if g.head.help == 1 {
+        g.plan.guard += 3
+        g.plan.late += 2
+        g.plan.early += 6
+        g.plan.grace += 2
+    }
+    compose(mut g)
+    g.due = g.head.time.to_i32() + 20
+    next_blow(mut g, 0)
+}
+
+@inline(never) fn go_on(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    g.sparks.step()
+    g.points.step()
+    if g.painted != g.set + 1 && (g.act != SLATE || g.act_time >= SLATE_LONG / 3) {
+        paint_set(g.set, mut g.back)
+        g.painted = g.set + 1
+    }
+    if g.head.over == 1 { return }
+    g.act_time += 1
+    g.since = kit.min(g.since + 1, 9999)
+    g.words_left = kit.max(g.words_left - 1, 0)
+    g.shaking = kit.max(g.shaking - 1, 0)
+    g.flash = kit.max(g.flash - 1, 0)
+    g.played += 1
+    g.head.level = kit.clamp(1 + g.played / STAGE, 1, kit.LEVELS).to_u32()
+    match g.act {
+        SLATE => {
+            if g.act_time == SLATE_LONG / 3 {
+                g.head.say(kit.TICK, 60)
+                g.head.say(kit.KNOCK, 60)
+            }
+            if g.act_time >= SLATE_LONG { begin_exchange(mut g) }
+        }
+        PLAY => fight(mut g)
+        FLY => {
+            if g.act_time == LANDS { land(mut g) }
+            if g.act_time >= FLY_LONG { end_exchange(mut g) }
+        }
+        CUT => {
+            if g.act_time == 24 { tell(mut g, CUT_WORD, 70) }
+            if g.act_time >= CUT_LONG { if g.takes < 1 { go_to(mut g, WRAP) } else { end_exchange(mut g) } }
+        }
+        CAUGHT => {
+            if g.act_time == 60 || g.act_time == 230 { g.head.say(kit.FANFARE, 72) }
+            if g.act_time > 60 && g.act_time < 230 && g.act_time % 16 == 0 { petals(mut g) }
+            if g.act_time >= CAUGHT_LONG { end_film(mut g) }
+        }
+        _ => { if g.act_time >= WRAP_LONG { g.head.over = 1 } }
+    }
+}
+
+@inline(never) fn petals(mut g: Game) {
+    let x: i32 = g.head.between(20, 170)
+    let y: i32 = g.head.between(10, 40)
+    g.sparks.burst(mut g.head, x, y, 3, 150, kit.tone(if x & 1 == 0 { kit.GOLD } else { kit.PINK }, 5))
+}
+
+@inline(never) fn end_exchange(mut g: Game) {
+    g.exchange += 1
+    if g.exchange >= EXCHANGES { end_film(mut g) } else { begin_exchange(mut g) }
+}
+
+@inline(never) fn end_film(mut g: Game) {
+    // Three good falls in one film: the producer pays for another take.
+    if g.good_falls >= EXCHANGES && g.takes < TAKES {
+        g.takes += 1
+        tell(mut g, TAKE_BACK, 90)
+        g.head.say(kit.GOOD, 60)
+    }
+    g.film += 1
+    g.head.mark += 1
+    if g.film % SEASON == 0 { g.head.mix(mut g.order) }
+    begin_film(mut g)
+}

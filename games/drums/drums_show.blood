@@ -1,0 +1,625 @@
+// The five moments of the story: the lane from a balcony, the gap between two beats, the hand in the rain, the quiet street
+// from a sickroom, and the sea.
+
+namespace drums
+
+@export("g_scene") pub fn g_scene(number: u32, time: u32, calm: u32, mut pic: [u8]) {
+    let t: i32 = time.to_i32()
+    let is_calm: bool = calm == 1
+    match number {
+        1 => from_the_balcony(mut pic, t, is_calm)
+        2 => the_gap(mut pic, t, is_calm)
+        3 => the_hand(mut pic, t, is_calm)
+        4 => from_the_ward(mut pic, t)
+        _ => from_outside(mut pic, t, is_calm)
+    }
+}
+
+pub fn baban() -> kit.Look { kit.looks(3, kit.THIN, kit.KURTA, kit.SAND, 6, kit.GOLD, 4, kit.MOUSTACHE | kit.TURBAN | kit.OLD) }
+
+pub fn gauri() -> kit.Look { kit.looks(4, kit.PLAIT, kit.SALWAR, kit.SEA, 4, kit.GOLD, 5, kit.BINDI | kit.EARRINGS | kit.FLOWERS) }
+
+/// The clock of the game, 100 beats in a minute.
+fn clock_of(t: i32) -> i32 { t * 100 }
+
+/// Single petals that fall and turn.
+@overflow(wrap)
+fn petals(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, many: i32, t: i32) {
+    for i in 0..many {
+        let own: i32 = kit.hash(i * 11 + 200).to_i32()
+        let py: i32 = y + (own / 3 + t * (2 + own % 3) / 4) % h
+        let px: i32 = x + own * 7 % w + kit.sin(t * 2 + own) * 7 / 256
+        let c: u8 = kit.tone([kit.GOLD, kit.PINK, kit.GOLD, kit.RED][(own % 4).to_u64()], 5 + own % 2)
+        let is_thin: bool = (t / 7 + own) % 3 == 0
+        fill(mut pic, px, py, if is_thin { 1 } else { 3 }, 2, c)
+        if !is_thin { dot(mut pic, px + 1, py + 2, kit.darker(c)) }
+    }
+}
+
+// ----------------------------------------------------------------------------------------- 1: the procession leaves the lane
+
+@overflow(wrap)
+fn from_the_balcony(mut pic: [u8], t: i32, is_calm: bool) {
+    let a: Air = Air { top_hue: kit.VIOLET, top: 40, top_end: 60, low_hue: kit.PINK, low: 64, low_end: 108, dark: 0, lamps: 5, stars: 0 }
+    sky(mut pic, 0, 0, 384, 40, a.low_hue, 44, a.low_end)
+    sky(mut pic, 150, 22, 84, 24, kit.GOLD, 84, 104)
+    for i in 0i32..12 {
+        let high: i32 = 6 + (kit.hash(i + 70) % 14).to_i32()
+        fill(mut pic, 156 + i * 6, 44 - high, 7, high + 10, kit.tone(kit.VIOLET, 3 + i % 2))
+    }
+    let v: View = View { eyes: 36, units: 330, end: 13 }
+    let now: i32 = clock_of(t)
+    // The road.
+    for y in 38i32..288 {
+        let off: i32 = (y - v.eyes) * 192 / v.units
+        sky(mut pic, MIDDLE - off, y, off * 2 + 1, 1, kit.VIOLET, 20 + y / 14, 0)
+    }
+    houses(mut pic, v, now / 200, a, t, is_calm)
+    fill(mut pic, MIDDLE - 14, 44, 29, 22, kit.tone(kit.VIOLET, 1))
+    // Everybody who follows, row behind row, and in between the canopy.
+    for row in 0i32..11 {
+        let off: i32 = 17 + row * row * 5 / 10 + row * 5
+        let y: i32 = v.row(0, off)
+        let high: i32 = off * 118 / 192
+        if row == 6 { canopy(mut pic, MIDDLE, y - 6, t, now, 19) }
+        let many: i32 = 7
+        for i in 0..many {
+            let own: i32 = kit.hash(row * 31 + i * 7).to_i32()
+            let k: i32 = i - many / 2
+            // The two and their group have the middle for themselves.
+            if row > 5 && kit.abs(k) < 2 { continue }
+            let x: i32 = MIDDLE + k * off * 2 / (many + 1) + own % 5 - 2
+            let hop: i32 = kit.max(kit.sin(now * 256 / BEAT + own % 2 * 128), 0) * high / 24 / 256
+            if high < 26 {
+                fill(mut pic, x - high / 7, y - high * 2 / 3 - hop, high * 2 / 7 + 1, high * 2 / 3, kit.tone(CLOTHES[(own % 8).to_u64()], 3))
+                disc(mut pic, x, y - high * 5 / 6 - hop, kit.max(high / 9, 1), kit.tone(if own % 3 == 0 { kit.GOLD } else { kit.NIGHT }, if own % 3 == 0 { 4 } else { 1 }))
+                if own % 4 == 1 { fill(mut pic, x + high / 6, y - high - hop, 2, high / 4, kit.tone(kit.SKIN, 4)) }
+            } else {
+                dancer(mut pic, x, y, high, own, 90 + kit.sin(t * 5 + own) * 120 / 256, hop, SMILES)
+            }
+        }
+    }
+    let walk: i32 = now / 28
+    let beat: i32 = now % BEAT * 256 / BEAT
+    let up: i32 = if beat < 30 { 0 } else { kit.min((beat - 30) * 2, 220) }
+    for k in 0i32..3 { drummer(mut pic, MIDDLE - 30 + k * 30, 176 + k % 2 * 4, 52, if k == 1 { who_is(NANDU) } else { who_is(GROUP + k) }, Stand { drum: if k == 1 { TASHA } else { DHOL }, left: up, right: up / 3, walk: walk + k * 80, mood: SMILES, look: 0, sway: 0 }) }
+    kit.shadow(mut pic, 166, 214, 20, 4)
+    kit.shadow(mut pic, 216, 214, 18, 4)
+    drummer(mut pic, 166, 214, 78, who_is(BABAN), Stand { drum: DHOL, left: up, right: 40, walk, mood: SMILES, look: 1, sway: 0 })
+    drummer(mut pic, 217, 214, 69, who_is(GAURI), Stand { drum: TASHA, left: 250 - up, right: up, walk: walk + 128, mood: SMILES, look: -1, sway: 0 })
+    petals(mut pic, 96, 20, 200, 240, 34, t)
+    // The balcony on which one stands: a rail with marigolds, a girl who throws petals, and a woman with a lamp.
+    fill(mut pic, 0, 240, 384, 48, kit.tone(kit.VIOLET, 0))
+    for i in 0i32..27 {
+        let x: i32 = 3 + i * 15
+        fill(mut pic, x - 1, 246, 7, 42, EDGE)
+        for y in 246i32..288 {
+            let wide: i32 = 1 + kit.abs(kit.sin((y - 246) * 9)) * 2 / 256
+            span(mut pic, x + 2 - wide, x + 2 + wide, y, kit.tone(kit.WOOD, 3))
+            dot(mut pic, x + 2 - wide, y, kit.tone(kit.WOOD, 5))
+        }
+    }
+    fill(mut pic, 0, 235, 384, 12, EDGE)
+    sky(mut pic, 0, 236, 384, 10, kit.WOOD, 86, 44)
+    for k in 0i32..5 { beads(mut pic, k * 80 - 8, 243, k * 80 + 72, 243, 19, t) }
+    let wave: i32 = kit.sin(t * 3) * 3 / 256
+    onlooker(mut pic, 62, 218, 25, kit.PINK, false, t)
+    // Her arm over the rail, and the open hand.
+    rod(mut pic, 86, 262, 122, 226 + wave, 9, 7, EDGE)
+    limb(mut pic, 86, 262, 104, 244 + wave / 2, 8, 7, kit.PINK, 4)
+    limb(mut pic, 104, 244 + wave / 2, 122, 226 + wave, 6, 5, kit.SKIN, 4)
+    palm(mut pic, 128, 219 + wave, 9, 4, 50, 1)
+    for i in 0i32..9 {
+        let age: i32 = (t + i * 9) % 80
+        let own: i32 = kit.hash((t + i * 9) / 80 * 7 + i).to_i32()
+        fill(mut pic, 130 + age * (own % 5) / 9, 210 + age * age / 90, 3, 2, kit.tone(if own % 2 == 0 { kit.GOLD } else { kit.PINK }, 6))
+    }
+    onlooker(mut pic, 322, 212, 28, kit.SEA, true, t)
+}
+
+/// Marigolds on a thread, from one place to another.
+@overflow(wrap)
+fn beads(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, sag: i32, t: i32) {
+    for i in 0i32..13 {
+        let k: i32 = i * 2 - 12
+        let x: i32 = x0 + (x1 - x0) * i / 12
+        let y: i32 = y0 + (y1 - y0) * i / 12 + sag - k * k * sag / 144 + kit.sin(t + i * 12) / 200
+        disc(mut pic, x, y + 1, 5, EDGE)
+        kit.ball(mut pic, x, y, 4, if i % 4 == 2 { kit.RED } else { kit.GOLD }, 4 + i % 2)
+    }
+}
+
+/// Somebody on the balcony, from behind. A grown one has a knot of hair with jasmine.
+@overflow(wrap)
+fn onlooker(mut pic: [u8], x: i32, y: i32, r: i32, hue: i32, is_grown: bool, t: i32) {
+    let breath: i32 = kit.sin(t * 2) * 2 / 256
+    let low: i32 = y + r * 2
+    fill(mut pic, x - 1, y, 3, 3, EDGE)
+    cloth(mut pic, [x - r * 3 / 2 - 2, low - 6, x + r * 3 / 2 + 2, low - 6, x + r * 2, 290, x - r * 2, 290], EDGE)
+    rod(mut pic, x - r, low - 4 + breath, x + r, low - 4 + breath, 15, 15, EDGE)
+    cloth(mut pic, [x - r * 3 / 2, low - 4, x + r * 3 / 2, low - 4, x + r * 2 - 2, 290, x - r * 2 + 2, 290], kit.tone(hue, 3))
+    limb(mut pic, x - r, low - 4 + breath, x + r, low - 4 + breath, 13, 13, hue, 4)
+    kit.shape_of(mut pic, [x - r * 3 / 2, low + 2, x - r / 2, low + 8, x - r * 2 / 3, 290, x - r * 2 + 2, 290], kit.tone(hue, 4))
+    rod(mut pic, x, y + r / 2, x, low - 10, 8, 9, EDGE)
+    limb(mut pic, x, y + r / 2, x, low - 10, 7, 8, kit.SKIN, 3)
+    flat_egg(mut pic, x - r + 1, y + 4, 5, 7, EDGE)
+    flat_egg(mut pic, x + r - 1, y + 4, 5, 7, EDGE)
+    egg(mut pic, x - r + 1, y + 4, 4, 6, kit.SKIN, 4)
+    egg(mut pic, x + r - 1, y + 4, 4, 6, kit.SKIN, 3)
+    flat_egg(mut pic, x, y, r + 1, r + 3, EDGE)
+    egg(mut pic, x, y, r, r + 2, kit.NIGHT, 1)
+    for i in 0i32..5 { line(mut pic, x - r / 2 + i * r / 4, y - r + 4, x - r / 3 + i * r / 6, y + r - 6, kit.tone(kit.NIGHT, if i < 2 { 3 } else { 0 })) }
+    if is_grown {
+        flat_egg(mut pic, x, y + 12, 15, 13, EDGE)
+        egg(mut pic, x, y + 12, 13, 11, kit.NIGHT, 2)
+        for i in 0i32..13 {
+            let a: i32 = i * 256 / 13
+            disc(mut pic, x + kit.cos(a) * 13 / 256, y + 12 + kit.sin(a) * 11 / 256, 2, kit.tone(kit.SAND, 6 + i % 2))
+        }
+        // The gold border of her sari.
+        rod(mut pic, x + r, low - 14, x - r / 2, 290, 5, 9, kit.tone(kit.GOLD, 4))
+        rod(mut pic, x + r - 3, low - 14, x - r / 2 - 5, 290, 0, 0, kit.tone(kit.GOLD, 6))
+        rod(mut pic, x + r + 3, low - 14, x - r / 2 + 7, 290, 0, 0, kit.tone(kit.RED, 4))
+    } else {
+        // Two plaits with ribbons.
+        for side in 0i32..2 {
+            let way: i32 = side * 2 - 1
+            for i in 0i32..5 {
+                flat_egg(mut pic, x + way * (r - 5 + i), y + r - 4 + i * 8, 6, 6, EDGE)
+                egg(mut pic, x + way * (r - 5 + i), y + r - 4 + i * 8, 5, 5, kit.NIGHT, 2)
+            }
+            disc(mut pic, x + way * r, y + r + 34, 5, kit.tone(kit.RED, 4))
+            disc(mut pic, x + way * r - 1, y + r + 33, 2, kit.tone(kit.RED, 6))
+        }
+    }
+}
+
+/// An open hand. `r` is half of its width, `lean` where the fingers point (0 is up, 64 to the right), and `way` the side of
+/// the thumb.
+@overflow(wrap)
+fn palm(mut pic: [u8], x: i32, y: i32, r: i32, skin: i32, lean: i32, way: i32) {
+    let up: i32 = 192 + lean
+    let across: i32 = up + 64
+    for pass in 0i32..2 {
+        let more: i32 = 1 - pass
+        for i in 0i32..4 {
+            let k: i32 = i * 2 - 3
+            let from_x: i32 = x + kit.cos(across) * k * r / 3 / 256 + kit.cos(up) * r * 2 / 3 / 256
+            let from_y: i32 = y + kit.sin(across) * k * r / 3 / 256 + kit.sin(up) * r * 2 / 3 / 256
+            let long: i32 = r * [15i32, 18, 17, 13][(if way > 0 { i } else { 3 - i }).to_u64()] / 10
+            let a: i32 = up + k * 4
+            let to_x: i32 = from_x + kit.cos(a) * long / 256
+            let to_y: i32 = from_y + kit.sin(a) * long / 256
+            if pass == 0 { rod(mut pic, from_x, from_y, to_x, to_y, r / 4 + more, r / 4 + more, EDGE) } else { limb(mut pic, from_x, from_y, to_x, to_y, r / 4, r / 4, kit.SKIN, skin) }
+        }
+        let thumb: i32 = up - way * 44
+        let tx: i32 = x - way * kit.cos(across) * r * 2 / 3 / 256
+        let ty: i32 = y - way * kit.sin(across) * r * 2 / 3 / 256
+        if pass == 0 {
+            rod(mut pic, tx, ty, tx + kit.cos(thumb) * r * 5 / 4 / 256, ty + kit.sin(thumb) * r * 5 / 4 / 256, r / 3 + 1, r / 4 + 1, EDGE)
+            flat_egg(mut pic, x, y, r + 1, r + 1, EDGE)
+        } else {
+            limb(mut pic, tx, ty, tx + kit.cos(thumb) * r * 5 / 4 / 256, ty + kit.sin(thumb) * r * 5 / 4 / 256, r / 3, r / 4, kit.SKIN, skin)
+            egg(mut pic, x, y, r, r, kit.SKIN, skin)
+            if r > 12 {
+                // The lines of a hand that has worked.
+                let c: u8 = kit.tone(kit.SKIN, skin - 1)
+                line(mut pic, x - r / 2, y - r / 4, x + r / 2, y - r / 3, c)
+                line(mut pic, x - r / 2, y, x + r / 2, y - r / 8, c)
+                line(mut pic, x - way * r / 3, y - r / 2, x - way * r / 5, y + r / 2, c)
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------- 2: the gap between two beats
+
+@overflow(wrap)
+fn the_gap(mut pic: [u8], t: i32, is_calm: bool) {
+    // Late light in the lane, and everything behind the two is far away and soft.
+    sky(mut pic, 0, 0, 384, 150, kit.VIOLET, 14, 46)
+    sky(mut pic, 0, 150, 384, 138, kit.VIOLET, 46, 20)
+    for side in 0i32..2 {
+        for i in 0i32..5 {
+            let w: i32 = 34 - i * 5
+            let x: i32 = if side == 0 { i * 27 - i * i * 2 } else { 384 - i * 27 + i * i * 2 - w }
+            sky(mut pic, x, 0, w, 236 - i * 16, [kit.PINK, kit.GOLD, kit.SEA, kit.RED, kit.VIOLET][((i + side * 2) % 5).to_u64()], 26, 14)
+            for k in 0i32..5 { fill(mut pic, x + w / 4, 12 + k * 40 + i * 5, w / 2, 20 - i * 2, kit.tone(kit.GOLD, if (i + k + side) % 3 == 0 { 2 } else { 4 })) }
+        }
+    }
+    // Lamps out of focus.
+    for i in 0i32..20 {
+        let own: i32 = kit.hash(i * 5 + 31).to_i32()
+        let is_on: bool = is_calm || (own + t / 26) % 5 != 0
+        let r: i32 = 4 + own % 6
+        let x: i32 = 136 + own * 3 % 120
+        let y: i32 = 8 + own / 64 % 70
+        let hue: i32 = [kit.GOLD, kit.PINK, kit.GOLD, kit.SEA][(own / 9 % 4).to_u64()]
+        disc(mut pic, x, y, r, kit.tone(hue, if is_on { 4 } else { 2 }))
+        disc(mut pic, x - 1, y - 1, r * 2 / 3, kit.tone(hue, if is_on { 5 } else { 3 }))
+    }
+    // The empty ring between the two beats: in it there is only light.
+    let beat: i32 = clock_of(t) % (BEAT * 4)
+    let grow: i32 = if is_calm { 0 } else { kit.sin(beat * 256 / (BEAT * 4)) * 3 / 256 }
+    kit.shine(mut pic, 196, 128, 80, 3)
+    for ring in 0i32..2 {
+        let r: i32 = 29 + grow + ring * 8
+        for i in 0..24 + ring * 8 {
+            let a: i32 = i * 256 / (24 + ring * 8) + t / 5 * (1 - ring * 2)
+            disc(mut pic, 196 + kit.cos(a) * r / 256, 128 + kit.sin(a) * r / 256, 2 - ring, if ring == 0 { kit.tone(kit.SAND, 7) } else { kit.tone(kit.GOLD, 5) })
+        }
+    }
+    let blink: i32 = t + 60
+    kit.portrait(mut pic, 88, 112 + kit.sin(t * 2) / 200, 62, baban(), kit.HAPPY, 5, blink)
+    fan(mut pic, 88, 40 + kit.sin(t * 2) / 200, 62)
+    scarf(mut pic, 88, 112, 62)
+    kit.portrait(mut pic, 300, 136 + kit.sin(t * 2 + 60) / 200, 54, gauri(), kit.AMAZED, -5, t)
+    // His hand says: wait. Her stick has stopped in the air.
+    rod(mut pic, 128, 296, 176, 238, 19, 14, EDGE)
+    limb(mut pic, 128, 296, 176, 238, 18, 13, kit.SAND, 6)
+    palm(mut pic, 184, 218, 20, 3, 6, 1)
+    rod(mut pic, 286, 296, 262, 244, 14, 10, EDGE)
+    limb(mut pic, 286, 296, 262, 244, 13, 9, kit.SEA, 4)
+    let shake: i32 = if is_calm { 0 } else { kit.sin(t * 9) / 250 }
+    rod(mut pic, 268, 242 + shake, 212, 174 + shake, 4, 3, EDGE)
+    limb(mut pic, 268, 242 + shake, 212, 174 + shake, 3, 2, kit.SAND, 5)
+    flat_egg(mut pic, 262, 236, 14, 12, EDGE)
+    egg(mut pic, 262, 236, 13, 11, kit.SKIN, 4)
+    for i in 0i32..4 {
+        rod(mut pic, 251 + i * 5, 229 + i * 2, 256 + i * 5, 240 + i * 2, 3, 3, EDGE)
+        limb(mut pic, 251 + i * 5, 229 + i * 2, 256 + i * 5, 240 + i * 2, 2, 2, kit.SKIN, 5)
+    }
+}
+
+/// The fan of cloth on top of his turban.
+@overflow(wrap)
+fn fan(mut pic: [u8], x: i32, y: i32, r: i32) {
+    let foot: i32 = y + r / 8
+    cloth(mut pic, [x - r / 7 - 1, foot, x + r / 7 + 1, foot, x + r / 2 + 2, y - r / 2 - 1, x - r / 3 - 2, y - r / 2 - 1], EDGE)
+    cloth(mut pic, [x - r / 7, foot, x + r / 7, foot, x + r / 2, y - r / 2, x - r / 3, y - r / 2], kit.tone(kit.GOLD, 5))
+    for i in 0i32..6 { line(mut pic, x - r / 9 + i * r / 24, foot, x - r / 3 + i * r / 7, y - r / 2 + 1, kit.tone(kit.GOLD, 3 + i % 2)) }
+    fill(mut pic, x - r / 3, y - r / 2, r * 5 / 6, 2, kit.tone(kit.GOLD, 6))
+    flat_egg(mut pic, x, foot + r / 10, r / 6, r / 10, kit.tone(kit.RED, 4))
+    disc(mut pic, x, foot + r / 10, r / 18, kit.tone(kit.GOLD, 7))
+}
+
+/// His red scarf, in two bands over the shoulders.
+@overflow(wrap)
+fn scarf(mut pic: [u8], x: i32, y: i32, r: i32) {
+    for side in 0i32..2 {
+        let way: i32 = side * 2 - 1
+        rod(mut pic, x + way * r * 4 / 9, y + r * 9 / 8, x + way * r * 5 / 8, 300, 12, 14, EDGE)
+        limb(mut pic, x + way * r * 4 / 9, y + r * 9 / 8, x + way * r * 5 / 8, 300, 11, 13, kit.RED, 4)
+    }
+}
+
+// ------------------------------------------------------------------------------------------- 3: the hand in the rain
+
+@overflow(wrap)
+fn the_hand(mut pic: [u8], t: i32, is_calm: bool) {
+    sky(mut pic, 0, 0, 384, 288, kit.NIGHT, 10, 40)
+    // A wet lane with a few lamps, behind the rain.
+    for i in 0i32..7 {
+        let x: i32 = i * 60 - 14
+        sky(mut pic, x, 0, 50, 170 - kit.abs(i - 3) * -14, kit.NIGHT, 26 + i % 3 * 6, 14)
+        for k in 0i32..4 { fill(mut pic, x + 8 + k % 2 * 20, 10 + k / 2 * 54 + i % 3 * 8, 13, 26, if (i + k) % 3 == 0 { kit.tone(kit.GOLD, 4) } else { kit.tone(kit.NIGHT, 1) }) }
+    }
+    // A string of lamps that the wind moves.
+    for i in 0i32..13 {
+        let x: i32 = 70 + i * 26
+        let y: i32 = 12 + 26 - (i - 6) * (i - 6) * 26 / 36 + kit.sin(t + i * 20) * 2 / 256
+        let next: i32 = 12 + 26 - (i - 5) * (i - 5) * 26 / 36 + kit.sin(t + i * 20 + 20) * 2 / 256
+        line(mut pic, x, y, x + 26, next, EDGE)
+        let is_on: bool = is_calm || (i + t / 24) % 4 != 0
+        let hue: i32 = [kit.GOLD, kit.PINK, kit.SEA, kit.RED][(i % 4).to_u64()]
+        if is_on { kit.shine(mut pic, x, y + 5, 17, 2) }
+        flat_egg(mut pic, x, y + 5, 4, 5, EDGE)
+        flat_egg(mut pic, x, y + 5, 3, 4, kit.tone(hue, if is_on { 6 } else { 2 }))
+    }
+    // She sees his hand, and says nothing. She has known since June.
+    kit.portrait(mut pic, 286, 116 + kit.sin(t * 2) / 200, 66, gauri(), kit.SAD, -7, t)
+    for i in 0i32..5 {
+        // Wet hair on her forehead.
+        line(mut pic, 258 + i * 9, 68 + i % 2 * 4, 254 + i * 9, 88 + i * 3 % 8, kit.tone(kit.NIGHT, 0))
+    }
+    // Her sticks are up already.
+    for side in 0i32..2 {
+        let x: i32 = 246 + side * 92
+        let lift: i32 = kit.sin(t * 6 + side * 128) * 7 / 256
+        rod(mut pic, x + 6, 300, x, 236 - lift, 13, 10, EDGE)
+        limb(mut pic, x + 6, 300, x, 236 - lift, 12, 9, kit.SEA, 4)
+        rod(mut pic, x, 232 - lift, x - 26, 184 - lift * 2, 4, 3, EDGE)
+        limb(mut pic, x, 232 - lift, x - 26, 184 - lift * 2, 3, 2, kit.SAND, 5)
+        flat_egg(mut pic, x, 230 - lift, 12, 11, EDGE)
+        egg(mut pic, x, 230 - lift, 11, 10, kit.SKIN, 4)
+        for i in 0i32..3 { limb(mut pic, x - 9 + i * 6, 224 - lift, x - 7 + i * 6, 234 - lift, 2, 2, kit.SKIN, 5) }
+    }
+    // The dhol from its end, as big as a wheel.
+    flat_egg(mut pic, 116, 282, 104, 96, EDGE)
+    egg(mut pic, 116, 282, 102, 94, kit.RED, 3)
+    for i in 0i32..22 {
+        let a: i32 = 128 + i * 6
+        line(mut pic, 116 + kit.cos(a) * 101 / 256, 282 + kit.sin(a) * 93 / 256, 116 + kit.cos(a + 5) * 88 / 256, 282 + kit.sin(a + 5) * 80 / 256, kit.tone(kit.SAND, 6))
+    }
+    flat_egg(mut pic, 116, 282, 87, 79, kit.tone(kit.GOLD, 2))
+    egg(mut pic, 116, 282, 84, 76, kit.SAND, 5)
+    flat_egg(mut pic, 116, 288, 30, 26, kit.tone(kit.WOOD, 2))
+    // Drops jump on the skin.
+    for i in 0i32..11 {
+        let age: i32 = (t + i * 7) % 26
+        let own: i32 = kit.hash((t + i * 7) / 26 * 5 + i).to_i32()
+        let x: i32 = 50 + own % 130
+        let y: i32 = 226 + own / 200 % 50
+        if age < 12 && !is_calm {
+            fill(mut pic, x - age / 2, y - age + age * age / 10, 2, 2, kit.tone(kit.NIGHT, 7))
+            fill(mut pic, x + age / 2, y - age + age * age / 10, 2, 2, kit.tone(kit.NIGHT, 7))
+        }
+    }
+    // His arm comes from the left, and the fingers let go.
+    let tremble: i32 = if is_calm { 0 } else { kit.sin(t * 13) * 2 / 256 }
+    kit.rod(mut pic, -20, 84, 62, 132, 28, 22, EDGE)
+    kit.limb(mut pic, -20, 84, 62, 132, 27, 21, kit.SAND, 5)
+    line(mut pic, 10, 76, 34, 122, kit.tone(kit.SAND, 3))
+    line(mut pic, 30, 88, 48, 134, kit.tone(kit.SAND, 3))
+    rod(mut pic, 60, 130, 104, 158 + tremble, 15, 11, EDGE)
+    limb(mut pic, 60, 130, 104, 158 + tremble, 14, 10, kit.SKIN, 3)
+    let hx: i32 = 116
+    let hy: i32 = 166 + tremble
+    // The stick has slipped out and turns in the air.
+    let fall: i32 = kit.min(t, 200) * 40 / 200
+    let angle: i32 = 24 + fall
+    let sx: i32 = 156 + fall / 3
+    let sy: i32 = 186 + fall / 2
+    rod(mut pic, sx - kit.cos(angle) * 34 / 256, sy - kit.sin(angle) * 34 / 256, sx + kit.cos(angle) * 34 / 256, sy + kit.sin(angle) * 34 / 256, 6, 5, EDGE)
+    limb(mut pic, sx - kit.cos(angle) * 34 / 256, sy - kit.sin(angle) * 34 / 256, sx + kit.cos(angle) * 34 / 256, sy + kit.sin(angle) * 34 / 256, 5, 4, kit.WOOD, 5)
+    for i in 0i32..4 {
+        let to_x: i32 = hx + 22 + i * 3
+        let to_y: i32 = hy - 6 + i * 11
+        rod(mut pic, hx + 4, hy - 7 + i * 6, to_x, to_y, 5, 4, EDGE)
+        rod(mut pic, to_x, to_y, to_x + 7 - i, to_y + 12, 4, 4, EDGE)
+    }
+    flat_egg(mut pic, hx, hy, 17, 16, EDGE)
+    egg(mut pic, hx, hy, 16, 15, kit.SKIN, 3)
+    for i in 0i32..4 {
+        let to_x: i32 = hx + 22 + i * 3
+        let to_y: i32 = hy - 6 + i * 11
+        limb(mut pic, hx + 4, hy - 7 + i * 6, to_x, to_y, 4, 3, kit.SKIN, 4)
+        limb(mut pic, to_x, to_y, to_x + 7 - i, to_y + 12, 3, 3, kit.SKIN, 4)
+        disc(mut pic, to_x, to_y, 1, kit.tone(kit.SKIN, 2))
+    }
+    // The veins of an old hand.
+    line(mut pic, hx - 12, hy - 4, hx + 4, hy - 7, kit.tone(kit.SKIN, 2))
+    line(mut pic, hx - 11, hy + 2, hx + 5, hy + 2, kit.tone(kit.SKIN, 2))
+    for i in 0i32..150 {
+        let own: i32 = kit.hash(i * 3 + 11).to_i32()
+        let y: i32 = (own / 4 + t * (if is_calm { 3 } else { 11 + own % 4 })) % 330 - 30
+        let x: i32 = kit.around(own * 7 - y / 3, 430) - 10
+        let long: i32 = 12 + own % 12
+        line(mut pic, x, y, x - long / 3, y + long, kit.tone(kit.NIGHT, if i % 3 == 0 { 7 } else { 5 }))
+    }
+}
+
+// ------------------------------------------------------------------------------------- 4: the street, from a room of the ward
+
+@overflow(wrap)
+fn from_the_ward(mut pic: [u8], t: i32) {
+    let now: i32 = t * 76
+    // Outside: the night, the houses on the other side, and three hundred people without a sound.
+    sky(mut pic, 60, 20, 268, 100, kit.BLUE, 2, 26)
+    for i in 0i32..20 { dot(mut pic, 64 + (kit.hash(i + 11) % 256).to_i32(), 24 + (kit.hash(i + 41) % 50).to_i32(), kit.tone(kit.SAND, 5)) }
+    half_moon(mut pic, 112, 44)
+    for i in 0i32..8 {
+        let own: i32 = kit.hash(i * 3 + 8).to_i32()
+        let high: i32 = 40 + own % 34
+        fill(mut pic, 56 + i * 36, 146 - high, 36, high, kit.tone(kit.VIOLET, 1 + i % 2))
+        fill(mut pic, 56 + i * 36, 146 - high, 36, 2, kit.tone(kit.VIOLET, 3))
+        for k in 0i32..6 { if kit.hash(own + k) % 3 == 0 { fill(mut pic, 62 + i * 36 + k % 3 * 9, 153 - high + k / 3 * 14, 5, 8, kit.tone(kit.GOLD, 4)) } }
+    }
+    sky(mut pic, 60, 144, 268, 72, kit.NIGHT, 20, 34)
+    for i in 0i32..3 {
+        let x: i32 = 92 + i * 96
+        for y in 92i32..190 {
+            let wide: i32 = 2 + (y - 92) / 3
+            for px in x - wide..x + wide { if (px + y) & 1 == 0 { pic[(y * 384 + px).to_u64()] = kit.lighter(pic[(y * 384 + px).to_u64()]) } }
+        }
+        fill(mut pic, x - 1, 88, 3, 104, kit.tone(kit.NIGHT, 0))
+        fill(mut pic, x - 5, 88, 11, 3, 'z')
+    }
+    for i in 0i32..7 { walker(mut pic, 70 + i * 42, 184, 44, kit.hash(i * 3 + 60).to_i32(), now, true) }
+    for i in 0i32..4 { walker(mut pic, 74 + i * 36 + (if i > 1 { 104 } else { 0 }), 206, 58, kit.hash(i * 5 + 71).to_i32(), now, true) }
+    walker(mut pic, 172, 208, 74, -1, now, false)
+    walker(mut pic, 216, 208, 65, -2, now, false)
+    // The room: a dark wall, and the frame of the window.
+    sky(mut pic, 0, 0, 60, 288, kit.NIGHT, 14, 8)
+    sky(mut pic, 324, 0, 60, 288, kit.NIGHT, 10, 6)
+    sky(mut pic, 60, 0, 264, 20, kit.NIGHT, 14, 10)
+    sky(mut pic, 60, 216, 264, 72, kit.NIGHT, 16, 6)
+    let frame: u8 = kit.tone(kit.NIGHT, 4)
+    fill(mut pic, 54, 14, 276, 6, frame)
+    fill(mut pic, 54, 14, 6, 204, frame)
+    fill(mut pic, 324, 14, 6, 204, kit.tone(kit.NIGHT, 3))
+    fill(mut pic, 138, 20, 4, 196, kit.tone(kit.NIGHT, 3))
+    fill(mut pic, 242, 20, 4, 196, kit.tone(kit.NIGHT, 3))
+    fill(mut pic, 60, 74, 264, 4, kit.tone(kit.NIGHT, 3))
+    fill(mut pic, 46, 214, 292, 9, kit.tone(kit.NIGHT, 5))
+    fill(mut pic, 46, 223, 292, 3, kit.tone(kit.NIGHT, 2))
+    // Curtains that breathe.
+    for side in 0i32..2 {
+        for k in 0i32..7 {
+            let x: i32 = if side == 0 { 36 + k * 6 } else { 342 - k * 6 }
+            let blow: i32 = kit.sin(t + k * 30 + side * 90) * 4 / 256
+            rod(mut pic, x, 8, x + blow, 212, 4, 4, kit.tone(kit.SEA, if k % 2 == 0 { 2 } else { 1 }))
+        }
+    }
+    // A clay lamp on the sill, and a glass of water.
+    let flicker: i32 = kit.sin(t * 7) / 200
+    flat_egg(mut pic, 306, 211, 11, 5, EDGE)
+    egg(mut pic, 306, 211, 10, 4, kit.WOOD, 4)
+    flat_egg(mut pic, 306, 201 - flicker, 3, 6, kit.tone(kit.GOLD, 6))
+    flat_egg(mut pic, 306, 203, 1, 3, 'W')
+    // The child: a hand on the glass, a bandage around the head. And somebody in white beside it.
+    child(mut pic, 92, 200, t)
+    nurse(mut pic, 268, 172, t)
+    // The end of a bed.
+    for i in 0i32..3 { limb(mut pic, 152 + i * 22, 256, 152 + i * 22, 290, 2, 2, kit.STONE, 4) }
+    limb(mut pic, 142, 256, 206, 256, 3, 3, kit.STONE, 5)
+}
+
+@overflow(wrap)
+fn child(mut pic: [u8], x: i32, y: i32, t: i32) {
+    let breath: i32 = kit.sin(t * 2) * 2 / 256
+    let beat: i32 = t * 76 % BEAT
+    // One finger taps the beat of the feet on the glass.
+    let tap: i32 = if beat < 500 { 0 } else { 3 }
+    cloth(mut pic, [x - 34, y + 40, x + 34, y + 40, x + 44, 290, x - 44, 290], EDGE)
+    rod(mut pic, x - 22, y + 40 + breath, x + 22, y + 40 + breath, 14, 14, EDGE)
+    cloth(mut pic, [x - 32, y + 42, x + 32, y + 42, x + 42, 290, x - 42, 290], kit.tone(kit.SEA, 3))
+    limb(mut pic, x - 22, y + 40 + breath, x + 22, y + 40 + breath, 13, 13, kit.SEA, 4)
+    for i in 0i32..6 { line(mut pic, x - 30 + i * 12, y + 44, x - 38 + i * 15, 288, kit.tone(kit.SEA, 5)) }
+    rod(mut pic, x + 28, y + 46, x + 46, y - 4, 11, 8, EDGE)
+    limb(mut pic, x + 28, y + 46, x + 40, y + 14, 10, 8, kit.SEA, 4)
+    limb(mut pic, x + 40, y + 14, x + 46, y - 4, 7, 6, kit.SKIN, 4)
+    palm(mut pic, x + 48, y - 14, 10, 4, 4, -1)
+    rod(mut pic, x + 44, y - 22, x + 43 - tap, y - 36 - tap, 3, 3, EDGE)
+    limb(mut pic, x + 44, y - 22, x + 43 - tap, y - 36 - tap, 2, 2, kit.SKIN, 5)
+    rod(mut pic, x, y + 16, x, y + 32, 9, 10, EDGE)
+    limb(mut pic, x, y + 16, x, y + 32, 8, 9, kit.SKIN, 3)
+    flat_egg(mut pic, x - 25, y + 4, 5, 8, EDGE)
+    flat_egg(mut pic, x + 25, y + 4, 5, 8, EDGE)
+    egg(mut pic, x - 25, y + 4, 4, 7, kit.SKIN, 4)
+    egg(mut pic, x + 25, y + 4, 4, 7, kit.SKIN, 4)
+    flat_egg(mut pic, x, y, 27, 29, EDGE)
+    egg(mut pic, x, y, 26, 28, kit.NIGHT, 1)
+    for i in 0i32..7 { line(mut pic, x - 16 + i * 5, y + 12, x - 14 + i * 5, y + 24, kit.tone(kit.NIGHT, if i < 3 { 3 } else { 0 })) }
+    for i in 0i32..9 { span(mut pic, x - 26 + i / 5, x + 26 - i / 5, y - 11 + i, kit.tone(kit.SAND, if i % 4 == 3 { 5 } else { 7 - i / 6 })) }
+}
+
+@overflow(wrap)
+fn nurse(mut pic: [u8], x: i32, y: i32, t: i32) {
+    let breath: i32 = kit.sin(t * 2 + 80) * 2 / 256
+    cloth(mut pic, [x - 42, y + 50, x + 42, y + 50, x + 54, 290, x - 54, 290], EDGE)
+    rod(mut pic, x - 28, y + 50 + breath, x + 28, y + 50 + breath, 16, 16, EDGE)
+    cloth(mut pic, [x - 40, y + 52, x + 40, y + 52, x + 52, 290, x - 52, 290], kit.tone(kit.STONE, 5))
+    limb(mut pic, x - 28, y + 50 + breath, x + 28, y + 50 + breath, 15, 15, kit.STONE, 6)
+    cloth(mut pic, [x + 12, y + 44, x + 42, y + 52, x + 52, 290, x + 22, 290], kit.tone(kit.STONE, 4))
+    line(mut pic, x, y + 60, x - 3, 288, kit.tone(kit.STONE, 4))
+    rod(mut pic, x, y + 18, x, y + 40, 10, 11, EDGE)
+    limb(mut pic, x, y + 18, x, y + 40, 9, 10, kit.SKIN, 3)
+    flat_egg(mut pic, x - 25, y + 6, 5, 8, EDGE)
+    egg(mut pic, x - 25, y + 6, 4, 7, kit.SKIN, 4)
+    flat_egg(mut pic, x + 25, y + 6, 5, 8, EDGE)
+    egg(mut pic, x + 25, y + 6, 4, 7, kit.SKIN, 3)
+    flat_egg(mut pic, x, y, 27, 30, EDGE)
+    egg(mut pic, x, y, 26, 29, kit.NIGHT, 1)
+    flat_egg(mut pic, x, y + 14, 15, 12, EDGE)
+    egg(mut pic, x, y + 14, 14, 11, kit.NIGHT, 2)
+    cloth(mut pic, [x - 21, y - 32, x + 21, y - 32, x + 25, y - 13, x - 25, y - 13], EDGE)
+    cloth(mut pic, [x - 19, y - 30, x + 19, y - 30, x + 23, y - 15, x - 23, y - 15], kit.tone(kit.SAND, 7))
+    cloth(mut pic, [x + 6, y - 30, x + 19, y - 30, x + 23, y - 15, x + 8, y - 15], kit.tone(kit.SAND, 5))
+}
+
+// ------------------------------------------------------------------------------------------- 5: he hears it from outside
+
+@overflow(wrap)
+fn from_outside(mut pic: [u8], t: i32, is_calm: bool) {
+    let now: i32 = clock_of(t)
+    sky(mut pic, 0, 0, 384, 96, kit.BLUE, 2, 30)
+    sky(mut pic, 0, 96, 384, 22, kit.VIOLET, 28, 52)
+    sky(mut pic, 0, 112, 384, 25, kit.PINK, 44, 90)
+    for i in 0i32..60 { dot(mut pic, (kit.hash(i * 5 + 1) % 384).to_i32(), (kit.hash(i * 5 + 2) % 100).to_i32(), if (t / 16 + i) % 9 == 0 && !is_calm { 'W' } else { kit.tone(kit.SAND, 4 + i % 3) }) }
+    disc(mut pic, 330, 36, 23, kit.tone(kit.VIOLET, 2))
+    disc(mut pic, 330, 36, 18, kit.tone(kit.SAND, 7))
+    disc(mut pic, 328, 34, 15, 'l')
+    disc(mut pic, 324, 41, 4, kit.tone(kit.SAND, 6))
+    disc(mut pic, 335, 30, 3, kit.tone(kit.SAND, 6))
+    disc(mut pic, 336, 43, 2, kit.tone(kit.SAND, 6))
+    fireworks(mut pic, 0, t, is_calm)
+    // The sea, with the path of the moon in it, and the hill with its lights.
+    sky(mut pic, 0, 136, 384, 30, kit.VIOLET, 44, 26)
+    sky(mut pic, 0, 166, 384, 44, kit.SEA, 30, 12)
+    // The evening is still in the water near the sky.
+    for i in 0i32..60 {
+        let own: i32 = kit.hash(i * 11 + 40).to_i32()
+        let y: i32 = 137 + i / 2
+        fill(mut pic, (own % 384 + kit.sin(t * 2 + own) * 4 / 256), y, 6 + own / 16 % 8, 1, kit.tone(if i < 26 { kit.PINK } else { kit.SEA }, if i < 26 { 6 - i / 9 } else { 4 }))
+    }
+    for i in 0i32..70 {
+        let own: i32 = kit.hash(i * 3 + 700).to_i32()
+        let y: i32 = 138 + own % 68
+        fill(mut pic, (own / 5 + kit.sin(t * 2 + own) * 4 / 256) % 384, y, 4 + (y - 130) / 14, 1, kit.tone(kit.SEA, 3 + own % 2))
+    }
+    for y in 137i32..208 {
+        if (y + t / 14) % 3 != 0 {
+            let wide: i32 = 3 + (y - 136) / 7 + kit.abs(kit.sin(y * 9 + t * 2)) * 8 / 256
+            let x: i32 = 330 + kit.sin(y * 23 + t * 3) * 5 / 256
+            span(mut pic, x - wide, x + wide, y, kit.tone(kit.SAND, 5 + y % 2))
+        }
+    }
+    for x in 196i32..300 {
+        let high: i32 = 16 - (x - 250) * (x - 250) / 190 + kit.sin(x * 7) / 128
+        if high > 0 { fill(mut pic, x, 137 - high, 1, high, kit.tone(kit.VIOLET, 1)) }
+        if x % 5 == 0 && high > 3 { fill(mut pic, x, 137 - high * 2 / 3 + x % 3, 2, 2, kit.tone(kit.GOLD, 5)) }
+    }
+    // Far out they carry the canopy into the water.
+    sky(mut pic, 0, 208, 384, 80, kit.WOOD, 46, 18)
+    // Wet sand holds the sky and the lamps.
+    for i in 0i32..90 {
+        let own: i32 = kit.hash(i * 13 + 9).to_i32()
+        let y: i32 = 214 + own % 40
+        fill(mut pic, own / 64 % 384, y, 4 + own / 8 % 14, 1, kit.tone(if i % 3 == 0 { kit.PINK } else { kit.VIOLET }, 4 - (y - 214) / 16))
+    }
+    for x in 0i32..96 {
+        let bend: i32 = kit.sin(x * 14 + t) * 2 / 256 + kit.sin(t * 2) * 2 / 256
+        fill(mut pic, x * 4, 207 + bend, 4, 2, kit.tone(kit.SAND, 7))
+        fill(mut pic, x * 4, 210 + bend, 4, 2, kit.tone(kit.SEA, 5))
+    }
+    going_in(mut pic, 262, 166 + kit.sin(t * 2) / 200, 18, t)
+    // People at the edge of the water, dark, with their hands folded or lamps in them.
+    for i in 0i32..9 {
+        let px: i32 = 312 + i * 10 + i % 3 * 2
+        let py: i32 = 214 + i * 7 % 5 * 3
+        let c: u8 = kit.tone(kit.VIOLET, 0)
+        for k in 0i32..3 { fill(mut pic, px - 2 + k, py + 3 + k * 5, 4 - k, 4, kit.tone(kit.PINK, 4 - k)) }
+        rod(mut pic, px, py - 14, px, py - 2, 3, 4, c)
+        disc(mut pic, px, py - 20, 3, c)
+        line(mut pic, px - 3, py - 22, px + 2, py - 23, kit.tone(kit.GOLD, 4))
+        if i % 3 == 1 { diya(mut pic, px - 5, py - 12, t + i) }
+    }
+    diya(mut pic, 208, 222, t)
+    diya(mut pic, 368, 252, t)
+    diya(mut pic, 236, 278, t)
+    // The group plays without him, and she leads it.
+    let walk: i32 = now / 28
+    let beat: i32 = now % BEAT * 256 / BEAT
+    let up: i32 = if beat < 30 { 0 } else { kit.min((beat - 30) * 2, 240) }
+    for k in 0i32..3 { drummer(mut pic, 222 + k * 64, 254 - k % 2 * 8, 54, who_is(GROUP + k), Stand { drum: DHOL, left: up / 3, right: up, walk: walk + k * 80, mood: SMILES, look: 0, sway: 0 }) }
+    drummer(mut pic, 344, 278, 66, who_is(NANDU), Stand { drum: TASHA, left: up, right: 240 - up, walk, mood: SMILES, look: -1, sway: 0 })
+    kit.shadow(mut pic, 264, 278, 26, 5)
+    drummer(mut pic, 264, 278, 84, who_is(GAURI), Stand { drum: DHOL, left: up, right: 60, walk: walk + 128, mood: SMILES, look: -1, sway: 0 })
+    // He stands beside it with closed eyes.
+    let nod: i32 = if is_calm { 0 } else { kit.sin(now * 256 / (BEAT * 2)) * 2 / 256 }
+    // The eyes stay closed: the portrait shuts them for a few steps of its own time, and there it stays.
+    kit.portrait(mut pic, 104, 142 + nod, 82, baban(), kit.HAPPY, 3, 185)
+    fan(mut pic, 104, 46 + nod, 82)
+    scarf(mut pic, 104, 142, 82)
+    // One tear, which has the light of the moon.
+    let tear: i32 = kit.min(t / 5, 26)
+    fill(mut pic, 151, 160 + nod + tear, 2, 4, kit.tone(kit.BLUE, 7))
+    fill(mut pic, 151, 156 + nod, 1, tear + 4, kit.tone(kit.SKIN, 5))
+    // His hand lies on his heart, and one finger still plays.
+    let tap: i32 = if beat < 60 { 0 } else { 2 }
+    rod(mut pic, 14, 296, 84, 272, 20, 15, EDGE)
+    limb(mut pic, 14, 296, 84, 272, 19, 14, kit.SAND, 6)
+    for pass in 0i32..2 {
+        for i in 0i32..4 {
+            let to_y: i32 = 254 + i * 7 - (if i == 0 { tap } else { 0 })
+            if pass == 0 { rod(mut pic, 104, 256 + i * 6, 134 - kit.abs(i - 1) * 4, to_y, 5, 5, EDGE) } else {
+                limb(mut pic, 104, 256 + i * 6, 134 - kit.abs(i - 1) * 4, to_y, 4, 4, kit.SKIN, 4)
+                fill(mut pic, 133 - kit.abs(i - 1) * 4, to_y - 2, 3, 3, kit.tone(kit.SKIN, 6))
+            }
+        }
+        if pass == 0 { flat_egg(mut pic, 98, 266, 17, 15, EDGE) } else { egg(mut pic, 98, 266, 16, 14, kit.SKIN, 3) }
+    }
+    line(mut pic, 90, 260, 106, 258, kit.tone(kit.SKIN, 2))
+    line(mut pic, 90, 267, 106, 267, kit.tone(kit.SKIN, 2))
+}

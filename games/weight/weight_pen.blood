@@ -1,0 +1,294 @@
+// A pen for faces, hands and other soft things: smooth shapes through a few points, and light and shadow that stay on the
+// thing they fall on.
+//
+// A pen stands at a place of the picture and has a size. Its points are in hundredths of that size, so the same face can
+// be small at the counter and big in the story. `way` -1 draws everything the other way round, and `turn` tilts it. The
+// light still comes from the left. With `edge` 1 every shape becomes one dot bigger and dark: paint everything once like
+// this and then once more in its colours, and it stands out from the ground.
+
+namespace weight
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Pen {
+    x: i32
+    y: i32
+    size: i32
+    way: i32
+    /// How far it is tilted, in 1/256 of a turn, clockwise.
+    turn: i32
+    edge: i32
+}
+
+fn pen(x: i32, y: i32, size: i32, way: i32) -> Pen { Pen { x, y, size, way, turn: 0, edge: 0 } }
+
+/// The same pen for the dark edge.
+fn Pen.dark(p: Pen) -> Pen { Pen { x: p.x, y: p.y, size: p.size, way: p.way, turn: p.turn, edge: 1 } }
+
+@overflow(wrap)
+fn Pen.tilted(p: Pen, turn: i32) -> Pen { Pen { x: p.x, y: p.y, size: p.size, way: p.way, turn: p.turn + turn, edge: p.edge } }
+
+/// A pen at another place of this one, with a size in hundredths.
+@overflow(wrap)
+@inline(never) fn Pen.at(p: Pen, u: i32, v: i32, size: i32) -> Pen {
+    Pen { x: p.px(u, v), y: p.py(u, v), size: p.size * size / 100, way: p.way, turn: p.turn, edge: p.edge }
+}
+
+/// Where a point lies in the picture.
+@overflow(wrap)
+@inline(never) fn Pen.px(p: Pen, u: i32, v: i32) -> i32 {
+    let along: i32 = if p.turn == 0 { u * 256 } else { u * kit.cos(p.turn) - v * kit.sin(p.turn) }
+    p.x + (along * p.size / 100 * p.way + 128) / 256
+}
+
+@overflow(wrap)
+@inline(never) fn Pen.py(p: Pen, u: i32, v: i32) -> i32 {
+    let along: i32 = if p.turn == 0 { v * 256 } else { u * kit.sin(p.turn) + v * kit.cos(p.turn) }
+    p.y + (along * p.size / 100 + 128) / 256
+}
+
+/// So many hundredths in dots.
+@overflow(wrap)
+fn Pen.long(p: Pen, n: i32) -> i32 { (n * p.size + 50) / 100 }
+
+// ------------------------------------------------------------------------------------------------------------------ Shapes
+
+/// The most corners of a shape after its curves are cut into pieces.
+const CORNERS: i32 = 96
+
+/// Fills everything between the corners. `hue` below 0 paints in the colour `c`, with 1 as `more` one dot further to all
+/// four sides. Otherwise only what is painted in this hue already gets `by` shades lighter or darker: light and shadow.
+@overflow(wrap)
+@inline(never) fn sweep(mut pic: [u8], at: [i32; 192], corners: i32, c: u8, more: i32, hue: i32, by: i32) {
+    // Walks along every side once, and writes down where it crosses each row: up to eight places in a row.
+    let cuts: [i32; 2304] = [0; 2304]
+    let many: [u8; 288] = [0; 288]
+    let first: i32 = kit.DOTS_HIGH
+    let last: i32 = -1
+    let x0: i32 = at[(corners * 2 - 2).to_u64()]
+    let y0: i32 = at[(corners * 2 - 1).to_u64()]
+    for i in 0..corners {
+        let x1: i32 = at[(i * 2).to_u64()]
+        let y1: i32 = at[(i * 2 + 1).to_u64()]
+        if y0 != y1 {
+            let top: i32 = kit.min(y0, y1)
+            let from: i32 = kit.max(top, 0)
+            let to: i32 = kit.min(kit.max(y0, y1), kit.DOTS_HIGH)
+            let slope: i32 = (x1 - x0) * 65536 / (y1 - y0)
+            let x: i32 = (if y0 < y1 { x0 } else { x1 }) * 65536 + 32768 + slope * (from - top)
+            for row in from..to {
+                let r: u64 = row.to_u64()
+                let n: u64 = many[r].to_u64()
+                if n < 8 {
+                    // Sorted from left to right.
+                    let cut: i32 = x >> 16
+                    let k: u64 = r * 8 + n
+                    while k > r * 8 && cuts[k - 1] > cut {
+                        cuts[k] = cuts[k - 1]
+                        k -= 1
+                    }
+                    cuts[k] = cut
+                    many[r] += 1
+                }
+                x += slope
+            }
+            first = kit.min(first, from)
+            last = kit.max(last, to - 1)
+        }
+        x0 = x1
+        y0 = y1
+    }
+    let low: u8 = if hue < 0 { 0 } else { kit.tone(hue, 0) }
+    for row in first..last + 1 {
+        let r: u64 = row.to_u64()
+        let k: u64 = 0
+        while k + 1 < many[r].to_u64() {
+            let left: i32 = cuts[r * 8 + k]
+            let right: i32 = cuts[r * 8 + k + 1]
+            if hue < 0 {
+                kit.fill(mut pic, left - more, row, right - left + 1 + more * 2, 1, c)
+                if more > 0 {
+                    kit.fill(mut pic, left, row - 1, right - left + 1, 1, c)
+                    kit.fill(mut pic, left, row + 1, right - left + 1, 1, c)
+                }
+            } else {
+                let from: i32 = kit.max(left, 0)
+                let to: i32 = kit.min(right + 1, kit.DOTS_WIDE)
+                for i in (row * kit.DOTS_WIDE + from).to_u64()..(row * kit.DOTS_WIDE + kit.max(to, from)).to_u64() {
+                    let was: u8 = pic[i]
+                    if was >= low && was - low < 8 { pic[i] = low + kit.clamp((was - low).to_i32() + by, 0, 7).to_u8() }
+                }
+            }
+            k += 2
+        }
+    }
+}
+
+/// Light or shadow over everything between the corners, all in dots: a beam of the sun with dust in it. With `is_thin` only
+/// every second dot changes, so one sees through it.
+@overflow(wrap)
+@inline(never) fn haze(mut pic: [u8], at: [i32; 8], by: i32, is_thin: bool) {
+    let first: i32 = kit.max(kit.min(kit.min(at[1], at[3]), kit.min(at[5], at[7])), 0)
+    let last: i32 = kit.min(kit.max(kit.max(at[1], at[3]), kit.max(at[5], at[7])), kit.DOTS_HIGH)
+    for row in first..last {
+        let left: i32 = kit.DOTS_WIDE
+        let right: i32 = 0
+        for i in 0u64..4 {
+            let j: u64 = (i + 1) & 3
+            let (x0, y0, x1, y1): (i32, i32, i32, i32) = (at[i * 2], at[i * 2 + 1], at[j * 2], at[j * 2 + 1])
+            if (y0 <= row && y1 > row) || (y1 <= row && y0 > row) {
+                let cut: i32 = x0 + (x1 - x0) * (row - y0) / (y1 - y0)
+                left = kit.min(left, cut)
+                right = kit.max(right, cut)
+            }
+        }
+        for col in kit.max(left, 0)..kit.min(right, kit.DOTS_WIDE) {
+            // Soft at both sides.
+            let is_side: bool = col - left < 5 || right - col < 5
+            if (is_thin || is_side) && (row + col) & 1 == 1 { continue }
+            let i: u64 = (row * kit.DOTS_WIDE + col).to_u64()
+            if pic[i] >= 128 { pic[i] = kit.shaded(pic[i], by) }
+        }
+    }
+}
+
+/// The corners of a shape in the picture. When it is `soft`, a curve goes through all of them.
+@overflow(wrap)
+@inline(never) fn Pen.corners(p: Pen, points: [i32], soft: bool, mut at: [i32; 192]) -> i32 {
+    let n: i32 = (points.len() / 2).to_i32()
+    let pieces: i32 = if !soft { 1 } else { if n <= 12 && p.size > 30 { 6 } else { 4 } }
+    let count: i32 = 0
+    for i in 0..n {
+        let a: u64 = (kit.around(i - 1, n) * 2).to_u64()
+        let b: u64 = (i * 2).to_u64()
+        let c: u64 = (kit.around(i + 1, n) * 2).to_u64()
+        let d: u64 = (kit.around(i + 2, n) * 2).to_u64()
+        for t in 0..pieces {
+            if count < CORNERS {
+                let u: i32 = points[b]
+                let v: i32 = points[b + 1]
+                if soft && t > 0 {
+                    u = curve(points[a], points[b], points[c], points[d], t, pieces)
+                    v = curve(points[a + 1], points[b + 1], points[c + 1], points[d + 1], t, pieces)
+                } else {
+                    u *= 16
+                    v *= 16
+                }
+                // In sixteenths, so that small faces keep their form.
+                let along: i32 = if p.turn == 0 { u * 256 } else { u * kit.cos(p.turn) - v * kit.sin(p.turn) }
+                let down: i32 = if p.turn == 0 { v * 256 } else { u * kit.sin(p.turn) + v * kit.cos(p.turn) }
+                at[(count * 2).to_u64()] = p.x + (along / 16 * p.size / 100 * p.way + 128) / 256
+                at[(count * 2 + 1).to_u64()] = p.y + (down / 16 * p.size / 100 + 128) / 256
+                count += 1
+            }
+        }
+    }
+    count
+}
+
+/// A place on the curve from `b` to `c`, in sixteenths, `t` of `all` pieces after `b`.
+@overflow(wrap)
+fn curve(a: i32, b: i32, c: i32, d: i32, t: i32, all: i32) -> i32 {
+    let s: i32 = t * 64 / all
+    let straight: i32 = 2 * b * 4096
+    let one: i32 = (c - a) * s * 64
+    let two: i32 = (2 * a - 5 * b + 4 * c - d) * s * s
+    let three: i32 = (3 * b - a - 3 * c + d) * s * s / 64 * s
+    (straight + one + two + three) / 512
+}
+
+fn Pen.fill_in(p: Pen, mut pic: [u8], points: [i32], soft: bool, c: u8) {
+    let at: [i32; 192] = [0; 192]
+    let count: i32 = p.corners(points, soft, mut at)
+    sweep(mut pic, at, count, if p.edge == 1 { 'k' } else { c }, p.edge, -1, 0)
+}
+
+/// A smooth shape through some points, at most 16.
+@inline(never) fn Pen.blob(p: Pen, mut pic: [u8], points: [i32], c: u8) { p.fill_in(mut pic, points, true, c) }
+
+/// The same with straight sides.
+@inline(never) fn Pen.cut(p: Pen, mut pic: [u8], points: [i32], c: u8) { p.fill_in(mut pic, points, false, c) }
+
+/// Light or shadow in a smooth shape, but only on what is painted in `hue`.
+@inline(never) fn Pen.light(p: Pen, mut pic: [u8], points: [i32], hue: i32, by: i32) {
+    if p.edge == 1 { return }
+    let at: [i32; 192] = [0; 192]
+    let count: i32 = p.corners(points, true, mut at)
+    sweep(mut pic, at, count, 0, 0, hue, by)
+}
+
+/// An egg with light on it.
+@overflow(wrap)
+@inline(never) fn Pen.oval(p: Pen, mut pic: [u8], u: i32, v: i32, ru: i32, rv: i32, hue: i32, mid: i32) {
+    let rx: i32 = kit.max(p.long(ru), 1)
+    let ry: i32 = kit.max(p.long(rv), 1)
+    if p.edge == 1 { flat_egg(mut pic, p.px(u, v), p.py(u, v), rx + 1, ry + 1, 'k') } else { kit.egg(mut pic, p.px(u, v), p.py(u, v), rx, ry, hue, mid) }
+}
+
+/// An egg all in one colour.
+@overflow(wrap)
+@inline(never) fn Pen.spot(p: Pen, mut pic: [u8], u: i32, v: i32, ru: i32, rv: i32, c: u8) {
+    let more: i32 = p.edge
+    flat_egg(mut pic, p.px(u, v), p.py(u, v), p.long(ru) + more, p.long(rv) + more, if more == 1 { 'k' } else { c })
+}
+
+/// A bar with round ends, with light on it.
+@overflow(wrap)
+@inline(never) fn Pen.limb(p: Pen, mut pic: [u8], u0: i32, v0: i32, u1: i32, v1: i32, r0: i32, r1: i32, hue: i32, mid: i32) {
+    let from: i32 = kit.max(p.long(r0), 1)
+    let to: i32 = kit.max(p.long(r1), 1)
+    if p.edge == 1 {
+        kit.rod(mut pic, p.px(u0, v0), p.py(u0, v0), p.px(u1, v1), p.py(u1, v1), from + 1, to + 1, 'k')
+    } else {
+        kit.limb(mut pic, p.px(u0, v0), p.py(u0, v0), p.px(u1, v1), p.py(u1, v1), from, to, hue, mid)
+    }
+}
+
+/// A stroke in one colour. With a width of 0 it is one dot wide. It has no edge of its own.
+@inline(never) fn Pen.line(p: Pen, mut pic: [u8], u0: i32, v0: i32, u1: i32, v1: i32, wide: i32, c: u8) {
+    if p.edge == 1 { return }
+    let r: i32 = p.long(wide) / 2
+    if p.long(wide) < 2 {
+        kit.line(mut pic, p.px(u0, v0), p.py(u0, v0), p.px(u1, v1), p.py(u1, v1), c)
+    } else {
+        kit.rod(mut pic, p.px(u0, v0), p.py(u0, v0), p.px(u1, v1), p.py(u1, v1), r, r, c)
+    }
+}
+
+/// A thick line of any length. kit.rod ends too early when it is very long.
+@overflow(wrap)
+@inline(never) fn stroke(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, wide: i32, c: u8) {
+    for i in 0..wide { kit.line(mut pic, x0, y0 + i, x1, y1 + i, c) }
+}
+
+/// A full box. The same as kit.fill, but only once in the file, however often it is called.
+@inline(never) fn box(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) { kit.fill(mut pic, x, y, w, h, c) }
+
+/// One dot. Quicker than kit.dot, for whoever has thousands of them.
+@overflow(wrap)
+fn put(mut pic: [u8], x: i32, y: i32, c: u8) {
+    if x >= 0 && x < kit.DOTS_WIDE && y >= 0 && y < kit.DOTS_HIGH { pic[(y * kit.DOTS_WIDE + x).to_u64()] = c }
+}
+
+/// A line of dots downwards.
+@overflow(wrap)
+@inline(never) fn down(mut pic: [u8], x: i32, y: i32, high: i32, c: u8) {
+    if x < 0 || x >= kit.DOTS_WIDE { return }
+    let at: i32 = kit.max(y, 0) * kit.DOTS_WIDE + x
+    for _ in kit.max(y, 0)..kit.min(y + high, kit.DOTS_HIGH) {
+        pic[at.to_u64()] = c
+        at += kit.DOTS_WIDE
+    }
+}
+
+@overflow(wrap)
+@inline(never) fn flat_egg(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, c: u8) {
+    if ry < 1 {
+        kit.fill(mut pic, x - rx, y, rx * 2 + 1, 1, c)
+        return
+    }
+    for dy in -ry..ry + 1 {
+        let half: i32 = rx * kit.root((ry * ry - dy * dy) * 64 + 32 * ry) / (ry * 8)
+        kit.fill(mut pic, x - half, y + dy, half * 2 + 1, 1, c)
+    }
+}

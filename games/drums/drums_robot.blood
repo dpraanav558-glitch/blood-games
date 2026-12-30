@@ -1,0 +1,46 @@
+// The player who does everything right: what visitors see in the hall, and what the simulated players try to do.
+
+namespace drums
+
+/// It holds the button of a side for a while after each beat. When the other side comes next, it holds until then, so that
+/// one hand comes up while the other one goes down.
+@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+    // The next step is the one that the answer is for, so the clock is one step further then.
+    let now: i32 = g.now + g.bpm
+    let buttons: u32 = 0
+    for lane in 0i32..2 {
+        if is_pressing(g, lane, now) { buttons |= if lane == 0 { kit.LEFT } else { kit.RIGHT } }
+    }
+    buttons
+}
+
+fn wants_press(n: Note) -> bool { n.kind != 0 && n.kind != REST && n.kind != HERS }
+
+fn is_pressing(g: Game, lane: i32, now: i32) -> bool {
+    let half: i32 = g.bpm / 2
+    // The last beat of this side that has begun, the next one, and the next one of the other side after the last.
+    let last: i32 = -1
+    let from: i32 = -1
+    let next: i32 = 2_000_000_000
+    for i in 0i32..96 {
+        let n: Note = g.notes[i.to_u64()]
+        if wants_press(n) && n.lane == lane {
+            if n.at <= now + half {
+                if n.at > from {
+                    from = n.at
+                    last = i
+                }
+            } else {
+                next = kit.min(next, n.at)
+            }
+        }
+    }
+    if last < 0 { return false }
+    let one: Note = g.notes[last.to_u64()]
+    if one.long > 0 { return now < from + one.long }
+    let other: i32 = 2_000_000_000
+    for n in g.notes { if wants_press(n) && n.lane != lane && n.at > from { other = kit.min(other, n.at) } }
+    let until: i32 = kit.min(from + 8 * g.bpm, from + (next - from) / 2)
+    if other - from < 16 * g.bpm && next - other > 5 * g.bpm { until = other - half }
+    now < until
+}

@@ -1,0 +1,409 @@
+// What drives through the water: taxis, scooters, little vans, handcarts, the red buses with two decks, and the train.
+//
+// One sees them from the side and a little from above, so each has a roof. (`x`, `y`) is the middle of the thing at the
+// line of the water, and `way` is 1 when it goes to the right. All other places count from there, with the front at the plus.
+
+namespace post
+
+/// A box from `from` to `to`, seen in the direction of the way, `up` dots above the water and `h` high.
+@inline(never)
+@overflow(wrap)
+fn part(mut pic: [u8], x: i32, y: i32, way: i32, from: i32, to: i32, up: i32, h: i32, c: u8) {
+    let left: i32 = if way > 0 { x + from } else { x - to }
+    box(mut pic, left, y - up, to - from, h, c)
+}
+
+/// A leaning part: it goes from `a0` to `a1` on top, and from `b0` to `b1` below.
+@inline(never)
+@overflow(wrap)
+fn lean(mut pic: [u8], x: i32, y: i32, way: i32, a0: i32, a1: i32, up: i32, b0: i32, b1: i32, down: i32, c: u8) {
+    if way > 0 { slab(mut pic, x + a0, a1 - a0, y - up, x + b0, b1 - b0, y - down, c) } else { slab(mut pic, x - a1, a1 - a0, y - up, x - b1, b1 - b0, y - down, c) }
+}
+
+/// A wheel that stands in the water up to its hub.
+@inline(never)
+@overflow(wrap)
+priv fn wheel(mut pic: [u8], x: i32, y: i32, r: i32, now: i32) {
+    spot(mut pic, x, y - r + 3, r, 'k')
+    spot(mut pic, x, y - r + 3, r - 2, tone(kit.STONE, 5))
+    spot(mut pic, x, y - r + 3, r - 4, tone(kit.STONE, 2))
+    box(mut pic, x + kit.cos(now * 9) * (r - 3) / 256, y - r + 3 + kit.sin(now * 9) * (r - 3) / 256, 2, 2, tone(kit.STONE, 7))
+}
+
+/// The wave that somebody pushes ahead, and the foam at his side. `long` is half the length.
+@overflow(wrap)
+@inline(never)
+fn wake(mut pic: [u8], x: i32, y: i32, way: i32, long: i32, high: i32, now: i32) {
+    let foam: u8 = tone(kit.NIGHT, 7)
+    let grey: u8 = tone(kit.NIGHT, 5)
+    // Along the side.
+    for i in 0..long / 4 {
+        let px: i32 = -long + i * 8 + (now / 3 + some(i, 5)) % 5
+        part(mut pic, x, y, way, px, px + 4 + some(i + now / 5, 4), 0, 2, foam)
+        part(mut pic, x, y, way, px + 2, px + 7, -2, 1, grey)
+    }
+    // Before the front, in a bow that falls over.
+    for i in 0..high {
+        let out: i32 = long - 2 + (high - i) * (high - i) / high + some(i * 3 + now / 4, 3)
+        part(mut pic, x, y, way, out - 5, out + 2, i, 1, if i & 1 == 0 { 'W' } else { foam })
+        part(mut pic, x, y, way, out + 2, out + 4 + some(i + now / 4, 3), i, 1, grey)
+    }
+    // Two lines that stay behind.
+    for i in 0i32..6 {
+        let px: i32 = -long - 6 - i * 7 - (now & 7)
+        part(mut pic, x, y, way, px, px + 5, 1 + i, 1, if i < 3 { foam } else { grey })
+        part(mut pic, x, y, way, px, px + 5, -2 - i / 2, 1, if i < 3 { foam } else { grey })
+    }
+}
+
+/// Black below and yellow above, with a carrier on the roof.
+@overflow(wrap)
+@inline(never)
+fn taxi(mut pic: [u8], x: i32, y: i32, way: i32, seed: i32, now: i32) {
+    let dark: u8 = tone(kit.NIGHT, 1)
+    // The edge of everything.
+    lean(mut pic, x, y, way, -18, 15, 42, -24, 24, 20, 'k')
+    lean(mut pic, x, y, way, -33, 33, 26, -35, 36, 18, 'k')
+    part(mut pic, x, y, way, -36, 36, 20, 18, 'k')
+    // The bonnet and the boot from above, and the side.
+    lean(mut pic, x, y, way, -32, 32, 25, -34, 35, 18, tone(kit.NIGHT, 3))
+    lean(mut pic, x, y, way, 22, 31, 24, 24, 34, 20, tone(kit.NIGHT, 5))
+    part(mut pic, x, y, way, -35, 35, 18, 14, dark)
+    part(mut pic, x, y, way, -35, 35, 18, 1, tone(kit.NIGHT, 5))
+    part(mut pic, x, y, way, -34, 34, 11, 1, tone(kit.STONE, 6))
+    part(mut pic, x, y, way, -34, 34, 10, 1, tone(kit.STONE, 3))
+    // Glass, and the people behind it.
+    lean(mut pic, x, y, way, -17, 14, 33, -22, 21, 20, tone(kit.BLUE, 3))
+    lean(mut pic, x, y, way, 8, 13, 32, 14, 20, 21, tone(kit.BLUE, 5))
+    lean(mut pic, x, y, way, -14, -11, 32, -18, -14, 21, tone(kit.BLUE, 5))
+    spot(mut pic, x + way * 4, y - 26, 3, tone(kit.WOOD, 1))
+    if seed % 3 > 0 { spot(mut pic, x - way * 10, y - 25, 3, tone(kit.SKIN, 2)) }
+    for i in 0i32..2 { lean(mut pic, x, y, way, -4 + i, -3 + i, 33, -4 + i, -3 + i, 20, tone(kit.GOLD, 4)) }
+    // The roof.
+    lean(mut pic, x, y, way, -17, 14, 41, -19, 16, 32, tone(kit.GOLD, 5))
+    lean(mut pic, x, y, way, -16, 10, 40, -17, 11, 38, tone(kit.GOLD, 7))
+    lean(mut pic, x, y, way, -19, 16, 33, -19, 16, 32, tone(kit.GOLD, 3))
+    part(mut pic, x, y, way, -13, 8, 44, 1, tone(kit.STONE, 5))
+    for i in 0i32..4 { part(mut pic, x, y, way, -13 + i * 7, -12 + i * 7, 44, 4, tone(kit.STONE, 4)) }
+    // Doors, lamps and a number.
+    for i in 0i32..3 { part(mut pic, x, y, way, -20 + i * 18, -19 + i * 18, 18, 13, 'k') }
+    part(mut pic, x, y, way, -8, -4, 15, 1, tone(kit.STONE, 6))
+    part(mut pic, x, y, way, 10, 14, 15, 1, tone(kit.STONE, 6))
+    part(mut pic, x, y, way, 32, 36, 17, 4, 'z')
+    part(mut pic, x, y, way, -36, -34, 17, 4, 'R')
+    part(mut pic, x, y, way, 30, 37, 9, 3, tone(kit.STONE, 5))
+    part(mut pic, x, y, way, -37, -30, 9, 3, tone(kit.STONE, 5))
+    wheel(mut pic, x - way * 21, y, 7, now)
+    wheel(mut pic, x + way * 22, y, 7, now)
+    wake(mut pic, x, y, way, 36, 6, now)
+}
+
+/// Somebody in a raincoat, and behind him somebody with an umbrella.
+@overflow(wrap)
+@inline(never)
+fn scooter(mut pic: [u8], x: i32, y: i32, way: i32, seed: i32, now: i32) {
+    let hue: i32 = match seed % 4 {
+        0 => kit.SEA
+        1 => kit.RED
+        2 => kit.LEAF
+        _ => kit.SAND
+    }
+    let coat: i32 = if seed % 3 == 0 { kit.BLUE } else { kit.GOLD }
+    let shiver: i32 = (now / 3) & 1
+    let up: i32 = y - shiver
+    wheel(mut pic, x - way * 11, y, 6, now)
+    wheel(mut pic, x + way * 13, y, 6, now)
+    // The body of the scooter.
+    rod(mut pic, x - way * 14, up - 11, x - way * 2, up - 10, 6, 5, 'k')
+    rod(mut pic, x + way * 11, up - 20, x + way * 6, up - 6, 4, 4, 'k')
+    tube(mut pic, x - way * 14, up - 11, x - way * 2, up - 10, 5, 4, hue, 4)
+    tube(mut pic, x + way * 11, up - 20, x + way * 6, up - 6, 3, 3, hue, 5)
+    box(mut pic, x - 5, up - 7, 10, 3, tone(hue, 3))
+    part(mut pic, x, up, way, 11, 15, 21, 4, 'z')
+    part(mut pic, x, up, way, -21, -18, 14, 3, 'R')
+    if seed & 4 == 0 {
+        // The one behind: a sari and an umbrella.
+        let other: i32 = if seed & 8 == 0 { kit.PINK } else { kit.VIOLET }
+        rod(mut pic, x - way * 11, up - 27, x - way * 11, up - 16, 5, 6, 'k')
+        tube(mut pic, x - way * 11, up - 27, x - way * 11, up - 16, 4, 5, other, 4)
+        head(mut pic, x - way * 11, up - 35, 5, way, seed & 1 == 0)
+        umbrella(mut pic, x - way * 9, up - 40, 15, if other == kit.PINK { kit.LEAF } else { kit.PINK }, now + seed)
+    }
+    // The driver leans over the bars.
+    rod(mut pic, x - way * 1, up - 28, x - way * 4, up - 15, 5, 6, 'k')
+    rod(mut pic, x, up - 27, x + way * 11, up - 24, 3, 3, 'k')
+    rod(mut pic, x - way * 3, up - 14, x + way * 5, up - 9, 4, 4, 'k')
+    tube(mut pic, x - way * 3, up - 14, x + way * 5, up - 9, 3, 3, coat, 4)
+    tube(mut pic, x - way * 1, up - 28, x - way * 4, up - 15, 4, 5, coat, 5)
+    tube(mut pic, x, up - 27, x + way * 11, up - 24, 2, 2, coat, 5)
+    // A helmet.
+    round(mut pic, x + way * 1, up - 37, 7, 'k')
+    round(mut pic, x + way * 1, up - 37, 6, tone(if coat == kit.GOLD { kit.RED } else { kit.SAND }, 4))
+    round(mut pic, x + way * 1 - 1, up - 39, 3, tone(if coat == kit.GOLD { kit.RED } else { kit.SAND }, 6))
+    part(mut pic, x, up, way, 3, 8, 38, 4, tone(kit.BLUE, 2))
+    part(mut pic, x, up, way, 5, 8, 38, 1, tone(kit.BLUE, 6))
+    wake(mut pic, x, y, way, 18, 4, now)
+}
+
+/// A little van with its load under a sheet of blue plastic, or full of milk cans.
+@overflow(wrap)
+@inline(never)
+fn van(mut pic: [u8], x: i32, y: i32, way: i32, seed: i32, now: i32) {
+    let hue: i32 = match seed % 3 {
+        0 => kit.LEAF
+        1 => kit.PINK
+        _ => kit.BLUE
+    }
+    // The bed and what lies on it.
+    if seed & 4 == 0 {
+        for i in 0i32..3 {
+            let cx: i32 = x + way * (-19 + i * 10)
+            box(mut pic, cx - 5, y - 32, 11, 18, 'k')
+            box(mut pic, cx - 4, y - 28, 9, 13, tone(kit.STONE, 5))
+            box(mut pic, cx - 3, y - 28, 2, 13, tone(kit.STONE, 7))
+            box(mut pic, cx + 3, y - 28, 2, 13, tone(kit.STONE, 3))
+            box(mut pic, cx - 3, y - 31, 7, 3, tone(kit.STONE, 6))
+        }
+    } else {
+        rod(mut pic, x - way * 18, y - 25, x + way * 2, y - 27, 9, 8, 'k')
+        tube(mut pic, x - way * 18, y - 25, x + way * 2, y - 27, 8, 7, kit.BLUE, 4)
+        for i in 0i32..3 { rod(mut pic, x - way * (18 - i * 8), y - 33, x - way * (21 - i * 8), y - 18, 0, 0, tone(kit.SAND, 6)) }
+    }
+    part(mut pic, x, y, way, -25, 7, 20, 15, 'k')
+    part(mut pic, x, y, way, -24, 6, 19, 13, tone(hue, 4))
+    part(mut pic, x, y, way, -24, 6, 19, 2, tone(hue, 6))
+    for i in 0i32..4 { part(mut pic, x, y, way, -22 + i * 7, -18 + i * 7, 14, 4, tone(if i & 1 == 0 { kit.GOLD } else { kit.SAND }, 6)) }
+    // The cab.
+    lean(mut pic, x, y, way, 7, 20, 38, 6, 26, 6, 'k')
+    lean(mut pic, x, y, way, 8, 19, 37, 7, 25, 7, tone(hue, 5))
+    lean(mut pic, x, y, way, 8, 19, 37, 8, 20, 33, tone(hue, 7))
+    lean(mut pic, x, y, way, 10, 19, 31, 9, 22, 20, tone(kit.BLUE, 3))
+    lean(mut pic, x, y, way, 16, 18, 31, 18, 21, 21, tone(kit.BLUE, 6))
+    spot(mut pic, x + way * 13, y - 24, 3, tone(kit.SKIN, 2))
+    part(mut pic, x, y, way, 9, 24, 16, 1, tone(hue, 3))
+    part(mut pic, x, y, way, 22, 27, 14, 4, 'z')
+    part(mut pic, x, y, way, -26, -24, 17, 4, 'R')
+    wheel(mut pic, x - way * 16, y, 6, now)
+    wheel(mut pic, x + way * 16, y, 6, now)
+    wake(mut pic, x, y, way, 26, 5, now)
+}
+
+/// A long handcart with sacks, and the man who pulls it.
+@overflow(wrap)
+@inline(never)
+fn cart(mut pic: [u8], x: i32, y: i32, way: i32, seed: i32, now: i32) {
+    // Sacks, or crates of fruit.
+    lean(mut pic, x, y, way, -29, 8, 24, -31, 9, 13, 'k')
+    lean(mut pic, x, y, way, -28, 7, 23, -30, 8, 16, tone(kit.WOOD, 5))
+    for i in 0i32..4 { lean(mut pic, x, y, way, -27 + i * 9, -26 + i * 9, 23, -28 + i * 9, -27 + i * 9, 16, tone(kit.WOOD, 3)) }
+    part(mut pic, x, y, way, -30, 8, 16, 3, tone(kit.WOOD, 3))
+    for i in 0i32..5 {
+        let sx: i32 = x + way * (-23 + (i % 3) * 11 + (if i > 2 { 5 } else { 0 }))
+        let sy: i32 = y - 24 - i / 3 * 8
+        if seed & 2 == 0 {
+            oval(mut pic, sx, sy, 8, 6, 'k')
+            oval(mut pic, sx, sy, 7, 5, tone(kit.SAND, 4))
+            oval(mut pic, sx - 1, sy - 2, 5, 2, tone(kit.SAND, 6))
+            box(mut pic, sx + 4, sy - 1, 2, 3, tone(kit.SAND, 2))
+        } else {
+            edged(mut pic, sx - 7, sy - 5, 14, 11, tone(kit.WOOD, 5), 'k')
+            for k in 0i32..3 { spot(mut pic, sx - 4 + k * 4, sy - 4, 2, tone(if seed & 4 == 0 { kit.GOLD } else { kit.RED }, 5)) }
+            box(mut pic, sx - 6, sy, 12, 1, tone(kit.WOOD, 2))
+        }
+    }
+    for i in 0i32..2 {
+        let wx: i32 = x + way * (-20 + i * 19)
+        round(mut pic, wx, y - 8, 9, 'k')
+        round(mut pic, wx, y - 8, 7, tone(kit.WOOD, 3))
+        round(mut pic, wx, y - 8, 5, tone(kit.SAND, 1))
+        for k in 0i32..4 {
+            let a: i32 = now * 3 * way + k * 32
+            rod(mut pic, wx - kit.cos(a) * 7 / 256, y - 8 - kit.sin(a) * 7 / 256, wx + kit.cos(a) * 7 / 256, y - 8 + kit.sin(a) * 7 / 256, 0, 0, tone(kit.WOOD, 5))
+        }
+    }
+    rod(mut pic, x + way * 6, y - 15, x + way * 24, y - 19, 1, 1, tone(kit.WOOD, 2))
+    // The man, bent forward, with a sheet of plastic over his head.
+    let step: i32 = kit.sin(now * 6)
+    let hx: i32 = x + way * 19
+    for side in 0i32..2 {
+        let swing: i32 = (if side == 0 { step } else { -step }) * 6 / 256
+        rod(mut pic, hx, y - 15, hx + way * swing, y - 1, 3, 3, 'k')
+        rod(mut pic, hx, y - 15, hx + way * swing, y - 1, 2, 2, tone(kit.SKIN, 3 + side))
+    }
+    rod(mut pic, hx, y - 16, hx + way * 5, y - 29, 6, 6, 'k')
+    tube(mut pic, hx, y - 15, hx, y - 11, 5, 5, kit.BLUE, 4)
+    tube(mut pic, hx, y - 17, hx + way * 5, y - 29, 5, 5, kit.SAND, 6)
+    rod(mut pic, hx + way * 4, y - 28, hx + way * 8, y - 19, 2, 2, tone(kit.SKIN, 4))
+    head(mut pic, hx + way * 8, y - 35, 6, way, false)
+    slab(mut pic, hx + way * 7 - 6, 12, y - 43, hx + way * 5 - 9, 17, y - 37, tone(kit.GOLD, 5))
+    box(mut pic, hx + way * 7 - 5, y - 43, 9, 1, tone(kit.GOLD, 7))
+    if way > 0 { box(mut pic, hx - 4, y - 38, 5, 13, tone(kit.GOLD, 4)) } else { box(mut pic, hx, y - 38, 5, 13, tone(kit.GOLD, 4)) }
+    wake(mut pic, x, y, way, 30, 2, now)
+}
+
+/// The red bus with two decks. Its wave reaches the next rows.
+@overflow(wrap)
+@inline(never)
+fn bus(mut pic: [u8], x: i32, y: i32, way: i32, seed: i32, now: i32, words: str) {
+    let sway: i32 = kit.sin(now * 3) / 200
+    let top: i32 = y - 72 + sway
+    // The roof from above.
+    lean(mut pic, x + sway, top, way, -62, 62, 0, -69, 69, -12, 'k')
+    lean(mut pic, x + sway, top, way, -61, 61, -1, -67, 67, -11, tone(kit.RED, 5))
+    lean(mut pic, x + sway, top, way, -58, 58, -2, -59, 59, -4, tone(kit.RED, 6))
+    for i in 0i32..4 {
+        box(mut pic, x - 48 + i * 27, top + 3, 13, 5, tone(kit.RED, 3))
+        box(mut pic, x - 48 + i * 27, top + 3, 13, 1, tone(kit.RED, 7))
+    }
+    // The side.
+    let side: i32 = top + 11
+    box(mut pic, x - 69, side, 138, y - 3 - side, 'k')
+    box(mut pic, x - 68, side + 1, 136, y - 5 - side, tone(kit.RED, 4))
+    box(mut pic, x - 68, side + 1, 136, 2, tone(kit.RED, 6))
+    box(mut pic, x - 68, y - 12, 136, 8, tone(kit.RED, 3))
+    // The windows of the upper deck, with somebody in some of them.
+    for i in 0i32..8 {
+        let wx: i32 = x - 64 + i * 16
+        box(mut pic, wx, side + 5, 14, 14, 'k')
+        box(mut pic, wx + 1, side + 6, 12, 12, tone(kit.NIGHT, 2))
+        if some(seed + i, 5) > 1 {
+            let coat: i32 = [kit.PINK, kit.SAND, kit.SEA, kit.GOLD, kit.VIOLET][some(seed * 3 + i, 5).to_u64()]
+            box(mut pic, wx + 3, side + 14, 8, 4, tone(coat, 4))
+            spot(mut pic, wx + 7, side + 11, 3, 'k')
+            spot(mut pic, wx + 7 + way, side + 12, 2, tone(kit.SKIN, 3 + i % 2))
+        }
+        box(mut pic, wx + 1, side + 6, 12, 2, tone(kit.NIGHT, 1))
+        box(mut pic, wx + 10, side + 7, 2, 7, tone(kit.BLUE, 5))
+    }
+    // The cream band with the place where it goes.
+    box(mut pic, x - 68, side + 21, 136, 13, tone(kit.SAND, 6))
+    box(mut pic, x - 68, side + 21, 136, 1, 'W')
+    box(mut pic, x - 68, side + 33, 136, 1, tone(kit.SAND, 3))
+    let long: i32 = words.len().to_i32() * kit.TINY + 6
+    box(mut pic, x - long / 2, side + 21, long, 13, tone(kit.NIGHT, 0))
+    kit.tiny_mid(mut pic, x + 1, side + 23, words, 'Y')
+    // The lower deck: windows, the open platform behind, the driver in front.
+    for i in 0i32..6 {
+        let wx: i32 = x + way * (-42 + i * 15) - 6
+        box(mut pic, wx, side + 36, 13, 12, 'k')
+        box(mut pic, wx + 1, side + 37, 11, 10, tone(kit.NIGHT, 2))
+        if some(seed * 5 + i, 5) > 1 {
+            spot(mut pic, wx + 6, side + 43, 3, 'k')
+            spot(mut pic, wx + 6 + way, side + 44, 2, tone(kit.SKIN, 3))
+        }
+        box(mut pic, wx + 9, side + 38, 1, 6, tone(kit.BLUE, 5))
+    }
+    part(mut pic, x, side, way, 48, 67, -35, 17, 'k')
+    part(mut pic, x, side, way, 49, 66, -36, 15, tone(kit.BLUE, 3))
+    part(mut pic, x, side, way, 61, 64, -37, 12, tone(kit.BLUE, 6))
+    spot(mut pic, x + way * 56, side + 44, 4, 'k')
+    spot(mut pic, x + way * 57, side + 45, 3, tone(kit.SKIN, 3))
+    box(mut pic, x + way * 56 - 4, side + 39, 9, 3, tone(kit.SAND, 4))
+    part(mut pic, x, side, way, -67, -52, -35, 25, tone(kit.NIGHT, 1))
+    part(mut pic, x, side, way, -60, -58, -35, 23, tone(kit.GOLD, 6))
+    part(mut pic, x, side, way, -67, -52, -57, 3, tone(kit.STONE, 5))
+    // Lamps, wheels and the wave.
+    part(mut pic, x, y, way, 64, 70, 14, 5, 'z')
+    part(mut pic, x, y, way, -70, -67, 14, 5, 'R')
+    wheel(mut pic, x - way * 38, y, 9, now)
+    wheel(mut pic, x + way * 40, y, 9, now)
+    wake(mut pic, x, y, way, 69, 9, now)
+    // The wave of a bus is as high as a man.
+    let fx: i32 = x + way * 72
+    for i in 0i32..14 {
+        let a: i32 = (now * 2 + i * 37) % 60
+        let far: i32 = a * (i % 5 + 2) / 9
+        let up: i32 = a * (60 - a) / (34 + i % 4 * 9)
+        let side_y: i32 = (i % 3 - 1) * a / 4
+        box(mut pic, fx + way * far / 2, y - 4 - up + side_y, 2 + i % 2, 2, if i & 1 == 0 { 'W' } else { tone(kit.NIGHT, 6) })
+    }
+}
+
+/// The local train over the whole width. `front` is its first dot, and `way` where it goes.
+@overflow(wrap)
+@inline(never)
+fn train(mut pic: [u8], front: i32, y: i32, way: i32, now: i32) {
+    let long: i32 = TRAIN_LONG * 2
+    let left: i32 = if way > 0 { front - long } else { front }
+    let from: i32 = kit.max(left, 0)
+    let to: i32 = kit.min(left + long, kit.DOTS_WIDE)
+    if from >= to { return }
+    let shake: i32 = (now / 2) & 1
+    let top: i32 = y - 58 + shake
+    // Roof, side, stripes.
+    box(mut pic, from, top, to - from, 54, 'k')
+    box(mut pic, from, top + 1, to - from, 9, tone(kit.STONE, 5))
+    box(mut pic, from, top + 1, to - from, 2, tone(kit.STONE, 7))
+    box(mut pic, from, top + 10, to - from, 40, tone(kit.SAND, 6))
+    box(mut pic, from, top + 10, to - from, 2, 'W')
+    box(mut pic, from, top + 32, to - from, 11, tone(kit.VIOLET, 3))
+    box(mut pic, from, top + 32, to - from, 1, tone(kit.VIOLET, 5))
+    box(mut pic, from, top + 45, to - from, 6, tone(kit.STONE, 2))
+    // A coach is 140 dots long: windows with bars, and two wide doors in which people stand.
+    for coach in 0i32..6 {
+        let cx: i32 = left + coach * 140
+        if cx > 384 || cx < -140 { continue }
+        box(mut pic, cx, top, 3, 52, 'k')
+        for i in 0i32..4 {
+            box(mut pic, cx + 14 + i * 32, top + 3, 14, 4, tone(kit.STONE, 3))
+            box(mut pic, cx + 14 + i * 32, top + 3, 14, 1, tone(kit.STONE, 6))
+        }
+        for i in 0i32..9 {
+            let wx: i32 = cx + 7 + i * 15
+            let is_door: bool = i == 2 || i == 6
+            if is_door {
+                box(mut pic, wx - 2, top + 12, 17, 34, 'k')
+                box(mut pic, wx - 1, top + 13, 15, 32, tone(kit.NIGHT, 1))
+                for k in 0i32..3 {
+                    let coat: i32 = [kit.SAND, kit.PINK, kit.SEA, kit.GOLD, kit.BLUE][some(coach * 7 + i + k, 5).to_u64()]
+                    let px: i32 = wx + 1 + k * 5
+                    box(mut pic, px - 1, top + 25 + k % 2, 6, 19, tone(coat, 3 + k % 2))
+                    spot(mut pic, px + 2, top + 21 + k % 2, 3, 'k')
+                    spot(mut pic, px + 2 + way, top + 22 + k % 2, 2, tone(kit.SKIN, 3 + k % 2))
+                }
+                box(mut pic, wx + 6, top + 13, 1, 32, tone(kit.STONE, 6))
+            } else {
+                box(mut pic, wx, top + 14, 12, 14, 'k')
+                box(mut pic, wx + 1, top + 15, 10, 12, 'a')
+                box(mut pic, wx + 1, top + 15, 10, 4, 'z')
+                if some(coach * 5 + i, 3) > 0 {
+                    spot(mut pic, wx + 6, top + 23, 3, tone(kit.WOOD, 1))
+                    box(mut pic, wx + 2, top + 25, 8, 2, tone(kit.WOOD, 2))
+                }
+                for b in 0i32..3 { box(mut pic, wx + 1, top + 18 + b * 3, 10, 1, tone(kit.STONE, 3)) }
+            }
+        }
+    }
+    // The face of the train.
+    if front > -20 && front < 404 {
+        let fx: i32 = if way > 0 { front - 14 } else { front }
+        box(mut pic, fx, top + 9, 14, 38, tone(kit.GOLD, 5))
+        box(mut pic, fx, top + 9, 14, 2, tone(kit.GOLD, 7))
+        box(mut pic, fx + 2, top + 14, 10, 12, tone(kit.BLUE, 2))
+        box(mut pic, fx + 3, top + 15, 3, 9, tone(kit.BLUE, 5))
+        box(mut pic, fx + 4, top + 31, 6, 5, 'W')
+    }
+    for i in from / 6..to / 6 {
+        let up: i32 = some(i * 7 + now / 2, 9)
+        box(mut pic, i * 6, y - 6 - up, 4, 3 + up, if i & 1 == 0 { tone(kit.NIGHT, 7) } else { tone(kit.NIGHT, 6) })
+    }
+}
+
+/// Whatever drives in a row.
+@overflow(wrap)
+fn traffic(mut pic: [u8], r: Row, y: i32, now: i32) {
+    let way: i32 = kit.sign(r.v)
+    for i in 0..r.many {
+        let x: i32 = r.place(i, now) / 128
+        let half: i32 = r.half * 2 + 24
+        if x < -half || x > kit.DOTS_WIDE + half { continue }
+        let seed: i32 = some(r.seed * 3 + i, 997)
+        match r.thing {
+            1 => cart(mut pic, x, y, way, seed, now)
+            2 => scooter(mut pic, x, y, way, seed, now)
+            3 => van(mut pic, x, y, way, seed, now)
+            4 => taxi(mut pic, x, y, way, seed, now)
+            _ => bus(mut pic, x, y, way, seed, now, PLACES[(seed % 7).to_u64()])
+        }
+    }
+}

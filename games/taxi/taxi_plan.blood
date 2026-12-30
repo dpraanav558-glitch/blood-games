@@ -1,73 +1,100 @@
-// What a fare is: how far, how fast, how full the road is, and which of the new things stand on it.
+// What a fare is: how far, how fast, how full the road is, and what stands on it. Everything that makes the night hard
+// is in `plan`.
 
 namespace taxi
 
-// The new things, in the order in which they come.
-const BREAKERS: i32 = 1
-const WHEELERS: i32 = 2
-const RAIN: i32 = 3
-const FORK: i32 = 4
+// What may be on the road, in the order in which it comes.
+const HOLES: i32 = 1
+const BREAKERS: i32 = 2
+/// Other taxis that blink and change the lane.
+const BLINKERS: i32 = 3
+const TIDE: i32 = 4
 const WORKS: i32 = 5
-const NIGHT: i32 = 6
-const TWO: i32 = 7
-const BUSES: i32 = 8
-const FOG: i32 = 9
-const PARADE: i32 = 10
-const TIDE: i32 = 11
-const LIGHTS: i32 = 12
+const PARADE: i32 = 6
+const POLICE: i32 = 7
+const LIGHTS: i32 = 8
+/// Coaches that stop at the kerb and pull out again.
+const COACHES: i32 = 9
+const RAIN: i32 = 10
+const FOG: i32 = 11
+
+/// What is new in each of the first fares, 0 for nothing.
+const NEWS: [i32; 15] = [0, 0, HOLES, BREAKERS, BLINKERS, TIDE, WORKS, PARADE, POLICE, LIGHTS, COACHES, 0, 0, RAIN, FOG]
+
+/// The fare that has no clock, and after how many fares there is another one.
+const LAST: i32 = 11
+const EVERY: i32 = 6
+
+fn is_last(fare: i32) -> bool { fare >= LAST && (fare - LAST) % EVERY == 0 }
 
 @derive(Copy, Default)
 @repr(C)
 struct Plan {
-    /// Metres from the first passenger to the last stop.
+    /// Metres from the kerb to the door.
     long: i32
     /// Top speed, in 1/16 of 1/256 of a metre for each step.
     top: i32
     /// Metres between two cars that go our way, and between two that come towards us.
     gap: i32
     against: i32
-    /// How sharp the bends and how high the hills are.
+    /// How sharp the bends are.
     bend: i32
-    hill: i32
-    /// Places on the way where something is in the way, and cows and carts at the kerb.
-    places: i32
+    /// Metres from one place where something is in the way to the next one.
+    every: i32
+    /// Stalls and dogs at the kerb.
     kerb: i32
-    /// One bit for each of the new things that this fare has, and how many they are.
+    /// One bit for each thing that this fare has, and how many they are.
     mix: u32
     count: i32
-    /// Seconds that a passenger gives for a full smile.
+    /// How many of a hundred parts of the time that the way takes come back with a full smile.
     give: i32
+    /// How many people wait at the kerb.
+    choice: i32
 }
 
 fn Plan.has(p: Plan, what: i32) -> bool { p.mix & (1 << what.to_u32()) != 0 }
 
-fn plan(level: i32) -> Plan {
+/// A number that goes from `first` in the fare `from` to `last` in the fare `to`.
+fn way(fare: i32, from: i32, to: i32, first: i32, last: i32) -> i32 {
+    first + (last - first) * (kit.clamp(fare, from, to) - from) / (to - from)
+}
+
+fn plan(fare: i32) -> Plan {
+    let n: i32 = kit.clamp(fare, 1, kit.LEVELS)
     let p: Plan = Plan.default()
-    p.long = kit.ramp(level, 640, 1432)
-    p.top = kit.ramp(level, 2460, 2980)
-    p.gap = kit.ramp(level, 58, 27)
-    p.against = kit.ramp(level, 260, 110)
-    p.bend = kit.ramp(level, 95, 200)
-    p.hill = kit.ramp(level, 180, 520)
-    p.places = kit.ramp(level, 1, 9)
-    p.kerb = kit.ramp(level, 1, 6)
-    p.count = kit.min(kit.chapter(level), 1 + kit.clamp(level, 1, kit.LEVELS) / 24)
-    p.mix = mix_of(level, p.count)
-    p.give = kit.ramp(level, 25, 44)
+    p.long = way(n, 1, 14, 520, 660) + way(n, 14, 100, 0, 430)
+    p.top = way(n, 1, 14, 2340, 2760) + way(n, 14, 100, 0, 344)
+    p.gap = way(n, 1, 9, 58, 36) - way(n, 9, 100, 0, 14)
+    p.against = way(n, 1, 14, 300, 150) - way(n, 14, 100, 0, 60)
+    p.bend = way(n, 1, 14, 80, 170) + way(n, 14, 100, 0, 50)
+    p.every = way(n, 1, 9, 170, 100) - way(n, 9, 100, 0, 16)
+    p.kerb = 1 + way(n, 1, 14, 0, 3)
+    p.give = way(n, 1, 5, 72, 79) + way(n, 5, 10, 0, 14) - way(n, 12, 30, 0, 8) - way(n, 30, 100, 0, 16)
+    p.choice = if n < 3 { 1 } else { 2 }
+    let known: i32 = kit.min(n - 1, FOG)
+    p.count = kit.min(known, if n < 6 { 2 } else { 3 + (n - 6) / 6 })
+    p.count = kit.min(p.count, 7)
+    p.mix = mix_of(fare, p.count)
     p
 }
 
 /// The newest thing, and some of the older ones: other ones in every fare.
-fn mix_of(level: i32, count: i32) -> u32 {
-    if count == 0 { return 0 }
-    let newest: i32 = kit.chapter(level)
-    let mix: u32 = 1 << newest.to_u32()
-    let left: i32 = count - 1
-    let first: i32 = kit.hash(level * 7).to_i32()
-    for i in 0i32..newest {
-        let what: i32 = (first + i * 5) % newest + 1
-        // The way of the fives does not meet every number when there are five or ten of them.
-        if newest % 5 == 0 { what = (first + i) % newest + 1 }
+fn mix_of(fare: i32, count: i32) -> u32 {
+    if count < 1 { return 0 }
+    let mix: u32 = 0
+    let left: i32 = count
+    let known: i32 = 0
+    for i in 1i32..15 { if i <= fare { known = kit.max(known, NEWS[i.to_u64()]) } }
+    let newest: i32 = if fare < 15 { NEWS[fare.to_u64()] } else { 0 }
+    if newest > 0 {
+        mix = 1 << newest.to_u32()
+        left -= 1
+    }
+    let first: i32 = kit.hash(fare * 7 + 3).to_i32()
+    // The way of the fives meets every number but when there are five or ten of them.
+    let step: i32 = if known % 5 == 0 { 3 } else { 5 }
+    for i in 0..known {
+        let what: i32 = (first + i * step) % known + 1
         let bit: u32 = 1 << what.to_u32()
         if left > 0 && mix & bit == 0 && !is_too_much(mix, what) {
             mix |= bit
@@ -77,221 +104,11 @@ fn mix_of(level: i32, count: i32) -> u32 {
     mix
 }
 
-/// Only one kind of bad sight at a time, and no headlights at sunrise.
+/// Only one kind of bad weather at a time.
 fn is_too_much(mix: u32, what: i32) -> bool {
-    let sights: u32 = (1 << RAIN.to_u32()) | (1 << NIGHT.to_u32()) | (1 << FOG.to_u32())
-    let is_sight: bool = what == RAIN || what == NIGHT || what == FOG
-    is_sight && (mix & sights != 0 || (what == NIGHT && mix & (1 << LIGHTS.to_u32()) != 0))
+    let sights: u32 = (1 << RAIN.to_u32()) | (1 << FOG.to_u32())
+    (what == RAIN || what == FOG) && mix & sights != 0
 }
 
-/// A piece of the road: it bends, or goes over a hill, or both.
-@derive(Copy, Default)
-@repr(C)
-struct Bend {
-    z: i32
-    long: i32
-    curve: i32
-    hill: i32
-}
-
-fn no_bend() -> Bend { Bend.default() }
-
-/// How sharp the road bends at a place. Below 0 it goes to the left.
-fn Game.curve(g: Game, z: i32) -> i32 {
-    let past: i32 = z - g.fork
-    if g.branch != 0 && past > 0 && past < FORK_BEND { return g.branch * FORK_CURVE }
-    for b in g.bends {
-        let at: i32 = z - b.z
-        if at >= 0 && at < b.long {
-            // It begins and ends softly.
-            let soft: i32 = kit.min(kit.min(at, b.long - at) * 4 / (b.long / 256), 256)
-            return b.curve * soft / 256
-        }
-    }
-    0
-}
-
-/// How high the road is at a place. 256 is as high as the eye is above it.
-fn Game.height(g: Game, z: i32) -> i32 {
-    for b in g.bends {
-        let at: i32 = z - b.z
-        if at >= 0 && at < b.long { return b.hill * (256 - kit.cos(at / (b.long / 256))) / 512 }
-    }
-    0
-}
-
-/// Something that stands on the road or next to it.
-@derive(Copy, Default)
-@repr(C)
-struct Thing {
-    kind: i32
-    z: i32
-    x: i32
-    long: i32
-    /// Counts the steps of things that change.
-    t: i32
-    /// 1 when the car has met it already.
-    done: i32
-}
-
-fn no_thing() -> Thing { Thing.default() }
-
-// Kinds of things. The first ones are the new things that have a place of their own.
-const HOLE: i32 = 20
-const COW: i32 = 21
-const CART: i32 = 22
-const HAT: i32 = 23
-
-@derive(Copy, Default)
-@repr(C)
-struct Stop {
-    z: i32
-    /// The passenger, 0 or 1.
-    who: i32
-    /// 1 when he gets in, 0 when he is at home.
-    is_in: i32
-}
-
-fn no_stop() -> Stop { Stop.default() }
-
-/// Everything for the next fare. The car stands at place 0.
-fn make_fare(mut g: Game) {
-    let p: Plan = plan(g.fare)
-    g.plan = p
-    g.things = [no_thing(); 40]
-    g.bends = [no_bend(); 20]
-    g.stops = [no_stop(); 4]
-    g.riders = if p.has(TWO) { 2 } else { 1 }
-    g.next = 0
-    g.fork = 0
-    g.branch = 0
-    let end: i32 = FIRST + p.long * M
-    if p.has(TWO) {
-        g.stops[0] = Stop { z: FIRST, who: 0, is_in: 1 }
-        g.stops[1] = Stop { z: FIRST + 220 * M, who: 1, is_in: 1 }
-        g.stops[2] = Stop { z: end - 250 * M, who: 0, is_in: 0 }
-        g.stops[3] = Stop { z: end, who: 1, is_in: 0 }
-    } else {
-        g.stops[0] = Stop { z: FIRST, who: 0, is_in: 1 }
-        g.stops[1] = Stop { z: end, who: 0, is_in: 0 }
-    }
-    for i in 0..2 {
-        g.smiles[i] = FULL
-        g.guests[i] = g.head.below(GUESTS)
-    }
-    if g.guests[1] == g.guests[0] { g.guests[1] = (g.guests[0] + 1) % GUESTS }
-    if p.has(FORK) {
-        g.fork = FIRST + (p.long * 2 / 5 + (if p.has(TWO) { 90 } else { 0 })) * M
-        furnish(mut g, FIRST + 80 * M, g.fork - 80 * M, p.places / 2)
-    } else {
-        furnish(mut g, FIRST + 80 * M, end - 60 * M, p.places)
-    }
-}
-
-/// The car has taken one of the two roads. The left one is long and free, the right one is short and full.
-fn take_branch(mut g: Game, side: i32) {
-    g.branch = side
-    let left: i32 = g.end() - g.fork
-    let by: i32 = if side < 0 { left / 6 } else { -left / 5 }
-    for i in kit.max(g.next, g.riders)..g.riders * 2 { g.stops[i.to_u64()].z += by }
-    space_stops(mut g)
-    furnish(mut g, g.fork + 170 * M, g.end() - 60 * M, if side < 0 { g.plan.places / 4 } else { g.plan.places / 2 + 1 })
-}
-
-/// There is enough road between two stops, also when somebody has missed one, and nothing stands in front of them.
-fn space_stops(mut g: Game) {
-    let least: i32 = g.stops[g.next.to_u64()].z
-    for i in g.next..g.riders * 2 {
-        let z: i32 = kit.max(g.stops[i.to_u64()].z, least)
-        g.stops[i.to_u64()].z = z
-        clear_near(mut g, z)
-        least = z + 160 * M
-    }
-}
-
-/// Where the last passenger wants to go.
-fn Game.end(g: Game) -> i32 { g.stops[(g.riders * 2 - 1).to_u64()].z }
-
-/// Bends, hills, and everything that stands on the road between two places.
-fn furnish(mut g: Game, from: i32, to: i32, places: i32) {
-    let p: Plan = g.plan
-    let z: i32 = from + 40 * M
-    let way: i32 = if g.head.chance(1, 2) { 1 } else { -1 }
-    while z < to - 60 * M {
-        let long: i32 = kit.min(g.head.between(100, 200) * M, to - z)
-        let curve: i32 = p.bend * g.head.between(50, 100) / 100 * way
-        let hill: i32 = p.hill * g.head.between(20, 100) / 100
-        add_bend(mut g, Bend { z, long, curve, hill })
-        way = if g.head.chance(3, 4) { -way } else { way }
-        z += long + g.head.between(10, 60) * M
-    }
-
-    // One of the things of this fare at every place, in turn.
-    let kinds: [i32; 6] = [0; 6]
-    let count: i32 = 0
-    for what in [BREAKERS, WORKS, TIDE, LIGHTS, PARADE, HOLE] {
-        // Without a fork there are holes for the early fares.
-        let is_wanted: bool = if what == HOLE { count < 2 } else { p.has(what) }
-        if is_wanted {
-            kinds[count.to_u64()] = what
-            count += 1
-        }
-    }
-    let first: i32 = g.head.below(count)
-    let has_parade: bool = false
-    let newest: i32 = kit.chapter(g.fare)
-    // After something in one lane there must be time to get to the other one.
-    let room: i32 = kit.min(places, (to - from) / (95 * M) - 1)
-    for i in 0i32..room {
-        let at: i32 = from + (to - from) / (room + 1) * (i + 1)
-        let kind: i32 = kinds[((first + i) % count).to_u64()]
-        // What is new comes first of all.
-        if i == 0 && kit.is_new(g.fare) && (newest == BREAKERS || newest == WORKS || newest >= PARADE) { kind = newest }
-        if kind == PARADE && has_parade { kind = HOLE }
-        if kind == PARADE { has_parade = true }
-        let lane: i32 = if g.head.chance(1, 2) { -LANE } else { 0 }
-        match kind {
-            HOLE => add_thing(mut g, HOLE, at, lane + g.head.between(-40, 40), 0)
-            WORKS => add_thing(mut g, WORKS, at, lane, g.head.between(30, 50) * M)
-            TIDE => add_thing(mut g, TIDE, at, 0, 26 * M)
-            PARADE => add_thing(mut g, PARADE, at, 0, 16 * M)
-            _ => add_thing(mut g, kind, at, 0, 0)
-        }
-    }
-    for _ in 0..p.kerb * (to - from) / (p.long * M) + 1 {
-        let at: i32 = from + g.head.below((to - from) / M) * M
-        add_thing(mut g, if g.head.chance(1, 2) { COW } else { CART }, at, -KERB - 8, 0)
-    }
-    if g.branch == 0 { add_thing(mut g, HAT, from + (to - from) / 100 * g.head.between(35, 75), 0, 0) }
-    space_stops(mut g)
-}
-
-fn add_bend(mut g: Game, one: Bend) {
-    for i in 0..g.bends.len() {
-        // What lies behind the car is free again.
-        if g.bends[i].long == 0 || g.bends[i].z + g.bends[i].long < g.z - 30 * M {
-            g.bends[i] = one
-            return
-        }
-    }
-}
-
-fn add_thing(mut g: Game, kind: i32, z: i32, x: i32, long: i32) {
-    // Two things need room between them.
-    for t in g.things {
-        if t.kind != 0 && kit.abs(t.z - z) < 26 * M + t.long && (kind == COW || kind == CART) { return }
-    }
-    for i in 0..g.things.len() {
-        if g.things[i].kind == 0 || g.things[i].z + g.things[i].long < g.z - 20 * M {
-            g.things[i] = Thing { kind, z, x, long, t: 0, done: 0 }
-            return
-        }
-    }
-}
-
-/// Nothing stands in the way of somebody who wants to stop.
-fn clear_near(mut g: Game, z: i32) {
-    for t in mut g.things {
-        if t.kind != 0 && t.kind != HAT && t.z > z - 60 * M - t.long && t.z < z + 24 * M { t.kind = 0 }
-    }
-}
+/// Seconds for the whole way of a fare for somebody who meets nothing: from door to door, with getting faster again.
+fn clean_time(p: Plan, metres: i32) -> i32 { metres * 256 / (p.top * 60 / 16) + 2 }

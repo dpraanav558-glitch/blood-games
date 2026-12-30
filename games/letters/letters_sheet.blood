@@ -1,0 +1,467 @@
+// Reads the tables of the letters and makes the sheet of a level: its lines, its words and what the client says.
+//
+// A place in a table is one number: the number of the table times 65,536, plus the place of the letter in it. A word ends
+// before the next `/`, `=` or the end of its line, or it has its length in the upper eight bits.
+
+namespace letters
+
+const T_ONE: i32 = 1
+const T_TWO: i32 = 2
+const T_LAST: i32 = 3
+const T_FAMILY: i32 = 4
+const T_WIRE: i32 = 5
+const T_ANY: i32 = 6
+const T_BOTH: i32 = 7
+const T_THING: i32 = 8
+
+@inline(never) fn table(number: i32) -> str {
+    match number {
+        1 => STORY_ONE
+        2 => STORY_TWO
+        3 => LAST_ANSWERS
+        4 => FAMILIES
+        5 => WIRES
+        6 => ANYTHING
+        7 => BOTH_TRUE
+        _ => THINGS
+    }
+}
+
+/// The letter at a place of a table. After the end it is the end of a line.
+@inline(never) fn sign_at(place: i32) -> u8 {
+    let t: str = table((place >> 16) & 255)
+    let at: u64 = (place & 65535).to_u64()
+    if at < t.len() { t.byte(at) } else { '\n' }
+}
+
+fn is_end(c: u8) -> bool { c == '/' || c == '=' || c == '\n' || c == '|' }
+
+/// How many letters a word has.
+@inline(never) fn long_of(place: i32) -> i32 {
+    if place == 0 { return 0 }
+    // A word out of the middle of a line brings its length with it.
+    if place >> 24 != 0 { return place >> 24 }
+    let n: i32 = 0
+    while !is_end(sign_at(place + n)) { n += 1 }
+    n
+}
+
+/// How many letters stand before the gap of a line.
+@inline(never) fn gap_of(text: i32) -> i32 {
+    let n: i32 = 0
+    while sign_at(text + n) != '*' && sign_at(text + n) != '\n' { n += 1 }
+    n
+}
+
+/// How many letters a line has after its gap. The table has a space before the bar.
+@inline(never) fn tail_of(text: i32) -> i32 {
+    let from: i32 = text + gap_of(text) + 1
+    let n: i32 = 0
+    while !is_end(sign_at(from + n)) { n += 1 }
+    kit.max(n - 1, 0)
+}
+
+/// How long a line is with the word that stands in it.
+@inline(never) fn long_line(l: Line) -> i32 { gap_of(l.text) + long_of(l.said) + tail_of(l.text) }
+
+/// The place after the end of this line.
+@inline(never) fn next_row(place: i32) -> i32 {
+    let at: i32 = place
+    while sign_at(at) != '\n' { at += 1 }
+    at + 1
+}
+
+@inline(never) fn is_over(place: i32) -> bool { (place & 65535).to_u64() >= table(place >> 16).len() }
+
+/// Where the letter number `n` of a table begins, from 0.
+@inline(never) fn letter_at(number: i32, n: i32) -> i32 {
+    let at: i32 = number << 16
+    let seen: i32 = 0
+    while !is_over(at) {
+        if sign_at(at) == '#' {
+            if seen == n { return at }
+            seen += 1
+        }
+        at = next_row(at)
+    }
+    number << 16
+}
+
+@inline(never) fn count_letters(number: i32) -> i32 {
+    let at: i32 = number << 16
+    let seen: i32 = 0
+    while !is_over(at) {
+        if sign_at(at) == '#' { seen += 1 }
+        at = next_row(at)
+    }
+    seen
+}
+
+/// The place of a choice in the memory, for a letter from A to Z or from a to z.
+fn slot_of(c: u8) -> i32 {
+    if c >= 'A' && c <= 'Z' { return (c - 'A').to_i32() }
+    if c >= 'a' && c <= 'z' { return (c - 'a').to_i32() + 26 }
+    -1
+}
+
+/// Whether what stands before a line is true: `A1`, `A2`, or two dots for always. Who begins later has said the soft word.
+@inline(never) fn is_true(g: Game, place: i32) -> bool {
+    let slot: i32 = slot_of(sign_at(place))
+    if slot < 0 { return true }
+    let was: i32 = kit.max(g.chosen[slot.to_u64()], 1)
+    was == (sign_at(place + 1) - '0').to_i32()
+}
+
+@inline(never) fn face_of(c: u8) -> i32 {
+    match c {
+        'h' => kit.HAPPY
+        's' => kit.SAD
+        'a' => kit.AMAZED
+        'x' => kit.CROSS
+        _ => kit.CALM
+    }
+}
+
+/// The word number `n` of a list with a `/` between them.
+@inline(never) fn word_in(place: i32, n: i32) -> i32 {
+    let at: i32 = place
+    for _ in 0..n {
+        while sign_at(at) != '/' && sign_at(at) != '\n' { at += 1 }
+        at += 1
+    }
+    at
+}
+
+@inline(never) fn is_same(a: i32, b: i32) -> bool {
+    let long: i32 = long_of(a)
+    if long_of(b) != long { return false }
+    for i in 0..long { if sign_at(a + i) != sign_at(b + i) { return false } }
+    true
+}
+
+/// The number of the picture with this name, or -1.
+@inline(never) fn icon_of(place: i32) -> i32 {
+    let at: i32 = T_THING << 16
+    let n: i32 = 0
+    while !is_over(at) {
+        if is_same(at, place) { return n }
+        while sign_at(at) != '/' && !is_over(at) { at += 1 }
+        at += 1
+        n += 1
+    }
+    -1
+}
+
+/// Reads a line. `at` is the place after its first sign and its condition.
+@inline(never) fn read_line(mut g: Game, at: i32) -> Line {
+    let l: Line = Line.default()
+    l.text = at
+    l.slot = -1
+    l.icon = -1
+    l.icon_then = -1
+    let words: i32 = at + gap_of(at) + 1
+    while sign_at(words) != '|' && sign_at(words) != '\n' { words += 1 }
+    words += 1
+    match sign_at(words) {
+        '?' => {
+            l.kind = CHOICE
+            l.slot = slot_of(sign_at(words + 1))
+            l.face = face_of(sign_at(words + 2))
+            // The soft word is on the left as often as on the right.
+            l.fits = if g.head.chance(1, 2) { 0 } else { 2 }
+            l.put(l.fits, words + 4)
+            l.put(2 - l.fits, word_in(words + 4, 1))
+        }
+        '@' => three_things(mut g, mut l)
+        '~' => {
+            l.kind = CHANGE
+            deal(mut g, mut l, words + 1, word_in(words + 1, 1), word_in(words + 1, 2))
+            l.icon = icon_of(words + 1)
+            l.icon_then = icon_of(word_in(words + 1, 1))
+        }
+        _ => {
+            if sign_at(words) == '+' {
+                l.kind = SHORT
+                words += 1
+            }
+            // The name of a picture, when it is not the right word.
+            let list: i32 = words
+            let n: i32 = 0
+            while !is_end(sign_at(words + n)) { n += 1 }
+            if sign_at(words + n) == '=' { list = words + n + 1 }
+            l.icon = icon_of(words)
+            if l.kind == SHORT {
+                deal(mut g, mut l, list, word_in(list, 1), word_in(list, 2))
+            } else {
+                // Two of the four wrong ones: 1 and 2 are easy to see, 3 and 4 look like the right one.
+                let one: i32 = if g.head.chance(g.plan.close, 100) { 3 } else { 1 }
+                let two: i32 = if g.head.chance(g.plan.close, 100) { 3 } else { 1 }
+                let first: i32 = one + g.head.below(2)
+                let second: i32 = if one == two { one * 2 + 1 - first } else { two + g.head.below(2) }
+                deal(mut g, mut l, list, word_in(list, first), word_in(list, second))
+            }
+        }
+    }
+    l
+}
+
+/// Puts three words on the bars, in any order. `then` is the bar of the second one.
+@inline(never) fn deal(mut g: Game, mut l: Line, right: i32, second: i32, third: i32) {
+    let order: [i32; 3] = [0, 1, 2]
+    g.head.mix(mut order)
+    l.put(order[0], right)
+    l.put(order[1], second)
+    l.put(order[2], third)
+    l.fits = order[0]
+    l.then = order[1]
+}
+
+@inline(never) fn three_things(mut g: Game, mut l: Line) {
+    let first: i32 = g.head.below(THING_COUNT)
+    let second: i32 = (first + 1 + g.head.below(THING_COUNT / 2 - 1)) % THING_COUNT
+    let third: i32 = (first + THING_COUNT / 2 + g.head.below(THING_COUNT / 2 - 1)) % THING_COUNT
+    let list: i32 = T_THING << 16
+    deal(mut g, mut l, word_in(list, first), word_in(list, second), word_in(list, third))
+    l.icon = first
+    l.icon_then = second
+}
+
+/// Reads the head of a letter: who, what kind, and the title.
+@inline(never) fn read_head(mut g: Game, at: i32) {
+    g.client = (sign_at(at + 1) - 'A').to_i32()
+    g.kind = sign_at(at + 2).to_i32()
+    g.title = at + 4
+    g.tells = 0
+    g.old_text = 0
+    g.old_word = 0
+    g.face = kit.CALM
+    g.other = -1
+}
+
+@inline(never) fn add_line(mut g: Game, one: Line) {
+    if g.count < MOST {
+        g.lines[g.count.to_u64()] = one
+        g.count += 1
+    }
+}
+
+/// The sheet of the level that begins now.
+@inline(never) fn make_sheet(mut g: Game) {
+    let level: i32 = g.level()
+    g.count = 0
+    for one in mut g.lines { one = Line.default() }
+    if level <= 20 { return whole(mut g, letter_at(T_ONE, level - 1)) }
+    if level <= 41 { return whole(mut g, letter_at(T_TWO, level - 21)) }
+    if is_told(level) {
+        let n: i32 = match level {
+            43 => 0
+            44 => 1
+            46 => 2
+            _ => 3
+        }
+        return whole(mut g, letter_at(T_LAST, n))
+    }
+    if g.plan.has(SIGNS) || g.plan.has(PAIR) { return anything(mut g) }
+    if level % 9 == 6 { return some_of(mut g, letter_at(T_WIRE, 0), kit.min(g.plan.lines, 6)) }
+    // Another family in every letter, and all of them before one comes again.
+    let families: i32 = count_letters(T_FAMILY)
+    some_of(mut g, letter_at(T_FAMILY, (level * 7 + level / families) % families), g.plan.lines)
+    if level % 2 == 0 { add_choice(mut g) }
+}
+
+/// A letter as it stands in the table, with what is true after the choices so far.
+@inline(never) fn whole(mut g: Game, head: i32) {
+    read_head(mut g, head)
+    let at: i32 = next_row(head)
+    while !is_over(at) && sign_at(at) != '#' {
+        match sign_at(at) {
+            '!' => {
+                if is_true(g, at + 1) && is_true(g, at + 3) {
+                    g.face = face_of(sign_at(at + 5))
+                    g.tells = at + 7
+                    remember(mut g, if slot_of(sign_at(at + 3)) >= 0 { sign_at(at + 3) } else { sign_at(at + 1) })
+                }
+            }
+            '?' => {
+                if is_true(g, at + 1) { add_line(mut g, read_line(mut g, at + 4)) }
+            }
+            _ => add_line(mut g, read_line(mut g, at + 1))
+        }
+        at = next_row(at)
+    }
+}
+
+/// Finds the line of a choice in the tables again, to show what was typed.
+@inline(never) fn remember(mut g: Game, name: u8) {
+    if slot_of(name) < 0 { return }
+    for number in T_ONE..T_LAST + 1 {
+        let at: i32 = number << 16
+        while !is_over(at) {
+            let words: i32 = at
+            while sign_at(words) != '|' && sign_at(words) != '\n' { words += 1 }
+            let is_it: bool = sign_at(words) == '|' && sign_at(words + 1) == '?' && sign_at(words + 2) == name
+            if is_it && (sign_at(at) != '?' || is_true(g, at + 1)) {
+                g.old_text = at + (if sign_at(at) == '?' { 4 } else { 1 })
+                g.old_word = word_in(words + 5, kit.max(g.chosen[slot_of(name).to_u64()], 1) - 1)
+                return
+            }
+            at = next_row(at)
+        }
+    }
+}
+
+/// Some lines of a family: the first one, some from the middle in their order, and the last one.
+@inline(never) fn some_of(mut g: Game, head: i32, wanted: i32) {
+    read_head(mut g, head)
+    let middle: i32 = 0
+    let ends: i32 = 0
+    let at: i32 = next_row(head)
+    while !is_over(at) && sign_at(at) != '#' {
+        if sign_at(at) == ':' { middle += 1 } else { ends += 1 }
+        at = next_row(at)
+    }
+    let need: i32 = kit.min(wanted - ends, middle)
+    at = next_row(head)
+    while !is_over(at) && sign_at(at) != '#' {
+        let is_middle: bool = sign_at(at) == ':'
+        // Every line that is left has the same chance, so that just as many are taken as are needed.
+        if !is_middle || g.head.chance(need, middle) {
+            add_line(mut g, read_line(mut g, at + 1))
+            if is_middle { need -= 1 }
+        }
+        if is_middle { middle -= 1 }
+        at = next_row(at)
+    }
+}
+
+/// Lines in which every thing fits, for a client who only draws in the air, or for two clients at once.
+@inline(never) fn anything(mut g: Game) {
+    some_of(mut g, letter_at(T_ANY, 0), g.plan.lines)
+    let level: i32 = g.level()
+    g.client = CLIENTS[(level % 14).to_u64()]
+    g.title = letter_at(T_ANY, if g.plan.has(PAIR) { 2 } else { 1 }) + 4
+    if !g.plan.has(PAIR) { return }
+    g.other = CLIENTS[((level + 5) % 14).to_u64()]
+    for i in 0..g.count { g.lines[i.to_u64()].side = if i == 0 { 0 } else { g.head.below(2) } }
+}
+
+/// One line with two true words takes the place of a line in the middle.
+@inline(never) fn add_choice(mut g: Game) {
+    let at: i32 = next_row(letter_at(T_BOTH, 0))
+    for _ in 0..g.head.below(12) { at = next_row(at) }
+    let where: i32 = 1 + g.head.below(kit.max(g.count - 2, 1))
+    g.lines[where.to_u64()] = read_line(mut g, at + 1)
+}
+
+/// The letter at a column of a finished line, and its place in the tables.
+@inline(never) fn place_in(l: Line, col: i32) -> i32 {
+    let before: i32 = gap_of(l.text)
+    let long: i32 = long_of(l.said)
+    if col < before { return l.text + col }
+    if col < before + long { return (l.said & 16777215) + col - before }
+    l.text + before + 1 + col - before - long
+}
+
+fn is_letter(c: u8) -> bool { (c >= 'A' && c <= 'Z') || c == '-' || c == '\'' || (c >= '0' && c <= '9') }
+
+/// The longest word of a line besides the one in the gap: its column times 256, plus its length. 0 when there is none.
+@inline(never) fn key_word(l: Line) -> i32 {
+    let all: i32 = long_line(l)
+    let before: i32 = gap_of(l.text)
+    let gap: i32 = long_of(l.said)
+    let best: i32 = 0
+    let col: i32 = 0
+    while col < all {
+        if col == before { col += gap }
+        let n: i32 = 0
+        while col + n < all && col + n != before && is_letter(sign_at(place_in(l, col + n))) { n += 1 }
+        let is_stop: bool = n == 4 && sign_at(place_in(l, col)) == 'S' && sign_at(place_in(l, col + 1)) == 'T' && sign_at(place_in(l, col + 2)) == 'O'
+        if n > 2 && n < 10 && n > best & 255 && !is_stop { best = col * 256 + n }
+        col += n + 1
+    }
+    best
+}
+
+/// The carbon copy: the words of all gaps, and as many others as are needed, in the order of the letter.
+@inline(never) fn make_copy(mut g: Game) {
+    g.is_copy = 1
+    g.words = 0
+    g.now = 0
+    // Between two true words nobody can be wrong, and where the client changes their mind one can be wrong twice.
+    let struck: i32 = 0
+    for i in 0..g.count {
+        let kind: i32 = g.lines[i.to_u64()].kind
+        struck += if kind == CHOICE { 0 } else { if kind == CHANGE { 2 } else { 1 } }
+    }
+    let wanted: i32 = kit.clamp(g.plan.asked - struck, 3, g.plan.copied)
+    let gaps: i32 = kit.min(g.count, wanted)
+    let more: i32 = 0
+    for i in 0..g.count { if key_word(g.lines[i.to_u64()]) != 0 { more += 1 } }
+    let need: i32 = kit.min(wanted - gaps, more)
+    let need_gaps: i32 = gaps
+    let left: i32 = g.count
+    for i in 0..g.count {
+        let l: Line = g.lines[i.to_u64()]
+        let before: i32 = gap_of(l.text)
+        let key: i32 = key_word(l)
+        let is_key: bool = key != 0 && g.head.chance(need, more)
+        if key != 0 { more -= 1 }
+        if is_key { need -= 1 }
+        let is_gap: bool = g.head.chance(need_gaps, left)
+        left -= 1
+        if is_gap { need_gaps -= 1 }
+        // The one that comes first in the line is asked first.
+        for round in 0i32..2 {
+            if is_key && (key >> 8 < before) == (round == 0) { add_word(mut g, place_in(l, key >> 8) | ((key & 255) << 24), i, key >> 8) }
+            if is_gap && round == 0 && !(is_key && key >> 8 < before) { add_word(mut g, l.said, i, before) }
+            if is_gap && round == 0 && is_key && key >> 8 < before { add_word(mut g, l.said, i, before) }
+        }
+    }
+}
+
+@inline(never) fn add_word(mut g: Game, place: i32, line: i32, col: i32) {
+    if g.words < 16 {
+        g.list[g.words.to_u64()] = Word { place, line, col }
+        g.words += 1
+    }
+}
+
+/// Asks for the next word of the copy. The other two on the bars are from the same letter.
+@inline(never) fn open_word(mut g: Game) {
+    let right: i32 = g.list[g.now.to_u64()].place
+    let others: [i32; 2] = [0; 2]
+    let found: u64 = 0
+    // Where two words were true, the other one comes again.
+    let l: Line = g.lines[g.list[g.now.to_u64()].line.to_u64()]
+    if l.kind == CHOICE && l.said == right {
+        others[0] = if l.left == right { l.right } else { l.left }
+        found = 1
+    }
+    let from: i32 = g.head.below(g.words)
+    for i in 0..g.words {
+        let one: i32 = g.list[((from + i) % g.words).to_u64()].place
+        if found < 2 && !is_same(one, right) && (found == 0 || !is_same(one, others[0])) {
+            others[found] = one
+            found += 1
+        }
+    }
+    // A short letter with the same word in two lines: then a word helps out that was on the bars before.
+    for bar in 0..BARS {
+        let one: i32 = l.word(bar)
+        if found < 2 && one != 0 && !is_same(one, right) && (found == 0 || !is_same(one, others[0])) {
+            others[found] = one
+            found += 1
+        }
+    }
+    let asked: Line = Line.default()
+    asked.icon = -1
+    asked.icon_then = -1
+    asked.slot = -1
+    deal(mut g, mut asked, right, others[0], others[1])
+    g.asked = asked
+    g.row = g.list[g.now.to_u64()].line
+    g.jam = 0
+    g.jammed = -1
+    fill_ribbon(mut g)
+    g.goes(ASKS)
+}
