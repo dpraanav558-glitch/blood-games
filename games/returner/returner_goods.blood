@@ -412,63 +412,50 @@ const TEA_ART: str = """
     f -10 -18 7 1 W
     """
 
-/// One of four hues, by the look of a thing.
-@overflow(wrap)
-priv fn pick(look: i32, a: i32, b: i32, c: i32, d: i32) -> i32 { [a, b, c, d][(look % 4).to_u64()] }
+/// What each kind of furniture looks like, in the order of the kinds in returner_house.blood.
+const ARTS: [str; 31] = [
+    "", "", COT_ART, SOFA_ART, CHAIR_ART, TABLE_ART, SIDEBOARD_ART, PIANO_ART, FRIDGE_ART, STOVE_ART, BOOKCASE_ART,
+    WARDROBE_ART, "", WINDOW_ART, ALTAR_ART, PHOTOS_ART, POT_ART, LAMP_ART, RADIO_ART, DESK_ART, TRUNK_ART, MIRROR_ART,
+    "", "", SEWING_ART, COATS_ART, STAND_ART, MAT_ART, SHELF_ART, TEA_ART, CALENDAR_ART,
+]
+const HUES: [i32; 8] = [kit.RED, kit.BLUE, kit.LEAF, kit.VIOLET, kit.GOLD, kit.PINK, kit.SEA, kit.WOOD]
 
 @overflow(wrap)
-@cold
+@inline(never)
 fn item(mut pic: [u8], one: Item) {
     let x: i32 = one.x * 2
     let low: i32 = floor_y(one.floor) * 2
     let y: i32 = low - 7
-    let w: i32 = one.way
-    let cloth: i32 = pick(one.look, kit.RED, kit.BLUE, kit.LEAF, kit.VIOLET)
-    match one.kind {
-        BED => {
-            recipe(mut pic, x, y, w, BED_BACK, cloth)
-            // The quilt of many pieces.
-            for i in 0i32..29 {
-                let high: i32 = 5 + kit.sin(i * 4) / 90
-                kit.fill(mut pic, x + w * (i - 8), y - 14 - high, 1, high + 9, t(if i / 5 % 2 == 0 { cloth } else { kit.GOLD }, if i % 5 == 0 { 3 } else { 5 }))
-                kit.dot(mut pic, x + w * (i - 8), y - 14 - high, t(kit.SAND, 7))
-            }
-            recipe(mut pic, x, y, w, BED_FRONT, cloth)
+    let cloth: i32 = HUES[(one.look % 8).to_u64()]
+    if one.kind == BED {
+        recipe(mut pic, x, y, one.way, BED_BACK, cloth)
+        // The quilt of many pieces.
+        for i in 0i32..29 {
+            let high: i32 = 5 + kit.sin(i * 4) / 90
+            let px: i32 = x + one.way * (i - 8)
+            kit.fill(mut pic, px, y - 14 - high, 1, high + 9, t(if i / 5 % 2 == 0 { cloth } else { kit.GOLD }, if i % 5 == 0 { 3 } else { 5 }))
         }
-        COT => recipe(mut pic, x, y, w, COT_ART, 0)
-        SOFA => recipe(mut pic, x, y, w, SOFA_ART, pick(one.look, kit.LEAF, kit.RED, kit.GOLD, kit.BLUE))
-        CHAIR => recipe(mut pic, x, y, w, CHAIR_ART, 0)
-        TABLE => recipe(mut pic, x, y, 1, TABLE_ART, cloth)
-        SIDEBOARD => recipe(mut pic, x, y, w, SIDEBOARD_ART, pick(one.look, kit.PINK, kit.GOLD, kit.RED, kit.SAND))
-        PIANO => recipe(mut pic, x, y, 1, PIANO_ART, 0)
-        FRIDGE => recipe(mut pic, x, y, 1, FRIDGE_ART, 0)
-        STOVE => recipe(mut pic, x, y, w, STOVE_ART, 0)
-        BOOKS => bookcase(mut pic, x, y, one.look)
-        WARDROBE => recipe(mut pic, x, y, 1, WARDROBE_ART, 0)
-        WINDOW => recipe(mut pic, x, low - 56, 1, WINDOW_ART, 0)
-        ALTAR => recipe(mut pic, x, low - 54, 1, ALTAR_ART, 0)
-        PHOTOS => recipe(mut pic, x, low - 56, 1, PHOTOS_ART, 0)
-        CALENDAR => recipe(mut pic, x, low - 54, 1, CALENDAR_ART, pick(one.look, kit.SEA, kit.PINK, kit.GOLD, kit.BLUE))
-        PLANT => recipe(mut pic, x, y, w, POT_ART, 0)
-        LAMP => recipe(mut pic, x, y, 1, LAMP_ART, 0)
-        RADIO => recipe(mut pic, x, y, 1, RADIO_ART, 0)
-        DESK => recipe(mut pic, x, y, w, DESK_ART, 0)
-        TRUNK => recipe(mut pic, x, y, 1, TRUNK_ART, pick(one.look, kit.BLUE, kit.WOOD, kit.LEAF, kit.WOOD))
-        MIRROR => recipe(mut pic, x, y, 1, MIRROR_ART, 0)
-        SEWING => recipe(mut pic, x, y, w, SEWING_ART, 0)
-        COATS => recipe(mut pic, x, y, w, COATS_ART, 0)
-        STAND => recipe(mut pic, x, y, 1, STAND_ART, 0)
-        MAT => recipe(mut pic, x, low - 6, 1, MAT_ART, pick(one.look, kit.PINK, kit.BLUE, kit.LEAF, kit.GOLD))
-        SHELF => recipe(mut pic, x, low - 50, 1, SHELF_ART, 0)
-        TEA => recipe(mut pic, x, y, 1, TEA_ART, 0)
-        _ => {}
+        recipe(mut pic, x, y, one.way, BED_FRONT, cloth)
+        return
     }
+    if one.kind < 0 || one.kind > 30 { return }
+    // What hangs on a wall is counted from its upper edge, and a mat lies nearer to the eye.
+    let from: i32 = match one.kind {
+        WINDOW | PHOTOS => low - 56
+        ALTAR | CALENDAR => low - 54
+        SHELF => low - 50
+        MAT => low - 6
+        _ => y
+    }
+    // Only some things look to one side.
+    let has_side: bool = one.kind == COT || one.kind == CHAIR || one.kind == SEWING || one.kind == SIDEBOARD || one.kind == STOVE || one.kind == DESK || one.kind == PLANT || one.kind == COATS
+    recipe(mut pic, x, from, if has_side { one.way } else { 1 }, ARTS[one.kind.to_u64()], cloth)
+    if one.kind == BOOKS { books(mut pic, x, y, one.look) }
 }
 
 @overflow(wrap)
 @inline(never)
-priv fn bookcase(mut pic: [u8], x: i32, y: i32, look: i32) {
-    recipe(mut pic, x, y, 1, BOOKCASE_ART, 0)
+priv fn books(mut pic: [u8], x: i32, y: i32, look: i32) {
     for s in 0i32..4 {
         let at: i32 = x - 10
         for i in 0i32..8 {
