@@ -7,15 +7,6 @@
 
 namespace landing
 
-/// The hue of the land, of the sky, and of the big planet in it, one row for each chapter.
-const HUES: [[i32; 3]; 7] = [
-    [kit.NIGHT, kit.NIGHT, kit.WOOD], [kit.VIOLET, kit.BLUE, kit.SEA], [kit.SEA, kit.NIGHT, kit.PINK],
-    [kit.WOOD, kit.VIOLET, kit.STONE], [kit.BLUE, kit.NIGHT, kit.RED], [kit.PINK, kit.VIOLET, kit.SEA],
-    [kit.STONE, kit.BLUE, kit.VIOLET],
-]
-
-fn hues_of(world: i32) -> [i32; 3] { HUES[(kit.max(world - 1, 0) / 8 % 7).to_u64()] }
-
 /// Some number below `most` that is always the same for the same `n`.
 fn some(n: i32, most: i32) -> i32 { kit.hash(n).to_i32() % kit.max(most, 1) }
 
@@ -49,46 +40,6 @@ fn some(n: i32, most: i32) -> i32 { kit.hash(n).to_i32() % kit.max(most, 1) }
     paint_signs(g, mut pic, time)
 }
 
-@overflow(wrap) @inline(never)
-fn paint_sky(g: Game, mut pic: [u8], time: i32) {
-    let hue: [i32; 3] = hues_of(g.world)
-    kit.sky(mut pic, 0, 0, 384, 288, hue[1], 2, 34)
-    if g.plan.has(CAVES) {
-        // Under the ground there is only the far wall.
-        kit.sky(mut pic, 0, 26, 384, 262, hue[0], 22, 2)
-        far_range(mut pic, hue[0], g.world + 3, (g.x / ONE - 96) / 14 - 60)
-        return
-    }
-    kit.stars(mut pic, 0, 24, 384, 190, 46, time)
-    // A planet that belongs to this world, with light from the upper left. Some have a ring.
-    let r: i32 = 20 + some(g.world * 3, 26)
-    let x: i32 = 46 + some(g.world * 5, 90)
-    let y: i32 = 76 + some(g.world * 11, 40)
-    let has_ring: bool = g.world % 3 == 2
-    kit.egg(mut pic, x, y, r, r, hue[2], 2)
-    for i in 0i32..4 {
-        // Bands of cloud, bent as the ball is.
-        let dy: i32 = (i * 2 - 3) * r / 5 + some(g.world + i, 3)
-        let half: i32 = kit.root(r * r - dy * dy) - 3
-        kit.fill(mut pic, x - half, y + dy, half * 5 / 4, 1 + i % 2, kit.tone(hue[2], 3 - i % 2))
-    }
-    night_side(mut pic, x, y, r)
-    if has_ring {
-        for i in 0i32..3 {
-            let far: i32 = r * 7 / 4 + i * 3
-            kit.rod(mut pic, x - far, y + far / 4, x - r * 3 / 4, y + r / 6, 0, 0, kit.tone(hue[2], 4 - i))
-            kit.rod(mut pic, x + far, y - far / 4, x + r * 3 / 4, y - r / 6, 0, 0, kit.tone(hue[2], 3 - i))
-            kit.rod(mut pic, x - r * 3 / 4, y + r / 6 + i * 2, x + r * 3 / 4, y - r / 6 + i * 2 + 3, 0, 0, kit.tone(hue[2], 4 - i))
-        }
-    }
-    // The blue planet gets smaller from world to world, until it is one star of many. On the way home it grows again.
-    let home: i32 = if g.world <= WAY_HOME { 15 - g.world * 14 / WAY_HOME } else { 2 + (g.world - WAY_HOME) * 14 / 60 }
-    blue_planet(mut pic, 338, 60, kit.clamp(home, 1, 18))
-    // On the way home the lamps of the bases stand above the horizon.
-    if g.world == WAY_HOME { chain_of_lamps(mut pic, (g.plan.places - places_left(g)) * 100 / g.plan.places, 150, time) }
-    far_range(mut pic, hue[0], g.world, (g.x / ONE - 96) / 8)
-}
-
 /// The dark side of a ball that has its light on the upper left.
 @overflow(wrap) @inline(never)
 fn night_side(mut pic: [u8], x: i32, y: i32, r: i32) {
@@ -115,26 +66,21 @@ fn blue_planet(mut pic: [u8], x: i32, y: i32, r: i32) {
     kit.ball(mut pic, x, y, r, kit.BLUE, 5)
     kit.egg(mut pic, x - r / 4, y + r / 5, r / 3, r / 4, kit.LEAF, 4)
     kit.egg(mut pic, x + r / 3, y - r / 4, r / 4, r / 5, kit.LEAF, 4)
-    for i in 0i32..4 {
-        // Clouds, long and thin.
-        kit.egg(mut pic, x - r / 3 + i * 5 % 4 * r / 4, y - r / 2 + i * r / 3, kit.max(r / 3 - i % 2 * r / 9, 2), kit.max(r / 16, 1), kit.STONE, 7)
-    }
+    swirls(mut pic, x, y, r)
 }
 
-/// Mountains far behind, which move a little when the lander does.
+/// Clouds that wind around a world, thin at their edges.
 @overflow(wrap) @inline(never)
-fn far_range(mut pic: [u8], hue: i32, world: i32, shift: i32) {
-    let dark: u8 = kit.tone(hue, 1)
-    let deep: u8 = kit.tone(hue, 0)
-    let edge: u8 = kit.tone(hue, 2)
-    for x in 0i32..384 {
-        let at: i32 = x + shift + world * 90
-        let y: i32 = 196 + (kit.sin(at) * 13 + kit.sin(at * 5 / 2 + 40) * 7 + kit.sin(at * 7 + 90) * 3) / 256
-        let place: u64 = (y * 384 + x).to_u64()
-        pic[place] = edge
-        for row in 1i32..90 {
-            let to: u64 = place + (row * 384).to_u64()
-            if to < 110592 { pic[to] = if row < 34 || (row < 44 && (x + row) & 1 == 0) { dark } else { deep } }
+fn swirls(mut pic: [u8], x: i32, y: i32, r: i32) {
+    for dy in kit.max(-r + 1, -y)..kit.min(r, 288 - y) {
+        let half: i32 = kit.root(r * r - dy * dy) - 1
+        let v: i32 = dy * 340 / r
+        for dx in kit.max(-half, -x)..kit.min(half + 1, 384 - x) {
+            let u: i32 = dx * 180 / r
+            let much: i32 = kit.sin(v + kit.sin(u + v / 2) / 6) + kit.sin(u * 2 - v + 60) / 2
+            if much > 210 || (much > 130 && (dx + dy) & 1 == 0) {
+                kit.dot(mut pic, x + dx, y + dy, kit.tone(kit.STONE, if dx + dy < r / 4 { 7 } else { 5 }))
+            }
         }
     }
 }
@@ -145,51 +91,6 @@ fn darkness(g: Game, x: i32, sweep: i32) -> i32 {
     let near: i32 = kit.abs(x - g.x / ONE)
     if near < 24 && g.phase != BROKEN { return kit.max(near - 9, 0) }
     kit.min((sweep - g.bearing[x.to_u64()] / 2 + 64) % 64, 26)
-}
-
-/// The land: a glowing edge, stone that is lighter where it looks to the light, and bands that get darker with the depth.
-@overflow(wrap) @inline(never)
-fn paint_land(g: Game, mut pic: [u8]) {
-    let hue: i32 = hues_of(g.world)[0]
-    let sweep: i32 = g.head.time.to_i32() / 3 % 64
-    for x in 0i32..192 {
-        let now: i32 = g.land[x.to_u64()] * 2
-        let next: i32 = g.land[kit.min(x + 1, 191).to_u64()] * 2
-        let before: i32 = g.land[kit.max(x - 1, 0).to_u64()] * 2
-        let dark: i32 = darkness(g, x, sweep)
-        // Up to the right looks to the light.
-        let slope: i32 = kit.clamp((before - next) / 3, -2, 2)
-        for half in 0i32..2 {
-            let top: i32 = if half == 0 { now } else { (now + next) / 2 }
-            let col: i32 = x * 2 + half
-            let two: [i32; 2] = [(dark + (col & 1) * 4) / 8, (dark + 6 - (col & 1) * 4) / 8]
-            let band: i32 = some(col / 9 + g.world * 50, 7) + some(col / 31, 9)
-            let row: i32 = top
-            let to: u64 = (top * 384 + col).to_u64()
-            while row < 288 {
-                let deep: i32 = row - top
-                let shade: i32 = if deep < 2 { 6 } else {
-                    if deep < 5 { 4 + slope } else {
-                        let soft: i32 = deep + ((row & 1) * 2 + (col & 1)) * 3 + band
-                        if soft < 26 { 3 + slope / 2 } else { if soft < 58 { 2 } else { 1 } }
-                    }
-                }
-                pic[to] = kit.tone(hue, kit.max(shade - two[(row & 1).to_u64()], if deep < 2 { 1 } else { 0 }))
-                to += 384
-                row += 1
-            }
-        }
-    }
-    // Craters and stones in the front.
-    for i in 0i32..7 {
-        let x: i32 = some(g.world * 31 + i, 370) + 7
-        let y: i32 = g.land[(x / 2).to_u64()] * 2 + 22 + some(g.world + i * 9, 40)
-        let r: i32 = 5 + some(g.world * 7 + i, 9)
-        if darkness(g, x / 2, sweep) < 9 {
-            kit.egg(mut pic, x, y + 1, r + 1, r / 3 + 1, hue, 3)
-            kit.egg(mut pic, x, y, r, r / 3, hue, 1)
-        }
-    }
 }
 
 /// The roof of a cave, with cones that hang down.
