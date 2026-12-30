@@ -8,7 +8,73 @@ const TRIES: i32 = 40
 const WALL: i32 = 999
 const LOST: i32 = 9999
 
+/// Makes a garden, and lets the robot dig through it before anybody sees it. The time that it takes says how long the sun
+/// waits, and a garden in which even the robot gets a stone on its head is made anew.
 fn make_garden(mut g: Game) {
+    let best: i32 = 0
+    for tries in 0i32..5 {
+        let before: u32 = g.head.seed
+        build(mut g)
+        let after: u32 = g.head.seed
+        best = rehearse(mut g)
+        // The same garden once more, untouched.
+        g.head.seed = before
+        build(mut g)
+        g.head.seed = after
+        if best > 0 { break }
+    }
+    if best <= 0 { best = way_through(g) * 2 }
+    // To find again what is gone in the evening costs time as well.
+    if g.plan.has(THIEF) { best += 200 }
+    let steps: i32 = best * g.plan.patience / 100
+    if g.head.help == 1 { steps = steps * 6 / 5 }
+    g.time_whole = kit.clamp((steps + SECOND / 2) / SECOND, 10, 90) * SECOND
+    if g.garden == 1 { g.time_whole = 60 * SECOND }
+    g.day_long = g.time_whole
+    g.time_left = g.time_whole
+}
+
+/// How many steps the robot needs for this garden, or 0 when it is hurt or does not come home. It leaves the garden dug up.
+fn rehearse(mut g: Game) -> i32 {
+    let head: kit.Head = g.head
+    let has_more: i32 = g.has_more
+    g.has_more = 1
+    g.hearts = HEARTS
+    g.day_long = 999999
+    g.time_whole = 999999
+    g.time_left = 999999
+    g.lean = 0
+    g.hold = 0
+    g.next = 0
+    g.next_left = 0
+    g.safe = 0
+    g.row = 0
+    g.row_left = 0
+    g.quiet = 0
+    g.phase = DIG
+    g.clock = 0
+    g.head.held = 0
+    g.head.pressed = 0
+    let steps: i32 = 0
+    while g.phase == DIG && steps < 5400 && g.hearts == HEARTS {
+        // It only makes up its mind when it reaches a square.
+        let press: u32 = if g.mole.whole - g.mole.done > 1 || g.mole.dizzy > 0 { 0 } else { careful(g) }
+        g.head.pressed = press & (press ^ g.head.held)
+        g.head.held = press
+        g.clock += 1
+        steps += 1
+        dig(mut g)
+    }
+    let is_home: bool = g.phase == COUNT
+    g.head = head
+    g.has_more = has_more
+    g.sparks.start(14)
+    g.points.start()
+    if is_home { steps } else { 0 }
+}
+
+/// One garden that can be done, and everything in it at its beginning.
+fn build(mut g: Game) {
     g.rows = if g.plan.has(DEEP) { DEEP_ROWS } else { ROWS }
     let tries: i32 = 0
     let is_done: bool = false
@@ -29,23 +95,12 @@ fn make_garden(mut g: Game) {
             g.had |= 1 << t.kind
         }
     }
-    let way: i32 = way_through(g)
     // In the den where one comes for the first time something lies already.
     if g.den >= 0 && g.garden < FIRST[RIVAL.to_u64()] {
         g.stolen[SILVER.to_u64()] = 1
         g.wanted[SILVER.to_u64()] += 1
         g.had |= 1 << SILVER
-        way += 240
     }
-    // The water makes everything slower, and to fetch her costs time too.
-    if g.plan.has(RAIN) { way = way * 6 / 5 }
-    if g.friend == STUCK { way += 150 }
-    let steps: i32 = way * g.plan.patience / 100
-    if g.head.help == 1 { steps = steps * 6 / 5 }
-    g.time_whole = kit.clamp((steps + SECOND / 2) / SECOND, 12, 90) * SECOND
-    if g.garden == 1 { g.time_whole = 60 * SECOND }
-    g.day_long = g.time_whole
-    g.time_left = g.time_whole
     g.was_robbed = 0
     g.thief_left = 0
     g.thief_at = 0

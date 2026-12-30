@@ -5,7 +5,10 @@ namespace mole
 /// Nothing comes down here.
 const NEVER: i32 = 999
 
-@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { careful(g) }
+
+@inline(never)
+fn careful(g: Game) -> u32 {
     if g.phase == DANCE || g.phase == RADIO || g.phase == CARD { return 0 }
     if g.phase != DIG || g.mole.dizzy > 0 { return 0 }
     // It thinks ahead: from the square that it is about to reach.
@@ -33,7 +36,8 @@ const NEVER: i32 = 999
             // It must be able to get away from there again. A stone above it stays there until it goes.
             let is_hard: bool = g.ground[to.to_u64()] == HARD
             let moves: i32 = if is_hard { DIGS } else { if kind_at(g, to) == PEBBLE { PUSHES } else { cost[to.to_u64()] } }
-            if comes_down(g, to) < left + moves + care { price += fear }
+            let comes: i32 = comes_down(g, to)
+            if comes < left + moves + care { price += fear + (left + moves + care - comes) * 20 }
             // And while it scratches at something hard, nothing may come down where it stands.
             let waits: i32 = if kind_at(g, to) == PEBBLE { SCRATCHES - g.lean } else { if is_hard { CRACKS } else { 0 } }
             if waits > 0 && comes_down(g, at) < left + waits + care { price += fear }
@@ -75,30 +79,31 @@ fn comes_down(g: Game, at: i32) -> i32 {
     let steps: i32 = g.plan.fall
     let above: i32 = at - COLS
     let falls: i32 = steps
+    let soon: i32 = NEVER
     while above >= COLS {
         let i: i32 = thing_at(g, above)
         if i >= 0 {
             let t: Thing = g.things[i.to_u64()]
-            if t.kind != PEBBLE { return NEVER }
-            if t.fell > 0 { return kit.max(t.whole - t.done, 0) + falls }
-            if t.up > 0 { return falls + 12 }
+            if t.kind != PEBBLE { return soon }
+            if t.fell > 0 { return kit.min(soon, kit.max(t.whole - t.done, 0) + falls) }
+            if t.up > 0 { return kit.min(soon, falls + 12) }
             // It still lies on the head of the mole, or on the earth.
             let below: i32 = above + COLS
-            if below == at && (g.ground[at.to_u64()] != FREE || at == g.mole.at) { return NEVER }
-            return kit.max(g.plan.wobble - t.wait, 0) + falls
+            if below == at && (g.ground[at.to_u64()] != FREE || at == g.mole.at) { return soon }
+            return kit.min(soon, kit.max(g.plan.wobble - t.wait, 0) + falls)
         }
         let ground: u8 = g.ground[above.to_u64()]
-        if ground != FREE && ground != PARTED && above != g.mole.at { return NEVER }
+        if ground != FREE && ground != PARTED && above != g.mole.at { return soon }
         // A stone beside this column that is about to roll into it.
         for side in 0i32..2 {
             let next: i32 = above + side * 2 - 1
             if next / COLS == above / COLS && kind_at(g, next) == PEBBLE {
                 let t: Thing = g.things[thing_at(g, next).to_u64()]
-                if t.wait > 0 && g.on[(next + COLS).to_u64()] != 0 { return kit.max(g.plan.wobble - t.wait, 0) + ROLLS + falls }
+                if t.wait > 0 && g.on[(next + COLS).to_u64()] != 0 { soon = kit.min(soon, kit.max(g.plan.wobble - t.wait, 0) + ROLLS + falls) }
             }
         }
         above -= COLS
         falls += steps
     }
-    NEVER
+    soon
 }
