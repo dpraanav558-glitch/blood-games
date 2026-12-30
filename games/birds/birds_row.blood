@@ -1,118 +1,125 @@
-// The row of calls: how it is made, and in which order it is answered.
+// The tune that the birds have learned from somebody, and the rows that are cut out of it.
+//
+// It has 32 notes on four tones, one for each bird. The first 24 never reach the home tone: they hang in the air, and that
+// is where the row always stops. Only the last eight notes, which the mynah keeps, lead home.
 
 namespace birds
 
+const CROW: i32 = 0
+const MYNAH: i32 = 1
+const BULBUL: i32 = 2
+const SPARROW: i32 = 3
+const BIRDS: i32 = 4
+
+const NOTES: i32 = 32
+/// Where the row always stops.
+const STOPS: i32 = 24
+/// The voices of the crow, the mynah, the bulbul and the sparrow: a morning raga without its home tone.
+const VOICES: [i32; 4] = [74, 76, 79, 81]
+/// The home tone, and how he used to whistle it.
+const HOME: i32 = 72
+const FLAT: i32 = 71
+
+/// The tune: d is the crow, e the mynah, g the bulbul and a the sparrow.
+const TUNE_BIRDS: str = "egagededegagaedegagegageagedgede"
+/// How long each note is, in eighths.
+const TUNE_LONG: str = "11311311131113111131111421132124"
+
 // The kinds of calls.
 const PLAIN: i32 = 0
-const TOGETHER: i32 = 1
-const MYNAH: i32 = 2
-const LONG: i32 = 3
-const TWICE: i32 = 4
-/// Somebody talks in his sleep. Nobody has to answer.
-const SLEEPY: i32 = 5
+/// Nobody has to answer it.
+const MUTTERS: i32 = 1
+
+/// The most calls that a row can have, with somebody who talks in its sleep.
+const MOST: i32 = 14
 
 @derive(Copy, Default)
 @repr(C)
 pub struct Call {
-    /// One bit for each bird or hat that calls. Only TOGETHER has two.
+    /// One bit for each bird that calls.
     who: i32
     kind: i32
+    /// Its place in the tune.
+    note: i32
 }
 
 fn no_call() -> Call { Call.default() }
 
-fn make_row(mut g: Game) {
-    let p: Plan = g.plan
-    let birds: i32 = if p.has_owl == 1 { 5 } else { 4 }
-    g.sleeper = if p.sleepy > 0 { g.head.below(birds) } else { NOBODY }
-    for i in 0..16 { g.row[i] = no_call() }
-    let long: i32 = p.calls + p.late
+/// The bit that stands for a bird.
+fn bit(who: i32) -> i32 { (1 << kit.clamp(who, 0, 3).to_u32()).to_i32() }
+
+/// The first bird of a call.
+fn lowest(who: i32) -> i32 {
+    for i in 0i32..BIRDS { if who & bit(i) != 0 { return i } }
+    0
+}
+
+fn tune_bird(at: i32) -> i32 {
+    match TUNE_BIRDS.byte((at & 31).to_u64()) {
+        'd' => CROW
+        'e' => MYNAH
+        'g' => BULBUL
+        _ => SPARROW
+    }
+}
+
+/// Which bird sings the note `at` of the song `song`. Song 0 is the tune itself. All others are made of its four parts in
+/// another order, and some of them upside down.
+fn singer(song: i32, chance: i32, at: i32) -> i32 {
+    if song == 0 || at == NOTES - 1 { return tune_bird(at) }
+    let k: i32 = kit.hash(chance * 31 + song * 7).to_i32()
+    let part: i32 = at / 8
+    // An odd step through the four parts brings each of them once.
+    let from: i32 = (part * (1 + 2 * (k & 1)) + (k >> 1 & 3)) & 3
+    let one: i32 = tune_bird(from * 8 + at % 8)
+    if (k / (16 << part.to_u32()).to_i32()) & 1 == 1 { 3 - one } else { one }
+}
+
+fn eighths(at: i32) -> i32 {
+    let nought: u8 = '0'
+    (TUNE_LONG.byte((at & 31).to_u64()) - nought).to_i32()
+}
+
+/// The tone of a note. The last one of all is the home tone, and a little flat as long as only the mynah knows it.
+fn tone_of(who: i32, note: i32, song: i32) -> i32 {
+    if note == NOTES - 1 && who == MYNAH { if song == 0 { FLAT } else { HOME } } else { VOICES[(who & 3).to_u64()] }
+}
+
+/// Cuts the row out of the song, from the note `from` on.
+fn cut_row(mut g: Game, from: i32, long: i32) {
+    g.row_long = 0
+    let tricks: i32 = g.tricks
+    let sleeps_at: i32 = if tricks & SLEEPY != 0 { g.head.between(1, long - 1) } else { -1 }
+    let duet_at: i32 = if tricks & DUET != 0 { g.head.below(long) } else { -1 }
     for i in 0i32..long {
-        let who: i32 = 0
-        let is_dull: bool = true
-        // Not the same bird three times, and in a short row not even twice.
-        for _ in 0..12 {
-            if is_dull {
-                who = g.head.below(birds)
-                let is_again: bool = i > 0 && g.row[(i - 1).to_u64()].who == bit(who)
-                is_dull = who == g.sleeper || (is_again && (p.calls < 4 || i < 2 || g.row[(i - 2).to_u64()].who == bit(who)))
-            }
-        }
-        if who == g.sleeper { who = (who + 1) % birds }
-        g.row[i.to_u64()] = Call { who: bit(who), kind: PLAIN }
+        if i == sleeps_at { push(mut g, Call { who: bit(g.sleeper), kind: MUTTERS, note: from + i }) }
+        let who: i32 = bit(singer(g.song, g.chance, from + i))
+        if i == duet_at { who |= bit((lowest(who) + g.head.between(1, 3)) % BIRDS) }
+        push(mut g, Call { who, kind: PLAIN, note: from + i })
     }
-    g.row_long = long
-    mark_calls(mut g, TOGETHER, p.togethers)
-    mark_calls(mut g, MYNAH, p.mynahs)
-    mark_calls(mut g, LONG, p.longs)
-    mark_calls(mut g, TWICE, p.twices)
-    for i in 0i32..p.sleepy {
-        // The first one can be heard in the first round.
-        let place: i32 = g.head.below(if i == 0 { p.first } else { g.row_long })
-        for k in 0i32..g.row_long - place { g.row[(g.row_long - k).to_u64()] = g.row[(g.row_long - k - 1).to_u64()] }
-        g.row[place.to_u64()] = Call { who: bit(g.sleeper), kind: SLEEPY }
-        g.row_long += 1
-    }
+    g.asked = long
 }
 
-/// Turns some plain calls into another kind. The first of them can be heard in the first round.
-fn mark_calls(mut g: Game, kind: i32, count: i32) {
-    for i in 0i32..count {
-        let at: i32 = g.head.below(if i == 0 { g.plan.first } else { g.row_long })
-        for _ in 0..g.row_long { if g.row[at.to_u64()].kind != PLAIN { at = (at + 1) % g.row_long } }
-        if g.row[at.to_u64()].kind == PLAIN {
-            g.row[at.to_u64()].kind = kind
-            if kind == TOGETHER {
-                let other: i32 = g.head.below(4)
-                for _ in 0..4 {
-                    if g.row[at.to_u64()].who == bit(other) || other == g.sleeper { other = (other + 1) % 4 }
-                }
-                g.row[at.to_u64()].who |= bit(other)
-            }
-        }
-    }
+fn push(mut g: Game, one: Call) {
+    if g.row_long >= MOST { return }
+    g.row[g.row_long.to_u64()] = one
+    g.row_long += 1
 }
 
-/// How many calls of a part of the row have to be answered.
-fn calls_in(g: Game, from: i32, upto: i32) -> i32 {
-    let count: i32 = 0
-    for i in from..upto { if g.row[i.to_u64()].kind != SLEEPY { count += 1 } }
-    count
-}
-
-/// Where the part of the row ends that has so many calls to answer.
-fn part_with(g: Game, count: i32) -> i32 {
-    let rest: i32 = count
-    for i in 0i32..g.row_long {
-        if g.row[i.to_u64()].kind != SLEEPY { rest -= 1 }
-        if rest <= 0 { return i + 1 }
-    }
-    g.row_long
-}
-
-/// The place in the row of the call number `n` of the part that is answered now.
+/// The place in the row of the answer number `n`.
 fn nth(g: Game, n: i32) -> i32 {
-    let rest: i32 = n
-    for i in g.from..g.upto {
-        if g.row[i.to_u64()].kind != SLEEPY {
+    let rest: i32 = if g.tricks & BACK != 0 { g.asked - 1 - n } else { n }
+    for i in 0i32..g.row_long {
+        if g.row[i.to_u64()].kind == PLAIN {
             if rest <= 0 { return i }
             rest -= 1
         }
     }
-    kit.max(g.upto - 1, 0)
+    0
 }
 
-/// How many calls of this part are answered in the order in which they were heard.
-fn forwards(g: Game) -> i32 {
-    let count: i32 = calls_in(g, g.from, g.upto)
-    if g.plan.is_back == 1 { 0 } else { if g.plan.is_half == 1 { (count + 1) / 2 } else { count } }
-}
+/// The call that has to be answered now.
+fn wanted(g: Game) -> Call { g.row[nth(g, g.answered).to_u64()] }
 
-/// Which call the answer number `n` belongs to.
-fn turned(g: Game, n: i32) -> i32 {
-    let front: i32 = forwards(g)
-    if n < front { n } else { calls_in(g, g.from, g.upto) - 1 - (n - front) }
-}
-
-/// The bit that stands for a bird or a hat.
-fn bit(who: i32) -> i32 { (1 << kit.clamp(who, 0, 4).to_u32()).to_i32() }
+/// How long a call sounds, with the gap after it.
+fn call_long(g: Game, one: Call) -> i32 { g.plan.beat + g.slower + 8 * (eighths(one.note) - 1) }

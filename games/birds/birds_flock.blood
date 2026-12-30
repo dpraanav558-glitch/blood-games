@@ -1,0 +1,280 @@
+// The four birds. Each one is drawn from a few round parts, so that it can stretch, sing, sleep and fly, and be as big as
+// a picture needs: small on the wire, and huge in the story.
+//
+// All lengths are in 64ths of `size`, which is about how high a bird stands. The feet are at (0, 0), and a bird looks to the
+// right when `way` is 1.
+
+namespace birds
+
+/// What a bird does. Everything is 0 for one that just sits there.
+@derive(Copy, Default)
+@repr(C)
+pub struct Act {
+    /// How far the beak is open and the head thrown back, from 0 to 16.
+    sings: i32
+    /// The wings: 0 is folded, 16 is stretched upwards, and below 0 downwards.
+    wing: i32
+    /// How far the head leans forward (above 0), as somebody does who listens.
+    leans: i32
+    /// 1 with closed eyes.
+    is_shut: i32
+    /// 1 in the air: no legs on the wire.
+    is_flying: i32
+}
+
+/// How a kind of bird is built.
+@derive(Default)
+@repr(C)
+pub struct Build {
+    chest: i32
+    chest_y: i32
+    head: i32
+    head_x: i32
+    head_y: i32
+    beak: i32
+    thick: i32
+    tail: i32
+    hue: i32
+    shade: i32
+    belly_hue: i32
+    belly: i32
+    head_hue: i32
+    head_shade: i32
+    beak_hue: i32
+    beak_shade: i32
+    leg_hue: i32
+    leg_shade: i32
+}
+
+fn build_of(who: i32) -> Build {
+    match who {
+        // The house crow: a grey neck, and black everywhere else.
+        CROW => Build {
+            chest: 13, chest_y: -29, head: 10, head_x: 14, head_y: -48, beak: 19, thick: 5, tail: 24
+            hue: kit.NIGHT, shade: 1, belly_hue: kit.STONE, belly: 3, head_hue: kit.NIGHT, head_shade: 1
+            beak_hue: kit.NIGHT, beak_shade: 2, leg_hue: kit.NIGHT, leg_shade: 2
+        }
+        // The mynah: brown, with a black hood and yellow around the eye.
+        MYNAH => Build {
+            chest: 12, chest_y: -28, head: 10, head_x: 11, head_y: -45, beak: 12, thick: 4, tail: 16
+            hue: kit.WOOD, shade: 4, belly_hue: kit.SKIN, belly: 5, head_hue: kit.WOOD, head_shade: 0
+            beak_hue: kit.GOLD, beak_shade: 6, leg_hue: kit.GOLD, leg_shade: 5
+        }
+        // The bulbul: a pointed crest, a pale breast, and red under the tail.
+        BULBUL => Build {
+            chest: 11, chest_y: -28, head: 9, head_x: 9, head_y: -44, beak: 9, thick: 3, tail: 22
+            hue: kit.STONE, shade: 3, belly_hue: kit.SAND, belly: 6, head_hue: kit.NIGHT, head_shade: 0
+            beak_hue: kit.NIGHT, beak_shade: 1, leg_hue: kit.NIGHT, leg_shade: 2
+        }
+        // The sparrow: a ball with chestnut wings, a black bib and white cheeks.
+        _ => Build {
+            chest: 14, chest_y: -22, head: 12, head_x: 7, head_y: -38, beak: 8, thick: 4, tail: 13
+            hue: kit.SKIN, shade: 3, belly_hue: kit.SAND, belly: 6, head_hue: kit.SKIN, head_shade: 3
+            beak_hue: kit.STONE, beak_shade: 3, leg_hue: kit.SKIN, leg_shade: 5
+        }
+    }
+}
+
+/// The colour of a bird's note.
+fn note_hue(who: i32) -> i32 { [kit.BLUE, kit.GOLD, kit.RED, kit.SEA][(who & 3).to_u64()] }
+fn note_shade(who: i32) -> i32 { [5i32, 6, 4, 5][(who & 3).to_u64()] }
+
+/// Three corners.
+fn tri(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, c: u8) {
+    let at: [i32; 6] = [x0, y0, x1, y1, x2, y2]
+    kit.shape_of(mut pic, at, c)
+}
+
+fn quad(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, x3: i32, y3: i32, c: u8) {
+    let at: [i32; 8] = [x0, y0, x1, y1, x2, y2, x3, y3]
+    kit.shape_of(mut pic, at, c)
+}
+
+/// One wing, from the shoulder (sx, sy). `up` is from -16 to 16.
+@overflow(wrap)
+@inline(never) fn wing_out(mut pic: [u8], sx: i32, sy: i32, size: i32, way: i32, up: i32, hue: i32, shade: i32, patch: u8) {
+    let edge: i32 = kit.max(size / 40, 1)
+    for i in 0i32..5 {
+        // Five long feathers like the fingers of a hand.
+        let angle: i32 = 128 + up * 4 + (i - 1) * 11
+        let long: i32 = size * (40 - i * 4) / 64
+        let tip_x: i32 = sx + way * kit.cos(angle) * long / 256
+        let tip_y: i32 = sy + kit.sin(angle) * long / 256
+        kit.rod(mut pic, sx, sy, tip_x, tip_y, size * 6 / 64 + edge, size * 2 / 64 + edge, 'k')
+    }
+    for i in 0i32..5 {
+        let k: i32 = 4 - i
+        let angle: i32 = 128 + up * 4 + (k - 1) * 11
+        let long: i32 = size * (40 - k * 4) / 64
+        let tip_x: i32 = sx + way * kit.cos(angle) * long / 256
+        let tip_y: i32 = sy + kit.sin(angle) * long / 256
+        kit.rod(mut pic, sx, sy, tip_x, tip_y, size * 6 / 64, size * 2 / 64, kit.tone(hue, shade + (k & 1)))
+        if patch != 0 { kit.rod(mut pic, (sx + tip_x) / 2, (sy + tip_y) / 2, (sx + tip_x * 3) / 4, (sy + tip_y * 3) / 4, size * 3 / 64, size * 2 / 64, patch) }
+    }
+}
+
+/// A bird of `size` dots with its feet at (`x`, `y`).
+@overflow(wrap)
+@inline(never) fn bird(mut pic: [u8], x: i32, y: i32, size: i32, who: i32, way: i32, act: Act, time: i32) {
+    let b: Build = build_of(who)
+    let edge: i32 = kit.max(size / 40, 1)
+    let breath: i32 = kit.sin(time * 2 + who * 60)
+    let s: i32 = act.sings
+    // The chest swells, and the head goes up and back.
+    let cx: i32 = x + way * (size * 4 / 64)
+    let cy: i32 = y + size * (b.chest_y - s / 6) / 64
+    let cr: i32 = size * (b.chest * 4 + s / 3) / 256 + (if breath > 150 { edge / 2 } else { 0 })
+    let hx: i32 = x + way * size * (b.head_x * 4 - s + act.leans * 5) / 256
+    let hy: i32 = y + size * (b.head_y * 4 - s + act.leans * 4) / 256 - (if breath > 100 && size > 40 { 1 } else { 0 })
+    let hr: i32 = size * b.head / 64
+    let rx: i32 = x - way * size * 9 / 64
+    let ry: i32 = y - size * (15 + s / 8) / 64
+    let rr: i32 = size * 8 / 64
+    let tx: i32 = rx - way * size * (b.tail * 7 / 10) / 64
+    let ty: i32 = ry + size * (b.tail * 7 / 10 - s / 3) / 64
+    let white: u8 = kit.tone(kit.SAND, 7)
+    let patch: u8 = if who == MYNAH { white } else { 0 }
+    let is_out: bool = act.wing != 0
+    // The far wing.
+    if is_out { wing_out(mut pic, cx + way * size * 3 / 64, cy - cr / 2, size * 9 / 10, way, act.wing + 2, b.hue, kit.max(b.shade - 1, 0), patch) }
+
+    // Everything in black and a little bigger: that is the outline.
+    kit.rod(mut pic, rx, ry, tx, ty, size * 5 / 64 + edge, size * 4 / 64 + edge, 'k')
+    kit.rod(mut pic, cx, cy, rx, ry, cr + edge, rr + edge, 'k')
+    kit.rod(mut pic, hx, hy, cx, cy, hr + edge, cr + edge, 'k')
+    if act.is_flying == 0 {
+        for i in 0i32..2 {
+            let lx: i32 = x + way * size * (i * 9 - 5) / 64
+            let c: u8 = kit.tone(b.leg_hue, b.leg_shade - i)
+            kit.rod(mut pic, lx, y - size * 12 / 64, lx, y - edge, edge, edge, 'k')
+            kit.rod(mut pic, lx, y - size * 12 / 64, lx, y - edge, edge / 2, edge / 2, c)
+            // Three toes around the wire.
+            kit.rod(mut pic, lx - way * size * 2 / 64, y - edge, lx + way * size * 5 / 64, y - edge, edge, edge, 'k')
+            kit.rod(mut pic, lx - way * size * 2 / 64, y - edge, lx + way * size * 5 / 64, y - edge, edge / 2, edge / 2, c)
+        }
+    }
+
+    // The tail, with a lighter feather on top.
+    kit.rod(mut pic, rx, ry, tx, ty, size * 5 / 64, size * 4 / 64, kit.tone(b.hue, b.shade - 1))
+    kit.rod(mut pic, rx - way * edge, ry - edge * 2, tx - way * edge, ty - edge * 2, size * 2 / 64, size / 64, kit.tone(b.hue, b.shade + 1))
+    if who == MYNAH || who == BULBUL { kit.disc(mut pic, tx, ty, size * 3 / 64, white) }
+
+    // The body in the light from the upper left.
+    kit.limb(mut pic, cx, cy, rx, ry, cr, rr, b.hue, b.shade)
+    // Red under the tail, as if it sat on a chilli.
+    if who == BULBUL { kit.egg(mut pic, rx + way * size * 2 / 64, ry + size * 6 / 64, size * 6 / 64, size * 4 / 64, kit.RED, 4) }
+    kit.egg(mut pic, cx + way * size * 3 / 64, cy + size * 3 / 64, cr * 3 / 4, cr * 7 / 8, b.belly_hue, b.belly)
+    // Soft feathers of the breast, in little hooks.
+    for i in 0i32..6 {
+        let px: i32 = cx + way * size * (6 - (i % 3) * 3 + i / 3 * 2) / 64
+        let py: i32 = cy + size * ((i % 3) * 3 + i / 3 * 4 - 3) / 64
+        kit.line(mut pic, px, py, px - way * size * 2 / 64, py + size * 2 / 64, kit.tone(b.belly_hue, b.belly - 1))
+    }
+    // The throat swells when it sings.
+    if s > 3 && who != SPARROW { kit.egg(mut pic, hx + way * hr / 3, hy + hr * 3 / 4, hr / 3 + size * s / 512, hr / 3 + size * s / 420, b.belly_hue, b.belly + 1) }
+    // The neck of the crow is grey as ash, the others wear their hood over it.
+    if who == CROW { kit.limb(mut pic, hx, hy, cx, cy, hr, cr, kit.STONE, 4) } else {
+        kit.limb(mut pic, hx, hy, (hx + cx) / 2, (hy + cy) / 2, hr, (hr + cr) / 2, b.head_hue, b.head_shade)
+    }
+    if who == SPARROW {
+        // A black bib that grows when it sings.
+        kit.egg(mut pic, hx + way * hr / 2, hy + hr, hr / 2, hr * (10 + s / 4) / 16, kit.NIGHT, 1)
+    }
+    if who == BULBUL {
+        // The scales on its shoulder.
+        for i in 0i32..3 { kit.disc(mut pic, cx - way * size * (i * 5 - 1) / 64, cy - cr / 2 + size * i * 3 / 64, edge / 2, kit.tone(kit.STONE, 5)) }
+    }
+
+    // The wing at rest: a leaf that lies over the back, with three long feathers.
+    if !is_out {
+        let wx: i32 = cx - way * size * 2 / 64
+        let wy: i32 = cy - size * 5 / 64
+        let ex: i32 = rx - way * size * 11 / 64
+        let ey: i32 = ry + size * 5 / 64
+        kit.rod(mut pic, wx, wy, ex, ey, size * 9 / 64 + edge / 2, size * 3 / 64, 'k')
+        kit.limb(mut pic, wx, wy, ex, ey, size * 9 / 64, size * 2 / 64, b.hue, b.shade + 1)
+        for i in 0i32..3 {
+            let down: i32 = size * (i * 4 - 1) / 64
+            kit.line(mut pic, wx - way * size * 3 / 64, wy + down, ex + way * size * i / 64, ey + down / 3, kit.tone(b.hue, b.shade - 1))
+        }
+        // Small feathers in two rows on the shoulder.
+        for i in 0i32..5 {
+            let px: i32 = wx + way * size * (3 - i * 3 + (i / 3) * 7) / 64
+            let py: i32 = wy + size * (i * 2 - (i / 3) * 3 - 3) / 64
+            kit.line(mut pic, px, py, px - way * size * 3 / 64, py + size * 3 / 64, kit.tone(b.hue, b.shade + 3))
+            kit.line(mut pic, px - way * size * 3 / 64, py + size * 3 / 64, px - way * size * 6 / 64, py + size * 2 / 64, kit.tone(b.hue, b.shade - 1))
+        }
+        if who == MYNAH { kit.rod(mut pic, wx - way * size * 8 / 64, wy + size * 9 / 64, ex + way * size * 4 / 64, ey, edge, edge / 2, white) }
+        if who == SPARROW { kit.rod(mut pic, wx + way * size * 2 / 64, wy + size * 4 / 64, wx - way * size * 6 / 64, wy + size * 8 / 64, edge, edge / 2, white) }
+    }
+
+    // The crest.
+    if who == BULBUL {
+        let up: i32 = size * (10 + s / 4) / 64
+        tri(mut pic, hx - way * (hr + edge), hy + edge, hx - way * hr * 3 / 4, hy - hr - up - edge * 2, hx + way * hr * 3 / 4, hy - hr / 2, 'k')
+        tri(mut pic, hx - way * hr, hy, hx - way * hr * 3 / 4, hy - hr - up, hx + way * hr / 2, hy - hr / 2, kit.tone(kit.NIGHT, 1))
+    }
+    kit.ball(mut pic, hx, hy, hr, b.head_hue, b.head_shade)
+    if who == SPARROW {
+        kit.egg(mut pic, hx + way * hr / 4, hy + hr / 3, hr * 5 / 8, hr / 2, kit.SAND, 6)
+        // The grey cap.
+        kit.egg(mut pic, hx, hy - hr * 5 / 8, hr * 3 / 4, hr * 3 / 8, kit.STONE, 4)
+        kit.egg(mut pic, hx + way * hr * 7 / 8, hy + hr / 2, hr / 4, hr / 3, kit.NIGHT, 1)
+    }
+
+    beak(mut pic, hx, hy, hr, size, who, way, s, b)
+
+    // The eye.
+    let ex: i32 = hx + way * hr * 2 / 5
+    let ey: i32 = hy - hr / 5
+    let er: i32 = kit.max(size * 7 / 128, 2)
+    if who == MYNAH {
+        kit.egg(mut pic, ex - way * er / 2, ey + er / 2, er * 2, er * 3 / 2, kit.GOLD, 6)
+    }
+    let is_blink: bool = kit.around(time + who * 47, 210) < 7
+    if act.is_shut == 1 || is_blink {
+        kit.rod(mut pic, ex - er, ey, ex + er, ey, edge / 2, edge / 2, if who == SPARROW || who == MYNAH { 'k' } else { kit.tone(kit.STONE, 6) })
+    } else {
+        kit.disc(mut pic, ex, ey, er, if who == SPARROW { 'k' } else { white })
+        kit.disc(mut pic, ex + way * er / 4, ey, kit.max(er * 3 / 4, 1), 'k')
+        kit.fill(mut pic, ex - way * (er / 3), ey - er / 2 - 1, kit.max(er / 2, 1), kit.max(er / 2, 1), 'W')
+    }
+
+    if is_out { wing_out(mut pic, cx, cy - cr / 3, size, way, act.wing, b.hue, b.shade + 1, patch) }
+}
+
+/// Two halves that open like scissors, with a red throat between them.
+@overflow(wrap)
+@inline(never) fn beak(mut pic: [u8], hx: i32, hy: i32, hr: i32, size: i32, who: i32, way: i32, s: i32, b: Build) {
+    let edge: i32 = kit.max(size / 40, 1)
+    let thick: i32 = kit.max(size * b.thick / 64, 2)
+    let root: i32 = hx + way * hr * 3 / 4
+    let y: i32 = hy + hr / 5
+    let long: i32 = size * b.beak / 64 + hr / 4
+    let up: i32 = long * s / 20
+    let down: i32 = long * s / 44
+    let tip: i32 = root + way * long
+    // The crow and the mynah have a beak that bends down at its end.
+    let bend: i32 = if who == CROW { thick / 2 } else { 0 }
+    tri(mut pic, root - way * edge, y - thick - edge * 2, tip + way * edge * 2, y - up + bend, root - way * edge, y + edge, 'k')
+    tri(mut pic, root - way * edge, y - edge, tip - way * edge, y + down + bend + edge, root - way * edge, y + thick + edge * 2, 'k')
+    if s > 3 { tri(mut pic, root, y - thick / 2, root + way * long * 3 / 5, y + (down - up) / 2, root, y + thick / 2, kit.tone(kit.RED, 4)) }
+    tri(mut pic, root, y - thick, tip, y - up + bend, root, y, kit.tone(b.beak_hue, b.beak_shade + 1))
+    tri(mut pic, root, y + edge / 2, tip - way * edge * 3, y + down + bend, root, y + thick, kit.tone(b.beak_hue, b.beak_shade - 1))
+    // A line of light on the ridge.
+    kit.line(mut pic, root, y - thick + edge / 2, root + way * long / 2, y - thick / 2 - up / 2 + bend / 2, kit.tone(b.beak_hue, b.beak_shade + 3))
+}
+
+/// A note with its stem, in the colour of the one who sang it.
+@overflow(wrap)
+@inline(never) fn note_sign(mut pic: [u8], x: i32, y: i32, r: i32, hue: i32, shade: i32) {
+    let stem: i32 = x + r - 1
+    kit.rod(mut pic, stem, y, stem, y - r * 4, 2, 2, 'k')
+    kit.rod(mut pic, stem, y - r * 4, stem + r + 1, y - r * 2, 2, 2, 'k')
+    kit.egg(mut pic, x, y, r + 2, r + 1, kit.NIGHT, 0)
+    kit.disc(mut pic, x, y, r, 'k')
+    kit.egg(mut pic, x, y, r + 1, r, hue, shade)
+    kit.fill(mut pic, stem, y - r * 4, kit.max(r / 3, 1), r * 4, kit.tone(hue, shade))
+    kit.line(mut pic, stem, y - r * 4, stem + r + 1, y - r * 2, kit.tone(hue, shade))
+    kit.line(mut pic, stem, y - r * 4 + 1, stem + r + 1, y - r * 2 + 1, kit.tone(hue, shade))
+}
