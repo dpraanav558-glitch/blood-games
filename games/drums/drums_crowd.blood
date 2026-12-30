@@ -8,10 +8,12 @@ namespace drums
 @overflow(wrap)
 @inline(never) fn dancer(mut pic: [u8], x: i32, y: i32, high: i32, own: i32, lift: i32, hop: i32, mood: i32) {
     let hue: i32 = CLOTHES[(own % 8).to_u64()]
-    let shade: i32 = 3 + own / 8 % 2
+    let back: i32 = if high < 72 { 1 } else { 0 }
+    let shade: i32 = 3 + own / 8 % 2 - back
+    let kind: i32 = own / 1024 % 5
     let is_woman: bool = own / 512 % 5 < 2
     let is_long: bool = is_woman || own / 16 % 3 != 1
-    let skin: i32 = 2 + own / 32 % 3
+    let skin: i32 = 2 + own / 32 % 3 - back
     let is_near: bool = high >= 74
     let w: i32 = high * 13 / 96
     let foot: i32 = y - hop
@@ -57,6 +59,19 @@ namespace drums
             let elbow_y: i32 = neck + high * (15 - up * 20 / 256) / 96
             let hand_x: i32 = x + way * (w + high * (4 + up * 1 / 256) / 96)
             let hand_y: i32 = neck + high * (30 - up * 57 / 256) / 96
+            // Some clap, some fold their hands, and some put one hand on the hip.
+            if kind == 1 || kind == 2 {
+                let apart: i32 = if kind == 1 { high * up / 2600 } else { 0 }
+                hand_x = x + way * (1 + apart)
+                hand_y = neck + high * (if kind == 1 { 10 } else { 13 }) / 96
+                elbow_x = x + way * (w + high * 3 / 96)
+                elbow_y = neck + high * 19 / 96
+            } else if kind == 3 && side == 0 {
+                hand_x = x - w + 1
+                hand_y = hip - 2
+                elbow_x = x - w - high * 11 / 96
+                elbow_y = neck + high * 17 / 96
+            }
             rod(mut pic, elbow_x, elbow_y, hand_x, hand_y, arm + more, arm + more, if is_edge { EDGE } else { kit.tone(kit.SKIN, skin + 1 - side) })
             rod(mut pic, x + way * (w - 1), neck + arm + 1, elbow_x, elbow_y, arm + 1 + more, arm + more, if is_edge { EDGE } else { kit.tone(hue, shade - side) })
         }
@@ -78,14 +93,27 @@ namespace drums
                 disc(mut pic, x + r, head_y + r * 2 / 3, r / 6, kit.tone(kit.GOLD, 5))
             }
             let eye: i32 = kit.max(r / 5, 1)
-            fill(mut pic, x - r / 2 - eye / 2, head_y + 1, eye, eye + 1, EDGE)
-            fill(mut pic, x + r / 2 - eye / 2, head_y + 1, eye, eye + 1, EDGE)
+            let shut: i32 = if own % 7 < 2 { 0 } else { eye }
+            fill(mut pic, x - r / 2 - eye / 2, head_y + 1 + eye - shut, eye + 1 - shut / 2, shut + 1, EDGE)
+            fill(mut pic, x + r / 2 - eye / 2, head_y + 1 + eye - shut, eye + 1 - shut / 2, shut + 1, EDGE)
+            if !is_woman && own / 256 % 3 == 0 {
+                // A white cap, or a turban in a bright cloth.
+                if own % 2 == 0 {
+                    rod(mut pic, x - r * 2 / 3, head_y - r, x + r * 2 / 3, head_y - r, r / 3, r / 3, kit.tone(kit.SAND, 6))
+                } else {
+                    flat_egg(mut pic, x, head_y - r, r + 1, r / 2 + 1, kit.tone(CLOTHES[((own + 2) % 8).to_u64()], 5))
+                    line(mut pic, x - r, head_y - r, x + r / 2, head_y - r - r / 3, kit.tone(kit.GOLD, 6))
+                }
+            }
+            if !is_woman && own / 16 % 4 == 1 { rod(mut pic, x - r / 2, head_y + r * 3 / 4 - 1, x + r / 2, head_y + r * 3 / 4 - 1, r / 8, r / 8, hair) }
             if is_near {
                 fill(mut pic, x - r / 2 - eye, head_y - 2, eye * 2 + 1, 1, EDGE)
                 fill(mut pic, x + r / 2 - eye, head_y - 2, eye * 2 + 1, 1, EDGE)
                 fill(mut pic, x, head_y + r / 3, 1, kit.max(r / 4, 1), kit.tone(kit.SKIN, skin - 1))
             }
-            if mood == SMILES {
+            if mood == SMILES && own % 4 == 1 {
+                flat_egg(mut pic, x, head_y + r * 3 / 4 + 1, r / 4, r / 4, kit.tone(kit.RED, 1))
+            } else if mood == SMILES {
                 fill(mut pic, x - r / 3, head_y + r * 3 / 4, r * 2 / 3 + 1, kit.max(r / 5, 1), kit.tone(kit.SAND, 7))
                 if r > 6 { fill(mut pic, x - r / 4, head_y + r * 3 / 4 + kit.max(r / 5, 1), r / 2 + 1, 1, kit.tone(kit.RED, 2)) }
             } else {
@@ -146,16 +174,30 @@ pub fn crowd(mut pic: [u8], now: i32, glad: i32, press: i32, without: i32, place
             let dances: bool = own % 3 < glad
             // They jump on the beat, some of them on every second one.
             let is_mine: bool = own / 5 % 2 == 0 || now / BEAT % 2 == own / 9 % 2
+            let tall: i32 = STAND_AT[k + 2] * (92 + own / 2048 % 17) / 100
             let hop: i32 = if dances && is_mine { kit.sin(in_beat * 128 / BEAT) * STAND_AT[k + 2] / 96 * 5 / 256 } else { 0 }
             let lift: i32 = if dances { 150 + kit.sin(now * 256 / (BEAT * 2) + own) * 90 / 256 } else { 24 }
             let foot: i32 = STAND_AT[k + 1]
-            let high: i32 = STAND_AT[k + 2]
+            let high: i32 = tall
             let has_umbrella: bool = place == RAIN && own % 5 < 2
             if place == SEA && foot > 176 {
                 // They stand in the water, and it goes in rings around their feet.
                 for n in 0i32..20 { fill(mut pic, x + kit.cos(n * 13 + now / 300) * high / 1100, foot - 1 + kit.sin(n * 13 + now / 300) * high / 3600, 3, 1, kit.tone(kit.SEA, 5)) }
             }
             dancer(mut pic, x, foot, high, own, if has_umbrella { 120 } else { lift }, if has_umbrella { 0 } else { hop }, if dances { SMILES } else { EASY })
+            if i == 3 && !has_umbrella {
+                let cy: i32 = foot - high - hop - 4
+                rod(mut pic, x, cy + 2, x, cy + 9, 6, 6, EDGE)
+                rod(mut pic, x, cy + 2, x, cy + 9, 5, 5, kit.tone(kit.GOLD, 5))
+                flat_egg(mut pic, x, cy - 6, 6, 6, EDGE)
+                flat_egg(mut pic, x, cy - 5, 5, 5, kit.tone(kit.SKIN, 3))
+                flat_egg(mut pic, x, cy - 9, 5, 3, kit.tone(kit.NIGHT, 1))
+                fill(mut pic, x - 3, cy - 5, 2, 2, EDGE)
+                fill(mut pic, x + 2, cy - 5, 2, 2, EDGE)
+                let flag: i32 = kit.sin(now * 256 / BEAT) * 3 / 256
+                line(mut pic, x + 5, cy + 3, x + 11 + flag, cy - 12, kit.tone(kit.SKIN, 3))
+                fill(mut pic, x + 10 + flag, cy - 18, 8, 5, kit.tone(kit.GOLD, 6))
+            }
             if has_umbrella { umbrella(mut pic, x + 4, foot - high * 108 / 96, high * 26 / 96, own) }
         }
     }
@@ -220,49 +262,135 @@ fn back_of(mut pic: [u8], x: i32, y: i32, r: i32, own: i32, now: i32) {
     flat_egg(mut pic, x + r - 1, y + 3, 2, 4, kit.tone(kit.SKIN, 1))
 }
 
-/// Ganpati under his canopy, far behind: only a dark shape in front of a warm light.
+/// A round part of the idol: an edge of darker clay around a lighter colour.
 @overflow(wrap)
-@inline(never) pub fn canopy(mut pic: [u8], x: i32, y: i32, time: i32, now: i32) {
+@inline(never) fn part(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, c: u8, rim: u8) {
+    flat_egg(mut pic, x, y, rx + 1, ry + 1, rim)
+    flat_egg(mut pic, x, y, kit.max(rx, 1), kit.max(ry, 1), c)
+}
+
+/// Ganpati himself, seated, in rose clay and gold: `y` is his seat, `s` his size in 1/16 (16 is 50 dots high). One hand is
+/// raised in blessing, the trunk turns to the sweet in the other, and a garland lies on his chest.
+@overflow(wrap)
+@inline(never) pub fn bappa(mut pic: [u8], x: i32, y: i32, s: i32, time: i32) {
+    let skin: u8 = kit.tone(kit.PINK, 6)
+    let lit: u8 = kit.tone(kit.SAND, 7)
+    let low: u8 = kit.tone(kit.PINK, 5)
+    let rim: u8 = kit.tone(kit.PINK, 2)
+    let gold: u8 = kit.tone(kit.GOLD, 5)
+    let pale: u8 = kit.tone(kit.GOLD, 7)
+    let deep: u8 = kit.tone(kit.GOLD, 3)
+    let u1: i32 = kit.max(s / 16, 1)
+    // The wheel of light behind his head.
+    disc(mut pic, x, y - 31 * s / 16, 18 * s / 16, deep)
+    for i in 0i32..16 {
+        let a: i32 = i * 16 + time / 10
+        rod(mut pic, x + kit.cos(a) * 15 * s / 4096, y - 31 * s / 16 + kit.sin(a) * 15 * s / 4096, x + kit.cos(a) * 19 * s / 4096, y - 31 * s / 16 + kit.sin(a) * 19 * s / 4096, 0, 0, pale)
+    }
+    disc(mut pic, x, y - 31 * s / 16, 14 * s / 16, gold)
+    for side in 0i32..2 {
+        let w: i32 = side * 2 - 1
+        // The great ears.
+        part(mut pic, x + w * 13 * s / 16, y - 29 * s / 16, 6 * s / 16, 9 * s / 16, skin, rim)
+        flat_egg(mut pic, x + w * 14 * s / 16, y - 29 * s / 16, 3 * s / 16, 6 * s / 16, low)
+        disc(mut pic, x + w * 14 * s / 16, y - 20 * s / 16, u1, pale)
+    }
+    // Shoulders and belly, and the folded legs in yellow silk with a red border.
+    part(mut pic, x, y - 18 * s / 16, 12 * s / 16, 6 * s / 16, skin, rim)
+    part(mut pic, x, y - 11 * s / 16, 10 * s / 16, 9 * s / 16, skin, rim)
+    part(mut pic, x, y - 3 * s / 16, 17 * s / 16, 5 * s / 16, gold, deep)
+    rod(mut pic, x - 14 * s / 16, y - 3 * s / 16, x + 14 * s / 16, y - 1 * s / 16, 0, 0, kit.tone(kit.RED, 4))
+    rod(mut pic, x - 9 * s / 16, y - 6 * s / 16, x + 9 * s / 16, y - 6 * s / 16, 0, 0, pale)
+    part(mut pic, x - 7 * s / 16, y - 1 * s / 16, 4 * s / 16, 2 * s / 16, skin, rim)
+    // The hand that blesses, open and high.
+    rod(mut pic, x - 10 * s / 16, y - 19 * s / 16, x - 16 * s / 16, y - 13 * s / 16, 3 * s / 16, 2 * s / 16, low)
+    rod(mut pic, x - 16 * s / 16, y - 13 * s / 16, x - 17 * s / 16, y - 19 * s / 16, 2 * s / 16, 2 * s / 16, skin)
+    part(mut pic, x - 17 * s / 16, y - 23 * s / 16, 3 * s / 16, 5 * s / 16, skin, rim)
+    for k in 0i32..3 { fill(mut pic, x - (19 - k * 2) * s / 16, y - 28 * s / 16, 1, 4 * s / 16, rim) }
+    disc(mut pic, x - 17 * s / 16, y - 21 * s / 16, u1, gold)
+    // A shawl of red silk and gold, and bands on his arms.
+    for w in 0i32..2 {
+        let v: i32 = w * 2 - 1
+        rod(mut pic, x + v * 10 * s / 16, y - 20 * s / 16, x + v * 12 * s / 16, y - 6 * s / 16, 2 * s / 16, u1, kit.tone(kit.RED, 4))
+        rod(mut pic, x + v * 11 * s / 16, y - 19 * s / 16, x + v * 13 * s / 16, y - 7 * s / 16, 0, 0, pale)
+        rod(mut pic, x + v * 12 * s / 16, y - 18 * s / 16, x + v * 14 * s / 16, y - 16 * s / 16, u1, u1, gold)
+    }
+    // The other hand holds a modak.
+    rod(mut pic, x + 10 * s / 16, y - 19 * s / 16, x + 15 * s / 16, y - 10 * s / 16, 3 * s / 16, 2 * s / 16, low)
+    rod(mut pic, x + 15 * s / 16, y - 10 * s / 16, x + 9 * s / 16, y - 9 * s / 16, 2 * s / 16, 2 * s / 16, skin)
+    part(mut pic, x + 8 * s / 16, y - 11 * s / 16, 3 * s / 16, 3 * s / 16, pale, deep)
+    // The head.
+    part(mut pic, x, y - 30 * s / 16, 9 * s / 16, 9 * s / 16, skin, rim)
+    flat_egg(mut pic, x - 2 * s / 16, y - 33 * s / 16, 5 * s / 16, 4 * s / 16, lit)
+    // The crown, tier on tier.
+    for row in 0..13 * s / 16 {
+        let h: i32 = row * 16 / s
+        let half: i32 = (8 - h / 2 + (if h % 4 == 0 { 1 } else { 0 })) * s / 16
+        let yy: i32 = y - 38 * s / 16 - row
+        span(mut pic, x - half - 1, x + half + 1, yy, deep)
+        span(mut pic, x - half, x + half, yy, if h % 4 == 0 { pale } else { gold })
+    }
+    disc(mut pic, x, y - 41 * s / 16, 2 * s / 16, kit.tone(kit.RED, 4))
+    disc(mut pic, x, y - 52 * s / 16, u1, pale)
+    // The trunk comes down and curls to the sweet.
+    for pass in 0i32..2 {
+        let more: i32 = 1 - pass
+        let c: u8 = if pass == 0 { rim } else { skin }
+        rod(mut pic, x, y - 29 * s / 16, x, y - 20 * s / 16, 3 * s / 16 + more, 3 * s / 16 - 1 + more, c)
+        rod(mut pic, x, y - 20 * s / 16, x + 2 * s / 16, y - 15 * s / 16, 2 * s / 16 + more, 2 * s / 16 - 1 + more, c)
+        rod(mut pic, x + 2 * s / 16, y - 15 * s / 16, x + 6 * s / 16, y - 14 * s / 16, 1 * s / 16 + more, more, c)
+    }
+    for k in 0i32..3 { fill(mut pic, x - u1, y - (24 - k * 3) * s / 16, 2 * u1, 1, low) }
+    // Calm eyes, small tusks, and the mark on his forehead.
+    for side in 0i32..2 {
+        let w: i32 = side * 2 - 1
+        let ex: i32 = x + w * 5 * s / 16
+        fill(mut pic, ex - u1, y - 31 * s / 16, 2 * u1 + 1, u1, kit.tone(kit.NIGHT, 1))
+        fill(mut pic, ex - u1, y - 33 * s / 16 - 1, 2 * u1 + 1, 1, rim)
+        rod(mut pic, x + w * 4 * s / 16, y - 25 * s / 16, x + w * 6 * s / 16, y - 22 * s / 16, u1 - 1, 0, kit.tone(kit.SAND, 7))
+    }
+    fill(mut pic, x - u1, y - 37 * s / 16, 2 * u1 + 1, 4 * s / 16, kit.tone(kit.RED, 4))
+    fill(mut pic, x, y - 36 * s / 16, 1, 3 * s / 16, pale)
+    // The garland: marigold and jasmine.
+    for i in 0i32..13 {
+        let k: i32 = i - 6
+        disc(mut pic, x + k * 2 * s / 16, y - (21 * s / 16) + (36 - k * k) * 2 * s / 5 / 16, u1, if i % 3 == 0 { kit.tone(kit.SAND, 7) } else { kit.tone(kit.GOLD, 4) })
+    }
+}
+
+/// Ganpati under his canopy, high on his carriage: lit, with lamps at both sides. `s` is the size in 1/16.
+@overflow(wrap)
+@inline(never) pub fn canopy(mut pic: [u8], x: i32, y: i32, time: i32, now: i32, s: i32) {
     let bob: i32 = kit.sin(now * 256 / (BEAT * 2)) / 200
-    let top: i32 = y - 84 + bob
-    sky(mut pic, x - 25, top + 16, 51, 70, kit.GOLD, 70, 88)
-    // A wheel of light behind the head.
-    for i in 0i32..12 {
-        let a: i32 = i * 256 / 12 + time / 12
-        rod(mut pic, x + kit.cos(a) * 13 / 256, top + 37 + kit.sin(a) * 13 / 256, x + kit.cos(a) * 18 / 256, top + 37 + kit.sin(a) * 18 / 256, 0, 0, kit.tone(kit.GOLD, 7))
-    }
-    disc(mut pic, x, top + 37, 14, kit.tone(kit.GOLD, 7))
-    let dark: u8 = kit.tone(kit.RED, 0)
-    let rim: u8 = kit.tone(kit.GOLD, 2)
-    // The round shoulders and the wide ears, with a line of light around them.
-    flat_egg(mut pic, x, top + 62, 18, 15, rim)
-    flat_egg(mut pic, x, top + 63, 17, 15, dark)
+    let top: i32 = y - 94 * s / 16 + bob
+    let base: i32 = top + 68 * s / 16
+    // The darkest red is behind him, and nowhere else.
+    sky(mut pic, x - 25 * s / 16, top + 13 * s / 16, 50 * s / 16 + 1, 57 * s / 16, kit.RED, 4, 30)
+    bappa(mut pic, x, base, s, time)
+    // The carriage: a throne of gold and red.
+    fill(mut pic, x - 29 * s / 16, base + 3, 58 * s / 16 + 1, y - base, EDGE)
+    sky(mut pic, x - 28 * s / 16, base + 4, 56 * s / 16 + 1, y - base - 2, kit.RED, 66, 34)
+    fill(mut pic, x - 28 * s / 16, base + 4, 56 * s / 16 + 1, 3, kit.tone(kit.GOLD, 6))
+    for k in 0i32..8 { disc(mut pic, x + (k * 8 - 28) * s / 16, base + 10, 3 * s / 16, kit.tone(kit.GOLD, 4 + k % 2)) }
+    // Posts with garlands, and a brass lamp before each.
     for side in 0i32..2 {
-        let way: i32 = side * 2 - 1
-        flat_egg(mut pic, x + way * 10, top + 38, 6, 8, rim)
-        flat_egg(mut pic, x + way * 10, top + 39, 5, 7, dark)
-        rod(mut pic, x + way * 13, top + 56, x + way * 21, top + 49, 3, 2, dark)
+        let w: i32 = side * 2 - 1
+        let px: i32 = x + w * 27 * s / 16
+        fill(mut pic, px - 3, top + 13 * s / 16, 6, base - top - 9 * s / 16, EDGE)
+        for k in 0i32..10 { fill(mut pic, px - 2, top + (14 + k * 6) * s / 16, 4, 5 * s / 16, kit.tone(if k % 2 == 0 { kit.GOLD } else { kit.PINK }, 4 + side)) }
+        let lx: i32 = x + w * 22 * s / 16
+        let flame: i32 = (time / 6 + side) % 3
+        line(mut pic, lx, top + 16 * s / 16, lx, base - 34 * s / 16, kit.tone(kit.GOLD, 3))
+        let lamp: i32 = base - 31 * s / 16
+        kit.glow(mut pic, lx, lamp - 3, 6 * s / 16)
+        fill(mut pic, lx - 3, lamp, 7, 2, kit.tone(kit.GOLD, 6))
+        fill(mut pic, lx - 1, lamp + 2, 3, 3, kit.tone(kit.GOLD, 4))
+        flat_egg(mut pic, lx, lamp - 3, 1, 2 + flame / 2, kit.tone(kit.GOLD, 7))
+        dot(mut pic, lx, lamp - 2, 'W')
     }
-    fill(mut pic, x - 9, top + 34, 19, 18, dark)
-    flat_egg(mut pic, x, top + 38, 7, 8, dark)
-    // The crown is gold, even against the light.
-    for row in 0i32..12 {
-        let half: i32 = 1 + row / 2 + (if row % 4 == 3 { 1 } else { 0 })
-        span(mut pic, x - half, x + half, top + 19 + row, if row % 4 == 3 { kit.tone(kit.GOLD, 4) } else { kit.tone(kit.GOLD, 2 + row % 2) })
-    }
-    disc(mut pic, x, top + 18, 1, kit.tone(kit.GOLD, 5))
-    // The trunk bends to one side, and a garland lies on the chest.
-    line(mut pic, x + 2, top + 38, x + 1, top + 47, rim)
-    line(mut pic, x + 1, top + 47, x - 4, top + 50, rim)
-    for i in 0i32..11 { disc(mut pic, x - 15 + i * 3, top + 52 + (25 - (i - 5) * (i - 5)) / 2, 1, kit.tone(kit.GOLD, 4 + i % 2)) }
-    // Posts with garlands, and the roof.
-    for side in 0i32..2 {
-        let px: i32 = x + (side * 2 - 1) * 26
-        fill(mut pic, px - 3, top + 14, 6, 74, EDGE)
-        for k in 0i32..12 { fill(mut pic, px - 2, top + 15 + k * 6, 4, 5, kit.tone(if k % 2 == 0 { kit.GOLD } else { kit.PINK }, 4 + side)) }
-    }
-    for row in 0i32..14 {
-        let wide: i32 = 8 + row * 24 / 13
+    // The roof, in red and gold, with its fringe.
+    for row in 0..14 * s / 16 {
+        let wide: i32 = (8 + row * 16 / s * 24 / 13) * s / 16
         span(mut pic, x - wide - 1, x + wide + 1, top + row, EDGE)
         for k in 0i32..6 {
             let from: i32 = x - wide + k * wide / 3
@@ -270,9 +398,9 @@ fn back_of(mut pic: [u8], x: i32, y: i32, r: i32, own: i32, now: i32) {
         }
     }
     for k in 0i32..8 {
-        let fx: i32 = x - 28 + k * 8
-        disc(mut pic, fx, top + 15, 4, kit.tone(if k % 2 == 0 { kit.GOLD } else { kit.RED }, 4))
-        disc(mut pic, fx, top + 20, 1, if (k + time / 16) % 3 != 0 { 'W' } else { kit.tone(kit.GOLD, 5) })
+        let fx: i32 = x + (k * 8 - 28) * s / 16
+        disc(mut pic, fx, top + 14 * s / 16, 4 * s / 16, kit.tone(if k % 2 == 0 { kit.GOLD } else { kit.RED }, 4))
+        disc(mut pic, fx, top + 18 * s / 16, 1, if (k + time / 16) % 3 != 0 { 'W' } else { kit.tone(kit.GOLD, 5) })
     }
     rod(mut pic, x, top - 8, x, top, 1, 2, kit.tone(kit.GOLD, 6))
 }

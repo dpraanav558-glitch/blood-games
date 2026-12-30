@@ -237,29 +237,65 @@ fn watchers(mut pic: [u8], v: View, side: i32, way: i32, time: i32) {
 
 const CLOTHES: [i32; 8] = [kit.PINK, kit.GOLD, kit.SEA, kit.RED, kit.SAND, kit.BLUE, kit.LEAF, kit.VIOLET]
 
-/// Head, shoulders and a waving arm above a rail at `y`. `off` says how big.
+/// Somebody on a balcony, above a rail at `y`: men and women and children, who wave, clap, throw petals or only look.
 @overflow(wrap)
 fn watcher(mut pic: [u8], x: i32, y: i32, off: i32, own: i32, time: i32) {
-    let r: i32 = off * 10 / 192
+    let kind: i32 = own / 128 % 6
+    let is_woman: bool = own / 768 % 2 == 0
+    let is_child: bool = own / 1536 % 5 == 0
+    let r: i32 = off * 10 / 192 * (if is_child { 7 } else { 10 }) / 10
     let wave: i32 = kit.sin(time * 5 + own) * r / 512
-    let shirt: u8 = kit.tone(CLOTHES[(own / 16 % 8).to_u64()], 4)
-    let skin: u8 = kit.tone(kit.SKIN, 3 + own / 7 % 3)
+    let hue: i32 = CLOTHES[(own / 16 % 8).to_u64()]
+    let shirt: u8 = kit.tone(hue, 3 + own / 3 % 2)
+    let skin: u8 = kit.tone(kit.SKIN, 2 + own / 7 % 4)
+    let hair: u8 = kit.tone(kit.NIGHT, 0)
     if r < 3 {
         fill(mut pic, x - 1, y - 3, 3, 3, shirt)
         fill(mut pic, x - 1, y - 5, 2, 2, skin)
         return
     }
-    flat_egg(mut pic, x, y - r * 5 / 2, r + 1, r + 1, EDGE)
-    fill(mut pic, x - r - 2, y - r * 3 / 2, r * 2 + 5, r * 3 / 2, EDGE)
-    fill(mut pic, x - r - 1, y - r * 3 / 2 + 1, r * 2 + 3, r * 3 / 2 - 1, shirt)
-    flat_egg(mut pic, x, y - r * 5 / 2 - 1, r, r, kit.tone(kit.NIGHT, 0))
-    flat_egg(mut pic, x, y - r * 5 / 2 + r / 3, r * 3 / 4, r * 3 / 4, skin)
-    if own / 128 % 3 != 0 {
-        // An arm goes up.
-        let hand_x: i32 = x + r * 3 / 2 + wave
-        rod(mut pic, x + r, y - r, hand_x, y - r * 4, r / 5 + 1, r / 5 + 1, EDGE)
-        rod(mut pic, x + r, y - r, hand_x, y - r * 4, r / 5, r / 5, skin)
+    let lean: i32 = own % 3 - 1
+    let neck: i32 = y - r * 3 / 2 + (if is_child { r / 2 } else { 0 })
+    let cx: i32 = x + lean * r / 3
+    let head: i32 = neck - r + 1
+    rod(mut pic, cx, neck + r / 2, cx, y - r / 2, r + 1, r + 2, EDGE)
+    rod(mut pic, cx, neck + r / 2, cx, y - r / 2, r, r + 1, shirt)
+    flat_egg(mut pic, cx, head, r + 1, r + 1, EDGE)
+    flat_egg(mut pic, cx, head - 1, r, r, hair)
+    flat_egg(mut pic, cx + lean, head + r / 4, r * 3 / 4, r * 3 / 4, skin)
+    if r > 4 {
+        fill(mut pic, cx + lean - r / 3, head + r / 5, 2, 2, hair)
+        fill(mut pic, cx + lean + r / 3, head + r / 5, 2, 2, hair)
+        span(mut pic, cx + lean - r / 4, cx + lean + r / 4, head + r * 2 / 3, kit.tone(if own % 2 == 0 { kit.SAND } else { kit.RED }, if own % 2 == 0 { 7 } else { 2 }))
     }
+    if is_woman {
+        disc(mut pic, cx - r, head + r / 4, r / 2, hair)
+        disc(mut pic, cx - r, head, r / 5, kit.tone(kit.SAND, 7))
+        fill(mut pic, cx, head - r / 3, 1 + r / 8, 1 + r / 8, kit.tone(kit.RED, 5))
+        rod(mut pic, cx + r / 2, neck, cx - r / 2, y - 2, r / 5, r / 4, kit.tone(kit.GOLD, 5))
+    } else if own % 5 < 2 {
+        flat_egg(mut pic, cx, head - r * 3 / 4, r * 3 / 4, r / 3, kit.tone(if own % 2 == 0 { kit.SAND } else { kit.GOLD }, 6))
+    }
+    let arm: i32 = r / 5
+    for side in 0i32..2 {
+        let w: i32 = side * 2 - 1
+        let goes_up: bool = kind == 1 && side == 1 || kind == 2 || kind == 3 && side == 0
+        if goes_up {
+            let hx: i32 = cx + w * r * 3 / 2 + wave
+            let hy: i32 = head - r + (if kind == 3 { r } else { 0 })
+            rod(mut pic, cx + w * r, neck + r / 2, hx, hy, arm, arm, skin)
+            disc(mut pic, hx, hy - 1, arm + 1, skin)
+            if kind == 3 { for p in 0i32..4 { fill(mut pic, hx - p * r / 2 + wave, hy - 3 + (time / 2 + p * 9 + own % 40) % (r * 4), 2, 2, kit.tone(if p % 2 == 0 { kit.GOLD } else { kit.PINK }, 6)) } }
+        } else if kind == 4 {
+            let hx: i32 = cx + w * (1 + kit.abs(wave) / 2)
+            rod(mut pic, cx + w * r, neck + r / 2, hx, neck + r / 2, arm, arm, skin)
+        } else {
+            rod(mut pic, cx + w * r, neck + r / 2, cx + w * r / 3, y - 2, arm, arm, skin)
+        }
+    }
+    // The rail in front, with a cloth or a garland over it.
+    fill(mut pic, x - r - 3, y - 1, r * 2 + 7, 2, kit.tone(kit.WOOD, 4))
+    if own % 4 == 1 { fill(mut pic, x - r / 2, y, r + 2, r, kit.tone(CLOTHES[((own + 3) % 8).to_u64()], 5)) }
 }
 
 /// Strings of light and small flags from house to house. They go away with the houses.

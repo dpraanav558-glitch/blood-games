@@ -28,6 +28,12 @@ fn size_at(y: i32) -> i32 { 16 + (y - RING_Y) * 7 / REACH }
 /// How far from the middle the houses stand on the road in this row.
 fn edge_of(y: i32) -> i32 { kit.min((y - EYES) * 192 / 104, MIDDLE) }
 
+/// Half of the width of a lane in a row: narrow far away, wide in front.
+fn lane_wide(y: i32) -> i32 { 9 + (y - 150) * 18 / 138 }
+
+/// Which dot of a lane's border a row belongs to: the dots are longer in front.
+fn road_dot(y: i32) -> i32 { kit.root((y - 100) * 64) / 5 }
+
 fn shade_of(y: i32, is_wet: bool) -> i32 { (if is_wet { 18 } else { 8 }) + (y - 116) * 22 / 172 }
 
 fn low_side(g: Game) -> i32 { g.swapped }
@@ -65,11 +71,15 @@ pub fn road(g: Game, mut pic: [u8], place: i32) {
         let border: i32 = if is_low { kit.GOLD } else { kit.SEA }
         for y in (if is_sea { 176i32 } else { 150i32 })..288 {
             let x: i32 = lane_x(lane, y)
-            let wide: i32 = 17 * size_at(y) / 16
+            let wide: i32 = lane_wide(y)
             let light: u8 = kit.tone(hue, (if y & 1 == 0 { 2 } else { 3 }) - (if is_sea { 1 } else { 0 }))
             span(mut pic, x - wide, x + wide, y, light)
-            span(mut pic, x - wide - 2, x - wide, y, kit.tone(border, 4))
-            span(mut pic, x + wide, x + wide + 2, y, kit.tone(border, 3))
+            // Borders of powder dots, which are bigger where they are nearer.
+            if (road_dot(y) + g.now / 900) % 2 == 0 {
+                let big: i32 = 1 + (y - 150) / 60
+                fill(mut pic, x - wide - big, y, big + 1, 1, kit.tone(border, 5))
+                fill(mut pic, x + wide, y, big + 1, 1, kit.tone(border, 4))
+            }
         }
     }
     for i in 0i32..6 {
@@ -78,7 +88,7 @@ pub fn road(g: Game, mut pic: [u8], place: i32) {
         if y < 152 || y > 286 { continue }
         for lane in 0i32..2 {
             let x: i32 = lane_x(lane, y)
-            let wide: i32 = 17 * size_at(y) / 16 - 2
+            let wide: i32 = lane_wide(y) - 2
             span(mut pic, x - wide, x + wide, y, kit.tone(hue, 5))
             if at % BAR == 0 { span(mut pic, x - wide, x + wide, y + 1, kit.tone(kit.SAND, 5)) }
         }
@@ -97,7 +107,8 @@ pub fn road(g: Game, mut pic: [u8], place: i32) {
     }
 }
 
-/// The chalk rings in front of the drums. They breathe with the beat.
+/// The rings in front of the drums: rangoli that lies on the road, a line of chalk and petals of powder around it. They
+/// breathe with the beat.
 @overflow(wrap)
 pub fn rings(g: Game, mut pic: [u8]) {
     let in_beat: i32 = g.now % BEAT
@@ -107,17 +118,26 @@ pub fn rings(g: Game, mut pic: [u8]) {
         let since: i32 = g.time() - g.struck[lane.to_u64()]
         let is_struck: bool = g.struck[lane.to_u64()] > 0 && since < 7
         let is_low: bool = lane == low_side(g)
-        let c: u8 = if is_struck { 'W' } else { kit.tone(kit.SAND, 6) }
-        let rx: i32 = 17 + pulse
-        let ry: i32 = 9 + pulse / 2
-        flat_egg(mut pic, x, RING_Y, rx + 2, ry + 2, EDGE)
-        flat_egg(mut pic, x, RING_Y, rx + 1, ry + 1, c)
-        flat_egg(mut pic, x, RING_Y, rx - 2, ry - 2, if is_struck { kit.tone(if is_low { kit.GOLD } else { kit.SEA }, 5) } else { kit.tone(kit.VIOLET, 1) })
-        // Eight dots of powder around it.
-        for i in 0i32..8 {
-            let angle: i32 = i * 32 + g.now / 225
-            fill(mut pic, x + kit.cos(angle) * (rx + 5) / 256 - 1, RING_Y + kit.sin(angle) * (ry + 4) / 256 - 1, 2, 2, kit.tone(if is_low { kit.GOLD } else { kit.SEA }, 5))
+        let hue: i32 = if is_low { kit.GOLD } else { kit.SEA }
+        let c: u8 = if is_struck { 'W' } else { kit.tone(kit.SAND, 7) }
+        let rx: i32 = 18 + pulse
+        let ry: i32 = 7 + pulse / 2
+        if is_struck { flat_egg(mut pic, x, RING_Y, rx - 3, ry - 2, kit.tone(hue, 5)) }
+        // The chalk line, with a dark edge under it so that it stands out on every ground.
+        for i in 0i32..48 {
+            let a: i32 = i * 256 / 48
+            let px: i32 = x + kit.cos(a) * rx / 256
+            let py: i32 = RING_Y + kit.sin(a) * ry / 256
+            fill(mut pic, px - 1, py + 1, 3, 2, EDGE)
+            fill(mut pic, px - 1, py - 1, 3, 2, c)
         }
+        for i in 0i32..12 {
+            let a: i32 = i * 256 / 12 + g.now / 225
+            let px: i32 = x + kit.cos(a) * (rx + 6) / 256
+            let py: i32 = RING_Y + kit.sin(a) * (ry + 4) / 256
+            flat_egg(mut pic, px, py, 2, 1, kit.tone(if i % 2 == 0 { hue } else { kit.PINK }, 6))
+        }
+        for i in 0i32..4 { fill(mut pic, x + [-7i32, 6, -1, -1][i.to_u64()], RING_Y + [-1i32, -1, -4, 2][i.to_u64()], 3, 2, kit.tone(hue, 5)) }
     }
 }
 
