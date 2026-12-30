@@ -2,10 +2,11 @@
 //
 // Gravity pulls, the engine lifts, and two nozzles push to the sides. A place counts when both feet stand on it and the
 // speed is below the limit. The number next to the lander says so all the time. When every place has a building, the way
-// up is open, and there is the next world. After a hundred of them it goes home.
+// up is open, and there is the next world. On some worlds a lamp is already burning. From world 29 on a box stands there,
+// with fuel, and the pilot can leave one for whoever comes next. World 40 is the way home, and after a hundred she lands.
 //
 // Places and speeds are in 1/4096 of a dot, because the pull of a small moon is a very small number. How hard a world is
-// stands in landing_plan.blood, and how it is made in landing_world.blood.
+// stands in landing_plan.blood, how it is made in landing_world.blood, and how one flies in landing_fly.blood.
 
 namespace landing
 
@@ -20,9 +21,14 @@ const MOST: i32 = FULL * 99 / 100
 const FOOT: i32 = 7
 /// How long the rope with the hook is.
 const ROPE: i32 = 15
-const SHIPS: i32 = 3
-/// So many points bring one more lander, once.
-const EXTRA_AT: u32 = 4000
+/// What a box for the next crew takes out of the own tank, and what must be in it before.
+const GIVEN: i32 = FULL * 30 / 100
+const ENOUGH: i32 = FULL * 45 / 100
+/// Where the lamps, the footprints and the boxes of the others begin, and the way home.
+const LAMPS_FROM: i32 = 17
+const STEPS_FROM: i32 = 25
+const GIFTS_FROM: i32 = 29
+const WAY_HOME: i32 = 40
 /// Steps from the start of the game in which nothing breaks.
 const KIND_STEPS: u32 = 600
 /// Steps to unload a box, and steps in which the lines of a broken lander fly.
@@ -53,12 +59,15 @@ const STAND: i32 = 3
 const BROKEN: i32 = 4
 const COUNT: i32 = 5
 const HOME: i32 = 6
+/// After world 40 one base after the other says hello.
+const RIDE: i32 = 7
 
 /// Steps of a card, of the card for something new, until the blue planet is near, and of the whole way home.
 const CARD_STEPS: i32 = 75
 const NEWS_STEPS: i32 = 150
 const ARRIVING: i32 = 150
 const HOME_STEPS: i32 = ARRIVING + 540
+const RIDE_STEPS: i32 = 480
 
 // What a place does.
 const STANDS: i32 = 0
@@ -79,10 +88,11 @@ const HIT_STAR: i32 = 9
 const HIT_SEA: i32 = 10
 const NO_FUEL: i32 = 11
 const HELLO: i32 = 12
-const ONE_MORE: i32 = 13
+const LEFT_ONE: i32 = 13
 const TAKEN: i32 = 14
 const BOX_FIRST: i32 = 15
 const MORE_FUEL: i32 = 16
+const GIFT: i32 = 17
 
 /// A flat place to land on.
 @derive(Copy, Default)
@@ -101,6 +111,12 @@ pub struct Pad {
     /// 1 when a box has been unloaded here, and how far the building has grown out of it.
     is_built: i32
     grown: i32
+    /// What is in the box for this place, from landing_story.blood.
+    item: i32
+    /// 1 when a lamp burns here that somebody else has lit.
+    lit: i32
+    /// 1 when somebody left a box of fuel here, and 2 when it is open.
+    gift: i32
 }
 
 /// A corner of the land, or some other place.
@@ -111,7 +127,11 @@ pub struct Bend {
     y: i32
 }
 
-/// A line that flies through the air and turns: a part of a broken lander, or a bit of dust.
+const SHARD: i32 = 0
+const SPRING: i32 = 1
+const DUST: i32 = 2
+
+/// Something small that flies through the air and turns: a part of a broken lander, or a bit of dust.
 @derive(Copy, Default)
 @repr(C)
 pub struct Piece {
@@ -123,7 +143,8 @@ pub struct Piece {
     spin: i32
     half: i32
     left: i32
-    is_spring: i32
+    /// SHARD, SPRING or DUST.
+    kind: i32
 }
 
 @derive(Default)
@@ -145,7 +166,12 @@ pub struct Game {
     fuel: i32
     /// Landers that are left, with the one in the air.
     ships: i32
-    has_extra: i32
+    /// 1 when a box for the next crew stands in this world, and where.
+    has_left: i32
+    left_x: i32
+    left_y: i32
+    /// Boxes left so far. Each of them is a star.
+    stars: i32
     /// What the engine and the nozzles do in this step.
     burn: i32
     side: i32
@@ -176,16 +202,14 @@ pub struct Game {
     rope: i32
     swing: i32
     swing_speed: i32
-    /// The last places of the lander, one of every four steps.
-    old: [Bend; 8] = [no_bend(); 8]
     pieces: [Piece; 40] = [no_piece(); 40]
     next_piece: i32
-    /// 0 before it comes, 1 while it swims, 2 when it was greeted, 3 when it is gone.
-    whale: i32
-    whale_x: i32
-    whale_y: i32
-    whale_way: i32
-    whale_wait: i32
+    /// An old probe that still flies by: 0 before it comes, 1 while it does, 2 when it was greeted, 3 when it is gone.
+    probe: i32
+    probe_x: i32
+    probe_y: i32
+    probe_way: i32
+    probe_wait: i32
     /// A falling star. It falls when the wait is over.
     star: Bend
     star_vx: i32
@@ -206,7 +230,7 @@ fn no_bend() -> Bend { Bend.default() }
 
 fn no_piece() -> Piece { Piece.default() }
 
-fn engine(p: Plan) -> i32 { 105 + p.pull * 5 / 4 }
+fn engine(p: Plan) -> i32 { 105 + p.pull * 3 / 2 }
 
 /// The speed that a box survives: a fragile one breaks above half the usual speed, or a little more.
 fn box_limit(p: Plan) -> i32 { if p.has(FRAGILE) { p.limit / 2 + 100 } else { p.limit } }
@@ -232,8 +256,9 @@ fn is_news(g: Game) -> bool { kit.is_new(g.world) }
 @export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
     g.head.start(seed, wish)
     g.points.start()
-    g.ships = SHIPS
-    g.has_extra = 0
+    g.stars = 0
+    g.left_x = 0
+    g.left_y = 0
     g.hush = 0
     g.here = 0
     g.offset = 0
@@ -242,9 +267,9 @@ fn is_news(g: Game) -> bool { kit.is_new(g.world) }
     for p in mut g.pieces { p = no_piece() }
     g.next_piece = 0
     g.drift = 0
-    g.whale_x = 0
-    g.whale_y = 0
-    g.whale_way = 1
+    g.probe_x = 0
+    g.probe_y = 0
+    g.probe_way = 1
     g.star = no_bend()
     g.star_vx = 0
     g.row = 0
@@ -255,6 +280,12 @@ fn is_news(g: Game) -> bool { kit.is_new(g.world) }
 fn start_world(mut g: Game) {
     g.world = g.head.level.to_i32()
     g.plan = plan(g.world)
+    g.ships = g.plan.ships
+    if g.head.help == 1 {
+        g.ships += 1
+        g.plan.limit = g.plan.limit * 6 / 5
+    }
+    g.has_left = 0
     // Every world has a land of its own, also for the same seed.
     g.head.seed = g.head.seed ^ (kit.hash(g.world) << 8) | 1
     make_world(mut g)
@@ -263,8 +294,8 @@ fn start_world(mut g: Game) {
     g.wind_way = if g.head.chance(1, 2) { 1 } else { -1 }
     g.wind = 0
     g.sea = (kit.HIGH + 6) * ONE
-    g.whale = if g.plan.has(CAVES) { 3 } else { 0 }
-    g.whale_wait = g.head.between(300, 700)
+    g.probe = if g.plan.has(CAVES) { 3 } else { 0 }
+    g.probe_wait = g.head.between(300, 700)
     g.star_wait = STAR_GAP
     g.broken = 0
     g.counted = 0
@@ -283,7 +314,6 @@ fn new_ship(mut g: Game) {
     g.rope = 0
     g.swing = 0
     g.swing_speed = 0
-    for i in 0..8 { g.old[i] = Bend { x: g.x, y: g.y } }
 }
 
 fn begin(mut g: Game, phase: i32) {
@@ -317,6 +347,8 @@ fn begin(mut g: Game, phase: i32) {
         FLY => fly(mut g)
         STAND => stand(mut g)
         BROKEN => {
+            // Without its box the lander goes back up.
+            if g.words == BOX_BROKE { g.y = kit.max(g.y - 60 * g.clock, 0) }
             if g.clock >= BREAKING {
                 if g.ships < 1 {
                     g.head.over = 1
@@ -328,14 +360,11 @@ fn begin(mut g: Game, phase: i32) {
             }
         }
         COUNT => count_up(mut g)
+        RIDE => ride(mut g)
         _ => go_home(mut g)
     }
     if g.phase == FLY || g.phase == HOVER || g.phase == STAND {
-        whale_step(mut g)
-        if g.clock & 3 == 0 {
-            for i in 0u64..7 { g.old[7 - i] = g.old[6 - i] }
-            g.old[0] = Bend { x: g.x, y: g.y }
-        }
+        probe_step(mut g)
     }
 }
 
@@ -346,364 +375,6 @@ fn say(mut g: Game, words: i32) {
 
 fn win(mut g: Game, points: i32) {
     g.head.score += points.to_u32()
-    if g.has_extra == 0 && g.head.score >= EXTRA_AT {
-        g.has_extra = 1
-        g.ships += 1
-        g.head.say(kit.FANFARE, 72)
-        say(mut g, ONE_MORE)
-    }
-}
-
-// ---- Flying ----
-
-/// What the player wants: the engine and the nozzles.
-fn steer(mut g: Game) {
-    let is_burning: bool = g.head.is_held(kit.UP) || g.head.is_held(kit.FIRE)
-    g.side = g.head.across()
-    if g.head.is_held(kit.TOUCH) {
-        if g.head.y < g.y / ONE - 4 { is_burning = true }
-        // Towards the finger, and it slows down before it gets there.
-        let wanted: i32 = kit.clamp((g.head.x - g.x / ONE) * 50, -2200, 2200)
-        if kit.abs(wanted - g.vx) > 140 { g.side = kit.sign(wanted - g.vx) }
-    }
-    if g.fuel < 1 {
-        g.side = 0
-        return
-    }
-    if is_burning {
-        g.burn = 1
-        g.fuel -= 3
-        if g.hush == 0 { g.head.say(kit.SWISH, 48) }
-        g.hush = 40
-    }
-    if g.side != 0 { g.fuel -= 1 }
-    g.fuel = kit.max(g.fuel, 0)
-}
-
-fn fly(mut g: Game) {
-    steer(mut g)
-    if g.plan.has(WIND) {
-        // It gets stronger and weaker, but it never turns.
-        g.wind = g.wind_way * (7 + kit.sin(g.head.time.to_i32() / 2) * 4 / 256)
-        g.drift = kit.around(g.drift + g.wind * 420, kit.WIDE * ONE)
-    }
-    // The air is thin, but it slows down a little to the side.
-    let push: i32 = g.side * 62 + g.wind + magnet(g)
-    g.vx = kit.clamp(g.vx + push - g.vx / 128, -7000, 7000)
-    g.vy = kit.clamp(g.vy + g.plan.pull - g.burn * engine(g.plan) - steam(g), -6000, 8000)
-    let before: i32 = g.y
-    g.x += g.vx
-    g.y += g.vy
-    if g.x < 9 * ONE || g.x > (kit.WIDE - 10) * ONE {
-        g.x = kit.clamp(g.x, 9 * ONE, (kit.WIDE - 10) * ONE)
-        g.vx = -g.vx / 3
-    }
-    if g.y < (TOP + 10) * ONE {
-        if places_left(g) > 0 {
-            g.y = (TOP + 10) * ONE
-            g.vy = kit.max(g.vy, 0)
-        } else {
-            if g.y < 2 * ONE {
-                g.head.level = (g.world + 1).to_u32()
-                g.head.say(kit.GOOD, 64)
-                begin(mut g, COUNT)
-                return
-            }
-        }
-    }
-    if is_low(g) && g.fuel > 0 && g.head.time % 45 == 0 { g.head.say(kit.TICK, 60) }
-    cans_step(mut g)
-    tide_step(mut g)
-    if star_step(mut g) { return }
-    if g.plan.has(HOOK) { rope_step(mut g, push) }
-    let place: i32 = place_below(g, before)
-    if place >= 0 {
-        touch_down(mut g, place)
-        return
-    }
-    if g.y / ONE + FOOT > g.sea / ONE {
-        break_up(mut g, HIT_SEA)
-        return
-    }
-    if is_touching(g) { hit_ground(mut g) } else { if is_at_roof(g) { hit_roof(mut g) } }
-}
-
-/// How strong the steam lifts the lander.
-fn steam(g: Game) -> i32 {
-    if !g.plan.has(GEYSERS) { return 0 }
-    for x in g.hills {
-        if x > 0 && steam_clock(g.head.time, x) > 200 && kit.abs(g.x / ONE - x) < 11 && g.y / ONE > TOP + 26 {
-            return g.plan.pull + 45
-        }
-    }
-    0
-}
-
-/// Steam rests for 200 steps, and comes for 100. The two holes take turns.
-fn steam_clock(time: u32, x: i32) -> i32 { (time.to_i32() + x * 3) % 300 }
-
-/// Magnets pull to their side, but only while the engine is off.
-fn magnet(g: Game) -> i32 {
-    if !g.plan.has(MAGNETS) || g.burn == 1 { return 0 }
-    let force: i32 = 0
-    for x in g.hills {
-        let away: i32 = x - g.x / ONE
-        if x > 0 && kit.abs(away) < 46 { force += kit.sign(away) * 24 }
-    }
-    force
-}
-
-/// Whether some part of the lander is in the ground.
-fn is_touching(g: Game) -> bool {
-    let x: i32 = g.x / ONE
-    let y: i32 = g.y / ONE
-    for dx in -FOOT..FOOT + 1 {
-        // Only the feet reach all the way down.
-        let deep: i32 = if kit.abs(dx) > 4 { FOOT } else { FOOT - 2 }
-        if y + deep >= g.land[kit.clamp(x + dx, 0, kit.WIDE - 1).to_u64()] { return true }
-    }
-    false
-}
-
-fn is_at_roof(g: Game) -> bool {
-    if g.roof_count == 0 { return false }
-    for dx in -5i32..6 {
-        let roof: i32 = g.roof[kit.clamp(g.x / ONE + dx, 0, kit.WIDE - 1).to_u64()]
-        if roof > 0 && g.y / ONE - 5 <= roof { return true }
-    }
-    false
-}
-
-/// The place that both feet have just come down on, or -1. A foot may stand over the edge a little.
-fn place_below(g: Game, before: i32) -> i32 {
-    let foot: i32 = g.y / ONE + FOOT
-    for i in 0i32..4 {
-        let p: Pad = g.pads[i.to_u64()]
-        let time: u32 = g.head.time
-        let aside: i32 = kit.abs(g.x - pad_x(p, time)) / ONE
-        let y: i32 = pad_y(p, time, g.sea)
-        let falls: bool = g.vy >= y - pad_y(p, time - 1, g.sea)
-        if p.times > 0 && falls && aside + FOOT <= p.half + 3 {
-            if p.kind != STANDS || y < p.y * ONE {
-                // One can fly through it from below.
-                if foot >= y / ONE && before / ONE + FOOT <= y / ONE + 1 { return i }
-            } else {
-                if foot >= p.y || (foot >= p.y - 5 && is_touching(g)) { return i }
-            }
-        }
-    }
-    -1
-}
-
-/// How fast something that flies with the lander comes down on a place.
-fn speed_on(g: Game, p: Pad, extra: i32) -> i32 {
-    let time: u32 = g.head.time
-    let away: i32 = pad_x(p, time + 1) - pad_x(p, time)
-    let down: i32 = pad_y(p, time + 1, g.sea) - pad_y(p, time, g.sea)
-    kit.length(g.vx + extra - away, g.vy - down)
-}
-
-fn is_kind(g: Game) -> bool { g.head.time < KIND_STEPS }
-
-fn touch_down(mut g: Game, place: i32) {
-    let p: Pad = g.pads[place.to_u64()]
-    let time: u32 = g.head.time
-    let speed: i32 = speed_on(g, p, 0)
-    let most: i32 = g.plan.limit
-    g.touch = in_cm(speed)
-    g.y = pad_y(p, time, g.sea) - (FOOT + 1) * ONE
-    if speed > most {
-        // The springs of the legs save a landing that is only a little too fast.
-        if speed > most * 3 / 2 && !is_kind(g) {
-            break_up(mut g, TOO_FAST)
-            return
-        }
-        g.vy = -kit.clamp(g.vy / 2, 600, 2600)
-        g.vx = g.vx / 2
-        g.row = 0
-        g.head.say(kit.BOUNCE, 55)
-        dust(mut g, 6, 900)
-        say(mut g, BOUNCED)
-        return
-    }
-    let aside: i32 = kit.max(p.half - FOOT, 0) * ONE
-    g.offset = kit.clamp(g.x - pad_x(p, time), -aside, aside)
-    g.vx = 0
-    g.vy = 0
-    g.here = place
-    begin(mut g, STAND)
-    dust(mut g, 8, 700)
-    if p.is_built == 0 && !g.plan.has(HOOK) && speed <= box_limit(g.plan) {
-        deliver(mut g, place, speed)
-        return
-    }
-    // Enough to get away again, so that nobody is stuck here.
-    g.fuel = kit.max(g.fuel, FULL / 5)
-    g.head.say(kit.KNOCK, 60)
-    if p.is_built == 1 {
-        say(mut g, TAKEN)
-    } else {
-        if g.plan.has(HOOK) { say(mut g, BOX_FIRST) } else { break_box(mut g, g.y / ONE + FOOT) }
-    }
-}
-
-/// A box is where it belongs.
-fn deliver(mut g: Game, place: i32, speed: i32) {
-    let p: Pad = g.pads[place.to_u64()]
-    let most: i32 = box_limit(g.plan)
-    g.pads[place.to_u64()].is_built = 1
-    g.head.mark += 1
-    let is_soft: bool = speed <= most / 2
-    g.row = if is_soft { g.row + 1 } else { 0 }
-    let points: i32 = (100 - 80 * speed / most) * p.times * (if g.plan.has(FRAGILE) { 2 } else { 1 })
-    points += if g.row > 1 { kit.min(g.row, 9) * 50 } else { 0 }
-    say(mut g, if speed <= most / 4 { FEATHER } else { if is_soft { SOFT } else { LANDED } })
-    g.points.show(g.x / ONE, pad_y(p, g.head.time, g.sea) / ONE - 26, points, 'W')
-    g.head.say(kit.PICK, 60 + kit.min(g.row, 9) * 2)
-    win(mut g, points)
-    if places_left(g) == 0 { g.head.say(kit.GOOD, 67) }
-}
-
-fn break_box(mut g: Game, y: i32) {
-    for i in 0i32..4 {
-        add_piece(mut g, Piece {
-            x: g.x + g.swing
-            y: y * ONE
-            vx: (i * 2 - 3) * 500
-            vy: -g.head.between(900, 2200)
-            angle: g.head.below(256)
-            spin: 6
-            half: 2
-            left: 50
-            is_spring: 0
-        })
-    }
-    g.row = 0
-    g.head.say(kit.THUD, 72)
-    say(mut g, BOX_BROKE)
-}
-
-/// The lander meets something that is not flat.
-fn hit_ground(mut g: Game) {
-    if breaks(mut g, HIT_ROCKS) { return }
-    // It slides off, away from the higher side.
-    for _ in 0..70 { if is_touching(g) { g.y -= ONE } }
-    let x: i32 = g.x / ONE
-    let left: i32 = g.land[kit.max(x - FOOT, 0).to_u64()]
-    let right: i32 = g.land[kit.min(x + FOOT, kit.WIDE - 1).to_u64()]
-    g.vx = if left < right { 700 } else { -700 }
-    g.vy = -kit.clamp(kit.abs(g.vy) / 2, 900, 2400)
-    dust(mut g, 4, 700)
-}
-
-fn hit_roof(mut g: Game) {
-    if breaks(mut g, HIT_ROOF) { return }
-    for _ in 0..70 { if is_at_roof(g) { g.y += ONE } }
-    g.vx = -g.vx / 2
-    g.vy = 700
-}
-
-/// Whether a touch was too much for the lander. If not, it bounces.
-fn breaks(mut g: Game, why: i32) -> bool {
-    let speed: i32 = kit.length(g.vx, g.vy)
-    g.touch = in_cm(speed)
-    if !is_kind(g) {
-        if g.fuel == 0 {
-            break_up(mut g, NO_FUEL)
-            return true
-        }
-        if speed > g.plan.limit {
-            break_up(mut g, why)
-            return true
-        }
-    }
-    g.head.say(kit.BOUNCE, 50)
-    say(mut g, BOUNCED)
-    false
-}
-
-fn stand(mut g: Game) {
-    let p: Pad = g.pads[g.here.to_u64()]
-    let time: u32 = g.head.time
-    g.x = pad_x(p, time) + g.offset
-    g.y = pad_y(p, time, g.sea) - (FOOT + 1) * ONE
-    // The tank gets a part back while the box is unloaded.
-    if p.grown == 0 && p.is_built == 1 && g.clock <= UNLOAD {
-        g.fuel = kit.min(g.fuel + gain(g) / UNLOAD, MOST)
-        if g.clock == UNLOAD { g.head.say(kit.KNOCK, 67) }
-    }
-    tide_step(mut g)
-    star_step(mut g)
-    if g.clock > UNLOAD {
-        steer(mut g)
-        g.side = 0
-        if g.burn == 1 {
-            g.vx = pad_x(p, time + 1) - pad_x(p, time)
-            g.vy = -1300
-            begin(mut g, FLY)
-        }
-    }
-}
-
-/// How much fuel a landing brings. Where cans float in the air, one has to fetch most of it there.
-fn gain(g: Game) -> i32 { FULL * g.plan.gain / (if g.plan.has(TANKS) { 2000 } else { 1000 }) }
-
-/// A building unfolds out of its box as soon as the lander is out of the way.
-fn grow(mut g: Game) {
-    for i in 0..4 {
-        let p: Pad = g.pads[i]
-        if p.is_built == 1 && p.grown < GROWN {
-            let aside: i32 = kit.abs(g.x - pad_x(p, g.head.time)) / ONE
-            let above: i32 = (pad_y(p, g.head.time, g.sea) - g.y) / ONE
-            if p.grown > 0 || (g.phase != STAND && (above > 22 || aside > 20)) { g.pads[i].grown += 1 }
-        }
-    }
-}
-
-// ---- The box on a rope ----
-
-/// The box swings behind when the lander is pushed. When it comes down softly on a free place, it stays there.
-fn rope_step(mut g: Game, push: i32) {
-    if places_left(g) == 0 || g.rope < 0 {
-        g.rope += if g.rope < 0 { 1 } else { 0 }
-        return
-    }
-    if g.rope < ROPE && g.clock & 1 == 0 { g.rope += 1 }
-    g.swing_speed += -g.swing / 700 - push * 2 / 3 - g.swing_speed / 40
-    g.swing = kit.clamp(g.swing + g.swing_speed, -11 * ONE, 11 * ONE)
-    let time: u32 = g.head.time
-    let x: i32 = g.x + g.swing
-    let foot: i32 = g.y / ONE + FOOT + g.rope
-    let most: i32 = box_limit(g.plan)
-    for i in 0i32..4 {
-        let p: Pad = g.pads[i.to_u64()]
-        let y: i32 = pad_y(p, time, g.sea) / ONE
-        let is_above: bool = kit.abs(x - pad_x(p, time)) <= (p.half + 1) * ONE
-        if p.times > 0 && p.is_built == 0 && is_above && foot >= y && foot < y + 7 && g.vy >= 0 {
-            let speed: i32 = speed_on(g, p, g.swing_speed)
-            g.touch = in_cm(speed)
-            if speed > most {
-                break_box(mut g, y - 2)
-            } else {
-                deliver(mut g, i, speed)
-                g.fuel = kit.min(g.fuel + gain(g), MOST)
-            }
-            g.rope = -40
-            g.swing = 0
-            g.swing_speed = 0
-            return
-        }
-    }
-    // It breaks at the rocks, or gets wet.
-    let ground: i32 = kit.min(g.land[kit.clamp(x / ONE, 0, kit.WIDE - 1).to_u64()], g.sea / ONE)
-    let speed: i32 = kit.length(g.vx + g.swing_speed, g.vy)
-    if foot > ground + 1 && speed > most {
-        g.touch = in_cm(speed)
-        break_box(mut g, ground - 2)
-        g.rope = -40
-        g.swing = 0
-        g.swing_speed = 0
-    }
 }
 
 // ---- The end of a world ----
@@ -720,7 +391,6 @@ fn count_up(mut g: Game) {
         g.head.say(kit.PICK, 79)
     }
     if g.clock >= 90 {
-        win(mut g, 0)
         if g.world == kit.LEVELS {
             begin(mut g, HOME)
             g.head.say(kit.FANFARE, 60)
@@ -730,6 +400,18 @@ fn count_up(mut g: Game) {
     }
 }
 
+/// The way home after world 40: the bases switch on their lamps, one after the other, and say hello.
+fn ride(mut g: Game) {
+    if g.clock > 40 && g.clock < RIDE_STEPS - 60 && g.clock % 30 == 0 { g.head.say(kit.NOTE, HELLOS[(g.clock / 30 % 8).to_u64()]) }
+    if g.clock > RIDE_STEPS || (g.clock > 90 && g.head.pressed & 127 != 0) {
+        g.head.level = (g.world + 1).to_u32()
+        g.head.say(kit.GOOD, 72)
+        begin(mut g, COUNT)
+    }
+}
+
+const HELLOS: [i32; 8] = [60, 64, 67, 72, 71, 67, 74, 76]
+
 /// After the hundredth world: it lands at home, and the bases say hello.
 fn go_home(mut g: Game) {
     let clock: i32 = g.clock - ARRIVING
@@ -737,166 +419,4 @@ fn go_home(mut g: Game) {
     // The bases say hello, one note after the other.
     if clock > 260 && clock < 460 && clock % 25 == 0 { g.head.say(kit.NOTE, 60 + clock / 5 % 24) }
     if g.clock > HOME_STEPS || (clock > 280 && g.head.pressed & 127 != 0) { start_world(mut g) }
-}
-
-// ---- What flies around ----
-
-/// The lander falls apart into its own lines.
-fn break_up(mut g: Game, why: i32) {
-    for one in SHIP {
-        let l: [i32; 4] = ends(one)
-        let dx: i32 = l[2] - l[0]
-        let dy: i32 = l[3] - l[1]
-        let x: i32 = (l[0] + l[2]) / 2
-        let y: i32 = (l[1] + l[3]) / 2
-        add_piece(mut g, Piece {
-            x: g.x + x * ONE
-            y: g.y + y * ONE
-            vx: x * 520 + g.vx / 3 + g.head.between(-500, 500)
-            vy: y * 420 - g.head.between(1800, 3600)
-            angle: kit.direction(dx, dy)
-            spin: g.head.between(-5, 5)
-            // A little longer than they were, so that one can see them turn.
-            half: kit.length(dx, dy) / 2 + 2
-            left: g.head.between(70, 150)
-            is_spring: 0
-        })
-    }
-    for i in 0i32..2 {
-        let spring: Piece = no_piece()
-        spring.x = g.x
-        spring.y = g.y
-        spring.vx = (i * 2 - 1) * 1500 + g.head.between(-500, 500)
-        spring.vy = -g.head.between(3500, 6500)
-        spring.spin = 5 - i * 10
-        spring.left = 170
-        spring.is_spring = 1
-        add_piece(mut g, spring)
-    }
-    g.ships -= 1
-    g.broken += 1
-    g.row = 0
-    g.head.say(kit.THUD, 48)
-    g.head.say(kit.BAD, 55)
-    say(mut g, why)
-    begin(mut g, BROKEN)
-}
-
-fn dust(mut g: Game, count: i32, fast: i32) {
-    for i in 0..count {
-        let way: i32 = if i & 1 == 0 { 1 } else { -1 }
-        add_piece(mut g, Piece {
-            x: g.x + way * 7 * ONE
-            y: g.y + 6 * ONE
-            vx: way * g.head.between(fast / 2, fast * 2)
-            vy: -g.head.between(fast / 3, fast * 3 / 2)
-            angle: g.head.below(256)
-            spin: 4
-            half: 1
-            left: g.head.between(14, 30)
-            is_spring: 0
-        })
-    }
-}
-
-fn add_piece(mut g: Game, piece: Piece) {
-    g.pieces[g.next_piece.to_u64()] = piece
-    g.next_piece = (g.next_piece + 1) % 40
-}
-
-fn pieces_step(mut g: Game) {
-    for i in 0..40 {
-        let p: Piece = g.pieces[i]
-        if p.left > 0 {
-            p.left -= 1
-            p.vy += 90
-            p.x += p.vx
-            p.y += p.vy
-            p.angle += p.spin
-            let ground: i32 = g.land[kit.clamp(p.x / ONE, 0, kit.WIDE - 1).to_u64()] * ONE
-            if p.y > ground && p.vy > 0 {
-                p.y = ground
-                p.vy = if p.is_spring == 1 { -p.vy * 4 / 5 } else { -p.vy / 2 }
-                p.vx = p.vx * 3 / 4
-                p.spin = -p.spin * 3 / 4
-            }
-            g.pieces[i] = p
-        }
-    }
-}
-
-/// Cans of fuel. A new one comes somewhere else a while after one was taken.
-fn cans_step(mut g: Game) {
-    for i in 0i32..2 {
-        let at: u64 = i.to_u64()
-        let can: Bend = g.cans[at]
-        if g.can_wait[at] > 0 {
-            g.can_wait[at] -= 1
-            if g.can_wait[at] == 0 { g.cans[at] = new_can(mut g, i) }
-        } else {
-            if can.x > 0 && kit.abs(can.x - g.x / ONE) < 13 && kit.abs(can.y - g.y / ONE) < 14 {
-                g.can_wait[at] = NEXT_CAN
-                g.fuel = kit.min(g.fuel + FULL * 40 / 100, MOST)
-                g.points.show(can.x, can.y - 8, 50, 'W')
-                g.head.say(kit.PICK, 72)
-                say(mut g, MORE_FUEL)
-                win(mut g, 50)
-            }
-        }
-    }
-}
-
-fn tide_step(mut g: Game) { if g.plan.has(TIDE) { g.sea = kit.max(g.sea - RISE, SEA_TOP * ONE) } }
-
-/// Once in every world a whale swims through the sky. Who comes close says hello, and it shares its fuel.
-fn whale_step(mut g: Game) {
-    if g.whale == 0 {
-        if g.phase == FLY && places_left(g) > 0 { g.whale_wait -= 1 }
-        if g.whale_wait < 1 {
-            g.whale = 1
-            g.whale_way = if g.x > kit.WIDE / 2 * ONE { 1 } else { -1 }
-            g.whale_x = (kit.WIDE / 2 - g.whale_way * 119) * ONE
-            g.head.say(kit.NOTE, 52)
-        }
-        return
-    }
-    if g.whale == 3 { return }
-    g.whale_x += g.whale_way * 1700
-    g.whale_y = 42 + kit.sin(g.head.time.to_i32()) * 6 / 256
-    if kit.abs(g.whale_x - kit.WIDE / 2 * ONE) > 121 * ONE { g.whale = 3 }
-    if g.whale == 1 && kit.abs(g.x - g.whale_x) < 26 * ONE && kit.abs(g.y / ONE - g.whale_y) < 18 {
-        g.whale = 2
-        g.fuel = kit.min(g.fuel + FULL / 4, MOST)
-        g.points.show(g.whale_x / ONE, g.whale_y - 16, 300, 'W')
-        g.head.say(kit.NOTE, 64)
-        g.head.say(kit.NOTE, 76)
-        say(mut g, HELLO)
-        win(mut g, 300)
-    }
-}
-
-/// A dotted line says where a star will fall, long before. True when one has hit the lander.
-fn star_step(mut g: Game) -> bool {
-    if !g.plan.has(STARS) { return false }
-    g.star_wait -= 1
-    if g.star_wait > WARNING { return false }
-    if g.star_wait == WARNING {
-        g.star = Bend { x: g.head.between(20, 170) * ONE, y: TOP * ONE }
-        g.star_vx = g.head.between(-2600, 2600)
-        g.head.say(kit.TICK, 72)
-    }
-    if g.star_wait > 0 { return false }
-    g.star.x += g.star_vx
-    g.star.y += STAR_SPEED
-    let x: i32 = g.star.x / ONE
-    let y: i32 = g.star.y / ONE
-    // Who stands on the ground is safe.
-    if g.phase == FLY && kit.length(x - g.x / ONE, y - g.y / ONE) < 9 {
-        break_up(mut g, HIT_STAR)
-        g.star_wait = STAR_GAP
-        return true
-    }
-    let ground: i32 = kit.min(g.land[kit.clamp(x, 0, kit.WIDE - 1).to_u64()], g.sea / ONE)
-    if y >= ground || x < 0 || x >= kit.WIDE { g.star_wait = STAR_GAP }
-    false
 }

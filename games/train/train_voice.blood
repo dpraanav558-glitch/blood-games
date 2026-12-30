@@ -1,0 +1,89 @@
+// Kulkarni: what he says, how often, and by whom he knows the stations.
+
+namespace train
+
+pub const NO_VOICE: i32 = 0
+pub const WAIT: i32 = 1
+pub const BRAKE_NOW: i32 = 2
+pub const EASE_OFF: i32 = 3
+pub const TOO_HARD: i32 = 4
+pub const RED_AHEAD: i32 = 5
+pub const HOLD_ON: i32 = 6
+/// He says by whom one knows the next station.
+pub const PEOPLE: i32 = 7
+
+pub const WORDS: [str; 7] = ["", "WAIT", "BRAKE NOW", "EASE OFF", "EASY!", "RED AHEAD", "HOLD IT"]
+
+/// The Western line, from the sea to the north.
+pub const STATIONS: [str; 37] = [
+    "CHURCHGATE", "MARINE LINES", "CHARNI ROAD", "GRANT ROAD", "MUMBAI CENTRAL", "MAHALAXMI", "LOWER PAREL", "PRABHADEVI",
+    "DADAR", "MATUNGA ROAD", "MAHIM", "BANDRA", "KHAR ROAD", "SANTACRUZ", "VILE PARLE", "ANDHERI",
+    "JOGESHWARI", "RAM MANDIR", "GOREGAON", "MALAD", "KANDIVALI", "BORIVALI", "DAHISAR", "MIRA ROAD",
+    "BHAYANDAR", "NAIGAON", "VASAI ROAD", "NALASOPARA", "VIRAR", "VAITARNA", "SAPHALE", "KELVE ROAD",
+    "PALGHAR", "UMROLI", "BOISAR", "VANGAON", "DAHANU ROAD",
+]
+
+/// Whom one meets there.
+pub const FLOWERS: i32 = 0
+pub const SCHOOLBOY: i32 = 1
+pub const TIFFINS: i32 = 2
+pub const NURSE: i32 = 3
+pub const FISHWIFE: i32 = 4
+pub const READER: i32 = 5
+pub const KNOWN: [str; 6] = ["FLOWER SELLER", "BOY WHO WAVES", "TIFFIN MAN", "NIGHT NURSE", "FISH SELLER", "OLD READER"]
+
+pub fn known_at(station: i32) -> i32 { [2i32, 5, 1, 3, 2, 5, 3, 1, 0, 5, 4, 1][(station % 12).to_u64()] }
+
+/// The first station of a run. Forty runs go from the sea to Virar, the next sixty back and on to Dahanu.
+pub fn station_of(run: i32, stop: i32) -> i32 {
+    if run <= 8 { return kit.min(run - 1 + stop, 8) }
+    if run <= LAST_RUN { return kit.min(8 + (run - 9) * 18 / 31 + stop, 28) }
+    let at: i32 = (run - 41) * 2 % 68
+    // To the north and back.
+    if at < 34 { kit.min(at + stop, 36) } else { kit.max(36 - (at - 34) - stop, 0) }
+}
+
+/// Whether he still helps at this stop. It is his choice, and always the same one.
+pub fn helps(g: Game) -> bool {
+    let share: i32 = if g.run <= 8 { 100 } else { if g.run <= 16 { 70 } else { if g.run <= 24 { 40 } else { if g.run < 29 { 20 } else { 0 } } } }
+    (kit.hash(g.run * 61 + g.stop * 17) % 100).to_i32() < share || (g.plan.intro > 0 && g.run < 29 && g.stop == 0)
+}
+
+fn speak(mut g: Game, word: i32, long: i32) {
+    if g.word == word && g.word_left > 0 {
+        g.word_left = kit.max(g.word_left, 20)
+        return
+    }
+    g.word = word
+    g.word_left = long
+    g.head.say(kit.KNOCK, if word == BRAKE_NOW { 76 } else { 70 })
+}
+
+/// On the way he names the next station by somebody who is there.
+fn speak_of_station(mut g: Game) {
+    if g.run >= 6 && g.run < 29 && g.crept == 0 && g.plan.intro == 0 { speak(mut g, PEOPLE, 80) }
+}
+
+/// His word comes a moment before it is needed.
+fn kulkarni_helps(mut g: Game) {
+    if g.run >= 29 || !helps(g) { return }
+    if g.plan.has(WET) && g.brake > SLIDES {
+        speak(mut g, TOO_HARD, 30)
+        return
+    }
+    if g.brake == 0 && g.vel > cms(300) {
+        if g.signal == RED && g.now > 20 && g.now < 90 {
+            speak(mut g, RED_AHEAD, 60)
+            return
+        }
+        let early: i32 = way_to_brake(g) / kit.max(g.vel, 1)
+        if early < 16 {
+            speak(mut g, BRAKE_NOW, 40)
+        } else {
+            if early > 40 && early < 110 { speak(mut g, WAIT, 30) }
+        }
+        return
+    }
+    if g.plan.slope > 0 && g.parked > 0 { speak(mut g, HOLD_ON, 30) }
+    if can_ease(g) { speak(mut g, EASE_OFF, 45) }
+}

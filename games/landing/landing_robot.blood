@@ -14,11 +14,18 @@ pub struct Goal {
     /// How far one may be beside it and still come down. 0 for something in the air.
     half: i32
     is_way_out: bool
+    /// Whether it drifts or goes around, and whether it is about to turn back.
+    is_moving: bool
+    is_turning: bool
 }
 
 @export("g_robot") pub fn g_robot(g: Game) -> u32 {
     if g.phase == HOVER { return if g.clock > 40 { kit.DOWN } else { 0 } }
-    if g.phase == STAND { return if g.clock > UNLOAD { kit.UP } else { 0 } }
+    if g.phase == STAND {
+        // She leaves a box when there is plenty in the tank, and then lets go of the button before she flies on.
+        if can_leave(g) && g.fuel > FULL * 60 / 100 { return if g.clock > UNLOAD + 12 { kit.ALT } else { 0 } }
+        return if g.clock > rest_steps(g) + (if g.has_left == 1 { 30 } else { 0 }) { kit.UP } else { 0 }
+    }
     if g.phase != FLY { return 0 }
     let goal: Goal = goal_of(g)
     // What hangs below the lander has to come over the place, not the lander itself.
@@ -42,12 +49,17 @@ pub struct Goal {
 
     let wanted_x: i32 = kit.clamp(dx * (if is_hanging { 36 } else { 55 }), -2300, 2300) + goal.vx
     let wanted_y: i32 = 0
+    let brake: i32 = engine(g.plan) - g.plan.pull
     if is_over && y < goal.y {
         // As fast as the engine can still stop it, and very slowly at the end.
-        let brake: i32 = engine(g.plan) - g.plan.pull
         let height: i32 = kit.max(goal.y - reach - 1 - y, 0)
         let last: i32 = box_limit(g.plan) / 4
         wanted_y = kit.min(last + kit.root(brake * kit.max(height - 2, 0) * ONE) * 9 / 16, 5000) + goal.vy
+        // On a place that moves it first flies along, a little above, and never comes down where the place turns back.
+        let beside: i32 = kit.abs(g.vx + (if is_hanging { g.swing_speed } else { 0 }) - goal.vx)
+        if goal.is_moving && (beside > box_limit(g.plan) / 3 || goal.is_turning) {
+            wanted_y = kit.min(wanted_y, kit.clamp((goal.y - reach - 9 - y) * 90, -2400, 2200) + goal.vy)
+        }
     } else {
         if goal.half == 0 {
             if goal.is_way_out {
@@ -57,8 +69,23 @@ pub struct Goal {
                 cruise = kit.clamp(goal.y, roof + 13, kit.max(high - reach - 6, roof + 13))
             }
         }
-        wanted_y = kit.clamp((cruise - y) * 90, -2400, 2200)
+        // Never faster than it can stop above the rocks.
+        let safe: i32 = 300 + kit.root(brake * kit.max(high - reach - y - 3, 0) * ONE) * 9 / 16
+        wanted_y = kit.clamp((cruise - y) * 90, -2400, kit.min(safe, 2200))
+        if goal.is_moving && kit.abs(dx) < 40 { wanted_y += goal.vy }
         if y > cruise + 5 && high - reach < y + 7 { wanted_x = goal.vx }
+    }
+    // It never drops onto a raft that it only flies over.
+    let time: u32 = g.head.time
+    for p in g.pads {
+        if p.times > 0 && p.kind != STANDS {
+            let below: i32 = pad_y(p, time, g.sea) / ONE - y - reach
+            let is_near: bool = kit.abs(pad_x(p, time) / ONE - x) <= p.half + 11
+            let is_goal: bool = is_over && goal.is_moving && kit.abs(pad_x(p, time) / ONE - goal.x) < 5
+            if is_near && !is_goal && below > -3 && below < 30 {
+                wanted_y = kit.min(wanted_y, (below - 9) * 60 + pad_y(p, time + 1, g.sea) - pad_y(p, time, g.sea))
+            }
+        }
     }
     let side: i32 = wanted_x - g.vx
     let away: i32 = from_star(g)
@@ -75,7 +102,7 @@ fn goal_of(g: Game) -> Goal {
     if places_left(g) == 0 {
         // Up, and out of a cave through its shaft.
         let out: i32 = if g.roof_count > 0 { g.start_x } else { x }
-        return Goal { x: out, y: 0, vx: 0, vy: 0, half: 0, is_way_out: true }
+        return Goal { x: out, y: 0, vx: 0, vy: 0, half: 0, is_way_out: true, is_moving: false, is_turning: false }
     }
     if g.fuel < FULL * 45 / 100 {
         let best: Bend = Bend { x: 999, y: 0 }
@@ -83,7 +110,7 @@ fn goal_of(g: Game) -> Goal {
             let can: Bend = g.cans[i]
             if can.x > 0 && g.can_wait[i] == 0 && kit.abs(can.x - x) < kit.abs(best.x - x) { best = can }
         }
-        if best.x < 999 { return Goal { x: best.x, y: best.y, vx: 0, vy: 0, half: 0, is_way_out: false } }
+        if best.x < 999 { return Goal { x: best.x, y: best.y, vx: 0, vy: 0, half: 0, is_way_out: false, is_moving: false, is_turning: false } }
     }
     // The nearest place without a building.
     let time: u32 = g.head.time
@@ -105,6 +132,8 @@ fn goal_of(g: Game) -> Goal {
         vy: pad_y(best, time + 1, g.sea) - pad_y(best, time, g.sea)
         half: best.half
         is_way_out: false
+        is_moving: best.kind != STANDS
+        is_turning: best.kind == DRIFTS && pad_x(best, time + 31) - pad_x(best, time + 30) != pad_x(best, time + 1) - pad_x(best, time)
     }
 }
 
