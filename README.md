@@ -11,7 +11,7 @@ They are written in [Blood](https://github.com/anomalyco/blood), a young program
 | | |
 |---|---|
 | Games | 32 |
-| Two kinds | 15 runs, where only the score counts, and 17 games with a hundred levels. A robot has to win every level before a game comes in |
+| Two kinds | 16 runs, where only the score counts, and 16 games with a hundred levels. A robot has to win every level before a game comes in |
 | Stories | Five moments for each game. They open while you play, and stay in the story book |
 | Size | One WebAssembly file for each game, 180 kilobytes at most, and about a third of that when it is packed |
 | Pictures and music | Made in code. There is no picture file and no sound file in any game |
@@ -49,11 +49,11 @@ I'm [Pranav Dhabale](https://pranavdhabale.vercel.app), a research analyst in Mu
 | [**Soft Landing**](https://blood-games.pranavdhabale.workers.dev/#landing) | Lander | Bring a box to every flat place, and come down like a feather. |
 | [**Flower Market**](https://blood-games.pranavdhabale.workers.dev/#flowers) | Bubble shooter | Toss flowers up to their own kind, and keep the pole from sinking. |
 | [**Month End**](https://blood-games.pranavdhabale.workers.dev/#month) | Rows of paper | Stamp debit and credit in turn, before the slips land on your desk. |
-| [**Root to Root**](https://blood-games.pranavdhabale.workers.dev/#roots) | Rope swinging | Swing from root to root through an old banyan, and let go just in time. |
+| [**Root to Root**](https://blood-games.pranavdhabale.workers.dev/#roots) | Rope swinging | Swing over the river at Hampi, tie figs to your tail, and bring them home. |
 | [**Ledge by Ledge**](https://blood-games.pranavdhabale.workers.dev/#ledges) | Jump up | Hop up through the Sahyadri hills in the rains, always ahead of the cloud. |
 | [**Up the Scale**](https://blood-games.pranavdhabale.workers.dev/#scale) | Singing | Sing through the windows of a palace in Gwalior, and learn when to breathe. |
 | [**Fill the Cloth**](https://blood-games.pranavdhabale.workers.dev/#cloth) | Area filling | Print a cloth with an old wooden block, and mind the loose drop of indigo. |
-| [**Pin to Pin**](https://blood-games.pranavdhabale.workers.dev/#pins) | Growing line | Lead a red thread from pin to pin, and see what somebody has taken. |
+| [**Pin to Pin**](https://blood-games.pranavdhabale.workers.dev/#pins) | Growing line | Lead a red thread from pin to pin, and see what has vanished. |
 | [**One More Book**](https://blood-games.pranavdhabale.workers.dev/#books) | Stacking | Drop book on book, through the neighbours' ceilings and up to the moon. |
 | [**Down to Primes**](https://blood-games.pranavdhabale.workers.dev/#primes) | Number shooter | Fly a paper plane, break the numbers into factors, and collect the primes. |
 
@@ -110,7 +110,7 @@ const LAMP: str = """
 
 A dot lets the ground show through. There are 52 colours with a letter, one for each small and each capital letter, in [`colours.json`](colours.json). The small ones come from the room in my portfolio, and the capitals are the loud ones of old arcade screens. Twelve more hues have eight shades each, from dark to light, for round things and skies. They have the numbers from 128 to 223.
 
-**The levels.** 17 of the games have a hundred of them, each harder than the one before, and every eighth one brings something new. In each game one function, `plan(level)`, turns the number of the level into everything that makes it hard. The tests check that it rises, and the robot has to win all hundred. A run uses the same function for its stages, but never shows a number.
+**The levels.** Sixteen of the games have a hundred of them, each harder than the one before, and every eighth one brings something new. In each game one function, `plan(level)`, turns the number of the level into everything that makes it hard. The tests check that it rises, and the robot has to win all hundred. A run uses the same function for its stages, but never shows a number.
 
 **The music.** The page makes the tones from simple waves, with the instruments of old machines and with some from here: sitar, santoor, harmonium, shehnai, sarangi, bansuri and tanpura, and the drums tabla, dhol and manjira.
 
