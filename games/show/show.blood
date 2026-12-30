@@ -105,19 +105,11 @@ fn go(mut g: Game, phase: i32) {
 @export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
 
 @export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g = Game.default()
     g.head.start(seed, wish)
     g.sparks.start(8)
     g.points.start()
     g.head.mark = g.head.level
-    g.now = 0
-    g.refused = 0
-    g.draft = 0
-    g.is_won = 0
-    g.phase = READY
-    g.clock = 0
-    g.idle = 0
-    for b in mut g.tape { b = 0 }
-    for b in mut g.trail { b = 0 }
     build(mut g)
     let _ = prove(mut g)
     first_night(mut g)
@@ -257,13 +249,23 @@ fn rewind(mut g: Game) {
     }
 }
 
+/// Whether somebody stands in front of a door that nobody opens for him.
+@cold @overflow(wrap)
+fn waits_at_door(g: Game, p: u64) -> bool {
+    let a: Actor = g.actors[p]
+    for one in g.set.things {
+        if one.kind == DOOR && one.up == a.up && one.open < 32 && kit.abs(one.x - a.x) < 18 { return true }
+    }
+    false
+}
+
 /// After the time went back: a part that went well makes room for the next one that nobody has played yet, and when all
-/// have been played, for the first one that stood wrong.
+/// have been played, for the first one that stood wrong. Whoever was kept waiting at a door makes room for the one who can
+/// open it.
 @overflow(wrap)
 fn next_part(mut g: Game) {
     let p: u64 = g.now.to_u64()
-    let went_well: bool = g.spoilt == 0 && g.t >= g.long && stands_right(g, p)
-    if went_well {
+    if g.spoilt == 0 && g.t >= g.long && (stands_right(g, p) || waits_at_door(g, p)) {
         let next: i32 = -1
         for q in 0..PARTS { if next < 0 && is_free(g, q) && g.played[q] == 0 { next = q.to_i32() } }
         for q in 0..PARTS { if next < 0 && is_free(g, q) && !stands_right(g, q) { next = q.to_i32() } }
