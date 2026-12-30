@@ -1,0 +1,702 @@
+// The houses. Each one is cut open like a dolls' house, so that one sees every room at once.
+//
+// A house is built from the number of its level alone: house 12 is the same house for everybody, on every night. It is
+// always planned with the gate on the left, and every second one is turned around at the end.
+//
+// Places are steps of the grid, 192 by 144. A storey is 40 steps high.
+
+namespace returner
+
+const STOREY: i32 = 40
+const GROUND: i32 = 132
+
+// What a room is for.
+const PARLOUR: i32 = 1
+const DINING: i32 = 2
+const KITCHEN: i32 = 3
+const BEDROOM: i32 = 4
+const NURSERY: i32 = 5
+const MUSIC: i32 = 6
+const STUDY: i32 = 7
+const HALL: i32 = 8
+const ATTIC: i32 = 9
+
+// The floor under the feet.
+const TILES: i32 = 0
+const BOARDS: i32 = 1
+
+// The ways up and down.
+const STAIRS: i32 = 1
+const PIPE: i32 = 2
+const LIFT: i32 = 3
+
+// What stands and hangs in a house.
+const BED: i32 = 1
+const COT: i32 = 2
+const SOFA: i32 = 3
+const CHAIR: i32 = 4
+const TABLE: i32 = 5
+const SIDEBOARD: i32 = 6
+const PIANO: i32 = 7
+const FRIDGE: i32 = 8
+const STOVE: i32 = 9
+const BOOKS: i32 = 10
+const WARDROBE: i32 = 11
+const CURTAIN: i32 = 12
+const WINDOW: i32 = 13
+const ALTAR: i32 = 14
+const PHOTOS: i32 = 15
+const PLANT: i32 = 16
+const LAMP: i32 = 17
+const RADIO: i32 = 18
+const DESK: i32 = 19
+const TRUNK: i32 = 20
+const MIRROR: i32 = 21
+const BASKET: i32 = 22
+const CAGE: i32 = 23
+const SEWING: i32 = 24
+const COATS: i32 = 25
+const STAND: i32 = 26
+const MAT: i32 = 27
+const SHELF: i32 = 28
+const TEA: i32 = 29
+const CALENDAR: i32 = 30
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Room {
+    left: i32
+    right: i32
+    kind: i32
+    ground: i32
+    /// A carpet from here to there. None when both are 0.
+    rug_from: i32
+    rug_to: i32
+    /// 1 when a lamp burns here all night.
+    lamp: i32
+    mirror: i32
+    /// 1 when there are stairs that begin here.
+    stairs: i32
+    /// Which pieces of its width are taken, three steps each: on the floor, and on the wall.
+    low: u32
+    high: u32
+}
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Item {
+    kind: i32
+    floor: i32
+    x: i32
+    /// 1 or -1, for things that look to one side.
+    way: i32
+    look: i32
+}
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Link {
+    kind: i32
+    /// The lower floor.
+    floor: i32
+    /// Where it begins below, and where it ends above.
+    foot: i32
+    head: i32
+}
+
+/// The place that a thing belongs to.
+@derive(Copy, Default)
+@repr(C)
+pub struct Spot {
+    /// See returner_things.blood.
+    kind: i32
+    floor: i32
+    x: i32
+    /// 1 when it hangs on the wall, 0 when it stands on something.
+    hangs: i32
+    done: i32
+    /// Steps since it came back.
+    glow: i32
+    /// 1 when something new has taken its place.
+    grown: i32
+    /// How much of the note is written.
+    written: i32
+}
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Hide {
+    floor: i32
+    x: i32
+    /// CURTAIN, WARDROBE, or PLANT for the bush in the garden.
+    kind: i32
+}
+
+@derive(Default)
+@repr(C)
+pub struct House {
+    floors: i32
+    /// Rooms on each floor.
+    wide: i32
+    left: i32
+    right: i32
+    /// 1 when the gate is on the left, -1 when it is on the right.
+    side: i32
+    dice: u32
+    rooms: [Room; 9] = [no_room(); 9]
+    items: [Item; 56] = [no_item(); 56]
+    items_long: i32
+    links: [Link; 8] = [no_link(); 8]
+    links_long: i32
+    spots: [Spot; 5] = [no_spot(); 5]
+    spots_long: i32
+    hides: [Hide; 12] = [no_hide(); 12]
+    hides_long: i32
+    /// Boards that cry out: the floor times 256, plus the place. 0 for none.
+    creaks: [i32; 6] = [0; 6]
+    creaks_long: i32
+    /// An old letter: 0 for none, 1 when it lies there, 2 when Francis has read it.
+    letter: i32
+    letter_floor: i32
+    letter_x: i32
+    /// A beam of the burglar alarm across a door. 0 for none.
+    beam_x: i32
+    beam_floor: i32
+    /// Where the fridge is on the lowest floor. 0 for none.
+    fridge: i32
+    /// How far each place of each floor is from its left end. A room with a lamp counts more than twice, because nobody
+    /// goes through it without a reason.
+    miles: [i32; 576] = [0; 576]
+}
+
+fn no_room() -> Room { Room.default() }
+
+fn no_item() -> Item { Item.default() }
+
+fn no_link() -> Link { Link.default() }
+
+fn no_spot() -> Spot { Spot.default() }
+
+fn no_hide() -> Hide { Hide.default() }
+
+/// The row that feet stand on.
+@overflow(wrap)
+fn floor_y(floor: i32) -> i32 { GROUND - floor * STOREY }
+
+@overflow(wrap)
+@inline(never)
+fn roll(mut h: House, count: i32) -> i32 {
+    h.dice = h.dice ^ (h.dice << 13)
+    h.dice = h.dice ^ (h.dice >> 17)
+    h.dice = h.dice ^ (h.dice << 5)
+    ((h.dice >> 8) % kit.max(count, 1).to_u32()).to_i32()
+}
+
+/// The number of the room at a place, floor times 3 plus its place from the left. -1 outside of the house.
+@overflow(wrap)
+@inline(never)
+fn room_at(h: House, floor: i32, x: i32) -> i32 {
+    for i in 0..h.wide {
+        let one: Room = h.rooms[(floor * 3 + i).to_u64()]
+        if x >= one.left && x < one.right { return floor * 3 + i }
+    }
+    -1
+}
+
+/// How far one can walk to the left and to the right on a floor.
+@overflow(wrap)
+@inline(never)
+fn ends(h: House, floor: i32) -> (i32, i32) {
+    if floor == 0 { return (3, kit.WIDE - 4) }
+    let from: i32 = h.left + 4
+    let to: i32 = h.right - 4
+    for i in 0..h.links_long {
+        let l: Link = h.links[i.to_u64()]
+        if l.kind == PIPE && floor <= l.floor + 1 {
+            if l.foot < h.left { from = l.foot - 4 }
+            if l.foot > h.right { to = l.foot + 4 }
+        }
+    }
+    (from, to)
+}
+
+@overflow(wrap)
+@cold
+fn put(mut h: House, kind: i32, floor: i32, x: i32, way: i32) {
+    if h.items_long >= 56 { return }
+    let look: i32 = roll(mut h, 1024)
+    h.items[h.items_long.to_u64()] = Item { kind, floor, x, way, look }
+    h.items_long += 1
+}
+
+/// Looks for a free piece of a room, `wide` pieces of three steps, on the floor (1), on the wall (2) or both (3). It is
+/// taken then, and the answer is its middle. -1 when there is none.
+fn find(mut h: House, at: i32, wide: i32, where: i32) -> i32 { find_between(mut h, at, wide, where, 0, kit.WIDE) }
+
+/// The same, with its middle between two places.
+@overflow(wrap)
+@cold
+fn find_between(mut h: House, at: i32, wide: i32, where: i32, low: i32, high: i32) -> i32 {
+    let room: Room = h.rooms[at.to_u64()]
+    let all: i32 = (room.right - room.left - 6) / 3
+    let choices: i32 = all - wide + 1
+    if choices < 1 { return -1 }
+    let first: i32 = roll(mut h, choices)
+    let bits: u32 = (1u32 << wide.to_u32()) - 1
+    for i in 0..choices {
+        let from: i32 = (first + i) % choices
+        let mask: u32 = bits << from.to_u32()
+        let is_free: bool = (where & 1 == 0 || room.low & mask == 0) && (where & 2 == 0 || room.high & mask == 0)
+        let middle: i32 = room.left + 3 + from * 3 + wide * 3 / 2
+        if is_free && middle >= low && middle <= high {
+            if where & 1 != 0 { h.rooms[at.to_u64()].low = room.low | mask }
+            if where & 2 != 0 { h.rooms[at.to_u64()].high = room.high | mask }
+            return middle
+        }
+    }
+    -1
+}
+
+/// Takes a piece of the wall and the floor of a room.
+@overflow(wrap)
+@cold
+fn block(mut h: House, at: i32, from: i32, to: i32, where: i32) {
+    let room: Room = h.rooms[at.to_u64()]
+    for i in 0i32..24 {
+        let x: i32 = room.left + 3 + i * 3
+        if x + 3 > from && x < to {
+            if where & 1 != 0 { h.rooms[at.to_u64()].low = h.rooms[at.to_u64()].low | (1u32 << i.to_u32()) }
+            if where & 2 != 0 { h.rooms[at.to_u64()].high = h.rooms[at.to_u64()].high | (1u32 << i.to_u32()) }
+        }
+    }
+}
+
+/// Keeps the ends of a walk free of things that have to be put back.
+@overflow(wrap)
+@cold
+priv fn keep_clear(mut h: House, at: i32, from: i32, to: i32) {
+    let room: Room = h.rooms[at.to_u64()]
+    if from >= room.left && from < room.right { block(mut h, at, from - 8, from + 13, 2) }
+    if to >= room.left && to < room.right { block(mut h, at, to - 13, to + 8, 2) }
+}
+
+/// Puts something into a room if it fits, and says whether it did.
+@cold
+fn fits(mut h: House, at: i32, kind: i32, wide: i32, where: i32) -> bool {
+    let x: i32 = find(mut h, at, wide, where)
+    if x < 0 { return false }
+    let way: i32 = if roll(mut h, 2) == 0 { 1 } else { -1 }
+    put(mut h, kind, at / 3, x, way)
+    true
+}
+
+@cold
+fn furnish(mut h: House, at: i32, kind: i32, wide: i32, where: i32) {
+    if !fits(mut h, at, kind, wide, where) { return }
+}
+
+/// Builds the house of a level, with everybody who lives in it.
+@overflow(wrap)
+@cold
+fn build(mut g: Game) {
+    let p: Plan = g.plan
+    let level: i32 = g.level()
+    let h: House = House.default()
+    h.dice = kit.hash(level * 97 + 11 + g.plan.drawn * 4001) * 7919 + level.to_u32() * 31 + 5
+    h.floors = p.floors
+    h.wide = p.rooms
+    h.side = 1
+    walls(mut h, level)
+    if g.is_home == 1 { last_house(mut h, mut g) } else {
+        ways(mut h, p)
+        move_in(mut h, mut g)
+        places(mut h, mut g, level)
+        comforts(mut h, mut g)
+        for one in h.items { if one.kind == CAGE { join_in(mut g, PARROT, one.floor, one.x, one.way) } }
+    }
+    if level % 2 == 0 && g.is_home == 0 { turn_around(mut h, mut g) }
+    for floor in 0i32..3 {
+        let all: i32 = 0
+        for x in 0i32..kit.WIDE {
+            let at: i32 = if floor < h.floors { room_at(h, floor, x) } else { -1 }
+            all += if at >= 0 && h.rooms[at.to_u64()].lamp == 1 { 5 } else { 2 }
+            h.miles[(floor * kit.WIDE + x).to_u64()] = all
+        }
+    }
+    g.house = h
+}
+
+@overflow(wrap)
+@cold
+priv fn walls(mut h: House, level: i32) {
+    let each: i32 = if h.wide == 3 { 47 + roll(mut h, 3) } else { 58 + roll(mut h, 8) }
+    if h.floors > 2 && h.wide == 2 { each -= 4 }
+    let all: i32 = each * h.wide
+    h.left = 96 - all / 2
+    h.right = h.left + all
+    for floor in 0..h.floors {
+        for i in 0..h.wide {
+            let one: Room = Room.default()
+            one.left = h.left + each * i
+            one.right = one.left + each
+            one.kind = 0
+            one.ground = if floor == 0 { TILES } else { BOARDS }
+            h.rooms[(floor * 3 + i).to_u64()] = one
+        }
+    }
+}
+
+@overflow(wrap)
+@cold
+fn join(mut h: House, kind: i32, floor: i32, foot: i32, head: i32) {
+    h.links[h.links_long.to_u64()] = Link { kind, floor, foot, head }
+    h.links_long += 1
+}
+
+/// Stairs, drainpipes and the lift for food.
+@overflow(wrap)
+@cold
+priv fn ways(mut h: House, p: Plan) {
+    let before: i32 = -1
+    for floor in 0..h.floors - 1 {
+        // Not in the first room, and not where the last stairs came up.
+        let i: i32 = if h.wide == 2 { if before < 0 { 1 } else { 1 - before } } else { if before < 0 { 1 + roll(mut h, 2) } else { (before + 1 + roll(mut h, 2)) % 3 } }
+        before = i
+        let at: i32 = floor * 3 + i
+        let room: Room = h.rooms[at.to_u64()]
+        let way: i32 = if roll(mut h, 2) == 0 { 1 } else { -1 }
+        let middle: i32 = (room.left + room.right) / 2
+        let foot: i32 = middle - way * 12
+        let head: i32 = middle + way * 12
+        join(mut h, STAIRS, floor, foot, head)
+        h.rooms[at.to_u64()].stairs = 1
+        block(mut h, at, middle - 16, middle + 16, 3)
+        block(mut h, at + 3, middle - 16, middle + 16, 1)
+        block(mut h, at + 3, head - 6, head + 6, 3)
+    }
+    for side in 0i32..2 {
+        if (p.pipes >> side) & 1 == 1 {
+            let x: i32 = if side == 0 { h.left - 7 } else { h.right + 7 }
+            for floor in 0..h.floors - 1 { join(mut h, PIPE, floor, x, x) }
+        }
+    }
+    if p.lift == 1 {
+        for floor in 0..h.floors - 1 {
+            for i in 0..h.wide {
+                let at: i32 = floor * 3 + i
+                if h.rooms[at.to_u64()].stairs == 0 && (floor == 0 || h.rooms[(at - 3).to_u64()].stairs == 0) && h.links_long < 8 {
+                    let x: i32 = h.rooms[at.to_u64()].left + 8
+                    join(mut h, LIFT, floor, x, x)
+                    block(mut h, at, x - 6, x + 6, 3)
+                    block(mut h, at + 3, x - 6, x + 6, 3)
+                    break
+                }
+            }
+        }
+    }
+}
+
+/// A room without a use, on the upper floors when `is_up`. The one that is asked first changes with the house. -1 for none.
+@overflow(wrap)
+@cold
+priv fn free_room(mut h: House, is_up: bool, has_no_stairs: bool) -> i32 {
+    let first: i32 = roll(mut h, h.wide)
+    for part in 0i32..2 {
+        for k in 0..h.floors {
+            let floor: i32 = if is_up { h.floors - 1 - k } else { k }
+            for j in 0..h.wide {
+                let i: i32 = (first + j) % h.wide
+                let at: i32 = floor * 3 + i
+                let room: Room = h.rooms[at.to_u64()]
+                // Behind the front door nobody waits.
+                let is_door: bool = floor == 0 && i == 0
+                let is_landing: bool = room.stairs == 1 || (floor > 0 && h.rooms[(at - 3).to_u64()].stairs == 1)
+                if room.kind == 0 && !is_door && (part == 1 || !is_landing) && !(has_no_stairs && is_landing) { return at }
+            }
+        }
+    }
+    -1
+}
+
+/// Where the things belong, the letter, the note, and the traps.
+@overflow(wrap)
+@cold
+priv fn places(mut h: House, mut g: Game, level: i32) {
+    let p: Plan = g.plan
+    let used: i32 = -1
+    for n in 0..p.things {
+        // The far rooms first, never two things in one room, and in the first houses not where somebody looks up from a paper.
+        let best: i32 = -1
+        let most: i32 = -1
+        for floor in 0..h.floors {
+            for i in 0..h.wide {
+                let at: i32 = floor * 3 + i
+                let room: Room = h.rooms[at.to_u64()]
+                let far: i32 = floor * 5 + i * 3 + roll(mut h, 7)
+                if n > 0 { far = roll(mut h, 12) + (if used / 3 == floor { 0 } else { 4 }) }
+                if room.lamp == 1 { far -= if level < 25 { 20 } else { 5 } }
+                if room.stairs == 1 { far -= 6 }
+                if floor == 0 && i == 0 { far -= 12 }
+                let is_taken: bool = at == used
+                for k in 0..h.spots_long { if room_at(h, h.spots[k.to_u64()].floor, h.spots[k.to_u64()].x) == at { is_taken = true } }
+                if !is_taken && far > most - 40 && (best < 0 || far > most) {
+                    best = at
+                    most = far
+                }
+            }
+        }
+        if best >= 0 {
+            // Not where a candle turns around: there it would stand in the light half of the night.
+            for f in g.folk { if is_walker(f.kind) && f.kind != GUARD && f.floor == best / 3 { keep_clear(mut h, best, f.from, f.to) } }
+            let kind: i32 = if n == 0 { 1 + (level - 1) % THINGS } else { 1 + (level * 7 + n * 11 + 3) % THINGS }
+            let hangs: i32 = one(does_hang(kind))
+            let x: i32 = find(mut h, best, 4, if hangs == 1 { 2 } else { 3 })
+            if x < 0 {
+                hangs = 1
+                x = find(mut h, best, 3, 2)
+            }
+            if x < 0 { x = (h.rooms[best.to_u64()].left + h.rooms[best.to_u64()].right) / 2 }
+            if hangs == 0 { put(mut h, STAND, best / 3, x, 1) }
+            used = best
+            h.spots[h.spots_long.to_u64()] = Spot { kind, floor: best / 3, x, hangs, done: 0, glow: 0, grown: one(p.clutter > 0), written: 0 }
+            h.spots_long += 1
+        }
+    }
+    if p.note == 1 {
+        // The brightest place: right under the lamp of somebody who is awake.
+        for at in 0i32..9 {
+            let room: Room = h.rooms[at.to_u64()]
+            if room.lamp == 1 && h.spots_long < 5 {
+                for f in g.folk { if is_walker(f.kind) && f.kind != GUARD && f.floor == at / 3 { keep_clear(mut h, at, f.from, f.to) } }
+                let x: i32 = find(mut h, at, 3, 3)
+                if x < 0 { x = find(mut h, at, 3, 1) }
+                if x < 0 { x = (room.left + room.right) / 2 }
+                put(mut h, TEA, at / 3, x, 1)
+                h.spots[h.spots_long.to_u64()] = Spot { kind: NOTE, floor: at / 3, x, hangs: 0, done: 0, glow: 0, grown: 0, written: 0 }
+                h.spots_long += 1
+                break
+            }
+        }
+    }
+    if p.letter == 1 {
+        h.letter = 1
+        for turn in 0i32..12 {
+            let floor: i32 = roll(mut h, h.floors)
+            let i: i32 = roll(mut h, h.wide)
+            // The first letter lies where everybody has to pass.
+            if level == LETTERS * 8 + 1 {
+                floor = 0
+                i = 1
+            }
+            let room: Room = h.rooms[(floor * 3 + i).to_u64()]
+            h.letter_floor = floor
+            h.letter_x = room.left + 7 + roll(mut h, room.right - room.left - 14)
+            let is_fine: bool = true
+            if is_near_spot(h, floor, h.letter_x) { is_fine = false }
+            for f in g.folk {
+                if is_walker(f.kind) && f.floor == floor && (kit.abs(f.from - h.letter_x) < 16 || kit.abs(f.to - h.letter_x) < 16) { is_fine = false }
+            }
+            if is_fine { break }
+        }
+    }
+    for i in 0..p.creaks {
+        let floor: i32 = if h.floors == 1 { 0 } else { roll(mut h, h.floors) }
+        let room: Room = h.rooms[(floor * 3 + roll(mut h, h.wide)).to_u64()]
+        let x: i32 = room.left + 7 + roll(mut h, room.right - room.left - 14)
+        let is_clear: bool = room.rug_to == 0 || x < room.rug_from - 3 || x > room.rug_to + 3
+        if is_near_spot(h, floor, x) { is_clear = false }
+        // Close to somebody who is awake it would be a wall and not a board.
+        for f in g.folk {
+            if f.floor == floor && (f.kind == READER || f.kind == SEWER || f.kind == CHILD || f.kind == GUEST) && kit.abs(f.home - x) < 24 { is_clear = false }
+        }
+        if is_clear {
+            h.creaks[h.creaks_long.to_u64()] = floor * 256 + x
+            h.creaks_long += 1
+        }
+    }
+    if p.alarm == 1 {
+        let floor: i32 = if h.spots_long > 0 { h.spots[0].floor } else { 0 }
+        let i: i32 = 1 + roll(mut h, h.wide - 1)
+        h.beam_x = h.rooms[(floor * 3 + i).to_u64()].left
+        h.beam_floor = floor
+    }
+}
+
+@inline(never)
+priv fn is_near_spot(h: House, floor: i32, x: i32) -> bool {
+    for i in 0..h.spots_long { if h.spots[i.to_u64()].floor == floor && kit.abs(h.spots[i.to_u64()].x - x) < 9 { return true } }
+    false
+}
+
+/// What makes it a home, and the curtains to stand behind.
+@overflow(wrap)
+@cold
+priv fn comforts(mut h: House, mut g: Game) {
+    let p: Plan = g.plan
+    for floor in 0..h.floors {
+        for i in 0..h.wide {
+            let at: i32 = floor * 3 + i
+            let room: Room = h.rooms[at.to_u64()]
+            if p.mirrors == 1 && (room.lamp == 1 || roll(mut h, 3) == 0) && fits(mut h, at, MIRROR, 3, 3) { h.rooms[at.to_u64()].mirror = 1 }
+            let is_front: bool = floor == 0 && i == 0
+            if !is_front && !has_hide(h, at) && (room.lamp == 1 || roll(mut h, 100) < p.curtains) {
+                let x: i32 = find(mut h, at, 4, 3)
+                if x > 0 { hide_at(mut h, CURTAIN, floor, x) }
+            }
+        }
+    }
+    if p.parrot == 1 {
+        for i in 0..h.wide * h.floors {
+            let at: i32 = i / h.wide * 3 + i % h.wide
+            if at != 0 && h.rooms[at.to_u64()].kind != BEDROOM && fits(mut h, at, CAGE, 3, 2) { break }
+        }
+    }
+    if p.guard == 1 {
+        h.hides[h.hides_long.to_u64()] = Hide { floor: 0, x: 13, kind: PLANT }
+        h.hides_long += 1
+    }
+    // The big things first, then the small ones, and at last the wall.
+    for floor in 0..h.floors {
+        for i in 0..h.wide {
+            let at: i32 = floor * 3 + i
+            match h.rooms[at.to_u64()].kind {
+                PARLOUR => {
+                    furnish(mut h, at, SOFA, 7, 1)
+                    furnish(mut h, at, RADIO, 3, 1)
+                    furnish(mut h, at, LAMP, 2, 3)
+                }
+                DINING => {
+                    furnish(mut h, at, TABLE, 7, 1)
+                    furnish(mut h, at, SIDEBOARD, 5, 1)
+                }
+                KITCHEN => {
+                    furnish(mut h, at, STOVE, 5, 1)
+                    furnish(mut h, at, SHELF, 4, 2)
+                    furnish(mut h, at, SIDEBOARD, 5, 1)
+                }
+                BEDROOM => {
+                    let x: i32 = find(mut h, at, 4, 3)
+                    if x > 0 { hide_at(mut h, WARDROBE, floor, x) }
+                    furnish(mut h, at, SIDEBOARD, 5, 1)
+                }
+                NURSERY => {
+                    furnish(mut h, at, TRUNK, 4, 1)
+                    furnish(mut h, at, SHELF, 4, 2)
+                }
+                MUSIC => {
+                    furnish(mut h, at, PIANO, 7, 1)
+                    furnish(mut h, at, BOOKS, 4, 3)
+                }
+                STUDY => {
+                    furnish(mut h, at, DESK, 5, 1)
+                    furnish(mut h, at, BOOKS, 4, 3)
+                    furnish(mut h, at, BOOKS, 4, 3)
+                }
+                ATTIC => {
+                    furnish(mut h, at, TRUNK, 4, 1)
+                    furnish(mut h, at, TRUNK, 4, 1)
+                    furnish(mut h, at, BOOKS, 4, 3)
+                }
+                _ => {
+                    furnish(mut h, at, COATS, 3, 3)
+                    furnish(mut h, at, SIDEBOARD, 5, 1)
+                }
+            }
+            if roll(mut h, 3) > 0 { furnish(mut h, at, WINDOW, 4, 2) }
+            furnish(mut h, at, [ALTAR, PHOTOS, CALENDAR, PHOTOS][roll(mut h, 4).to_u64()], 3, 2)
+            furnish(mut h, at, PLANT, 2, 1)
+            furnish(mut h, at, [PHOTOS, CALENDAR][roll(mut h, 2).to_u64()], 3, 2)
+        }
+    }
+}
+
+@overflow(wrap)
+@cold
+fn has_hide(h: House, at: i32) -> bool {
+    for i in 0..h.hides_long { if room_at(h, h.hides[i.to_u64()].floor, h.hides[i.to_u64()].x) == at { return true } }
+    false
+}
+
+@overflow(wrap)
+@cold
+fn hide_at(mut h: House, kind: i32, floor: i32, x: i32) {
+    put(mut h, kind, floor, x, 1)
+    if h.hides_long < 12 {
+        h.hides[h.hides_long.to_u64()] = Hide { floor, x, kind }
+        h.hides_long += 1
+    }
+}
+
+/// The last house: a small one, with the window on the latch and a lamp. The place that is empty is a chair.
+@overflow(wrap)
+@cold
+priv fn last_house(mut h: House, mut g: Game) {
+    h.rooms[0].kind = HALL
+    h.rooms[1].kind = PARLOUR
+    h.rooms[0].lamp = 1
+    h.rooms[1].lamp = 1
+    let middle: i32 = h.rooms[1].left + 30
+    put(mut h, TEA, 0, middle, 1)
+    block(mut h, 1, middle - 18, middle + 20, 3)
+    h.spots[0] = Spot { kind: HIMSELF, floor: 0, x: middle - 12, hangs: 0, done: 0, glow: 0, grown: 0, written: 0 }
+    h.spots_long = 1
+    join_in(mut g, PHILOMENA, 0, middle + 13, -1)
+    h.rooms[1].rug_from = middle - 22
+    h.rooms[1].rug_to = middle + 24
+    furnish(mut h, 0, WINDOW, 4, 2)
+    furnish(mut h, 0, PLANT, 2, 1)
+    furnish(mut h, 0, ALTAR, 3, 2)
+    furnish(mut h, 0, SIDEBOARD, 5, 1)
+    furnish(mut h, 1, PHOTOS, 3, 2)
+}
+
+/// The same house, with the gate on the other side.
+@overflow(wrap)
+@cold
+priv fn turn_around(mut h: House, mut g: Game) {
+    let all: i32 = kit.WIDE
+    h.side = -1
+    let left: i32 = h.left
+    h.left = all - h.right
+    h.right = all - left
+    let old: [Room; 9] = h.rooms
+    for floor in 0..h.floors {
+        for i in 0..h.wide {
+            let r: Room = old[(floor * 3 + h.wide - 1 - i).to_u64()]
+            let room_left: i32 = r.left
+            r.left = all - r.right
+            r.right = all - room_left
+            if r.rug_to > 0 {
+                let from: i32 = r.rug_from
+                r.rug_from = all - r.rug_to
+                r.rug_to = all - from
+            }
+            h.rooms[(floor * 3 + i).to_u64()] = r
+        }
+    }
+    for one in mut h.items {
+        one.x = all - one.x
+        one.way = -one.way
+    }
+    for one in mut h.links {
+        one.foot = all - one.foot
+        one.head = all - one.head
+    }
+    for one in mut h.spots { one.x = all - one.x }
+    for one in mut h.hides { one.x = all - one.x }
+    for one in mut h.creaks { if one > 0 { one = one / 256 * 256 + all - one % 256 } }
+    h.letter_x = all - h.letter_x
+    if h.fridge > 0 { h.fridge = all - h.fridge }
+    if h.beam_x > 0 { h.beam_x = all - h.beam_x }
+    for f in mut g.folk {
+        if f.kind != 0 {
+            f.x = all * 256 - f.x
+            f.home = all - f.home
+            let from: i32 = f.from
+            f.from = all - f.to
+            f.to = all - from
+            f.face = -f.face
+            f.side = -f.side
+        }
+    }
+}

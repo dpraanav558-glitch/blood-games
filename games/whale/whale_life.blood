@@ -1,0 +1,179 @@
+// The life of the water, and what only the eye gets: moonlight, a ray, plankton, the noise of the lane, and her answer.
+
+namespace whale
+
+/// Shafts of moonlight that sway below the surface.
+@inline(never)
+@overflow(wrap)
+fn paint_beams(mut pic: [u8], g: Game) {
+    if g.plan.is_with(STORM) { return }
+    let now: i32 = g.now()
+    for i in 0i32..4 {
+        let from: i32 = 222 + i * 27 + kit.sin(now / 4 + i * 70) * 7 / 256
+        let wide: i32 = 5 + (i & 1) * 7
+        let deep: i32 = 62 + (i * 37 & 63)
+        for dy in 2..deep {
+            let y: i32 = SEA_TOP + dy
+            let left: i32 = from - dy * 2 / 5
+            let need: i32 = 9 - dy * 9 / deep
+            for x in left..left + wide + dy / 12 {
+                if x >= 0 && x < 384 && EARLY[((y & 3) * 4 + (x & 3)).to_u64()] < need {
+                    let at: u64 = (y * 384 + x).to_u64()
+                    pic[at] = kit.lighter(pic[at])
+                }
+            }
+        }
+    }
+}
+
+/// A ray that glides far behind everything, and beats its wings slowly.
+@inline(never)
+@overflow(wrap)
+fn paint_ray(mut pic: [u8], g: Game, lights: [i32]) {
+    let now: i32 = g.now()
+    let x: i32 = kit.around((kit.hash(g.level() * 13) % 500).to_i32() + 180 + now / 5 - g.cam, 640) - 100
+    if x < -60 || x > 440 { return }
+    let y: i32 = 178 + kit.sin(now / 3 + g.level() * 40) * 16 / 256
+    let beat: i32 = kit.sin(now * 2) * 9 / 256
+    let s: i32 = 1 + light_at(lights, kit.clamp(x, 0, 383), y) / 64
+    kit.shape_of(mut pic, [x + 24, y - 2, x + 8, y - 6, x - 6, y - 20 - beat, x - 9, y - 7, x - 19, y - 2, x - 9, y + 3, x - 4, y + 13 + beat * 2 / 3, x + 9, y + 3], ink(kit.BLUE, s - 1))
+    kit.line(mut pic, x + 24, y - 2, x + 8, y - 6, ink(kit.BLUE, s + 1))
+    kit.line(mut pic, x + 8, y - 6, x - 6, y - 20 - beat, ink(kit.BLUE, s + 1))
+    kit.line(mut pic, x - 19, y - 2, x - 34, y + beat / 3, ink(kit.NIGHT, s))
+    kit.line(mut pic, x - 34, y + beat / 3, x - 46, y - 1 - beat / 3, ink(kit.NIGHT, s))
+    kit.fill(mut pic, x + 23, y - 5, 2, 4, ink(kit.NIGHT, s + 1))
+}
+
+/// Small life lights up for a moment where a ring goes through it.
+@inline(never)
+@overflow(wrap)
+fn paint_wake(mut pic: [u8], g: Game) {
+    let now: i32 = g.now()
+    for r in g.rings {
+        if r.kind == 0 || r.kind == OTHER { continue }
+        let far: i32 = r.far(now) * 2
+        let most: i32 = if r.kind < SONG { r.most * 2 } else { 190 }
+        if far >= most { continue }
+        let cx: i32 = (r.x - g.cam) * 2
+        for i in 0i32..150 {
+            let x: i32 = kit.around((kit.hash(i * 11 + 3) % 384).to_i32() - g.cam * 2, 384)
+            let y: i32 = SEA_TOP + 6 + (kit.hash(i * 7 + 5) % 210).to_i32()
+            let behind: i32 = far - far_of(x - cx, y - r.y * 2)
+            if behind >= 0 && behind < 36 {
+                let c: u8 = ink(kit.SEA, 7 - behind / 9)
+                kit.dot(mut pic, x, y, c)
+                if behind < 14 && i % 3 == 0 {
+                    kit.fill(mut pic, x - 1, y, 3, 1, c)
+                    kit.fill(mut pic, x, y - 1, 1, 3, c)
+                }
+            }
+        }
+    }
+}
+
+/// How low the noise of the ships reaches, at a column.
+@inline
+@overflow(wrap)
+fn noise_edge(x: i32, time: i32) -> i32 { 2 * TOO_HIGH_ROW + (kit.sin(x * 7 + time * 3) * 2 + kit.sin(x * 3 - time * 2) * 2) / 256 }
+
+fn is_called_up(g: Game) -> bool { g.level() >= LANE && g.level() < SILENT && g.rise > 0 }
+
+/// The water near the surface is dark with the noise of the lane: above its lower edge a ship can reach her.
+@inline(never)
+@overflow(wrap)
+fn paint_noise_layer(mut pic: [u8], g: Game) {
+    if !is_called_up(g) { return }
+    let time: i32 = if g.head.calm == 1 { g.now() / 6 } else { g.now() }
+    let much: i32 = if g.rise >= TOO_HIGH - 10 { 10 } else { 6 }
+    for x in 0i32..384 {
+        let edge: i32 = noise_edge(x, time)
+        for y in SEA_TOP..edge {
+            let deep: i32 = y - SEA_TOP
+            let soft: i32 = EARLY[((y & 3) * 4 + (x & 3)).to_u64()]
+            let at: u64 = (y * 384 + x).to_u64()
+            // Murk that thickens downwards, and takes on red where it ends.
+            if y > edge - 14 && soft < (y - edge + 14) * much / 24 { pic[at] = ink(kit.RED, 0) } else if soft < 5 + deep * much / 44 { pic[at] = kit.darker(kit.darker(pic[at])) }
+        }
+    }
+}
+
+/// The lower edge of the noise: trembling water, and red light broken on it.
+@inline(never)
+@overflow(wrap)
+fn paint_shimmer(mut pic: [u8], g: Game) {
+    if !is_called_up(g) { return }
+    let time: i32 = if g.head.calm == 1 { g.now() / 6 } else { g.now() }
+    let hot: i32 = if g.rise >= TOO_HIGH - 10 { 2 } else { 0 }
+    for x in 0i32..384 {
+        let y: i32 = noise_edge(x, time)
+        if kit.hash((x + time / 3) / 5) % 3 != 0 { kit.dot(mut pic, x, y, ink(kit.RED, 2 + hot)) }
+        if kit.hash((x - time / 4) / 7 + 90) % 3 == 0 { kit.dot(mut pic, x, y - 2, ink(kit.RED, 1 + hot)) }
+    }
+    for i in 0i32..40 {
+        let x: i32 = kit.around(i * 37 + time / (2 + (i & 1)), 400) - 8
+        let row: i32 = i % 3
+        let y: i32 = noise_edge(x, time) - 4 + row * 4 + kit.sin(time * 3 + i * 50) * 2 / 256
+        kit.fill(mut pic, x, y, 3 + (kit.hash(i) % 9).to_i32() - row, 1, ink(kit.RED, 3 + hot - (if row == 1 { 0 } else { 1 })))
+    }
+}
+
+/// From water 41 on it is her answer that lights the sea, and the light goes on to where others are.
+@inline(never)
+@overflow(wrap)
+fn paint_answer(mut pic: [u8], g: Game) {
+    let now: i32 = g.now()
+    // Only the newest answer.
+    let at: i32 = -999
+    let from_x: i32 = 0
+    let from_y: i32 = 0
+    for r in g.rings {
+        if r.kind == ANSWER && r.at > at {
+            at = r.at
+            from_x = (r.x - g.cam) * 2
+            from_y = r.y * 2
+        }
+    }
+    let age: i32 = now - at
+    if age < 0 || age >= 250 { return }
+    let front: i32 = age * 5
+    let fade: i32 = kit.min(16, (250 - age) / 6)
+    for row in 0i32..55 {
+        let y: i32 = SEA_TOP + row * 4
+        for col in 0i32..96 {
+            let x: i32 = col * 4
+            let dx: i32 = x + 2 - from_x
+            let dy: i32 = y + 2 - from_y
+            let behind: i32 = front - kit.root(dx * dx + dy * dy)
+            if behind < 0 { continue }
+            // The front is bright, and behind it the whole sea goes on glowing.
+            // It comes softly, is brightest a little behind its edge, and stays.
+            let much: i32 = kit.min(behind / 3 + 2, kit.max(16 - behind / 14, 10)) * fade / 16
+            let front_dots: i32 = kit.max(5 - kit.abs(behind - 18) / 5, 0) * fade / 16
+            for k in 0i32..16 {
+                if EARLY[k.to_u64()] < much {
+                    let to: u64 = ((y + k / 4) * 384 + x + k % 4).to_u64()
+                    let c: u8 = kit.lighter(pic[to])
+                    pic[to] = if EARLY[k.to_u64()] < front_dots { ink(kit.SEA, 5) } else if EARLY[((k + 5) & 15).to_u64()] < much - 8 { kit.lighter(c) } else { c }
+                }
+            }
+        }
+    }
+    // Far away others, small and dim, and each one answers.
+    let places: [i32; 16] = [46, 116, 70, 1, 334, 132, 58, -1, 120, 184, 44, 1, 282, 92, 36, -1]
+    for i in 0u64..4 {
+        let x: i32 = places[i * 4]
+        let y: i32 = places[i * 4 + 1]
+        let since: i32 = age - far_of(x - from_x, y - from_y) / 5 - 8
+        if since < 0 || since > 190 { continue }
+        let light: i32 = kit.min(kit.min(since * 5, 104), (190 - since) * 3)
+        if light < 14 { continue }
+        let way: i32 = places[i * 4 + 3]
+        let long: i32 = places[i * 4 + 2]
+        let lights: [i32; 49] = [light; 49]
+        paint_whale(mut pic, Swimmer { x: x + way * since / 12, y, long, way, time: now + i.to_i32() * 90, tilt: 12, look_x: 0, look_y: 0, lid: 0, bend: 0 }, lights)
+        if since > 24 {
+            let r: i32 = (since - 24) % 56
+            arc(mut pic, x + way * long / 3, y, 6 + r, ink(kit.BLUE, 6 - r / 14), 1, SEA_TOP)
+        }
+    }
+}

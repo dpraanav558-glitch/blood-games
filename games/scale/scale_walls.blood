@@ -1,0 +1,267 @@
+// The palace: walls with windows, a little further on with every step. A line of the song is a row of windows, then comes
+// water to breathe at, and between two songs the painted frame of the next picture.
+
+namespace scale
+
+// What stands there.
+const PLAIN: i32 = 0
+/// A long gallery: the note is held.
+const GALLERY: i32 = 1
+/// The window slides up or down like stairs.
+const STAIRS: i32 = 2
+/// A blind of bamboo goes up and down in front of the upper half.
+const BLIND: i32 = 3
+/// A thin pillar in a quick row.
+const THIN: i32 = 4
+/// The window hangs on chains and swings.
+const SWING: i32 = 5
+/// Both voices meet in the middle.
+const UNISON: i32 = 6
+/// The frame of the next painting. Nothing to bump into.
+const FRAME: i32 = 7
+/// The window that the golden voice does not reach.
+const HIGHEST: i32 = 8
+/// A lotus on the water: here one can rest.
+const LOTUS: i32 = 9
+
+/// From this width on a window is a long note.
+const LONG: i32 = 34
+const FRAME_WIDE: i32 = 18
+
+// What happened to a window.
+const AHEAD: i32 = 0
+const SUNG: i32 = 1
+const SUNG_CLEAN: i32 = 2
+const BROKEN: i32 = 3
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Wall {
+    /// Its left side, in steps of the grid since the beginning, and its width.
+    x: i32
+    w: i32
+    kind: i32
+    /// The note at its beginning and at its end.
+    first: i32
+    last: i32
+    gap: i32
+    /// 1 when it has a second window for the second voice.
+    pair: i32
+    /// Where a swinging window or a blind begins.
+    phase: i32
+    much: i32
+    state: i32
+    /// How long the note was held, and how long the joy about a clean one still shows.
+    held: i32
+    ring: i32
+    song: i32
+    seed: i32
+}
+
+fn no_wall() -> Wall { Wall.default() }
+
+fn is_window(one: Wall) -> bool { one.kind <= UNISON }
+
+/// The height of a note, from 0 to 7.
+fn height(degree: i32) -> i32 { 107 - degree * 11 }
+
+/// The middle of its last note.
+fn end_of(one: Wall) -> i32 { if one.kind == UNISON { BOTH / 2 } else { height(one.last) } }
+
+/// The middle of the window, `u` steps behind its left side, at a time.
+fn middle_of(one: Wall, u: i32, time: i32) -> i32 {
+    if one.kind == UNISON { return BOTH / 2 }
+    let from: i32 = height(one.first)
+    if one.kind == STAIRS { return from + (height(one.last) - from) * kit.clamp(u - 4, 0, one.w - 8) / (one.w - 8) }
+    if one.kind == SWING { return from + kit.sin(time * 2 + one.phase) * one.much / 256 }
+    from
+}
+
+/// How far the blind hangs down into the window.
+fn blind_of(one: Wall, time: i32) -> i32 {
+    if one.kind != BLIND { return 0 }
+    (kit.sin(time * 2 + one.phase) + 256) * (one.gap / 2 - 7) / 512
+}
+
+/// The upper and the lower edge of the window there.
+fn opening(one: Wall, u: i32, time: i32) -> (i32, i32) {
+    let c: i32 = middle_of(one, u, time)
+    (c - one.gap / 2 + blind_of(one, time), c + one.gap / 2)
+}
+
+/// Whether a voice at this height comes through. A second voice is on the other side of the middle, and then so is its
+/// window: either of the two may take either window.
+fn fits(g: Game, one: Wall, u: i32, y: i32) -> bool {
+    let (above, below) = opening(one, u, g.clock)
+    if y >= above - 2 && y <= below + 2 { return true }
+    one.pair == 1 && BOTH - y >= above - 2 && BOTH - y <= below + 2
+}
+
+/// The middle of the window that is nearer to the golden voice.
+fn own_middle(g: Game, one: Wall, u: i32, y: i32) -> i32 {
+    let c: i32 = middle_of(one, u, g.clock)
+    if one.pair == 1 && kit.abs(BOTH - c - y) < kit.abs(c - y) { BOTH - c } else { c }
+}
+
+/// How many steps the voice needs for a way up or down.
+fn travels(far: i32) -> i32 { if far < 3 { 0 } else { far * 256 / FASTEST + 15 } }
+
+/// How far the palace goes in so many steps.
+fn far_in(g: Game, steps: i32) -> i32 { steps * g.plan.speed / 256 }
+
+fn drop_walls(mut g: Game) {
+    while g.many > 0 && g.walls[0].x + g.walls[0].w - g.scroll() < FIELD - 2 {
+        if g.walls[0].kind == FRAME {
+            g.page = g.walls[0].song
+            g.page_x = g.walls[0].x + FRAME_WIDE
+        }
+        for i in 1..g.many.to_u64() { g.walls[i - 1] = g.walls[i] }
+        g.many -= 1
+        g.walls[g.many.to_u64()] = no_wall()
+    }
+}
+
+fn put(mut g: Game, one: Wall) {
+    if g.many >= WALLS { return }
+    g.walls[g.many.to_u64()] = one
+    g.many += 1
+}
+
+/// Builds the palace as far as one can see, and a little further.
+fn build(mut g: Game) {
+    while g.edge - g.scroll() < kit.WIDE + 70 && g.many < WALLS - 3 && (g.turn == 0 || g.turn == TURNED) {
+        if g.turn == 0 && g.song == LALIT && g.lines > 0 {
+            last_climb(mut g)
+            return
+        }
+        let digits: str = line_of(g.song, g.line)
+        if g.note < digits.len().to_i32() {
+            next_window(mut g, digits)
+        } else {
+            next_line(mut g)
+        }
+    }
+}
+
+/// A digit of a line as a number.
+fn digit(line: str, at: i32) -> i32 { (line.byte(at.to_u64()) - '0').to_i32() }
+
+fn next_window(mut g: Game, digits: str) {
+    let one: Wall = no_wall()
+    let p: Plan = g.plan
+    one.song = g.song
+    one.seed = g.head.below(4096)
+    one.first = digit(digits, g.note)
+    one.last = one.first
+    one.gap = p.gap
+    one.w = 15
+    one.phase = g.head.below(256)
+    one.pair = g.pair
+    one.kind = kind_of_next(mut g)
+    if g.pair == 1 {
+        // The two voices are always on both sides of the middle, and the notes in the middle belong to both.
+        if one.first == 3 || one.first == 4 { one.kind = UNISON }
+    }
+    let beat: i32 = p.beat
+    match one.kind {
+        GALLERY => { one.w = LONG + 6 }
+        STAIRS => {
+            one.w = LONG + 6
+            one.last = if one.first >= 4 { one.first - 2 } else { one.first + 2 }
+            if g.pair == 1 { one.last = if one.first >= 4 { one.first - 1 } else { one.first + 1 } }
+        }
+        BLIND => { one.gap += 4 }
+        SWING => { one.much = p.swing }
+        THIN => {
+            one.w = 8
+            one.gap += 4
+            beat = kit.max(beat * 6 / 10, 34)
+        }
+        _ => {}
+    }
+    // Far notes need more time, and everything stays on the sixteenths of the music.
+    let from: i32 = height(g.degree)
+    let to: i32 = if one.kind == UNISON { BOTH / 2 } else { height(one.first) }
+    let far: i32 = kit.abs(from - to)
+    if g.pair == 1 { far = kit.min(far, kit.abs(BOTH - from - to)) }
+    let steps: i32 = kit.max(beat, travels(far) * 5 / 4 + 8)
+    steps = (steps + 11) / 12 * 12
+    one.x = g.edge
+    if g.note > 0 { one.x += far_in(g, steps) - 15 }
+    g.edge = one.x + one.w
+    g.degree = one.last
+    g.note += 1
+    put(mut g, one)
+}
+
+/// What kind of window comes next. Something new comes alone, as the second window of a line.
+fn kind_of_next(mut g: Game) -> i32 {
+    let stage: i32 = g.stage()
+    if g.note == 0 || stage < HOLDS { return PLAIN }
+    // A quick row goes on for four windows.
+    let last: Wall = g.walls[kit.max(g.many - 1, 0).to_u64()]
+    if last.kind == THIN && g.note < 5 { return THIN }
+    if g.special == 0 && g.note == 1 {
+        g.special = 1
+        let new: i32 = match g.song {
+            1 => STAIRS
+            2 => BLIND
+            5 => THIN
+            6 => SWING
+            _ => PLAIN
+        }
+        if new != PLAIN { return new }
+    }
+    if !g.head.chance(g.plan.share, 100) { return PLAIN }
+    let can: i32 = if stage >= SWINGS { 5 } else { if stage >= RUNS { 4 } else { if stage >= BLINDS { 3 } else { if stage >= SLIDES { 2 } else { 1 } } } }
+    let kind: i32 = 1 + g.head.below(can)
+    if kind == THIN && g.note > 2 { return PLAIN }
+    kind
+}
+
+/// The line is over: water to breathe at, and perhaps the next song.
+fn next_line(mut g: Game) {
+    let stage: i32 = g.stage()
+    let wants: i32 = song_of(stage)
+    if g.turn == 0 { wants = kit.min(wants, LALIT) }
+    let next: i32 = kit.around(g.line + g.head.between(1, LINES - 1), LINES)
+    let is_new: bool = wants > g.song
+    if is_new {
+        g.song += 1
+        g.lines = 0
+        g.special = 0
+        next = 0
+    } else {
+        g.lines += 1
+    }
+    let first: i32 = height(digit(line_of(g.song, next), 0))
+    // Down to the water, a while on it, and up to the next window.
+    let sinks: i32 = travels(WATER - height(g.degree))
+    let rises: i32 = travels(WATER - first)
+    if g.pair == 1 {
+        sinks = kit.min(sinks, travels(height(g.degree) - TOP))
+        rises = kit.min(rises, travels(first - TOP))
+    }
+    let lies: i32 = 66 - kit.min(stage, 30) / 2
+    let lotus: Wall = no_wall()
+    lotus.kind = LOTUS
+    lotus.song = g.song - (if is_new { 1 } else { 0 })
+    lotus.x = g.edge + far_in(g, sinks + 14)
+    lotus.w = 12
+    lotus.seed = g.head.below(4096)
+    lotus.pair = g.pair
+    put(mut g, lotus)
+    if is_new { put_frame(mut g, g.edge + far_in(g, sinks + 20) + 12) }
+    g.edge += far_in(g, (sinks + lies + rises + 11) / 12 * 12)
+    g.line = next
+    g.note = 0
+}
+
+fn put_frame(mut g: Game, x: i32) {
+    let frame: Wall = no_wall()
+    frame.kind = FRAME
+    frame.song = g.song
+    frame.x = x
+    frame.w = FRAME_WIDE
+    put(mut g, frame)
+}

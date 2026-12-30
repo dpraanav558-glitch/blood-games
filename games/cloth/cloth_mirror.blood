@@ -1,0 +1,145 @@
+// The second bowl of dye, and the block that does everything the other way around.
+
+namespace cloth
+
+/// If a knot resisted the wrong ink and now stands alone in printed cloth, stepping on it with the right ink stamps it.
+@inline(never)
+@overflow(wrap)
+fn stamp_single_knot(mut g: Game, cx: i32, cy: i32) -> bool {
+    for k in 0..5 {
+        let kn: Knot = g.knots[k]
+        if kn.done == 0 && kn.cx == cx && kn.cy == cy && kn.ink == g.cur_ink {
+            // Check if surrounded on all 4 sides by printed/peg/hole.
+            let enclosed: bool = g.cell[idx(cx - 1, cy)] != WHITE && g.cell[idx(cx + 1, cy)] != WHITE
+                && g.cell[idx(cx, cy - 1)] != WHITE && g.cell[idx(cx, cy + 1)] != WHITE
+            if enclosed {
+                let pval: u8 = if g.cur_ink == 0 { PRINTED_A } else { PRINTED_B }
+                g.cell[idx(cx, cy)] = pval
+                g.motif[idx(cx, cy)] = (g.motif[idx(cx, cy)] & SILK_BIT) | MOTIF_DOTS | FRESH_BIT
+                g.fresh_timer = 16
+                g.knots[k].done = 1
+                g.frozen = STARTLED
+                add_score(mut g, 150, cell_mid_x(cx), cell_mid_y(cy) - 6, 'y')
+                g.sparks.burst(mut g.head, cell_mid_x(cx), cell_mid_y(cy), 14, 280, 'y')
+                g.head.say(kit.PICK, 74)
+                check_win(mut g)
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Dipping the block into the bowls along the bottom edge switches the active ink on TWO INKS cloths.
+@inline(never)
+@overflow(wrap)
+fn check_ink_bowls(mut g: Game) {
+    if !has_feat(g.plan, TWO_INKS) || g.py != ROWS - 1 { return }
+    if (g.px == BOWL_A_X || g.px == BOWL_A_X - 1) && g.cur_ink != 0 {
+        g.cur_ink = 0
+        g.head.say(kit.PICK, 64)
+        g.sparks.burst(mut g.head, cell_mid_x(g.px), cell_mid_y(g.py) + 4, 10, 220, ink_spark(g.cloth_level, 0))
+    }
+    if (g.px == BOWL_B_X || g.px == BOWL_B_X + 1) && g.cur_ink != 1 {
+        g.cur_ink = 1
+        g.head.say(kit.PICK, 71)
+        g.sparks.burst(mut g.head, cell_mid_x(g.px), cell_mid_y(g.py) + 4, 10, 220, ink_spark(g.cloth_level, 1))
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+fn arrive_mirror(mut g: Game) {
+    if g.mirror_active == 0 { return }
+    if g.m_tx == g.mx && g.m_ty == g.my { return }
+    let prev_x: i32 = g.mx
+    let prev_y: i32 = g.my
+    let nx: i32 = g.m_tx
+    let ny: i32 = g.m_ty
+    let target: u8 = g.cell[idx(nx, ny)]
+
+    if g.m_trail_len == 0 {
+        if target == WHITE {
+            g.m_start_x = prev_x
+            g.m_start_y = prev_y
+            g.mx = nx
+            g.my = ny
+            g.cell[idx(nx, ny)] = MIRROR_TRAIL
+            g.m_trail_x[0] = nx.to_u8()
+            g.m_trail_y[0] = ny.to_u8()
+            g.m_trail_len = 1
+        } else {
+            if is_printed(target) {
+                g.mx = nx
+                g.my = ny
+            }
+        }
+    } else {
+        if target == MIRROR_TRAIL && g.m_trail_len >= 2 {
+            let old_at: u64 = (g.m_trail_len - 1).to_u64()
+            g.cell[idx(g.m_trail_x[old_at].to_i32(), g.m_trail_y[old_at].to_i32())] = WHITE
+            g.m_trail_len -= 1
+            g.mx = nx
+            g.my = ny
+        } else {
+            if is_printed(target) {
+                if g.m_trail_len == 1 && nx == g.m_start_x && ny == g.m_start_y {
+                    g.cell[idx(prev_x, prev_y)] = WHITE
+                    g.m_trail_len = 0
+                    g.mx = nx
+                    g.my = ny
+                } else {
+                    g.mx = nx
+                    g.my = ny
+                    close_trail(mut g, true)
+                }
+            } else {
+                if target == WHITE {
+                    g.mx = nx
+                    g.my = ny
+                    if g.m_trail_len < TRAIL_MAX.to_i32() {
+                        let at: u64 = g.m_trail_len.to_u64()
+                        g.m_trail_x[at] = nx.to_u8()
+                        g.m_trail_y[at] = ny.to_u8()
+                        g.m_trail_len += 1
+                        g.cell[idx(nx, ny)] = MIRROR_TRAIL
+                    }
+                }
+            }
+        }
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+fn clear_mirror_trail(mut g: Game) {
+    for i in 0i32..g.m_trail_len {
+        let cx: i32 = g.m_trail_x[i.to_u64()].to_i32()
+        let cy: i32 = g.m_trail_y[i.to_u64()].to_i32()
+        if g.cell[idx(cx, cy)] == MIRROR_TRAIL { g.cell[idx(cx, cy)] = WHITE }
+    }
+    g.m_trail_len = 0
+    g.mx = g.m_start_x
+    g.my = g.m_start_y
+    g.m_tx = g.mx
+    g.m_ty = g.my
+}
+
+@inline(never)
+@overflow(wrap)
+fn can_mirror_step(g: Game, nx: i32, ny: i32) -> bool {
+    if !in_bounds(nx, ny) { return false }
+    let v: u8 = g.cell[idx(nx, ny)]
+    if v == HOLE || v == PEG || is_trail(v) { return false }
+    if g.cat_active == 1 && g.cat_state == 0 && nx == g.cat_cx && ny == g.cat_cy { return false }
+    if v == MIRROR_TRAIL {
+        if g.m_trail_len >= 2 {
+            let prev: u64 = (g.m_trail_len - 2).to_u64()
+            return nx == g.m_trail_x[prev].to_i32() && ny == g.m_trail_y[prev].to_i32()
+        }
+        return false
+    }
+    // Mirror never steps onto the player's own target cell.
+    if nx == g.tx && ny == g.ty { return false }
+    true
+}

@@ -1,0 +1,116 @@
+// What a careful player would do. It pings only when it does not see where it goes, and keeps quiet when that is dangerous.
+
+namespace whale
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { careful(g) }
+
+fn careful(g: Game) -> u32 {
+    if g.dying > 0 || g.done > 0 || g.lowered > 0 { return 0 }
+    let x: i32 = g.x >> 8
+    let y: i32 = g.y >> 8
+    let fire: u32 = if wants_ping(g, x) && g.head.held & kit.FIRE == 0 { kit.FIRE } else { 0 }
+
+    let to_x: i32 = x
+    let to_y: i32 = y
+    let is_near: bool = false
+    if !g.leads() {
+        let dx: i32 = (g.whale_x >> 8) - x
+        let dy: i32 = (g.whale_y >> 8) - y
+        // Near enough: only stay.
+        is_near = dx * dx + dy * dy < (HEARS - 10) * (HEARS - 10)
+    }
+    for one in g.things {
+        // A turtle on the way is worth a stop.
+        if one.kind == TURTLE_NET && one.state < FREED && kit.abs(one.x - x) < 26 && kit.abs(one.y - y) < 26 {
+            to_x = one.x
+            to_y = one.y
+            is_near = kit.abs(one.x - x) < 10 && kit.abs(one.y - y) < 10
+        }
+    }
+    let is_free_way: bool = to_x == x && to_y == y && !is_near
+    // When it hangs still for long, it tries something else.
+    let turn: i32 = g.now() / 40
+    if !is_near && g.vx == 0 && g.vy == 0 && turn % 7 == 6 && g.ship == 0 {
+        let way: u32 = 1 << (kit.hash(turn) & 3)
+        return fire | way
+    }
+    fire | best_move(g, x, y, to_x, to_y, is_near, is_free_way)
+}
+
+/// How far it still is from a place, by the squares around it: about one for each step.
+@inline(never)
+@overflow(wrap)
+priv fn way_left(g: Game, x: i32, y: i32) -> i32 {
+    let at: i32 = cell_of(x, y)
+    let across: i32 = EDGES.to_i32()
+    let best: i32 = 99999
+    for k in 0i32..5 {
+        let to: i32 = at + [0i32, 1, -1, across, -across][k.to_u64()]
+        if to >= 0 && to < ROWS * across {
+            let far: i32 = kit.abs(to % across * 8 + 4 - x) + kit.abs(to / across * 8 + 44 - y)
+            best = kit.min(best, g.far[to.to_u64()] * 4 + far)
+        }
+    }
+    best
+}
+
+/// Whether the water ahead is dark, and a ping does no harm.
+@overflow(wrap)
+priv fn wants_ping(g: Game, x: i32) -> bool {
+    if g.ready > 0 || g.leads() || g.hears == 1 || g.now() < 40 { return false }
+    if g.level() >= LANE && g.level() < SILENT && g.rise + CALLED >= TOO_HIGH { return false }
+    let is_right: bool = g.spot_x[g.spot.to_u64()] >= x
+    // Her answer helps only near her.
+    if g.level() > SILENT && kit.abs((g.whale_x >> 8) - x) > 170 { return false }
+    for i in 4i32..8 {
+        let col: i32 = kit.clamp((x >> 3) + (if is_right { i } else { -i }), 0, g.plan.columns - 1)
+        if g.now() - g.seen[col.to_u64()] > GLOWS { return true }
+    }
+    false
+}
+
+/// Tries the nine ways to hold the arrows and looks almost half a second ahead with each of them.
+@inline(never)
+@overflow(wrap)
+priv fn best_move(g: Game, x: i32, y: i32, to_x: i32, to_y: i32, is_near: bool, is_way: bool) -> u32 {
+    let held: u32 = g.head.held & 15
+    let best: u32 = 0
+    let least: i32 = 999999
+    let push: (i32, i32) = current_at(g, x, y)
+    let is_calm: bool = !is_near && g.ship == 0
+    // Whoever only waits never gets past, so every few seconds it dares a little more.
+    let is_bold: bool = g.now() / 200 % 3 == 2
+    for k in 0i32..9 {
+        let dx: i32 = k % 3 - 1
+        let dy: i32 = k / 3 - 1
+        let buttons: u32 = (if dx < 0 { kit.LEFT } else if dx > 0 { kit.RIGHT } else { 0 }) | (if dy < 0 { kit.UP } else if dy > 0 { kit.DOWN } else { 0 })
+        let bad: i32 = 0
+        let px: i32 = g.x
+        let py: i32 = g.y
+        let vx: i32 = g.vx
+        let vy: i32 = g.vy
+        for part in 1i32..4 {
+            // Eight steps at once.
+            vx = kit.toward(vx, dx * FAST, 120)
+            vy = kit.toward(vy, dy * WINCH, 136)
+            px += (vx + push.0) * 8
+            py = kit.clamp(py + (vy + push.1) * 8, HIGHEST * 256, LOWEST * 256)
+            let ax: i32 = px >> 8
+            let ay: i32 = py >> 8
+            if !is_free(g, ax, ay, 2) { bad += 6000 / part } else if !is_free(g, ax, ay, 5) { bad += 60 / part }
+            if thing_near(g, ax, ay, part * 8, 2) >= 0 { bad += 5000 / part } else if !is_bold && thing_near(g, ax, ay, part * 8, 7) >= 0 { bad += 300 / part }
+        }
+        // Afterwards: how far it still is.
+        let far: i32 = if is_near {
+            kit.abs((px >> 8) - x) + kit.abs((py >> 8) - y)
+        } else {
+            if is_way { way_left(g, px >> 8, py >> 8) } else { kit.abs((px >> 8) - to_x) + kit.abs((py >> 8) - to_y) }
+        }
+        let sum: i32 = bad + far * 8 + (if buttons == held { 0 } else { if is_calm { 14 } else { 20 } })
+        if sum < least {
+            least = sum
+            best = buttons
+        }
+    }
+    best
+}

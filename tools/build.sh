@@ -4,7 +4,8 @@
 #   tools/build.sh             all games
 #   tools/build.sh source      only this one
 #
-# It needs Blood 0.0.24, and clang 16 or later with wasm-ld.
+# It needs Blood 0.0.24, and clang 16 or later with wasm-ld. With wasm-opt (npm install -g binaryen) the files become
+# about a tenth smaller, with the same pictures and the same speed.
 
 set -u
 cd "$(dirname "$0")/.."
@@ -34,6 +35,10 @@ for name in "$@"; do
     blood build "$name" --target wasm32-unknown-unknown --emit cdylib --release --opt 2 --lto full \
         -o "built/$name.wasm" 2>&1 | grep -v '^ok' | head -40
     [ "${PIPESTATUS[0]}" = 0 ] || failed=1
+    if command -v wasm-opt > /dev/null && [ -f "built/$name.wasm" ]; then
+        wasm-opt -O3 --converge --enable-bulk-memory --enable-bulk-memory-opt --enable-mutable-globals \
+            --enable-sign-ext --enable-nontrapping-float-to-int "built/$name.wasm" -o "built/$name.wasm" || failed=1
+    fi
     [ -f "built/$name.wasm" ] && echo "$name: $(stat -c %s "built/$name.wasm") bytes"
 done
 exit $failed

@@ -1,0 +1,159 @@
+// The last song. The line climbs, and the highest window is too high: the golden voice breaks, and the palace is silent.
+// Then the player goes on as Meenal, thin and exactly right, up to that window. The sun rises, and there are two voices.
+
+namespace scale
+
+// How far it is.
+/// The last line stands there, and nothing is built behind it.
+const CLIMBING: i32 = 1
+const BREAKS: i32 = 2
+/// Meenal has the note. Somebody has to sing it.
+const SILENT: i32 = 3
+const SHE_SINGS: i32 = 4
+const SUNRISE: i32 = 5
+const TURNED: i32 = 6
+
+/// How long the break and the silence take: one bar of the music. And how long until she begins by herself.
+const SILENCE: i32 = 192
+const PATIENT: i32 = 420
+/// How long the sunrise takes, and when the palace goes on.
+const DAWNS: i32 = 200
+
+/// Builds the last line and the window above it.
+fn last_climb(mut g: Game) {
+    for i in 0i32..LAST_LINE.len().to_i32() {
+        let one: Wall = no_wall()
+        one.song = g.song
+        one.seed = g.head.below(4096)
+        one.first = digit(LAST_LINE, i)
+        one.last = one.first
+        one.gap = g.plan.gap + 4
+        one.w = 15
+        one.x = g.edge + (if i > 0 { far_in(g, 60) } else { 0 })
+        g.edge = one.x + one.w
+        put(mut g, one)
+    }
+    let high: Wall = no_wall()
+    high.kind = HIGHEST
+    high.song = g.song
+    high.first = 8
+    high.last = 8
+    high.gap = 20
+    high.w = 30
+    high.x = g.edge + 62
+    put(mut g, high)
+    g.edge = high.x + high.w
+    g.degree = 6
+    g.turn = CLIMBING
+}
+
+fn highest(g: Game) -> i32 {
+    for i in 0i32..g.many { if g.walls[i.to_u64()].kind == HIGHEST { return i } }
+    -1
+}
+
+/// How far the highest window is from the head of the voice.
+fn to_highest(g: Game) -> i32 {
+    let i: i32 = highest(g)
+    if i < 0 { 0 } else { g.walls[i.to_u64()].x - g.scroll() - VOICE_X }
+}
+
+/// The voice comes near, and does not get there.
+fn reach(mut g: Game) {
+    if to_highest(g) > 44 { return }
+    g.turn = BREAKS
+    g.now = 0
+    g.praise = 0
+}
+
+fn turn_step(mut g: Game) {
+    g.now += 1
+    match g.turn {
+        BREAKS => {
+            // It strains up, stands for a moment, and falls apart.
+            g.speed = kit.max(g.speed - 5, 0)
+            let was: i32 = g.scroll()
+            g.way += g.speed
+            if g.now < 46 {
+                g.y = kit.toward(g.y, height(7) * 256, 300)
+                follow(mut g, g.scroll() - was)
+            } else {
+                follow(mut g, 0)
+            }
+            if g.now == 46 {
+                g.head.say(kit.KNOCK, 40)
+                g.sparks.burst(mut g.head, VOICE_X, g.y >> 8, 20, 260, 'Y')
+                g.breath = 0
+            }
+            if g.now >= SILENCE {
+                g.turn = SILENT
+                g.now = 0
+            }
+        }
+        SILENT => {
+            if begins(g.head) || g.now > PATIENT {
+                g.turn = SHE_SINGS
+                g.now = 0
+                g.rise = 0
+                g.head.say(kit.NOTE, pitch(LALIT, 0))
+            }
+        }
+        SHE_SINGS => {
+            let was: i32 = g.rise / 32
+            g.rise += if sings(g.head) { 3 } else { 1 }
+            // Every step of the way is a note of the raga.
+            if g.rise / 32 > was && g.rise < 256 { g.head.say(kit.NOTE, pitch(LALIT, g.rise / 32)) }
+            if g.rise >= 256 { she_has_it(mut g) }
+        }
+        _ => {
+            g.breath = kit.min(g.breath + 30, g.full())
+            if g.now == 40 { g.head.say(kit.NOTE, pitch(BHAIRAV, 4)) }
+            if g.now == 80 { g.head.say(kit.NOTE, pitch(BHAIRAV, 7)) }
+            if g.now >= DAWNS { go_on_together(mut g) }
+        }
+    }
+}
+
+fn she_has_it(mut g: Game) {
+    g.rise = 256
+    g.turn = SUNRISE
+    g.now = 0
+    g.head.say(kit.FANFARE, 72)
+    g.head.say(kit.NOTE, pitch(LALIT, 7) + 12)
+    let i: i32 = highest(g)
+    if i >= 0 {
+        g.walls[i.to_u64()].state = SUNG_CLEAN
+        g.walls[i.to_u64()].ring = 120
+    }
+    g.head.score += 500
+    g.points.show(VOICE_X + 40, 34, 500, 'c')
+    g.sparks.burst(mut g.head, VOICE_X + 44, 20, 24, 300, 'c')
+}
+
+/// Both begin in the middle, side by side, and the next painting is the morning.
+fn go_on_together(mut g: Game) {
+    g.turn = TURNED
+    g.pair = 1
+    g.now = 0
+    g.clock = kit.max(g.clock, (TURN + SONG - 1) * STAGE)
+    g.head.level = (TURN + SONG).to_u32()
+    g.plan = plan(g.stage(), g.head.help == 1)
+    g.breath = g.plan.full
+    g.speed = g.plan.speed / 2
+    g.y = BOTH * 128
+    g.vy = 0
+    for one in mut g.trail { one = BOTH }
+    g.chain = 0
+    g.thread = 0
+    g.song = BHAIRAV
+    g.line = 0
+    g.note = 0
+    g.lines = 0
+    g.special = 0
+    g.degree = 3
+    // It is already morning in this picture.
+    g.page = BHAIRAV
+    g.page_x = g.scroll() + FIELD
+    g.edge += 60
+    build(mut g)
+}

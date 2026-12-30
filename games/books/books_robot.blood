@@ -1,103 +1,19 @@
-// What a careful player would do in One More Book, across all 100 storeys and all twelve rules.
-//
-// The robot predicts where a drop would land (accounting for wind, open-book flutter, moon gravity, slippery cover
-// glide, and swaying pile motion), waits politely for the cat, prefers wider moments on growing books, and cuts balloon
-// strings when aligned.
+// The player who lets go in the right moment: what visitors see in the hall, and what the simulated players try to do.
 
 namespace books
 
-/// Simulates a drop starting at step `g.head.time` from `(start_x, start_wy)` and returns `(land_x_fp, fall_steps)`.
-priv fn predict_drop(g: Game, start_x: i32, start_wy: i32, kind: i32, dir: i32) -> (i32, i32) {
-    let x: i32 = start_x
-    let wy: i32 = start_wy
-    let vy: i32 = drop_init_vy(g, if kind == BOOK_BALLOON { BOOK_NORMAL } else { kind })
-    let grav: i32 = drop_gravity(g, if kind == BOOK_BALLOON { BOOK_NORMAL } else { kind })
-    let term: i32 = if kind == BOOK_OPEN { -145 } else { if g.plan.has(NEW_MOON) { -380 } else { -1200 } }
-    let drift: i32 = drop_drift_vx(g, if kind == BOOK_BALLOON { BOOK_NORMAL } else { kind }, dir)
-    let goal_wy: i32 = g.top_wy * 256
-    let steps: i32 = 0
-
-    while wy > goal_wy && steps < 90 {
-        vy = kit.max(vy - grav, term)
-        wy += vy
-        x += drift
-        steps += 1
-    }
-
-    // Account for slippery cover post-touchdown slide.
-    if kind == BOOK_SLIP && g.plan.slip_dist > 0 {
-        let svx: i32 = dir * effective_slip(g) * 512 / 13
-        let rem: i32 = 12
-        while rem > 0 {
-            x += svx
-            rem -= 1
-            svx = svx * rem / kit.max(rem + 1, 1)
-            steps += 1
-        }
-    }
-    (x, steps)
-}
-
-/// True when dropping right now would risk hitting the cat on top of the pile.
-priv fn cat_in_way(g: Game, pred_x: i32, fall_steps: i32) -> bool {
-    if g.cat_state != CAT_IN && g.cat_state != CAT_SIT && g.cat_state != CAT_OUT { return false }
-    // Estimate cat's pile-local position after `fall_steps`.
-    let cx: i32 = g.cat_x
-    if g.cat_state == CAT_IN {
-        let mid: i32 = (g.top_x + g.top_w / 2) * 256
-        cx = kit.toward(cx, mid, 110 * fall_steps)
-    } else {
-        if g.cat_state == CAT_OUT {
-            let goal: i32 = (if g.cat_dir > 0 { g.top_x + g.top_w + 22 } else { g.top_x - 22 }) * 256
-            cx = kit.toward(cx, goal, 125 * fall_steps)
-        }
-    }
-    let sw: i32 = pile_sway_at(g, g.head.time.to_i32() + fall_steps)
-    let cat_dot: i32 = (cx >> 8) + sw
-    let land_l: i32 = (pred_x + 128) >> 8
-    land_l + g.cur_w > cat_dot - 10 && land_l < cat_dot + 10
-}
-
 @export("g_robot") pub fn g_robot(g: Game) -> u32 {
-    // Wait cleanly on cards, tallies, recoveries, and the finale so visitors and sheets see them.
-    if g.state != STATE_SLIDING || g.head.over == 1 { return 0 }
-    if g.head.held & kit.FIRE != 0 { return 0 }
-
-    // On growing books, prefer dropping while the book is at least as wide as its base width.
-    if g.cur_kind == BOOK_GROW && g.cur_w < g.cur_base_w - 2 { return 0 }
-
-    let now_t: i32 = g.head.time.to_i32()
-    let sim_now: (i32, i32) = predict_drop(g, g.cur_x, g.cur_wy, g.cur_kind, g.cur_dir)
-    if cat_in_way(g, sim_now.0, sim_now.1) { return 0 }
-
-    // Small human-like imperfection that grows mildly with level speed, still winning all 100 storeys.
-    let h: u32 = (g.head.seed ^ (g.storey_spawns * 37 + g.level() * 131).to_u32().wrapping_mul(2_654_435_761)).wrapping_mul(0x45D9F3B3)
-    let a: i32 = ((h >> 16) & 63).to_i32() - 32
-    let b: i32 = ((h >> 22) & 63).to_i32() - 32
-    let bell: i32 = (a + b) / 2
-    let spread: i32 = if g.cur_speed > 440 { 3 } else { if g.cur_speed > 320 { 2 } else { 1 } }
-    let err_fp: i32 = bell * spread * 4
-
-    let sw_now: i32 = pile_sway_at(g, now_t + sim_now.1)
-    let aim_now: i32 = (g.target_x + sw_now) * 256 + err_fp
-    let d_now: i32 = kit.abs(sim_now.0 - aim_now)
-
-    // Compare against waiting one more step so we drop on the exact closest frame.
-    let vx: i32 = if g.cur_kind == BOOK_BALLOON {
-        g.cur_dir * kit.clamp(g.cur_speed * 3 / 4, 180, 420)
-    } else {
-        slide_vx(g)
+    let is_free: bool = g.head.held & (kit.FIRE | kit.TOUCH) == 0
+    if !is_free { return 0 }
+    // The next step is the one that the answer is for.
+    if g.act == PULL {
+        let now: i32 = kit.abs(lean_at(g.clock + 1))
+        return if g.clock > 40 && now <= kit.abs(lean_at(g.clock + 2)) && now < 12 { kit.FIRE } else { 0 }
     }
-    let next_wy: i32 = if g.cur_kind == BOOK_BALLOON { g.cur_wy - 52 } else { g.cur_wy }
-    let sim_next: (i32, i32) = predict_drop(g, g.cur_x + vx, next_wy, g.cur_kind, g.cur_dir)
-    let sw_next: i32 = pile_sway_at(g, now_t + 1 + sim_next.1)
-    let aim_next: i32 = (g.target_x + sw_next) * 256 + err_fp
-    let d_next: i32 = kit.abs(sim_next.0 - aim_next)
-
-    // Balloon emergency cut if very low and overlapping the pile.
-    if g.cur_kind == BOOK_BALLOON && g.cur_wy < (g.top_wy + 10) * 256 && d_now < g.top_w * 180 { return kit.FIRE }
-
-    let tol: i32 = kit.max(kit.abs(vx) + 128, 320)
-    if d_now <= tol && d_now <= d_next { return kit.FIRE }
-    0
+    if g.act != LINE { return 0 }
+    let one: Hung = g.go_on(Hung { x: g.x, way: g.way }, g.time() + 1)
+    let two: Hung = g.go_on(one, g.time() + 2)
+    let off: i32 = kit.abs(g.miss_by(one.x, one.way, g.time() + 1))
+    let later: i32 = kit.abs(g.miss_by(two.x, two.way, g.time() + 2))
+    if off <= later && off <= 600 { kit.FIRE } else { 0 }
 }
