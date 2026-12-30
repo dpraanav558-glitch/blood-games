@@ -1,0 +1,267 @@
+// The lobby of the society: the wall behind the board, its frame, the cork in the light of every hour, and what peeps out.
+
+namespace pins
+
+/// A box, some dots away from the corner of the thing that it belongs to.
+@overflow(wrap) fn box(mut pic: [u8], x: i32, y: i32, dx: i32, dy: i32, w: i32, h: i32, c: u8) { kit.fill(mut pic, x + dx, y + dy, w, h, c) }
+
+/// Hours of a case: its first clue is found early in the morning, and its last one at night.
+@overflow(wrap) fn hour_of(level: i32) -> i32 { clue_of(level) }
+
+/// The coloured paper on the cork, once the board has visitors. Below 0 there is none.
+@overflow(wrap) fn paper_of(level: i32) -> i32 {
+    if level <= HOME { return NOBODY }
+    [kit.GOLD, NOBODY, kit.LEAF, kit.VIOLET, kit.SEA, NOBODY, kit.STONE, kit.NIGHT][(case_of(level) & 7).to_u64()]
+}
+
+/// The hue of the board and the shade in the middle of it.
+@inline(never) @overflow(wrap) fn ground_of(level: i32) -> (i32, i32) {
+    let paper: i32 = paper_of(level)
+    let is_night: i32 = if hour_of(level) == 7 { 1 } else { 0 }
+    if paper < 0 { (kit.WOOD, 5 - is_night) } else { (paper, 3 - is_night) }
+}
+
+/// The colour of a shadow on the board.
+@inline(never) @overflow(wrap) fn shadow_of(level: i32) -> u8 {
+    let ground: (i32, i32) = ground_of(level)
+    kit.tone(ground.0, ground.1 - 2)
+}
+
+/// Whether the sun falls through the window on a dot of the board: two panes that move with the hour.
+@overflow(wrap) fn is_sunny(hour: i32, x: i32, y: i32) -> bool {
+    if hour > 6 { return false }
+    // The later, the lower the sun and the longer the light.
+    let slant: i32 = [70i32, 50, 34, 20, -26, -52, -74][hour.to_u64()]
+    let from: i32 = 214 - hour * 26 + (y - 160) * slant / 100
+    let across: i32 = x - from
+    let top: i32 = 58 + kit.abs(hour - 3) * 8
+    across > 0 && across < 104 && (across < 49 || across > 55) && y > top && y < 262 && (y - top) % 68 > 5
+}
+
+/// The bare board, in the light of the hour.
+@inline(never) @overflow(wrap) fn cork(mut pic: [u8], level: i32) {
+    let ground: (i32, i32) = ground_of(level)
+    let hour: i32 = hour_of(level)
+    let is_cork: bool = ground.0 == kit.WOOD
+    let n: u32 = 7919 + level.to_u32() * 31
+    let hue: i32 = ground.0
+    let warm: i32 = if hour == 5 || hour == 6 { kit.GOLD } else { hue }
+    for y in 40i32..280 {
+        for x in 8i32..312 {
+            n = n * 1664525 + 1013904223
+            let bits: i32 = (n >> 24).to_i32()
+            let shade: i32 = ground.1
+            if is_cork {
+                if bits < 22 { shade -= 1 } else { if bits > 226 { shade += 1 } }
+            } else { if bits < 10 { shade -= 1 } }
+            let is_lit: bool = is_sunny(hour, x, y)
+            if is_lit { shade += 1 }
+            // The tube light over the board at night, and dark corners.
+            if hour == 7 && y < 110 + (bits & 15) - kit.abs(x - 160) / 3 { shade += 1 }
+            pic[(y * 384 + x).to_u64()] = kit.tone(if is_lit && is_cork { warm } else { hue }, shade)
+        }
+    }
+    if is_cork {
+        // Crumbs, each with a light and a dark side.
+        for i in 0i32..620 {
+            let bits: i32 = kit.hash(i + level * 640).to_i32()
+            let x: i32 = 9 + (bits & 511) * 300 / 512
+            let y: i32 = 41 + (kit.hash(i * 3 + level) % 236).to_i32()
+            let at: u64 = (y * 384 + x).to_u64()
+            let c: u8 = pic[at]
+            if bits >> 9 & 3 == 0 {
+                box(mut pic, x, y, 0, 0, 3, 2, kit.shaded(c, 1))
+                box(mut pic, x, y, 1, 2, 3, 1, kit.shaded(c, -2))
+            } else { box(mut pic, x, y, 0, 0, 2 + (bits >> 11 & 1), 1 + (bits >> 12 & 1), kit.shaded(c, -1 - (bits >> 13 & 1))) }
+        }
+        // Holes of old pins, in twos and threes, and corners of papers that were torn off.
+        for i in 0i32..46 {
+            let x: i32 = 14 + (kit.hash(i * 5 + 70) % 290).to_i32()
+            let y: i32 = 46 + (kit.hash(i * 9 + 11) % 228).to_i32()
+            box(mut pic, x, y, 0, 0, 2, 2, kit.tone(kit.WOOD, 1))
+            box(mut pic, x, y, 0, 2, 2, 1, kit.tone(kit.WOOD, 7))
+        }
+    } else { scallops(mut pic, kit.around(ground.0 + 5, 8)) }
+    // The shadow of the frame.
+    kit.dim(mut pic, 8, 40, 304, 5, 2)
+    kit.dim(mut pic, 8, 45, 5, 235, 2)
+}
+
+/// A paper border, cut in waves, as on the boards of a school.
+@inline(never) @overflow(wrap) fn scallops(mut pic: [u8], hue: i32) {
+    for i in 0i32..20 {
+        for side in 0i32..2 {
+            let y: i32 = if side == 0 { 42 } else { 278 }
+            kit.disc(mut pic, 8 + i * 16, y + 1, 8, kit.tone(kit.NIGHT, 1))
+            kit.disc(mut pic, 8 + i * 16, y, 7, kit.tone(hue, 5))
+        }
+    }
+    for i in 0i32..15 {
+        for side in 0i32..2 {
+            let x: i32 = if side == 0 { 9 } else { 311 }
+            kit.disc(mut pic, x, 56 + i * 15, 7, kit.tone(hue, 5))
+        }
+    }
+}
+
+/// The wall above the board, with the name of it. Everybody can read it.
+@inline(never) @overflow(wrap) fn lobby_top(mut pic: [u8], level: i32) {
+    kit.sky(mut pic, 0, 0, 320, 32, kit.SAND, 56, 80)
+    kit.dim(mut pic, 0, 28, 320, 4, 1)
+    // The plate.
+    box(mut pic, 0, 0, 66, 4, 190, 24, kit.tone(kit.SAND, 3))
+    box(mut pic, 0, 0, 64, 2, 190, 24, 'k')
+    box(mut pic, 0, 0, 65, 3, 188, 22, kit.tone(kit.SEA, 2))
+    box(mut pic, 0, 0, 65, 3, 188, 1, kit.tone(kit.SEA, 5))
+    kit.frame(mut pic, 67, 5, 184, 18, kit.tone(kit.GOLD, 4))
+    kit.text_mid(mut pic, 159, 7, "NOTICE BOARD", kit.tone(kit.SAND, 7))
+    for i in 0i32..2 { kit.disc(mut pic, 71 + i * 176, 14, 1, kit.tone(kit.GOLD, 6)) }
+    // Nobody has dusted it for years. Later somebody hangs up flowers.
+    if level <= HOME {
+        for i in 0i32..4 {
+            kit.line(mut pic, 254, 4, 262 + i * 5, 31 - i * 7, kit.tone(kit.SAND, 4))
+            kit.line(mut pic, 254 + i * 2 + 2, 28 - i, 256 + i * 6, 4 + i * 2, kit.tone(kit.SAND, 4))
+        }
+    } else { flowers(mut pic, 62, 25, 194, 4) }
+    // The number of the clue, on a slip of paper with a pin.
+    box(mut pic, 0, 0, 9, 9, 48, 18, kit.tone(kit.SAND, 3))
+    box(mut pic, 0, 0, 7, 7, 48, 18, 'k')
+    box(mut pic, 0, 0, 8, 8, 46, 16, kit.tone(kit.SAND, 7))
+    kit.count(mut pic, 31, 10, level, 0, kit.tone(kit.NIGHT, 1))
+    // The staircase.
+    box(mut pic, 0, 0, 270, 6, 44, 18, 'k')
+    box(mut pic, 0, 0, 271, 7, 42, 16, kit.tone(kit.WOOD, 3))
+    kit.tiny_mid(mut pic, 292, 10, "WING", kit.tone(kit.SAND, 7))
+}
+
+/// The painted wood around the cork, and where the sides are lifted.
+@inline(never) @overflow(wrap) fn frame_of(mut pic: [u8], gate: i32) {
+    let dark: u8 = kit.tone(kit.SEA, 1)
+    let mid: u8 = kit.tone(kit.SEA, 3)
+    let light: u8 = kit.tone(kit.SEA, 5)
+    box(mut pic, 0, 32, 0, 0, 320, 8, mid)
+    box(mut pic, 0, 280, 0, 0, 320, 8, kit.tone(kit.SEA, 2))
+    box(mut pic, 0, 32, 0, 0, 8, 256, mid)
+    box(mut pic, 312, 32, 0, 0, 8, 256, kit.tone(kit.SEA, 2))
+    box(mut pic, 0, 32, 0, 0, 320, 1, light)
+    box(mut pic, 0, 32, 0, 0, 1, 256, light)
+    box(mut pic, 8, 280, 0, 0, 304, 1, light)
+    box(mut pic, 311, 40, 1, 0, 1, 240, kit.tone(kit.SEA, 4))
+    box(mut pic, 7, 39, 0, 0, 305, 1, dark)
+    box(mut pic, 7, 39, 0, 0, 1, 241, dark)
+    box(mut pic, 0, 287, 0, 0, 320, 1, 'k')
+    box(mut pic, 319, 32, 0, 0, 1, 256, 'k')
+    // Old paint: long scratches along the wood, and joints at the corners.
+    for i in 0i32..40 {
+        let bits: i32 = kit.hash(i + 900).to_i32()
+        let c: u8 = if bits & 1 == 0 { kit.tone(kit.SEA, 4) } else { kit.tone(kit.SEA, 1) }
+        match i & 3 {
+            0 => box(mut pic, bits % 300, 34, 0, bits >> 3 & 3, 6 + (bits >> 6 & 15), 1, c)
+            1 => box(mut pic, bits % 300, 283, 0, bits >> 3 & 1, 6 + (bits >> 6 & 15), 1, c)
+            2 => box(mut pic, 2, 44 + bits % 220, bits >> 3 & 3, 0, 1, 6 + (bits >> 6 & 15), c)
+            _ => box(mut pic, 314, 44 + bits % 220, bits >> 3 & 1, 0, 1, 6 + (bits >> 6 & 15), c)
+        }
+    }
+    for i in 0i32..4 {
+        let x: i32 = if i & 1 == 0 { 4 } else { 315 }
+        let y: i32 = if i < 2 { 36 } else { 284 }
+        kit.disc(mut pic, x, y, 2, dark)
+        box(mut pic, x, y, -1, -1, 1, 1, light)
+    }
+    if gate < 0 { return }
+    // The cork bends up, and it is dark behind it.
+    let y: i32 = 40 + gate * 16
+    for side in 0i32..2 {
+        let x: i32 = if side == 0 { 0 } else { 308 }
+        box(mut pic, x, y, 0, -3, 12, 54, 'k')
+        for i in 0i32..48 {
+            let bow: i32 = kit.sin(i * 128 / 48) * 9 / 256
+            for k in 0..bow {
+                let col: i32 = if side == 0 { 12 + k } else { 307 - k }
+                pic[((y + i) * 384 + col).to_u64()] = kit.shaded(pic[((y + i) * 384 + col).to_u64()], if k < 2 { 2 } else { 1 })
+            }
+        }
+        // What waits there in the dark.
+        for i in 0i32..3 {
+            box(mut pic, x, y, 3 + (i & 1) * 4, 9 + i * 13, 2, 2, kit.tone(kit.GOLD, 6))
+            box(mut pic, x, y, 4 + (i & 1) * 4, 12 + i * 13, 1, 4, kit.tone(kit.NIGHT, 3))
+        }
+    }
+}
+
+/// The narrow piece of wall on the right: the letter boxes of the building, and the hook for the keys.
+@inline(never) @overflow(wrap) fn lobby_side(mut pic: [u8], level: i32) {
+    let is_night: bool = hour_of(level) == 7
+    kit.sky(mut pic, 320, 0, 64, 176, kit.SAND, if is_night { 40 } else { 56 }, if is_night { 60 } else { 84 })
+    box(mut pic, 320, 176, 0, 0, 64, 112, kit.tone(kit.PINK, 3))
+    box(mut pic, 320, 174, 0, 0, 64, 2, kit.tone(kit.PINK, 1))
+    for i in 0i32..12 {
+        let bits: i32 = kit.hash(i + 340).to_i32()
+        box(mut pic, 322 + bits % 56, 34 + bits / 64 % 130, 0, 0, 1 + (bits & 3), 1, kit.tone(kit.SAND, 4))
+    }
+    // The board throws its shadow on the wall.
+    kit.dim(mut pic, 320, 36, 5, 252, 1)
+    box(mut pic, 327, 36, 0, 0, 54, 62, 'k')
+    box(mut pic, 328, 37, 0, 0, 52, 60, kit.tone(kit.WOOD, 2))
+    for i in 0i32..9 {
+        let x: i32 = 330 + i % 3 * 17
+        let y: i32 = 39 + i / 3 * 19
+        box(mut pic, x, y, 0, 0, 15, 17, kit.tone(kit.WOOD, 4))
+        box(mut pic, x, y, 0, 0, 15, 1, kit.tone(kit.WOOD, 6))
+        box(mut pic, x, y, 14, 0, 1, 17, kit.tone(kit.WOOD, 3))
+        box(mut pic, x, y, 3, 4, 9, 2, 'k')
+        box(mut pic, x, y, 7, 11, 2, 2, kit.tone(kit.GOLD, 6))
+        // A letter that nobody has fetched.
+        if kit.hash(i + level * 9) % 3 == 0 {
+            box(mut pic, x, y, 4, 1, 7, 4, kit.tone(kit.SAND, 7))
+            box(mut pic, x, y, 4, 1, 7, 1, kit.tone(kit.RED, 4))
+        }
+    }
+    if is_night { kit.dim(mut pic, 320, 100, 64, 76, 1) }
+}
+
+/// Small things look out from behind the board, more and more of them. Some draw back when one gets near.
+@inline(never) @overflow(wrap) fn peeping(g: Game, mut pic: [u8]) {
+    let level: i32 = g.number()
+    if level < 17 || level > HOME || g.phase > TIGHT { return }
+    let many: i32 = kit.min(1 + (level - 17) / 3, 8)
+    let time: i32 = g.time()
+    for i in 0..many {
+        // Out for some seconds, and back again.
+        let beat: i32 = (time + i * 97) % 420
+        let out: i32 = if g.head.calm == 1 { 8 } else { if beat < 12 { beat * 2 / 3 } else { if beat < 330 { 8 } else { kit.max(8 - (beat - 330), 0) } } }
+        let sway: i32 = if g.head.calm == 1 { 0 } else { kit.sin(time * 2 + i * 50) / 128 }
+        if out > 1 {
+            match i {
+                0 => {
+                    // The tail of a kite.
+                    for k in 0i32..4 { box(mut pic, 319 + out - 8, 112 + k * 5, k & 1, 0, 6, 4, kit.tone(if k & 1 == 0 { kit.PINK } else { kit.GOLD }, 5)) }
+                    box(mut pic, 317 + out, 131, sway, 0, 3, 8, kit.tone(kit.PINK, 5))
+                }
+                1 => {
+                    // The handle of a cup.
+                    kit.disc(mut pic, 316 + out, 70, 7, 'k')
+                    kit.disc(mut pic, 316 + out, 70, 6, kit.tone(kit.BLUE, 6))
+                    kit.disc(mut pic, 316 + out, 70, 3, kit.tone(kit.SAND, 4))
+                }
+                2 => {
+                    // The tail of a fish.
+                    kit.shape_of(mut pic, [262, 32, 266, 32, 274 + sway, 33 - out, 264, 35 - out, 254 + sway, 33 - out], kit.tone(kit.GOLD, 5))
+                    kit.line(mut pic, 264, 32, 264, 36 - out, kit.tone(kit.GOLD, 3))
+                }
+                3 => {
+                    // The crook of an umbrella.
+                    kit.rod(mut pic, 40, 34, 40, 33 - out, 2, 2, kit.tone(kit.WOOD, 2))
+                    kit.rod(mut pic, 40, 33 - out, 47, 32 - out, 2, 2, kit.tone(kit.WOOD, 2))
+                }
+                4 => kit.egg(mut pic, 318 + out / 2, 210, 4, 6, kit.VIOLET, 5)
+                5 => {
+                    // Somebody's comb.
+                    for k in 0i32..6 { box(mut pic, 319, 238 + k * 3, 0, 0, out, 2, kit.tone(kit.LEAF, 4)) }
+                }
+                6 => kit.shape_of(mut pic, [286, 32, 300, 32, 296, 34 - out, 291, 36 - out, 287, 34 - out], kit.tone(kit.VIOLET, 5))
+                _ => kit.rod(mut pic, 319, 160, 317 + out, 156, 2, 3, kit.tone(kit.STONE, 6))
+            }
+        }
+    }
+}

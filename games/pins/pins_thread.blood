@@ -1,0 +1,218 @@
+// The thread and its needle. The thread is made of small steps, so that it lies in round corners.
+
+namespace pins
+
+/// Where a thread is that comes into a square by one way and leaves it by another, after `t` of 8 parts, in dots from the
+/// middle. -1 is no way: then it begins or ends in the middle.
+@inline(never) @overflow(wrap) fn bend(from: i32, to: i32, t: i32) -> (i32, i32) {
+    let back: i32 = (8 - t) * (8 - t)
+    let on: i32 = t * t
+    let x: i32 = (if to >= 0 { across(to) * on } else { 0 }) - (if from >= 0 { across(from) * back } else { 0 })
+    let y: i32 = (if to >= 0 { along(to) * on } else { 0 }) - (if from >= 0 { along(from) * back } else { 0 })
+    ((x * 8 + 32) >> 6, (y * 8 + 32) >> 6)
+}
+
+/// The way from a square to the next one of the thread, or -1.
+@inline(never) @overflow(wrap) fn way_on(g: Game, from: i32, to: i32) -> i32 {
+    for way in 0i32..4 { if g.on(from, way) == to { return way } }
+    NOBODY
+}
+
+/// Four by four dots of thread. In every layer it is something else: its shadow, its dark edge, and its light side, which
+/// is twisted.
+@overflow(wrap) fn knot(mut pic: [u8], shadow: u8, x: i32, y: i32, t: i32, coat: i32, is_blue: bool, is_wound: bool) {
+    match coat {
+        0 => box(mut pic, x, y, 1, 2, 4, 4, shadow)
+        1 => box(mut pic, x, y, -2, -2, 5, 5, if is_blue { 'n' } else { kit.tone(kit.RED, 1) })
+        _ => {
+            box(mut pic, x, y, -1, -1, 3, 3, if is_blue { if is_wound { 'b' } else { 'B' } } else { if is_wound { 'r' } else { 'R' } })
+            if t & 1 == 0 { box(mut pic, x, y, -1, -1, 2, 1, if is_blue { 's' } else { if is_wound { 'p' } else { 'q' } }) }
+        }
+    }
+}
+
+/// Three layers, one over the other.
+@inline(never) @overflow(wrap) fn paint_threads(g: Game, mut pic: [u8], shadow: u8) {
+    for coat in 0i32..3 {
+        paint_thread(g, mut pic, shadow, coat, false)
+        if g.plan.second == 1 { paint_thread(g, mut pic, shadow, coat, true) }
+    }
+}
+
+@inline(never) @overflow(wrap) fn paint_thread(g: Game, mut pic: [u8], shadow: u8, coat: i32, is_mirrored: bool) {
+    let wound: i32 = if g.next > 0 { g.pin(g.next - 1).touched } else { 0 }
+    let blue_from: i32 = 9999
+    let edge_at: i32 = NOBODY
+    for i in 0..g.next {
+        let p: Pin = g.pin(i)
+        if p.kind == SPOOL { blue_from = p.touched }
+        if p.kind == EDGE { edge_at = p.touched }
+    }
+    // Up to the needle: the last square is only gone through in part.
+    let is_on: bool = g.is_going == 1 && g.stuck == 0 && g.phase == RUN
+    let from: i32 = NOBODY
+    for i in 0..g.long {
+        let at: i32 = g.path(i)
+        let to: i32 = if i < g.long - 1 { way_on(g, at, g.path(i + 1)) } else { if is_on { g.dir } else { NOBODY } }
+        let first: i32 = if from < 0 { 4 } else { 0 }
+        let last: i32 = if i == g.long - 1 { 4 + (if is_on { kit.min(g.gone / 128, 4) } else { 0 }) } else { if to < 0 { 4 } else { 8 } }
+        let is_blue: bool = is_mirrored || i >= blue_from
+        for t in first..last + 1 { stitch(mut pic, shadow, at, bend(from, to, t), t, coat, is_blue, i <= wound, is_mirrored) }
+        // Up to the pin on the frame, and back.
+        if i == edge_at { for k in 0i32..7 { knot(mut pic, shadow, dots_x(at), dots_y(at) - k * 2, k, coat, is_blue, true) } }
+        // Behind the board: the thread goes on to the frame.
+        if to >= 0 && beside(at, to) < 0 && last == 8 {
+            for k in 0i32..4 { stitch(mut pic, shadow, at, (across(to) * (8 + k * 2), 0), k, coat, is_blue, i <= wound, is_mirrored) }
+        }
+        if from >= 0 && beside(at, (from + 2) & 3) < 0 {
+            for k in 0i32..4 { stitch(mut pic, shadow, at, (across(from) * -(8 + k * 2), 0), k, coat, is_blue, i <= wound, is_mirrored) }
+        }
+        from = to
+        if i == g.long - 1 && is_on && g.gone > 512 {
+            for t in 0..g.gone / 128 - 3 { stitch(mut pic, shadow, g.to, bend(to, NOBODY, t), t, coat, is_blue, false, is_mirrored) }
+        }
+    }
+}
+
+@inline(never) @overflow(wrap) fn stitch(mut pic: [u8], shadow: u8, at: i32, off: (i32, i32), t: i32, coat: i32, is_blue: bool, is_wound: bool, is_mirrored: bool) {
+    let x: i32 = dots_x(at) + off.0
+    if is_mirrored { x = BOTH * 2 - x }
+    knot(mut pic, shadow, x, dots_y(at) + off.1, t, coat, is_blue, is_wound)
+}
+
+/// The thread is pulled tight: every square of it goes to its place on a straight line from pin to pin.
+@inline(never) @overflow(wrap) fn paint_tight(g: Game, mut pic: [u8], shadow: u8) {
+    let part: i32 = if g.phase == PHOTO { 32 } else { kit.clamp(g.since() - 6, 0, 32) }
+    // Quick at first, and slower at the end.
+    let far: i32 = 1024 - (32 - part) * (32 - part)
+    for coat in 0i32..3 {
+        pull(g, mut pic, shadow, far, coat, false)
+        if g.plan.second == 1 { pull(g, mut pic, shadow, far, coat, true) }
+        // At last it goes back to the first pin, or over to the other half.
+        if part > 24 {
+            let first: Pin = g.pins[0]
+            let last: Pin = last_corner(g)
+            if g.plan.second == 1 {
+                rope(mut pic, shadow, dots_x(first.home), dots_y(first.home), dots_x(mirror(first.home)), dots_y(first.home), coat, false)
+                rope(mut pic, shadow, dots_x(last.home), dots_y(last.home), dots_x(mirror(last.home)), dots_y(last.home), coat, false)
+            } else { rope(mut pic, shadow, dots_x(last.home), dots_y(last.home), dots_x(first.home), dots_y(first.home), coat, last.is_blue == 1) }
+        }
+    }
+}
+
+/// The last pin that is a corner of the drawing.
+@inline(never) fn last_corner(g: Game) -> Pin {
+    let i: i32 = g.stops - 1
+    while i > 0 && g.pin(i).kind != PIN { i -= 1 }
+    g.pin(i)
+}
+
+@inline(never) @overflow(wrap) fn pull(g: Game, mut pic: [u8], shadow: u8, far: i32, coat: i32, is_mirrored: bool) {
+    let i: i32 = 0
+    while i + 1 < g.stops {
+        // A spool or a pin on the frame is no corner of the drawing.
+        let after: i32 = i + 1
+        while after < g.stops && g.pin(after).kind != PIN { after += 1 }
+        if after >= g.stops { return }
+        let a: Pin = g.pin(i)
+        let b: Pin = g.pin(after)
+        let first: i32 = a.touched & 511
+        let long: i32 = kit.max((b.touched & 511) - first, 1)
+        let old_x: i32 = dots_x(a.home)
+        let old_y: i32 = dots_y(a.home)
+        for k in 0..long + 1 {
+            let at: i32 = g.path(kit.min(first + k, g.long - 1))
+            let goal_x: i32 = dots_x(a.home) + (dots_x(b.home) - dots_x(a.home)) * k / long
+            let goal_y: i32 = dots_y(a.home) + (dots_y(b.home) - dots_y(a.home)) * k / long
+            let x: i32 = dots_x(at) + (goal_x - dots_x(at)) * far / 1024
+            let y: i32 = dots_y(at) + (goal_y - dots_y(at)) * far / 1024
+            // Where it went behind the board there is a gap, until it is nearly straight.
+            if k > 0 && kit.abs(x - old_x) + kit.abs(y - old_y) < 80 {
+                let left: i32 = if is_mirrored { BOTH * 2 - old_x } else { old_x }
+                let right: i32 = if is_mirrored { BOTH * 2 - x } else { x }
+                rope(mut pic, shadow, left, old_y, right, y, coat, is_mirrored || b.is_blue == 1)
+            }
+            old_x = x
+            old_y = y
+        }
+        i = after
+    }
+}
+
+/// A straight piece of thread.
+@inline(never) @overflow(wrap) fn rope(mut pic: [u8], shadow: u8, x0: i32, y0: i32, x1: i32, y1: i32, coat: i32, is_blue: bool) {
+    let long: i32 = kit.max(kit.max(kit.abs(x1 - x0), kit.abs(y1 - y0)) / 2, 1)
+    for i in 0..long + 1 { knot(mut pic, shadow, x0 + (x1 - x0) * i / long, y0 + (y1 - y0) * i / long, i, coat, is_blue, false) }
+}
+
+/// The needle, or both of them.
+@inline(never) @overflow(wrap) fn paint_needles(g: Game, mut pic: [u8], shadow: u8) {
+    let here: i32 = g.here()
+    let from: i32 = if g.long > 1 { way_on(g, g.path(g.long - 2), here) } else { NOBODY }
+    let at: i32 = here
+    let off: (i32, i32) = (0, 0)
+    let angle: i32 = g.dir * 64
+    if g.is_going == 1 {
+        let t: i32 = kit.min(g.gone / 128, 8)
+        if g.stuck > 0 {
+            // It pushes against what is in its way.
+            off = (across(g.dir) * (g.stuck >> 1 & 1) * 2, along(g.dir) * (g.stuck >> 1 & 1) * 2)
+        } else {
+            if t < 4 {
+                off = bend(from, g.dir, t + 4)
+                // From the old way over to the new one.
+                let old: i32 = if from < 0 { g.dir } else { from }
+                angle = old * 64 + (((g.dir - old + 1) & 3) - 1) * (4 + t) * 8
+            } else {
+                at = g.to
+                off = bend(g.dir, NOBODY, t - 4)
+            }
+        }
+    } else {
+        // At rest it looks to the side and nods a little.
+        angle = 226 + (if g.head.calm == 1 { 0 } else { kit.sin(g.time() * 2) / 64 })
+    }
+    let x: i32 = dots_x(at) + off.0
+    let y: i32 = dots_y(at) + off.1
+    paint_needle(mut pic, shadow, x, y, angle)
+    if g.plan.second == 1 { paint_needle(mut pic, shadow, BOTH * 2 - x, y, 128 - angle) }
+}
+
+/// A silver needle, 30 dots long. Most of it lies behind the end of the thread, so its tip shows where that is.
+@inline(never) @overflow(wrap) fn paint_needle(mut pic: [u8], shadow: u8, x: i32, y: i32, angle: i32) {
+    let c: i32 = kit.cos(angle)
+    let s: i32 = kit.sin(angle)
+    let tail_x: i32 = x - c * 16 / 256
+    let tail_y: i32 = y - s * 16 / 256
+    let tip_x: i32 = x + c * 14 / 256
+    let tip_y: i32 = y + s * 14 / 256
+    kit.rod(mut pic, tail_x + 3, tail_y + 5, tip_x + 3, tip_y + 5, 3, 1, shadow)
+    kit.rod(mut pic, tail_x, tail_y, tip_x, tip_y, 4, 1, 'k')
+    kit.rod(mut pic, tail_x, tail_y, x + c * 10 / 256, y + s * 10 / 256, 3, 1, kit.tone(kit.NIGHT, 6))
+    kit.rod(mut pic, tail_x - 1, tail_y - 1, x + c * 8 / 256 - 1, y + s * 8 / 256 - 1, 1, 0, 'W')
+    // The eye, with the thread in it.
+    let ex: i32 = x - c * 13 / 256
+    let ey: i32 = y - s * 13 / 256
+    kit.disc(mut pic, ex, ey, 2, 'k')
+    box(mut pic, ex, ey, -1, -1, 2, 2, 'R')
+}
+
+/// Little arrows around the needle when it waits: the ways that are free.
+@inline(never) @overflow(wrap) fn paint_ways(g: Game, mut pic: [u8]) {
+    let here: i32 = g.here()
+    let beat: i32 = if g.head.calm == 1 { 0 } else { kit.abs(kit.sin(g.time() * 4)) / 64 }
+    for way in 0i32..4 { if blocks(g, g.on(here, way)) == 0 { arrow(mut pic, dots_x(here) + across(way) * (26 + beat), dots_y(here) + along(way) * (26 + beat), way, 'Y') } }
+}
+
+/// A small arrow head.
+@inline(never) @overflow(wrap) fn arrow(mut pic: [u8], x: i32, y: i32, way: i32, c: u8) {
+    let ax: i32 = across(way)
+    let ay: i32 = along(way)
+    for pass in 0i32..2 {
+        let r: i32 = if pass == 0 { 9 } else { 6 }
+        let back: i32 = if pass == 0 { 5 } else { 3 }
+        kit.shape_of(mut pic, [
+            x + ax * r, y + ay * r, x - ax * back - ay * r, y - ay * back - ax * r, x - ax * back + ay * r, y - ay * back + ax * r,
+        ], if pass == 0 { 'k' } else { c })
+    }
+}
