@@ -1,0 +1,230 @@
+// What is in the air and on the ground: the light through the leaves, the hours and the seasons, breath, dust, rings on
+// the water, the cry of the animals, and the soft picture of a camera that is not yet sharp.
+
+namespace tiger
+
+
+/// Every dot of a box of 160 by 110.
+@overflow(wrap)
+fn spot_of(box: (i32, i32), i: i32) -> i32 {
+    let x: i32 = box.0 + i % 160
+    let y: i32 = box.1 + i / 160
+    if x < 0 || x >= 384 || y < 0 || y >= 288 { -1 } else { y * 384 + x }
+}
+
+@inline(never)
+@overflow(wrap)
+fn keep(pic: [u8], mut to: [u8], box: (i32, i32)) {
+    for i in 0i32..17600 {
+        let at: i32 = spot_of(box, i)
+        if at >= 0 { to[i.to_u64()] = pic[at.to_u64()] }
+    }
+}
+
+/// Where she was painted, her colour; 0 everywhere else.
+@inline(never)
+@overflow(wrap)
+fn changed(pic: [u8], mut mask: [u8], before: [u8], box: (i32, i32)) {
+    for i in 0i32..17600 {
+        let at: i32 = spot_of(box, i)
+        if at >= 0 { if pic[at.to_u64()] != before[i.to_u64()] { mask[i.to_u64()] = pic[at.to_u64()] } }
+    }
+}
+
+/// A few of her dots come through what stands before her, more where a slow band of light runs.
+@inline(never)
+@overflow(wrap)
+fn shimmer(mut pic: [u8], mut mask: [u8], box: (i32, i32), time: i32) {
+    for i in 0i32..17600 {
+        let c: u8 = mask[i.to_u64()]
+        if c == 0 { continue }
+        let x: i32 = i % 160
+        let y: i32 = i / 160
+        let many: i32 = if kit.around(x + y - time, 90) < 24 { 8 } else { 4 }
+        let at: i32 = spot_of(box, i)
+        if at >= 0 && soon(x, y) < many { pic[at.to_u64()] = c }
+    }
+}
+
+/// Spots of sun through the leaves, under every tree and in the shade.
+@inline(never)
+@overflow(wrap)
+fn dapples(g: Game, mut pic: [u8], shift: i32, air: i32, time: i32) {
+    if air != kit.BY_DAY && air != kit.AT_DAWN && air != kit.AT_DUSK { return }
+    for i in 0..g.many_things.to_u64() {
+        let one: Thing = g.things[i]
+        if one.kind == 0 { continue }
+        for k in 0i32..14 {
+            let dice: i32 = kit.hash(k * 11 + one.x * 3).to_i32()
+            let x: i32 = one.x * 2 - shift + dice % 90 - 45 + kit.sin(time + k * 30) / 100
+            let y: i32 = one.y * 2 + dice / 90 % 30 - 12
+            let w: i32 = 3 + dice / 7 % 6
+            for row in 0i32..3 {
+                let from: i32 = kit.max(x + (row & 1) * 2 - w * (if row == 1 { 2 } else { 1 }) / 2, 0)
+                let to: i32 = kit.min(x + w * (if row == 1 { 2 } else { 1 }) / 2 + 1, 384)
+                for px in from..to { pic[((y + row) * 384 + px).to_u64()] = kit.lighter(pic[((y + row) * 384 + px).to_u64()]) }
+            }
+        }
+    }
+}
+
+/// Rings on the water where she drinks, her breath in the cold, and the dust at her feet.
+@inline(never)
+@overflow(wrap)
+fn about_her(g: Game, mut pic: [u8], shift: i32, air: i32, time: i32) {
+    let size: i32 = cat_size(g.cat.y >> 8)
+    let x: i32 = (g.cat.x >> 7) - shift
+    let y: i32 = g.cat.y >> 7
+    let mouth: i32 = x + g.cat.way * size * 86 / 100
+    if g.spots[g.cat.to.to_u64()].kind == WATER && g.cat.dip > 50 {
+        for ring in 0i32..3 {
+            let wide: i32 = 4 + (time / 2 + ring * 9) % 27
+            for k in 0i32..48 {
+                let px: i32 = mouth + kit.cos(k * 256 / 48) * wide / 256
+                let py: i32 = y + kit.sin(k * 256 / 48) * wide / 900
+                if px >= 0 && px < 384 && py < 287 { kit.fill(mut pic, px, py, 2, 1, kit.lit(kit.SEA, if wide < 18 { 7 } else { 5 }, air)) }
+            }
+        }
+        return
+    }
+    if (air == kit.AT_NIGHT || air == kit.AT_DAWN || air == kit.IN_MIST) && g.cat.lie < 50 {
+        breath(mut pic, x + g.cat.way * size * 94 / 100, y - size * (if g.cat.mode == WALK { 34 } else { 46 }) / 100, g.cat.way, time)
+    }
+    if (g.cat.mode == WALK || g.cat.mode == LEAVE || g.cat.mode == CHARGE) && g.plan.rain == 0 {
+        for i in 0i32..10 {
+            let age: i32 = (time + i * 7) % 30
+            let px: i32 = x - g.cat.way * (size * (i % 3 - 1) / 3 + age / 2)
+            let w: i32 = 2 + age / 8
+            if px > 4 && px < 376 { for k in 0..w * 2 { if (k + i) & 1 == 0 { kit.fill(mut pic, px + k, y - age / 4 + (k & 3) - 2, 1, 1, kit.lit(kit.SAND, 7, air)) } } }
+        }
+    }
+}
+
+/// A small cloud from a nose that comes, grows thin and goes.
+@inline(never)
+@overflow(wrap)
+fn breath(mut pic: [u8], x: i32, y: i32, way: i32, time: i32) {
+    let age: i32 = time % 100
+    if age > 46 { return }
+    for i in 0i32..3 {
+        let cx: i32 = x + way * (age / 3 + i * 5)
+        let cy: i32 = y - i * 2 - age / 9
+        let r: i32 = 2 + age / 12 + i
+        for dy in -r..r + 1 {
+            for dx in -r..r + 1 {
+                let px: i32 = cx + dx
+                let py: i32 = cy + dy
+                if dx * dx + dy * dy <= r * r && (px + py * 2) & 3 <= (if age < 24 { 1 } else { 0 }) && px >= 0 && px < 384 && py >= 0 && py < 288 {
+                    pic[(py * 384 + px).to_u64()] = kit.tone(kit.STONE, 7)
+                }
+            }
+        }
+    }
+}
+
+/// Heat at noon, mahua flowers in their weeks, fireflies at night.
+@inline(never)
+@overflow(wrap)
+fn season(g: Game, mut pic: [u8], shift: i32, air: i32, time: i32) {
+    let level: i32 = g.head.level.to_i32()
+    if air == kit.BY_DAY && level % 4 == 3 {
+        // The air trembles over the far ground, and the cicadas' noon is yellow.
+        if g.head.calm == 0 {
+            for y in 98i32..124 {
+                if (y + time / 6) % 5 == 0 { for x in 0i32..383 { pic[(y * 384 + x).to_u64()] = pic[(y * 384 + x + 1).to_u64()] } }
+            }
+        }
+        for i in 0i32..22 {
+            let dice: i32 = kit.hash(i * 17 + 5).to_i32()
+            kit.fill(mut pic, kit.around(dice % 384 - time / 9 - shift / 2, 382), 90 + dice / 7 % 130 - (time / 5 + i) % 24, 2, 1, kit.tone(kit.GOLD, 7))
+        }
+    }
+    if level % 3 == 1 && g.plan.rain == 0 {
+        for i in 0..g.many_things.to_u64() {
+            let one: Thing = g.things[i]
+            if one.kind != 1 { continue }
+            for k in 0i32..26 {
+                let dice: i32 = kit.hash(k * 13 + one.x).to_i32()
+                let falls: bool = k < 3
+                let x: i32 = one.x * 2 - shift + dice % 60 - 30
+                let y: i32 = if falls { one.y * 2 - 100 + (time / 2 + k * 37) % 100 } else { one.y * 2 + dice / 60 % 14 - 4 }
+                if x > 0 && x < 382 && y > 20 && y < 286 {
+                    kit.fill(mut pic, x, y, 2, 2, kit.lit(kit.SAND, 7, air))
+                    kit.fill(mut pic, x, y + 2, 2, 1, kit.lit(kit.GOLD, 4, air))
+                }
+            }
+            break
+        }
+    }
+    if air == kit.AT_NIGHT || air == kit.AT_DUSK {
+        for i in 0i32..18 {
+            let dice: i32 = kit.hash(i * 23 + 9).to_i32()
+            let on: i32 = (time + dice % 200) % 130
+            if on > 70 && g.head.calm == 0 { continue }
+            let x: i32 = kit.around(dice % 384 + kit.sin(time / 2 + i * 41) / 12 - shift, 376) + 2
+            let y: i32 = 120 + dice / 7 % 140 + kit.sin(time + i * 29) / 20
+            kit.fill(mut pic, x, y, 2, 2, kit.tone(kit.GOLD, 7))
+            if on > 12 && on < 56 {
+                kit.fill(mut pic, x - 2, y, 1, 2, kit.tone(kit.LEAF, 6))
+                kit.fill(mut pic, x + 3, y, 1, 2, kit.tone(kit.LEAF, 6))
+                kit.fill(mut pic, x, y - 2, 2, 1, kit.tone(kit.LEAF, 6))
+                kit.fill(mut pic, x, y + 3, 2, 1, kit.tone(kit.LEAF, 6))
+            }
+        }
+    }
+}
+
+/// A cry: broken rings of sound that go out to both sides.
+@inline(never)
+@overflow(wrap)
+fn shout(mut pic: [u8], x: i32, y: i32, time: i32) {
+    for ring in 0i32..3 {
+        let r: i32 = 16 + ring * 9 + time / 4 % 6
+        for k in -5i32..6 {
+            for side in [-1i32, 1] {
+                let px: i32 = x + side * kit.cos(k * 4 & 255) * r / 256
+                let py: i32 = y + kit.sin(k * 4 & 255) * r / 256
+                if px > 2 && px < 379 && py > 24 && py < 280 {
+                    kit.fill(mut pic, px - 1, py - 1, 4, 4, 'k')
+                    kit.fill(mut pic, px, py, 2, 2, kit.tone(kit.SAND, 7))
+                }
+            }
+        }
+    }
+}
+
+/// When she looks straight at Sunita, her eyes shine through everything.
+@inline(never)
+@overflow(wrap)
+fn gaze(g: Game, mut pic: [u8], shift: i32) {
+    let size: i32 = cat_size(g.cat.y >> 8)
+    let c: Cat = cat_of(g.cat, (g.cat.x >> 3) - shift * 16, g.cat.y >> 3, size, 0)
+    let at: (i32, i32) = head_at(c)
+    let r: i32 = head_size(c)
+    for side in [-1i32, 1] {
+        let x: i32 = (c.px(at.0) + side * r * 38 / 100 >> 4) - 1
+        let y: i32 = (c.py(at.1) - r * 12 / 100 >> 4) - 1
+        if x > 2 && x < 378 && y > 24 && y < 284 {
+            kit.fill(mut pic, x - 1, y - 1, 5, 4, 'k')
+            kit.fill(mut pic, x, y, 3, 2, kit.tone(kit.GOLD, 7))
+            kit.fill(mut pic, x + 1, y, 1, 2, 'k')
+        }
+    }
+}
+
+/// A camera that is not yet sharp: every dot is taken a little to one side of its place.
+@inline(never)
+@overflow(wrap)
+fn soft(mut pic: [u8], v: Lens, far: i32) {
+    if far < 1 || v.top < 0 { return }
+    let from: [u8; 16544] = [0; 16544]
+    for y in 0i32..94 { for x in 0i32..176 { from[(y * 176 + x).to_u64()] = pic[((v.top + y) * 384 + v.left + x).to_u64()] } }
+    for y in 0i32..94 {
+        for x in 0i32..176 {
+            let way: i32 = (x & 1) + (y & 1) * 2
+            let fx: i32 = kit.clamp(x + (if way == 0 { -far } else { if way == 3 { far } else { 0 } }), 0, 175)
+            let fy: i32 = kit.clamp(y + (if way == 1 { -far } else { if way == 2 { far } else { 0 } }), 0, 93)
+            pic[((v.top + y) * 384 + v.left + x).to_u64()] = from[(fy * 176 + fx).to_u64()]
+        }
+    }
+}

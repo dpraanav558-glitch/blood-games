@@ -1,0 +1,513 @@
+// The forest of Vidarbha in the dry months: pale grass, teak, bamboo, termite hills, and a pool that is still there.
+// Places come in dots. `s` is how big things are in their row, in percent.
+
+namespace tiger
+
+/// How big things are in a row: a third smaller at the far end.
+@overflow(wrap)
+fn size_at(y: i32) -> i32 { 64 + (y - FAR) * 46 / 70 }
+
+/// The sky, the sun that shows how much light is left, and the hills. `left` is how much of the light is
+/// left, from 0 to 100.
+@inline(never)
+@overflow(wrap)
+fn backdrop(mut pic: [u8], air: i32, shift: i32, seed: i32, left: i32, time: i32) {
+    let sun_x: i32 = 250 + (100 - left) * 8 / 10 - shift / 12
+    let sun_y: i32 = 34 + (100 - left) * 62 / 100
+    if air == kit.AT_NIGHT {
+        kit.night_sky(mut pic, 0, 108, time)
+        kit.moon(mut pic, sun_x, sun_y, 13, 8)
+    } else {
+        if air == kit.IN_RAIN { rain_sky(mut pic, time) } else {
+            if air == kit.AT_DUSK { kit.evening_sky(mut pic, 0, 108) } else {
+                if air == kit.BY_DAY { kit.noon_sky(mut pic, 0, 108) } else { kit.dawn_sky(mut pic, 0, 108) }
+            }
+            kit.sun(mut pic, sun_x, sun_y, if air == kit.AT_DUSK { 15 } else { 11 }, air)
+        }
+    }
+    far_hills(mut pic, 104, 40, seed, shift / 8, air)
+}
+
+/// Low clouds that drift.
+@inline(never)
+@overflow(wrap)
+priv fn rain_sky(mut pic: [u8], time: i32) {
+    kit.sky(mut pic, 0, 0, 384, 108, kit.NIGHT, 34, 92)
+    let dark: [u8; 8] = [kit.tone(kit.NIGHT, 1), kit.tone(kit.NIGHT, 1), kit.tone(kit.NIGHT, 2), kit.tone(kit.NIGHT, 3), kit.tone(kit.NIGHT, 4), kit.tone(kit.NIGHT, 5), kit.tone(kit.NIGHT, 6), kit.tone(kit.NIGHT, 6)]
+    for i in 0i32..16 {
+        let dice: i32 = kit.hash(i * 5 + 3).to_i32()
+        let x: i32 = kit.around(i * 61 + time * (1 + i / 6) / 6, 520) - 70
+        egg(mut pic, whole(), x * 16, (70 - i * 4 + dice % 9) * 16, (48 + dice % 24) * 16, (12 + dice % 6) * 16, dark, 58 - i * 2)
+    }
+}
+
+/// The flat hills of the Deccan, far away: a light side, a dark one, and folds in between.
+@inline(never)
+@overflow(wrap)
+fn far_hills(mut pic: [u8], y: i32, h: i32, seed: i32, shift: i32, air: i32) {
+    let there: i32 = kit.far_air(air)
+    let tones: [u8; 4] = [kit.lit(kit.NIGHT, 4, there), kit.lit(kit.NIGHT, 5, there), kit.lit(kit.NIGHT, 6, there), kit.lit(kit.NIGHT, 7, there)]
+    let before: i32 = 0
+    for x in 0i32..384 {
+        let at: i32 = x + shift + seed * 37
+        // Flat on top, like tables, with steep ends.
+        let wave: i32 = kit.sin(at) * 3 + kit.sin(at * 5 / 3 + 60) * 2
+        let top: i32 = h * kit.clamp(wave + 420, 60, 760) / 760 + kit.sin(at * 7) / 200
+        let side: i32 = if top > before { 2 } else { if top < before { 0 } else { 1 } }
+        let at_top: i32 = y - top
+        for row in at_top..y {
+            let deep: i32 = row - at_top
+            let fold: i32 = (at + deep / 2) / 3 % 7
+            let c: i32 = if deep < 2 { 3 } else { if fold == 0 { 0 } else { if fold < 3 { side } else { kit.min(side + deep / 14, 3) } } }
+            pic[(row * 384 + x).to_u64()] = tones[c.to_u64()]
+        }
+        before = top
+    }
+}
+
+/// A crown of leaves in three round pieces on a thin trunk, for the rows of trees behind the clearing.
+@inline(never)
+@overflow(wrap)
+priv fn far_tree(mut pic: [u8], x: i32, y: i32, size: i32, ramp: [u8; 8], mid: i32, trunk: u8, dice: i32) {
+    if x < -40 || x > 424 { return }
+    let lens: Lens = whole()
+    let lean: i32 = dice % 7 - 3
+    for k in 0..size * 2 / 3 { kit.fill(mut pic, x + lean * k * 3 / (size * 2) - 1, y - k, 2 + size / 34, 1, trunk) }
+    let cx: i32 = (x + lean) * 16
+    let cy: i32 = (y - size * 3 / 4) * 16
+    if size > 37 { egg(mut pic, lens, cx + size * 3, cy + size, size * 5, size * 3, ramp, mid - 20) }
+    if size > 30 { egg(mut pic, lens, cx - size * 4, cy + size / 2, size * 4, size * 3, ramp, mid - 6) }
+    egg(mut pic, lens, cx, cy - size * 2, size * 5, size * 4, ramp, mid + 6)
+}
+
+@inline(never)
+@overflow(wrap)
+fn tree_rows(mut pic: [u8], shift: i32, seed: i32, air: i32) {
+    // What lies between the last tree and the first grass.
+    kit.sky(mut pic, 0, 100, 384, 16, kit.LEAF, 56, 40)
+    if air != kit.BY_DAY { kit.wash(mut pic, 0, 100, 384, 16, air) }
+    let dry: [u8; 8] = aired([kit.tone(kit.WOOD, 1), kit.tone(kit.LEAF, 1), kit.tone(kit.LEAF, 2), kit.tone(kit.LEAF, 3), 'h', kit.tone(kit.LEAF, 5), 'j', 'j'], air)
+    let pale: [u8; 8] = aired([kit.tone(kit.LEAF, 2), kit.tone(kit.LEAF, 3), 'h', kit.tone(kit.LEAF, 5), 'L', 'j', kit.tone(kit.LEAF, 7), kit.tone(kit.LEAF, 7)], air)
+    let gold: [u8; 8] = aired([kit.tone(kit.WOOD, 2), kit.tone(kit.WOOD, 3), kit.tone(kit.SAND, 2), kit.tone(kit.WOOD, 5), 'S', kit.tone(kit.SAND, 5), kit.tone(kit.SAND, 6), kit.tone(kit.SAND, 6)], air)
+    for row in 0i32..2 {
+        let gap: i32 = if row == 0 { 25 } else { 41 }
+        let moved: i32 = if row == 0 { shift / 3 } else { shift * 3 / 5 }
+        let first: i32 = moved / gap
+        for i in first - 1..first + 384 / gap + 2 {
+            let dice: i32 = kit.hash(i * 7 + seed + row * 900).to_i32()
+            let x: i32 = i * gap + dice % 17 - moved
+            let size: i32 = (if row == 0 { 26 } else { 38 }) + dice / 17 % 14
+            // A gap here and there lets the hills look in.
+            if dice % 9 > row {
+                far_tree(mut pic, x, 117 + row * 5, size, if row == 0 { pale } else { if dice % 3 == 0 { gold } else { dry } }, if row == 0 { 72 } else { 66 }, kit.lit(kit.WOOD, 3 - row, air), dice / 31)
+            }
+        }
+    }
+}
+
+/// The dry ground with its light and dark places, short grass and old leaves.
+@inline(never)
+@overflow(wrap)
+fn ground(mut pic: [u8], shift: i32, seed: i32, has_leaves: bool, air: i32) {
+    kit.sky(mut pic, 0, 112, 384, 60, kit.SAND, 84, 72)
+    kit.sky(mut pic, 0, 172, 384, 116, kit.SAND, 72, 50)
+    for i in 0i32..22 {
+        let dice: i32 = kit.hash(i * 5 + seed + 77).to_i32()
+        let x: i32 = dice % 520 - shift - 20
+        let y: i32 = 128 + dice / 7 % 150
+        let long: i32 = 14 + dice / 3 % 26
+        let c: u8 = kit.tone(kit.SAND, if i & 1 == 0 { 6 } else { 3 })
+        for k in 0i32..3 { kit.fill(mut pic, x + k * 5, y + k * 2, long - k * 6, 1, c) }
+    }
+    // Tufts, bigger to the front.
+    for i in 0i32..110 {
+        let dice: i32 = kit.hash(i * 3 + seed + 500).to_i32()
+        let x: i32 = dice % 500 - shift
+        let y: i32 = 122 + i * 166 / 110
+        if x > -8 && x < 390 {
+            let h: i32 = 3 + (y - 120) / 26 + dice / 11 % 3
+            let c: u8 = kit.tone(kit.SAND, [2i32, 6, 3, 7, 2][(dice / 13 % 5).to_u64()])
+            for k in -1i32..2 { kit.line(mut pic, x + k * 2, y, x + k * 3, y - h + kit.abs(k), c) }
+        }
+    }
+    let many: i32 = if has_leaves { 240 } else { 40 }
+    for i in 0..many {
+        let dice: i32 = kit.hash(i * 9 + seed + 1300).to_i32()
+        let x: i32 = dice % 500 - shift
+        let y: i32 = 126 + dice / 3 % 160
+        let w: i32 = 2 + (y - 120) / 50
+        kit.fill(mut pic, x, y, w, 1, 'E')
+        kit.fill(mut pic, x + 1, y - 1, w - 1, 1, 'T')
+    }
+    if air != kit.BY_DAY { kit.wash(mut pic, 0, 112, 384, 176, air) }
+    // Low bushes along the far edge.
+    let lens: Lens = whole()
+    let bush: [u8; 8] = aired([kit.tone(kit.WOOD, 2), kit.tone(kit.LEAF, 2), kit.tone(kit.LEAF, 3), 'h', 'h', 'L', 'j', 'j'], air)
+    for i in 0i32..28 {
+        let dice: i32 = kit.hash(i * 11 + seed).to_i32()
+        let x: i32 = i * 18 + dice % 9 - shift
+        egg(mut pic, lens, x * 16, (113 + dice % 5) * 16, (13 + dice % 8) * 16, (5 + dice % 4) * 16, bush, 44 + dice % 20)
+    }
+}
+
+/// The two ruts of the jeep track, right in front.
+@inline(never)
+@overflow(wrap)
+fn track(mut pic: [u8], shift: i32) {
+    for y in 272i32..288 {
+        let c: i32 = if y < 275 || (y > 279 && y < 282) { 40 } else { 74 }
+        kit.sky(mut pic, 0, y, 384, 1, kit.SAND, c, c)
+    }
+    for i in 0i32..60 {
+        let dice: i32 = kit.hash(i * 17).to_i32()
+        kit.fill(mut pic, dice % 520 - shift, 275 + dice / 7 % 12, 2 + dice % 3, 1, kit.tone(kit.SAND, 3 + dice % 4))
+    }
+}
+
+@inline(never)
+fn straw() -> [u8; 8] {
+    [kit.tone(kit.SAND, 0), kit.tone(kit.SAND, 1), kit.tone(kit.SAND, 2), kit.tone(kit.SAND, 3), kit.tone(kit.SAND, 4), kit.tone(kit.SAND, 5), kit.tone(kit.SAND, 6), kit.tone(kit.SAND, 7)]
+}
+
+/// Tall grass, once behind whoever stands in it and once before. The wind bends it, and whoever moves in it shakes it.
+@inline(never)
+@overflow(wrap)
+fn tall_grass(mut pic: [u8], x: i32, y: i32, r: i32, s: i32, is_front: bool, burnt: i32, wind: i32, shaken: i32, air: i32, time: i32) {
+    let is_burnt: bool = burnt == 1
+    let ramp: [u8; 8] = aired(straw(), air)
+    let green: [u8; 8] = aired([kit.tone(kit.LEAF, 3), kit.tone(kit.LEAF, 4), kit.tone(kit.LEAF, 5), kit.tone(kit.LEAF, 6), 'k', 'k', 'k', 'k'], air)
+    let wide: i32 = r * 2
+    if is_front { kit.shadow(mut pic, x, y + r / 2, wide + 2, kit.max(r / 3, 2)) }
+    let many: i32 = if is_burnt || !is_front { r * 5 / 4 } else { r * 9 / 4 }
+    for i in 0..many {
+        let dice: i32 = kit.hash(i * 13 + r * 700 + (if is_front { 5000 } else { 0 })).to_i32()
+        let off: i32 = i * wide * 2 / many - wide
+        let round: i32 = kit.root(wide * wide - off * off)
+        let foot: i32 = y + (if is_front { round / 4 } else { -round / 4 }) + dice % 3
+        let high: i32 = if is_burnt { 4 + dice % 8 } else { (26 + round * 14 / wide + dice % 13) * s / 100 - (if is_front { 6 * s / 100 } else { 0 }) }
+        let sway: i32 = kit.sin(time * 2 + off * 3 + dice % 40) * (2 + kit.abs(wind) * 2 + shaken) / 256
+        let bend: i32 = wind * 7 + sway + dice % 9 - 4
+        let low: i32 = if is_burnt { 0 } else { if is_front { 3 } else { 2 } }
+        let tip: i32 = dice / 9 % 3
+        // From dark roots to light tips.
+        let is_green: bool = dice % 11 == 0
+        let colours: [u8; 4] = [0; 4]
+        for k in 0i32..4 {
+            colours[k.to_u64()] = if is_burnt { if k > 1 { ramp[1] } else { 'k' } } else { if is_green { green[k.to_u64()] } else { ramp[kit.min(low + k + tip / 2, 7).to_u64()] } }
+        }
+        blade(mut pic, whole(), x + off, foot, high, bend, colours)
+        // Some carry seeds.
+        if dice % 4 == 0 && !is_burnt {
+            let px: i32 = x + off + bend
+            kit.fill(mut pic, px - 1, foot - high - 3, 2, 5, ramp[7])
+            kit.dot(mut pic, px + 1, foot - high, ramp[5])
+        }
+    }
+}
+
+/// A termite hill, a teak or a clump of bamboo.
+@inline(never)
+@overflow(wrap)
+fn thing(mut pic: [u8], x: i32, y: i32, s: i32, kind: i32, wind: i32, air: i32, time: i32) {
+    let lens: Lens = whole()
+    kit.shadow(mut pic, x + 10 * s / 100, y + 1, 26 * s / 100, 5 * s / 100)
+    if kind == 0 {
+        let clay: [u8; 8] = aired(['u', 'F', kit.tone(kit.WOOD, 3), 't', kit.tone(kit.WOOD, 4), 'T', kit.tone(kit.WOOD, 6), kit.tone(kit.WOOD, 7)], air)
+        for part in [(0i32, 0i32, 52i32, 15i32), (-11, 2, 30, 9), (11, 3, 36, 9), (4, 4, 18, 12)] {
+            stroke(mut pic, lens, (x + part.0 * s / 100) * 16, (y + (part.1 - 7) * s / 100) * 16, (x + part.0 * s / 80 - 2) * 16, (y - part.2 * s / 100) * 16, part.3 * s * 16 / 100 + 14, 3 * s * 16 / 100 + 14, flat('u'), 0)
+            stroke(mut pic, lens, (x + part.0 * s / 100) * 16, (y + (part.1 - 7) * s / 100) * 16, (x + part.0 * s / 80 - 2) * 16, (y - part.2 * s / 100) * 16, part.3 * s * 16 / 100, 3 * s * 16 / 100, clay, 62)
+        }
+        for i in 0i32..7 { kit.fill(mut pic, x - 9 + (i * 7) % 19, y - 6 - i * 5 * s / 100, 2, 2, 'u') }
+        return
+    }
+    if kind == 1 {
+        teak(mut pic, x, y, 190 * s / 100, s, wind, air, time)
+        return
+    }
+    // Bamboo: many canes from one root, that lean apart.
+    let cane: [u8; 8] = aired([kit.tone(kit.LEAF, 1), kit.tone(kit.LEAF, 2), kit.tone(kit.LEAF, 3), 'h', kit.tone(kit.LEAF, 5), 'j', 'j', kit.tone(kit.LEAF, 7)], air)
+    if x < -90 || x > 474 { return }
+    for i in 0i32..8 {
+        let off: i32 = (i * 5) % 9 - 4
+        let sway: i32 = kit.sin(time + i * 30) * (2 + kit.abs(wind) * 2) / 256 + wind * 5
+        let old_x: i32 = (x + off * 2 * s / 100) * 16
+        let old_y: i32 = (y + (i & 1) * 2) * 16
+        for k in 1i32..6 {
+            let px: i32 = (x + off * 2 * s / 100) * 16 + (off * k * k * 5 * s / 100 + sway * k * k / 2) * 16 / 5
+            let py: i32 = (y - k * (24 - kit.abs(off) * 2) * s / 100) * 16
+            stroke(mut pic, lens, old_x + 12, old_y, px + 12, py, 20, 20, flat(cane[1]), 0)
+            stroke(mut pic, lens, old_x, old_y, px, py, 20 - k * 2, 20 - k * 2, flat(cane[(3 + (i + k) % 3).to_u64()]), 0)
+            if k > 2 {
+                for leaf in 0i32..2 {
+                    let way: i32 = if (leaf + i) & 1 == 0 { 1 } else { -1 }
+                    stroke(mut pic, lens, px, py, px + way * (74 + leaf * 70) * s / 100, py + (40 + leaf * 22) * s / 100, 22, 8, flat(kit.lit(kit.LEAF, 2 + (i + leaf) % 4, air)), 0)
+                }
+            }
+            old_x = px
+            old_y = py
+        }
+    }
+}
+
+/// A teak with its pale straight trunk. The crown is above the picture, and only some big leaves hang into it.
+@inline(never)
+@overflow(wrap)
+fn teak(mut pic: [u8], x: i32, y: i32, high: i32, s: i32, wind: i32, air: i32, time: i32) {
+    if x < -50 || x > 434 { return }
+    let lens: Lens = whole()
+    let bark: [u8; 8] = aired([kit.tone(kit.WOOD, 1), kit.tone(kit.WOOD, 2), kit.tone(kit.SAND, 1), kit.tone(kit.SAND, 2), kit.tone(kit.SAND, 3), kit.tone(kit.SAND, 4), kit.tone(kit.SAND, 5), kit.tone(kit.SAND, 6)], air)
+    let r: i32 = 9 * s * 16 / 100
+    let top: i32 = y - high
+    // Roots that hold the ground.
+    for side in [-1i32, 1] { stroke(mut pic, lens, x * 16 + side * r / 2, (y - 9 * s / 100) * 16, x * 16 + side * r * 2, (y + 1) * 16, r / 2, 14, bark, 44) }
+    trunk(mut pic, x, y, high, 4, r / 16, r * 3 / 64, bark)
+    for i in 0i32..14 {
+        let dice: i32 = kit.hash(i * 5 + y).to_i32()
+        let py: i32 = y - 8 - i * high / 15
+        kit.fill(mut pic, x + 2 - r / 22 + dice % 7, py, 1, 5 + dice % 8, kit.tone(kit.WOOD, 2))
+    }
+    let leaves: [u8; 8] = aired([kit.tone(kit.LEAF, 0), kit.tone(kit.LEAF, 1), kit.tone(kit.LEAF, 2), kit.tone(kit.LEAF, 3), 'h', kit.tone(kit.LEAF, 5), 'j', 'j'], air)
+    let old: [u8; 8] = aired(['F', 'E', kit.tone(kit.WOOD, 4), 'T', kit.tone(kit.WOOD, 5), 'S', 'S', 'S'], air)
+    if top < -40 * s / 100 { return }
+    // No two crowns alike: full or thin, broad or narrow, some with dry leaves.
+    let kind: i32 = (kit.hash(y * 7 + high).to_i32() >> 3) % 4
+    let many: i32 = 9 - kind * 3 % 4
+    let broad: i32 = [100i32, 70, 130, 88][kind.to_u64()]
+    for i in 0..many {
+        let dice: i32 = kit.hash(i * 3 + 91 + y).to_i32()
+        let sway: i32 = kit.sin(time + i * 23) * (1 + kit.abs(wind)) / 200
+        // From the lowest ones up, so that the light ones lie on top.
+        let px: i32 = x + 4 + (i * 23 % 52 - 26) * (14 - i) / 11 * s / 100 * broad / 100 + sway
+        let py: i32 = top + (20 - i * (if kind == 1 { 7 } else { 5 }) + dice % 7) * s / 100
+        let wide: i32 = (13 + dice % 9) * s * 16 / 100
+        let tall: i32 = (9 + dice / 9 % 6) * s * 16 / 100
+        let is_old: bool = i % (6 - kind) == 4 % (6 - kind) && (kind & 1 == 1 || i == 4)
+        egg(mut pic, lens, px * 16, py * 16, wide, tall, if is_old { old } else { leaves }, 34 + i * 5)
+        // Some big leaves at its edge.
+        for k in 0i32..3 {
+            kit.fill(mut pic, px + (k * 2 - 2 + dice % 3) * wide / 40, py + tall / 20 - k % 2 * tall / 11, 3, 2, leaves[(2 + (i + k) % 4).to_u64()])
+        }
+    }
+}
+
+/// The place where the tigress drinks, sleeps, scratches or lies, before she is painted.
+@inline(never)
+@overflow(wrap)
+fn spot(mut pic: [u8], x: i32, y: i32, s: i32, kind: i32, wind: i32, air: i32, time: i32) {
+    let lens: Lens = whole()
+    if kind == WATER {
+        let w: i32 = 74 * s / 100
+        egg(mut pic, lens, x * 16, (y + 9 * s / 100) * 16, w * 17, 13 * s * 16 / 100, flat(kit.lit(kit.WOOD, 3, air)), 0)
+        egg(mut pic, lens, x * 16, (y + 9 * s / 100) * 16, w * 16, 11 * s * 16 / 100, aired([kit.tone(kit.SEA, 1), kit.tone(kit.SEA, 2), kit.tone(kit.SEA, 2), kit.tone(kit.SEA, 3), kit.tone(kit.SEA, 4), kit.tone(kit.SEA, 5), kit.tone(kit.SEA, 6), kit.tone(kit.SEA, 7)], air), 58)
+        for i in 0i32..9 {
+            let wave: i32 = kit.sin(time + i * 40) / 60
+            let row: i32 = y + (i * 5 % 17) * s / 100
+            let long: i32 = 8 + i * 7 % 13
+            kit.fill(mut pic, x - w * 3 / 4 + i * w / 6 + wave, row, long * s / 100, 1, kit.lit(kit.SEA, if i & 1 == 0 { 7 } else { 5 }, air))
+        }
+        return
+    }
+    if kind == ROCK {
+        let stone: [u8; 8] = aired([kit.tone(kit.STONE, 1), kit.tone(kit.STONE, 2), kit.tone(kit.WOOD, 3), kit.tone(kit.STONE, 3), kit.tone(kit.STONE, 4), kit.tone(kit.STONE, 5), kit.tone(kit.STONE, 6), kit.tone(kit.STONE, 7)], air)
+        kit.shadow(mut pic, x + 8, y + 5, 70 * s / 100, 8 * s / 100)
+        // A round block with a flat top in the sun.
+        for part in [(-34i32, 4i32, 40i32, 17i32), (30, 5, 44, 16), (0, 0, 62, 20)] {
+            egg(mut pic, lens, (x + part.0 * s / 100) * 16, (y + (part.1 - 6) * s / 100) * 16, part.2 * s * 16 / 100 + 14, part.3 * s * 16 / 100 + 14, flat(kit.lit(kit.STONE, 0, air)), 0)
+            egg(mut pic, lens, (x + part.0 * s / 100) * 16, (y + (part.1 - 6) * s / 100) * 16, part.2 * s * 16 / 100, part.3 * s * 16 / 100, stone, 46)
+        }
+        egg(mut pic, lens, (x - 3 * s / 100) * 16, (y - 15 * s / 100) * 16, 54 * s * 16 / 100, 9 * s * 16 / 100, stone, 88)
+        for i in 0i32..5 { kit.line(mut pic, x - 30 + i * 17, y - 4 + i % 3 * 2, x - 33 + i * 17, y + 3 + i % 2 * 3, stone[1]) }
+        return
+    }
+    if kind == SHADE {
+        teak(mut pic, x - 34 * s / 100, y - 4, 150 * s / 100, s * 12 / 10, wind, air, time)
+        kit.shadow(mut pic, x + 6, y, 72 * s / 100, 11 * s / 100)
+        return
+    }
+    // The tree on which she sharpens her claws, with the marks of it.
+    teak(mut pic, x + 4, y - 7, 160 * s / 100, s, wind, air, time)
+    for i in 0i32..4 { kit.line(mut pic, x - 2 + i * 3, y - 46 * s / 100, x - 4 + i * 3, y - 26 * s / 100, kit.tone(kit.SAND, 7)) }
+}
+
+/// Rain, over everything.
+@inline(never)
+@overflow(wrap)
+fn rain_over(mut pic: [u8], time: i32) {
+    for i in 0i32..36 {
+        let dice: i32 = kit.hash(i * 7 + time / 9 * 40).to_i32()
+        kit.fill(mut pic, dice % 380, 128 + dice / 5 % 156, 4, 1, kit.tone(kit.NIGHT, 7))
+    }
+    kit.rain(mut pic, 3, 3, time)
+}
+
+/// Two dark bunches of grass in the corners, right before the eyes. They move faster than all the rest.
+@inline(never)
+@overflow(wrap)
+fn foreground(mut pic: [u8], shift: i32, wind: i32, air: i32, time: i32) {
+    let c: [u8; 8] = aired([kit.tone(kit.WOOD, 0), kit.tone(kit.WOOD, 1), kit.tone(kit.WOOD, 2), kit.tone(kit.WOOD, 3), 'k', 'k', 'k', 'k'], air)
+    for i in 0i32..64 {
+        let dice: i32 = kit.hash(i * 29 + 7).to_i32()
+        let is_left: bool = i & 1 == 0
+        let off: i32 = i * 5 / 4 + dice % 5
+        let x: i32 = if is_left { 34 + off - shift } else { 442 - off - shift }
+        let high: i32 = kit.max(58 - off / 2 - dice / 5 % 26, 4)
+        blade(mut pic, whole(), x, 288, high, wind * 7 + kit.sin(time * 2 + i * 31) / 90 + dice % 13 - 6, [c[0], c[1], c[2], c[3]])
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------ The animals
+
+/// Two langurs on a low branch. When they call they stand up and shake it.
+@inline(never)
+@overflow(wrap)
+fn langurs(mut pic: [u8], x: i32, y: i32, s: i32, way: i32, call: i32, air: i32, time: i32) {
+    let lens: Lens = whole()
+    teak(mut pic, x, y, 150 * s / 100, s, 0, air, time)
+    let grey: [u8; 8] = [kit.tone(kit.STONE, 1), kit.tone(kit.STONE, 2), kit.tone(kit.STONE, 3), kit.tone(kit.STONE, 4), kit.tone(kit.STONE, 5), kit.tone(kit.STONE, 6), kit.tone(kit.STONE, 7), kit.tone(kit.STONE, 7)]
+    let ink: [u8; 8] = flat('k')
+    let hop: i32 = if call > 0 && call < 90 { kit.abs(kit.sin(call * 9)) / 40 } else { 0 }
+    let by: i32 = y - 62 * s / 100 + hop / 2
+    // A thick bough with a dark edge.
+    stroke(mut pic, lens, (x - 50) * 16, (by + 4) * 16, (x + 48) * 16, by * 16, 62, 44, ink, 0)
+    stroke(mut pic, lens, (x - 49) * 16, (by + 3) * 16, (x + 47) * 16, (by - 1) * 16, 46, 30, [kit.tone(kit.WOOD, 1), kit.tone(kit.WOOD, 2), kit.tone(kit.WOOD, 3), kit.tone(kit.WOOD, 4), 'T', 'T', 'T', 'T'], 60)
+    if call > 0 && call < 90 { shout(mut pic, x, by - 46, time) }
+    for i in 0i32..2 {
+        let px: i32 = (x + (if i == 0 { -27 } else { 24 })) * 16
+        let py: i32 = (by - hop * (i + 1) / 2 - 2) * 16
+        let w: i32 = if i == 0 { way * 16 } else { -way * 16 }
+        let swing: i32 = kit.sin(time * 2 + i * 60) / 10
+        // The very long tail hangs down and curls at its end. First the dark edge of everything.
+        for edge in [true, false] {
+            let more: i32 = if edge { 18 } else { 0 }
+            let c: [u8; 8] = if edge { ink } else { grey }
+            stroke(mut pic, lens, px - w * 7, py - 64, px - w * 11 + swing, py + 300, 22 + more, 18 + more, c, 62)
+            stroke(mut pic, lens, px - w * 11 + swing, py + 300, px - w * 17 + swing, py + 370, 18 + more, 16 + more, c, 66)
+            stroke(mut pic, lens, px - w * 17 + swing, py + 370, px - w * 21 + swing, py + 270, 16 + more, 12 + more, c, 70)
+            // The bent back, haunch, leg and arm.
+            stroke(mut pic, lens, px - w * 4, py - 90, px + w * 2, py - 250, 108 + more, 72 + more, c, 68)
+            stroke(mut pic, lens, px - w * 3, py - 80, px + w * 9, py - 150, 58 + more, 34 + more, c, 82)
+            stroke(mut pic, lens, px + w * 9, py - 150, px + w * 8, py + 8, 28 + more, 24 + more, c, 60)
+            stroke(mut pic, lens, px + w * 4, py - 240, px + w * 12, py - 120, 26 + more, 20 + more, c, 74)
+        }
+        let hx: i32 = px + w * 5
+        let hy: i32 = py - 340 - (if hop > 3 { 40 } else { 0 })
+        // A small head: pale hair all around a black face.
+        egg(mut pic, lens, hx, hy, 108, 104, ink, 0)
+        egg(mut pic, lens, hx, hy, 90, 86, grey, 108)
+        egg(mut pic, lens, hx + w * 2, hy + 18, 54, 60, ink, 0)
+        kit.fill(mut pic, hx + w * 2 >> 4, hy + 4 >> 4, 2, 1, kit.tone(kit.GOLD, 7))
+        if hop > 3 { kit.fill(mut pic, (hx + w * 3 >> 4) - 1, (hy >> 4) + 2, 3, 3, kit.tone(kit.RED, 4)) }
+    }
+}
+
+/// Three spotted deer. They stare to where she is, and run when somebody comes too fast.
+@inline(never)
+@overflow(wrap)
+fn deer(mut pic: [u8], x: i32, y: i32, s: i32, way: i32, call: i32, time: i32) {
+    let lens: Lens = whole()
+    let coat: [u8; 8] = [kit.tone(kit.WOOD, 1), 'F', kit.tone(kit.WOOD, 3), 't', kit.tone(kit.WOOD, 4), 'T', kit.tone(kit.WOOD, 6), kit.tone(kit.WOOD, 7)]
+    if call > 130 { return }
+    if call > 0 { shout(mut pic, x, y - 62 * s / 100, time) }
+    for i in 0i32..3 {
+        let run: i32 = if call > 0 { call * 3 } else { 0 }
+        let px: i32 = (x + (i * 26 - 26) * s / 100) * 16 - way * run * 16
+        let py: i32 = (y + (i & 1) * 6 - 3) * 16 - (if call > 0 { kit.abs(kit.sin(call * 7 + i * 40)) * 9 / 16 } else { 0 })
+        let u: i32 = s * 16 / 100
+        let look: i32 = if call > 0 { -way } else { way }
+        let is_grazing: bool = i == 1 && call == 0 && time % 400 < 240
+        for k in 0i32..4 {
+            let swing: i32 = if call > 0 { kit.sin(call * 14 + k * 70) * u / 40 } else { 0 }
+            let foot: i32 = px + (k * 7 - 11) * u
+            stroke(mut pic, lens, foot, py - 15 * u, foot + swing, py, u * 2, u, coat, if k & 1 == 0 { 30 } else { 60 })
+        }
+        egg(mut pic, lens, px, py - 20 * u, 15 * u + 14, 8 * u + 14, flat('u'), 0)
+        egg(mut pic, lens, px, py - 20 * u, 15 * u, 8 * u, coat, 72)
+        for d in 0i32..7 { egg(mut pic, lens, px + (d * 4 - 12) * u, py - (22 + d * 5 % 6 - 2) * u, u, u, flat(kit.tone(kit.SAND, 7)), 0) }
+        let hx: i32 = px + look * 21 * u
+        let hy: i32 = if is_grazing { py - 5 * u } else { py - 38 * u }
+        // Frightened, the white of its tail stands up.
+        if call > 0 {
+            stroke(mut pic, lens, px - look * 14 * u, py - 22 * u, px - look * 18 * u, py - 40 * u, 5 * u + 14, 2 * u + 14, flat('k'), 0)
+            stroke(mut pic, lens, px - look * 14 * u, py - 22 * u, px - look * 18 * u, py - 40 * u, 5 * u, 2 * u, flat('W'), 0)
+        }
+        stroke(mut pic, lens, px + look * 11 * u, py - 23 * u, hx, hy, 5 * u, 3 * u, coat, 66)
+        egg(mut pic, lens, hx + look * 3 * u, hy + u, 6 * u, 3 * u, coat, 72)
+        egg(mut pic, lens, hx - look * 3 * u, hy - 4 * u, 2 * u, 4 * u, coat, 50)
+        if i == 0 && !is_grazing {
+            stroke(mut pic, lens, hx, hy - 3 * u, hx - look * 7 * u, hy - 17 * u, u, u, flat(kit.tone(kit.SAND, 4)), 0)
+            stroke(mut pic, lens, hx - look * 3 * u, hy - 9 * u, hx + look * 4 * u, hy - 14 * u, u, u, flat(kit.tone(kit.SAND, 4)), 0)
+        }
+    }
+}
+
+/// A porcupine on its way. When it is upset, all its quills stand up.
+@inline(never)
+@overflow(wrap)
+fn porcupine(mut pic: [u8], x: i32, y: i32, s: i32, way: i32, call: i32, time: i32) {
+    let lens: Lens = whole()
+    let u: i32 = s * 16 / 100
+    let px: i32 = x * 16
+    let py: i32 = y * 16
+    kit.shadow(mut pic, x, y, 18 * s / 100, 3)
+    for k in 0i32..4 { stroke(mut pic, lens, px + (k * 5 - 8) * u, py - 6 * u, px + (k * 5 - 8) * u + kit.sin(time * 9 + k * 90) * u / 90, py, u * 2, u, flat('k'), 0) }
+    egg(mut pic, lens, px, py - 9 * u, 13 * u, 8 * u, flat(kit.tone(kit.STONE, 1)), 0)
+    egg(mut pic, lens, px + way * 13 * u, py - 7 * u, 6 * u, 4 * u, flat(kit.tone(kit.STONE, 2)), 0)
+    let up: i32 = if call > 0 && call < 120 { 10 } else { 0 }
+    for i in 0i32..15 {
+        let from: i32 = px + way * (7 - i) * u
+        let long: i32 = (11 + i % 3 * 3 + up / 2) * u
+        let lean: i32 = (12 - up + i / 2) * u
+        stroke(mut pic, lens, from, py - 13 * u, from - way * lean, py - 11 * u - long, 14, 8, flat(if i & 1 == 0 { kit.tone(kit.SAND, 7) } else { kit.tone(kit.STONE, 3) }), 0)
+    }
+    kit.dot(mut pic, x + way * 15 * s / 100, y - 8 * s / 100, 'W')
+}
+
+/// A green open jeep full of tourists, and its dust.
+@inline(never)
+@overflow(wrap)
+fn jeep(mut pic: [u8], x: i32, y: i32, time: i32) {
+    for i in 0i32..9 {
+        let r: i32 = 4 + i + (time / 4 + i) % 3
+        egg(mut pic, whole(), (x - 40 - i * 9) * 16, (y - 4 - i) * 16, r * 16, r * 12, [kit.tone(kit.SAND, 4), kit.tone(kit.SAND, 5), kit.tone(kit.SAND, 5), kit.tone(kit.SAND, 6), kit.tone(kit.SAND, 6), kit.tone(kit.SAND, 7), kit.tone(kit.SAND, 7), kit.tone(kit.SAND, 7)], 60)
+    }
+    let hop: i32 = time / 5 & 1
+    // Four of them stand up and wave.
+    for i in 0i32..4 {
+        let px: i32 = (x - 32 + i * 15) * 16
+        let py: i32 = (y - 38 + hop + i % 2 * 3) * 16
+        let hue: i32 = [kit.PINK, kit.SAND, kit.GOLD, kit.SEA][i.to_u64()]
+        let skin: u8 = kit.tone(kit.SKIN, 3 + i % 3)
+        stroke(mut pic, whole(), px + 40, py + 130, px + 90 + kit.sin(time * 6 + i * 50) / 5, py - 110, 26, 22, flat(skin), 0)
+        egg(mut pic, whole(), px, py + 170, 100, 170, flat('k'), 0)
+        egg(mut pic, whole(), px, py + 170, 86, 156, flat(kit.tone(hue, 5)), 0)
+        egg(mut pic, whole(), px, py, 82, 92, flat('k'), 0)
+        egg(mut pic, whole(), px + 10, py + 12, 60, 68, flat(skin), 0)
+    }
+    kit.shape_of(mut pic, [x - 42, y - 26 + hop, x + 22, y - 26 + hop, x + 26, y - 22 + hop, x + 46, y - 20 + hop, x + 48, y - 6, x - 44, y - 6], 'k')
+    kit.shape_of(mut pic, [x - 41, y - 25 + hop, x + 21, y - 25 + hop, x + 25, y - 21 + hop, x + 45, y - 19 + hop, x + 46, y - 7, x - 43, y - 7], kit.tone(kit.LEAF, 2))
+    kit.fill(mut pic, x - 40, y - 24 + hop, 60, 2, kit.tone(kit.LEAF, 4))
+    kit.fill(mut pic, x - 42, y - 12 + hop, 87, 2, kit.tone(kit.LEAF, 1))
+    kit.line(mut pic, x + 22, y - 26, x + 16, y - 42, 'k')
+    kit.fill(mut pic, x + 44, y - 17 + hop, 3, 4, kit.tone(kit.GOLD, 7))
+    for wx in [-26i32, 30] {
+        egg(mut pic, whole(), (x + wx) * 16, (y - 6) * 16, 150, 150, flat('k'), 0)
+        egg(mut pic, whole(), (x + wx) * 16, (y - 6) * 16, 70, 70, flat(kit.tone(kit.STONE, 5)), 0)
+        kit.fill(mut pic, x + wx + kit.cos(time * 9) * 3 / 256, y - 6 + kit.sin(time * 9) * 3 / 256, 2, 2, 'k')
+    }
+}
+
+/// The bird that sits down where nobody has moved for a long time: a small green bee-eater with a long tail.
+@inline(never)
+@overflow(wrap)
+fn bird(mut pic: [u8], x: i32, y: i32, way: i32, time: i32) {
+    let lens: Lens = whole()
+    let green: [u8; 8] = [kit.tone(kit.LEAF, 1), kit.tone(kit.LEAF, 2), kit.tone(kit.LEAF, 3), kit.tone(kit.LEAF, 4), 'G', 'G', kit.tone(kit.LEAF, 7), 'z']
+    let nod: i32 = if time % 90 < 12 { 8 } else { 0 }
+    stroke(mut pic, lens, (x - way * 3) * 16, (y - 5) * 16, (x - way * 11) * 16, (y + 3) * 16, 18, 8, green, 50)
+    egg(mut pic, lens, x * 16, (y - 6) * 16, 66, 74, flat('k'), 0)
+    egg(mut pic, lens, x * 16, (y - 6) * 16, 52, 60, green, 80)
+    egg(mut pic, lens, (x + way * 2) * 16, (y - 11) * 16 + nod, 48, 44, flat('k'), 0)
+    egg(mut pic, lens, (x + way * 2) * 16, (y - 11) * 16 + nod, 36, 34, green, 90)
+    stroke(mut pic, lens, (x + way * 4) * 16, (y - 11) * 16 + nod, (x + way * 9) * 16, (y - 10) * 16 + nod, 12, 8, flat('k'), 0)
+    kit.dot(mut pic, x + way * 3, y - 12 + nod / 16, 'W')
+}
