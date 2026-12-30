@@ -30,7 +30,8 @@ const MAIN_MOODS: i32 = 4
     }
 }
 
-/// What each square costs. The space around the pins that come later should stay free.
+/// What each square costs. The space around the pins that come later should stay free. No two ways cost the same, and the
+/// thread that is just being laid does not count as a wall: so whoever looks again on the way finds the rest of the same way.
 @inline(never) @overflow(wrap) fn price(g: Game, shut: [i32], from_stop: i32, mood: i32, mut cost: [i32]) {
     let near_pin: i32 = [4i32, 9, 0, 3, 9, 4, 24, 14][(mood & 7).to_u64()]
     let near_wall: i32 = [1i32, 0, 0, 3, -2, -1, -2, 0][(mood & 7).to_u64()]
@@ -40,10 +41,10 @@ const MAIN_MOODS: i32 = 4
         if near_wall != 0 {
             for way in 0i32..4 {
                 let next: i32 = g.on(at, way)
-                if next < 0 || look(shut, next) == 1 { sum += near_wall }
+                if next < 0 || (look(shut, next) == 1 && g.has_thread(next) != NEW_THREAD) { sum += near_wall }
             }
         }
-        cost[at.to_u64()] = sum
+        cost[at.to_u64()] = sum * 16 + (kit.hash(at * 7 + 5) & 15).to_i32()
     }
     if near_pin == 0 { return }
     for i in from_stop..g.stops {
@@ -53,8 +54,8 @@ const MAIN_MOODS: i32 = 4
                 let col: i32 = at % COLS + dx
                 let row: i32 = at / COLS + dy
                 if col >= 0 && col < COLS && row >= 0 && row < ROWS {
-                    cost[(row * COLS + col).to_u64()] += near_pin
-                    if g.plan.second == 1 { cost[mirror(row * COLS + col).to_u64()] += near_pin }
+                    cost[(row * COLS + col).to_u64()] += near_pin * 16
+                    if g.plan.second == 1 { cost[mirror(row * COLS + col).to_u64()] += near_pin * 16 }
                 }
             }
         }
@@ -132,6 +133,13 @@ const MAIN_MOODS: i32 = 4
         from = goal
     }
     long
+}
+
+/// Whether the needle can still find a way over all the pins that are left.
+@inline(never) fn has_way(g: Game) -> bool {
+    let whole: [i32; 285] = [0; 285]
+    for mood in 0i32..MOODS { if whole_way(g, g.to, g.next, mood, mood < MAIN_MOODS, mut whole) > 0 { return true } }
+    false
 }
 
 /// Whether the next stop can still be reached at all.
