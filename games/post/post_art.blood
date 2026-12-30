@@ -37,7 +37,7 @@ fn paint(g: Game, mut pic: [u8]) {
     if g.boy.mode != AWAY && g.mode != FOUND { boy_paint(mut pic, g, now) }
     signs(mut pic, g, first, last, now)
     letter(mut pic, g, now)
-    if g.mode == FOUND && g.t > 40 { opened(mut pic, g.t - 40, now) }
+    if g.mode == FOUND && g.t > 40 { opened(mut pic, g.t - 40, now, g.head.calm) }
     if g.mode == LOST { washed_out(mut pic, g, now) }
     g.points.paint_fine(mut pic)
 }
@@ -66,13 +66,13 @@ priv fn things(mut pic: [u8], g: Game, n: i32, y: i32, now: i32) {
                 if r.has(r.roofs, c) && !r.has(r.roofs, c - 1) { dry_ground(mut pic, c, length_of(r, c), y, now) }
             }
             for c in 0i32..COLUMNS {
-                if !r.has(r.blocked, c) { continue }
+                if !r.is_blocked(c) { continue }
                 if r.who == c + 1 { waiting(mut pic, r, c * 32 + 16, y - 9, now) } else { furniture(mut pic, c * 32 + 16, y, some(r.seed + c, 7), now) }
             }
             if r.item != 0 { gift(mut pic, r.item, r.item_at * 32 + 16, y - 13, now) }
         }
         1 => {
-            for c in 0i32..COLUMNS { if r.has(r.holes, c) { manhole(mut pic, c * 32 + 16, y, now) } }
+            for c in 0i32..COLUMNS { if r.has_hole(c) { manhole(mut pic, c * 32 + 16, y, now) } }
             if r.item != 0 { gift(mut pic, r.item, r.item_at * 32 + 16, y - 11, now) }
             traffic(mut pic, r, y - 6, now)
         }
@@ -104,12 +104,31 @@ priv fn over(mut pic: [u8], g: Game, n: i32, y: i32, now: i32) {
     if r.kind == GROUND {
         for c in 0i32..COLUMNS { if r.has(r.roofs, c) && !r.has(r.roofs, c - 1) { roof(mut pic, c, length_of(r, c), y, r.seed, now) } }
     }
+    if r.is_tunnel() { bridge(mut pic, y, !g.row(n + 1).is_tunnel()) }
     if r.kind == RIVER && r.thing == BOAT {
         for i in 0..r.many {
             let x: i32 = r.place(i, now) / 128
             boat(mut pic, x, y - 5 + bob(r, i, now), r.half * 2, if r.v > 0 { 1 } else { -1 }, some(r.seed * 3 + i, 997), now, true)
         }
     }
+}
+
+/// The dark under a railway bridge, its walls at both sides, and at its far end the beam that says how low it is.
+@overflow(wrap)
+priv fn bridge(mut pic: [u8], y: i32, is_end: bool) {
+    kit.dim(mut pic, 0, y - HIGH, kit.DOTS_WIDE, HIGH, 1)
+    for side in 0i32..2 {
+        let x: i32 = side * 370
+        box(mut pic, x, y - HIGH, 14, HIGH, tone(kit.STONE, 3))
+        box(mut pic, x + (if side == 0 { 12 } else { 0 }), y - HIGH, 2, HIGH, 'k')
+        box(mut pic, x + 2, y - 18, 9, 1, tone(kit.STONE, 1))
+        box(mut pic, x + 2, y - 5, 9, 1, tone(kit.STONE, 1))
+        if (y / HIGH) & 1 == 0 { box(mut pic, x + 5, y - 15, 5, 7, 'a') }
+    }
+    if !is_end { return }
+    box(mut pic, 0, y - HIGH - 15, kit.DOTS_WIDE, 14, 'k')
+    for i in 0i32..25 { slab(mut pic, i * 16 + 4, 8, y - HIGH - 13, i * 16 - 4, 8, y - HIGH - 4, tone(kit.GOLD, 5)) }
+    plate(mut pic, 192, y - HIGH - 17, "LOW BRIDGE", kit.RED)
 }
 
 /// Somebody under an umbrella who needs a hand, or waits for something.
@@ -339,7 +358,6 @@ priv fn arrow(mut pic: [u8], x: i32, y: i32) {
 }
 
 /// What is written on the letter. On the steps of the post office he sees at last what it has always said.
-@overflow(wrap)
 fn address(g: Game) -> str { if g.row(g.feet.n).kind == STEPS { "SADIQ" } else { door_words(g.head.level.to_i32(), 0) } }
 
 /// The letter in the corner: how much of its ink is left is all that counts, and the address is what he looks for.
