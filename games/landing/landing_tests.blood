@@ -2,21 +2,20 @@
 
 namespace landing
 
-/// Everything that makes a world hard, in points.
-priv fn weight(p: Plan) -> i32 {
-    let sum: i32 = (p.places - 2) * PLACE_COST
-    for what in WIND..TIDE + 1 { if p.has(what) { sum += COSTS[what.to_u64()] } }
-    sum + (p.pull - EASY_PULL) + (EASY_LIMIT - p.limit) / LIMIT_STEP + (EASY_GAIN - p.gain) / GAIN_STEP
-        + (p.relief - EASY_RELIEF) / 2 + p.narrow
-}
-
-test "every world is harder than the one before" {
-    for level in 2i32..101 {
-        assert weight(plan(level)) > weight(plan(level - 1))
-        // The things in it never cost more than there is.
-        assert plan(level).pull >= EASY_PULL && plan(level).narrow >= 0
+test "every letter makes a world harder, and nothing gets out of hand" {
+    let letters: [u8] = ROUGH
+    assert letters.len() == 100
+    for level in 1i32..101 {
+        assert rough(level) >= 0 && rough(level) < 26
+        for more in 1i32..26 {
+            let kind: Plan = plan_with(level, more - 1)
+            let hard: Plan = plan_with(level, more)
+            assert hard.limit < kind.limit && hard.gain < kind.gain && hard.pull >= kind.pull && hard.narrow > kind.narrow
+        }
+        assert plan(level).limit >= 800
     }
-    assert weight(plan(101)) == weight(plan(100)) && weight(plan(5000)) == weight(plan(100))
+    // After the hundredth world the last forty come again.
+    assert plan(101).limit == plan(61).limit && plan(141).things == plan(61).things
 }
 
 test "a new thing comes every eight worlds, and first of all alone" {
@@ -58,8 +57,8 @@ test "there is free air at the start, and room below the roof" (seed: u64) {
 }
 
 test "a place that drifts or turns never jumps" {
-    let raft: Pad = Pad { kind: DRIFTS, x: 112, y: 60, half: 10, times: 5, sway: 40, is_built: 0, grown: 0 }
-    let rim: Pad = Pad { kind: TURNS, x: 0, y: 0, half: 10, times: 5, sway: 128, is_built: 0, grown: 0 }
+    let raft: Pad = Pad { kind: DRIFTS, x: 112, y: 60, half: 10, times: 5, sway: 40, is_built: 0, grown: 0, item: 0, lit: 0, gift: 0 }
+    let rim: Pad = Pad { kind: TURNS, x: 0, y: 0, half: 10, times: 5, sway: 128, is_built: 0, grown: 0, item: 0, lit: 0, gift: 0 }
     let sea: i32 = kit.HIGH * ONE
     for time in 0u32..2000 {
         assert kit.abs(pad_x(raft, time + 1) - pad_x(raft, time)) <= DRIFT
@@ -72,7 +71,7 @@ test "nobody has to hurry at the start" (seed: u64) {
     let g: Game = Game.default()
     g_new(mut g, seed.to_u32(), 256)
     for _ in 0..1200 { g_step(mut g, 0, 0, 0) }
-    assert g.phase == HOVER && g.ships == SHIPS && g.head.over == 0
+    assert g.phase == HOVER && g.ships == 3 && g.head.over == 0
 }
 
 test "nothing breaks in the first ten seconds" (seed: u64) {
@@ -80,7 +79,7 @@ test "nothing breaks in the first ten seconds" (seed: u64) {
     g_new(mut g, seed.to_u32(), 256)
     for i in 0u32..KIND_STEPS - 1 {
         g_step(mut g, g.head.next() & 127, (i % 192).to_i32(), 90)
-        assert g.ships == SHIPS
+        assert g.ships == 3
     }
 }
 
@@ -93,5 +92,66 @@ test "the robot builds the first base without a scratch" (seed: u64) {
         g_step(mut g, press & 255, 0, 0)
         steps += 1
     }
-    assert g.head.level == 2 && g.ships == SHIPS && g.head.mark == 2
+    assert g.head.level == 2 && g.ships == 3 && g.head.mark == 2
+}
+
+test "the story keeps its places" (seed: u64) {
+    let g: Game = Game.default()
+    for level in 1u32..101 {
+        g_new(mut g, seed.to_u32(), level * 256)
+        let lamps: i32 = 0
+        let gifts: i32 = 0
+        for p in g.pads {
+            lamps += p.lit
+            gifts += p.gift
+            assert (p.lit == 0 && p.gift == 0) || (p.times > 0 && p.kind == STANDS)
+        }
+        assert gifts == (if level >= 29 { 1 } else { 0 })
+        if level < 17 { assert lamps == 0 }
+        if level == 17 || level > 28 { assert lamps == 1 }
+    }
+}
+
+test "the box with her number fills the tank" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 29 * 256)
+    let steps: i32 = 0
+    let was_full: bool = false
+    while g.head.level == 29 && g.head.over == 0 && steps < 7200 {
+        g_step(mut g, g_robot(g) & 255, 0, 0)
+        if g.fuel == FULL { was_full = true }
+        steps += 1
+    }
+    assert g.head.over == 1 || was_full
+}
+
+test "a box for the next crew costs fuel, once, and brings a star" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 33 * 256)
+    for p in mut g.pads { p.is_built = 1 }
+    begin(mut g, STAND)
+    g.here = 0
+    g.fuel = FULL
+    for _ in 0..UNLOAD + 3 { g_step(mut g, 0, 0, 0) }
+    let before: i32 = g.fuel
+    g_step(mut g, kit.ALT, 0, 0)
+    assert g.fuel == before - GIVEN && g.stars == 1 && g.has_left == 1
+    g_step(mut g, 0, 0, 0)
+    g_step(mut g, kit.ALT, 0, 0)
+    assert g.stars == 1
+}
+
+test "the way home opens the next world" {
+    let g: Game = Game.default()
+    g_new(mut g, 5, 40 * 256)
+    begin(mut g, RIDE)
+    for _ in 0..RIDE_STEPS + 2 { g_step(mut g, 0, 0, 0) }
+    assert g.head.level == 41 && g.phase == COUNT
+}
+
+test "every message fits into its bubble" {
+    for world in 1i32..101 {
+        let said: [str; 2] = message(world, 1)
+        for line in said { assert line.len() <= 15 }
+    }
 }
