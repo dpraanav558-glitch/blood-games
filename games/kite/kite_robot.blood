@@ -1,0 +1,100 @@
+// What a careful player would press now.
+
+namespace kite
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { careful(g) }
+
+fn careful(g: Game) -> u32 {
+    if g.act == LANTERNS || g.state != FLIES { return 0 }
+    if g.act == LESSON { return dance(g) }
+    if g.act == DUSK && g.brother.state == 1 {
+        // Beside him, a little to the left, where the two lines cannot meet.
+        return fly_to(g, (g.brother.x >> 8) - 28, (g.brother.y >> 8) + 2, 700)
+    }
+    // Off the roofs first, whatever goes on.
+    if g.y > 90 * 256 && g.lying > 30 && g.strain < 20 { return kit.UP | kit.FIRE }
+    if is_near_bird(g) { return 0 }
+    let duel: i32 = worst_fight(g)
+    if duel >= 0 { return fight(g, duel.to_u64()) }
+    // A line that is cut through floats down: somebody wants that kite.
+    for f in g.foes {
+        if f.state == DRIFTS && f.time > 10 && f.y < 78 * 256 && kit.abs(f.x - g.x) < 70 * 256 {
+            return fly_to(g, (f.x + g.wind * 14) >> 8, (f.y >> 8) + 4, 860)
+        }
+    }
+    let prey: i32 = nearest(g)
+    if prey < 0 || g.line < WHOLE / 4 { return fly_to(g, 88 + kit.sin(g.hour / 3) * 24 / 256, 48, 700) }
+    let f: Foe = g.foes[prey.to_u64()]
+    // Over his line, so far that it lies well below the kite.
+    let on_x: i32 = f.home_x + ((f.x >> 8) - f.home_x) * 6 / 10
+    let on_y: i32 = f.home_y + ((f.y >> 8) - f.home_y) * 6 / 10
+    fly_to(g, HAND_X + (on_x - HAND_X) * 14 / 10, HAND_Y + (on_y - HAND_Y) * 14 / 10, 860)
+}
+
+/// The arrows that lead to a place, and the button as long as the line is not tighter than `most`.
+fn fly_to(g: Game, x: i32, y: i32, most: i32) -> u32 {
+    let dx: i32 = kit.clamp(x, 14, 178) - (g.x >> 8)
+    let dy: i32 = kit.clamp(y, 18, 84) - (g.y >> 8)
+    let buttons: u32 = 0
+    if dx > 4 { buttons |= kit.RIGHT }
+    if dx < -4 { buttons |= kit.LEFT }
+    if dy < -kit.max(kit.abs(dx) / 2, 4) { buttons |= kit.UP }
+    if dy > kit.max(kit.abs(dx) / 2, 10) { buttons |= kit.DOWN }
+    // Once let go, the line gets time to become loose.
+    let is_free: bool = if g.is_pulling == 1 { g.tension < most } else { g.tension < 160 }
+    let is_wanted: bool = dy < 0 || kit.abs(dx) > 8 || dy > 20
+    if is_free && is_wanted { buttons |= kit.FIRE }
+    buttons
+}
+
+fn dance(g: Game) -> u32 { if he_pulls(g.brother.time + 1) { kit.FIRE | (if g.y > 70 * 256 { kit.UP } else { 0 }) } else { 0 } }
+
+fn is_near_bird(g: Game) -> bool {
+    for b in g.birds {
+        if b.state == 1 {
+            // Where it will be in a moment.
+            if beside_line(g, b.x, b.y).0 < 11 * 256 || beside_line(g, b.x + b.vx * 14, b.y).0 < 8 * 256 { return true }
+        }
+    }
+    false
+}
+
+/// The fighter whose line touches, and among several the one that pulls.
+fn worst_fight(g: Game) -> i32 {
+    let best: i32 = -1
+    for i in 0i32..5 {
+        let f: Foe = g.foes[i.to_u64()]
+        if f.state == IN_AIR && f.crosses > 0 && (best < 0 || f.does == PULLS) { best = i }
+    }
+    best
+}
+
+fn nearest(g: Game) -> i32 {
+    let best: i32 = -1
+    let least: i32 = 100000
+    for i in 0i32..5 {
+        let f: Foe = g.foes[i.to_u64()]
+        let far: i32 = kit.length((f.x - g.x) >> 8, (f.y - g.y) >> 8)
+        if f.state == IN_AIR && far < least {
+            best = i
+            least = far
+        }
+    }
+    best
+}
+
+fn fight(g: Game, i: u64) -> u32 {
+    let f: Foe = g.foes[i]
+    // He pulls: give line, as soon as his own is really tight. He gives: have nothing tight that he could saw.
+    if f.run > 0 { return 0 }
+    if f.does == PULLS && (f.tension > 640 || g.is_pulling == 0) { return 0 }
+    // He rests: get the line tight, but never too long.
+    if g.strain > g.plan.strain / 2 { return 0 }
+    let buttons: u32 = kit.FIRE
+    let place: (i32, i32) = cross_place(g, i)
+    if g.y > place.1 - 16 * 256 { buttons |= kit.UP } else {
+        if g.x < 60 * 256 { buttons |= kit.RIGHT }
+        if g.x > 130 * 256 { buttons |= kit.LEFT }
+    }
+    buttons
+}
