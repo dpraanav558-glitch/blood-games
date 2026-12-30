@@ -61,6 +61,9 @@ fn can_shoot(g: Game, x: i32, y: i32) -> bool {
     let now: i32 = stripes_now(g, worth(g, x, y, g.cat.x >> 8, g.cat.y >> 8) * 92 / 100)
     let rest: i32 = g.plan.need - g.got
     if g.light < 1200 { return now > 0 }
+    // When the light goes faster than the stripes come, a small one is better than none.
+    let is_late: bool = g.got * 100 / g.plan.need + 12 < 100 - g.light * 100 / g.plan.light
+    if is_late && now > 0 && rest - now <= (g.film - 1) * 3 { return true }
     // Two stripes are enough when two from every other picture are enough too.
     if now == 2 && g.again == 0 && g.plan.patience == 0 && g.light > 2700 && g.cat.mode == BUSY && g.cat.stay > 260 {
         let to: Clump = g.clumps[best_clump(g).to_u64()]
@@ -84,8 +87,10 @@ fn best_clump(g: Game) -> i32 {
             let cost: i32 = apart(x, y, one.x, one.y) * (if g.plan.patience > 0 { 1 } else { 2 }) / 3
             for k in 0..g.many_spots {
                 let spot: Spot = g.spots[k.to_u64()]
-                let is_now: bool = k == g.cat.to
                 let later: i32 = kit.around(k - g.cat.to, g.many_spots)
+                // A moment that is on the film already does not count any more, and one that is nearly over counts less.
+                let is_now: bool = later == (if g.again > 0 { 1 } else { 0 })
+                let first: i32 = if g.again > 0 { 0 } else { if g.cat.mode == BUSY && g.cat.stay < 340 { 3 } else { 6 } }
                 // Who has to wait looks for a place that is good for more than one of them.
                 if is_now || g.plan.patience > 0 {
                     // When the wind turns, both sides can be the wrong one.
@@ -94,7 +99,7 @@ fn best_clump(g: Game) -> i32 {
                     if apart(one.x, one.y, spot.x, spot.y) < 26 { bad += 80 }
                     if g.plan.turning == 1 && is_beside { bad += 90 }
                     if g.plan.turning == 0 && (is_downwind(g, one.x, one.y - 5, spot.x, spot.y) || is_downwind(g, one.x, one.y + 5, spot.x, spot.y)) { bad += if g.plan.patience > 0 { 150 } else { 300 } }
-                    cost += if g.plan.patience > 0 { bad * [6i32, 6, 2, 1][later.to_u64()] / 6 } else { bad }
+                    cost += if g.plan.patience > 0 { bad * (if later == 0 { first } else { [6i32, 6, 2, 1][later.to_u64()] }) / 6 } else { bad }
                 }
             }
             for b in g.beasts {
