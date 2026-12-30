@@ -120,6 +120,14 @@ test("runs that are too short or too long", () => {
   assert.match(runFaults("plan", runs(good, 600, 900))[0], /should take 5:00 minutes: too hard/);
 });
 
+test("the best tenth", () => {
+  const even = Array.from({ length: 300 }, (_, i) => ({ seconds: 60 + i * 0.8, over: true }));
+  assert.ok(runFaults("react", even).some((one) => one.startsWith("The best tenth play for 4:3")));
+  // Those who are still there when the check ends are not a fault.
+  const long = even.map((one) => (one.seconds < 200 ? one : { seconds: 200, over: false }));
+  assert.ok(!runFaults("react", long).some((one) => one.startsWith("The best tenth")));
+});
+
 test("a wall", () => {
   const faults = runFaults("react", runs((from) => (from === 180 ? 60 : good(from))));
   assert.ok(faults.some((one) => one.startsWith("A wall: between 3:00 and 3:20 minutes, 60 of 100")));
