@@ -1,0 +1,91 @@
+// What a careful player would do. They know only what the map shows, and guess that there is a way where nobody has been.
+
+namespace candle
+
+fn careful(g: Night) -> u32 {
+    if g.count > 0 || g.wait > 0 || g.fade > 0 || g.dying > 0 || g.open_left > 0 { return 0 }
+    // Reads what is new, and stands still for a moth.
+    if g.words == CARD && g.words_left > 60 { return 0 }
+    if g.moth > 30 { return 0 }
+    // Waits for Aaji before she is left behind, and until she is near again.
+    if g.aaji == 1 && g.lost == 0 && (g.behind >= LEASH || (g.behind > 2 && g.still > 0)) { return 0 }
+    // The hand taps, and is off in between.
+    let taps: bool = g.slide == 0 && g.head.time % 14 == 0
+    if !taps && g.held & kit.UP == 0 { return 0 }
+
+    let to: i32 = if g.lost == 1 { g.aaji_at } else { bell(g) }
+    let far: [i32; 480] = [0; 480]
+    // A candle end that is not far away is worth it, and in the dark a lamp.
+    let near: i32 = 9
+    if g.lost == 0 && (g.burn < g.longest * 10 / 16 || g.plan.lamps > 0) {
+        flood(g, 0, g.at, false, mut far)
+        for t in g.things {
+            let away: i32 = far[t.at.to_u64()]
+            let is_wanted: bool = (t.kind == CANDLE_END && g.burn < g.longest * 10 / 16) || (t.kind == LAMP && away < 4)
+            if is_wanted && g.seen[t.at.to_u64()] == 1 && away < near {
+                near = away
+                to = t.at
+            }
+        }
+    }
+    flood(g, g.keys | KNOWS, to, true, mut far)
+
+    let best: i32 = g.face
+    let least: i32 = far[g.at.to_u64()]
+    for i in 0i32..4 {
+        let next: i32 = far[beside(g.at, g.face + i).to_u64()]
+        if next < least {
+            least = next
+            best = g.face + i
+        }
+    }
+    if (best - g.face) & 3 == 0 {
+        let next: i32 = beside(g.at, best)
+        if is_wet_soon(g, next) { return 0 }
+        let c: u8 = g.grid[next.to_u64()]
+        if (c == 'S' || c == 's' || c == 'U' || c == 'D') && !is_with(g) { return 0 }
+        // On a long straight way the key stays down, and for everything else it is tapped.
+        let long: i32 = 0
+        let at: i32 = g.at
+        while long < 3 && far[beside(at, best).to_u64()] < far[at.to_u64()] {
+            at = beside(at, best)
+            long += 1
+        }
+        return if long == 3 || taps { kit.UP } else { 0 }
+    }
+    if !taps { return 0 }
+    if (best - g.face) & 3 == 3 { kit.LEFT } else { kit.RIGHT }
+}
+
+/// Whether water would fall on the flame there.
+fn is_wet_soon(g: Night, at: i32) -> bool {
+    for i in 0i32..4 {
+        if g.leaks[i.to_u64()] == at {
+            for later in 0i32..5 { if pours(g, i, later * 10) { return true } }
+        }
+    }
+    false
+}
+
+/// More candle than anybody needs.
+const MUCH: i32 = 100_000
+
+/// How long one candle burns: the careful player walks through this maze while nobody looks, and that is measured.
+@inline(never)
+fn burns_for(g: Night) -> i32 {
+    let t: Night = g.clone()
+    t.words_left = 0
+    t.candles = 1
+    t.longest = MUCH
+    t.burn = MUCH
+    let press: u32 = 0
+    for _ in 0..12_000 {
+        if t.wait > 0 { break }
+        if t.slide < 3 || t.held & kit.UP != 0 { press = careful(t) }
+        advance(mut t, press, 0, 0)
+    }
+    let used: i32 = if t.wait > 0 { t.used } else { 6000 }
+    // Nobody loses in the first moments, however short the way is.
+    let long: i32 = (used * g.plan.kind / 100 + 480) / CANDLES
+    if g.head.help == 1 { long * 6 / 5 } else { long }
+}
