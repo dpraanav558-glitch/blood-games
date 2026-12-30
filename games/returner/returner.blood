@@ -98,6 +98,8 @@ pub struct Game {
     /// Houses that are done in this game, and points that the last one gave.
     houses: i32
     gain: i32
+    /// 1 in the last house, which comes after the fortieth one and has no number: nobody has to hide there.
+    is_home: i32
 }
 
 @overflow(wrap)
@@ -107,7 +109,10 @@ fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
 @export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
 
 @overflow(wrap)
-@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) { begin(mut g, seed, wish) }
+
+@overflow(wrap)
+fn begin(mut g: Game, seed: u32, wish: u32) {
     g.head.start(seed, wish)
     g.sparks.start(9)
     g.points.start()
@@ -115,6 +120,7 @@ fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
     g.houses = 0
     g.gain = 0
     g.is_dawn = 0
+    g.is_home = 0
     move_house(mut g)
 }
 
@@ -123,7 +129,7 @@ fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
 @cold
 fn move_house(mut g: Game) {
     let level: i32 = g.level()
-    g.plan = plan(level)
+    g.plan = if g.is_home == 1 { home_plan() } else { plan(level) }
     if g.head.help == 1 {
         g.plan.night = g.plan.night * 6 / 5
         g.plan.eyes = g.plan.eyes * 6 / 5
@@ -155,12 +161,15 @@ fn begin_night(mut g: Game) {
 }
 
 @overflow(wrap)
-@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { step(mut g, buttons, x, y) }
+
+@overflow(wrap)
+fn step(mut g: Game, buttons: u32, x: i32, y: i32) {
     g.head.step(buttons, x, y)
     g.sparks.step()
     g.points.step()
     g.stage_time = kit.min(g.stage_time + 1, 30000)
-    g.head.tempo = if g.stage == PLAY && (g.seen > 60 || g.siren > 0 || is_late(g)) { 118 } else { if g.level() == LAST_HOUSE { 78 } else { 100 } }
+    g.head.tempo = if g.stage == PLAY && (g.seen > 60 || g.siren > 0 || is_late(g)) { 118 } else { if g.is_home == 1 { 78 } else { 100 } }
     for one in mut g.noises { if one.age > 0 { one.age = if one.age > 40 { 0 } else { one.age + 1 } } }
     for i in 0..g.house.spots_long { if g.house.spots[i.to_u64()].done == 1 { g.house.spots[i.to_u64()].glow = kit.min(g.house.spots[i.to_u64()].glow + 1, 30000) } }
     match g.stage {
@@ -181,7 +190,11 @@ fn begin_night(mut g: Game) {
             let is_hasty: bool = g.stage_time > 50 && (g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH))
             if g.stage_time == 20 { g.head.say(kit.FANFARE, 65) }
             if g.stage_time > FAREWELL || is_hasty {
-                g.head.level = kit.min(g.level() + 1, 9999).to_u32()
+                // The list is done after the fortieth house. One light is still on, and he goes there before it gets day.
+                if g.level() == LAST_HOUSE && g.is_home == 0 { g.is_home = 1 } else {
+                    g.is_home = 0
+                    g.head.level = kit.min(g.level() + 1, 9999).to_u32()
+                }
                 g.nerves = kit.min(g.nerves + 1, NERVES + g.head.help.to_i32())
                 move_house(mut g)
             }
@@ -192,7 +205,7 @@ fn begin_night(mut g: Game) {
 
 /// The last quarter of the night: the sky gets pale.
 @overflow(wrap)
-fn is_late(g: Game) -> bool { g.clock > g.plan.night * 82 / 100 && g.level() != LAST_HOUSE }
+fn is_late(g: Game) -> bool { g.clock > g.plan.night * 82 / 100 && g.is_home == 0 }
 
 @overflow(wrap)
 priv fn night_step(mut g: Game) {
@@ -200,11 +213,11 @@ priv fn night_step(mut g: Game) {
     g.siren = kit.max(g.siren - 1, 0)
     if g.siren > 0 && g.siren % 20 == 0 { g.head.say(kit.NOTE, if g.siren % 40 == 0 { 88 } else { 81 }) }
     if g.plan.storm == 1 && since_flash(g.clock) == 8 { g.head.say(kit.THUD, 40) }
-    if g.clock == g.plan.night * 82 / 100 && g.level() != LAST_HOUSE { g.head.say(kit.NOTE, 79) }
-    if g.level() == LAST_HOUSE { go_home(mut g) } else { francis_step(mut g) }
+    if g.clock == g.plan.night * 82 / 100 && g.is_home == 0 { g.head.say(kit.NOTE, 79) }
+    if g.is_home == 1 { go_home(mut g) } else { francis_step(mut g) }
     if g.stage != PLAY { return }
     folk_step(mut g)
-    if g.stage == PLAY && g.clock >= g.plan.night {
+    if g.stage == PLAY && g.is_home == 0 && g.clock >= g.plan.night {
         be_caught(mut g, 0)
         g.is_dawn = 1
     }
@@ -592,7 +605,7 @@ fn is_beam(clock: i32) -> bool { clock % BEAM < BEAM_ON }
 fn leave(mut g: Game) {
     g.stage = WON
     g.stage_time = 0
-    g.houses += 1
+    if g.is_home == 0 { g.houses += 1 }
     g.head.mark = g.houses.to_u32()
     // What is left of the night counts, and so does a house that has not noticed anything.
     g.gain = kit.max(g.plan.night - g.clock, 0) / 30 * 2 + (if g.is_clean == 1 { 300 } else { 0 })
