@@ -44,7 +44,9 @@ const SOONER: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 fn grade(mut pic: [u8], late: i32, lamps: i32, x: i32, y: i32, rx: i32, ry: i32) {
     if late <= 0 { return }
     let stage: i32 = kit.min(late / 64, 2)
-    let part: i32 = (late - stage * 64) / 4
+    let part: i32 = late - stage * 64
+    // The next light comes over the ground as the dusk does, from one side: a slanting front with a soft edge.
+    let front: i32 = if part <= 0 { kit.DOTS_WIDE + 200 } else { kit.DOTS_WIDE + 24 - part * (kit.DOTS_WIDE + 200) / 64 }
     let now: [u8; 256] = table_of(stage)
     let next: [u8; 256] = table_of(stage + 1)
     let lit: [u8; 256] = table_of(1)
@@ -58,32 +60,34 @@ fn grade(mut pic: [u8], late: i32, lamps: i32, x: i32, y: i32, rx: i32, ry: i32)
             from = kit.clamp(x - half, 0, wide)
             to = kit.clamp(x + half, from, wide)
         }
-        turn_row(mut pic, row, 0, from, now, next, part)
+        let cut: i32 = front + (kit.DOTS_HIGH - row) / 2
+        sweep(mut pic, row, 0, from, cut, now, next)
         // The edge of the light is soft: every dot has its own.
         let soft: i32 = kit.min(32, (to - from) / 2)
-        soft_edge(mut pic, row, from, from + soft, from, 1, if part > 8 { next } else { now }, lit)
-        turn_row(mut pic, row, from + soft, to - soft, lit, lit, 0)
-        soft_edge(mut pic, row, to - soft, to, to - 1, -1, if part > 8 { next } else { now }, lit)
-        turn_row(mut pic, row, to, wide, now, next, part)
+        let out: [u8; 256] = if (from + to) / 2 > cut { next } else { now }
+        soft_edge(mut pic, row, from, from + soft, from, 1, out, lit)
+        turn_row(mut pic, row, from + soft, to - soft, lit)
+        soft_edge(mut pic, row, to - soft, to, to - 1, -1, out, lit)
+        sweep(mut pic, row, to, wide, cut, now, next)
     }
 }
 
-/// One piece of a row from one light into two others, that are mixed by dots.
+/// A piece of a row: the old light left of `cut`, the new one to the right, and dots of both between.
 @inline(never)
-priv fn turn_row(mut pic: [u8], row: i32, from: i32, to: i32, now: [u8; 256], next: [u8; 256], part: i32) {
+priv fn sweep(mut pic: [u8], row: i32, from: i32, to: i32, cut: i32, now: [u8; 256], next: [u8; 256]) {
+    let a: i32 = kit.clamp(cut - 24, from, to)
+    let b: i32 = kit.clamp(cut + 8, from, to)
+    turn_row(mut pic, row, from, a, now)
+    soft_edge(mut pic, row, a, b, cut - 24, 1, now, next)
+    turn_row(mut pic, row, b, to, next)
+}
+
+/// One piece of a row into another light.
+@inline(never)
+priv fn turn_row(mut pic: [u8], row: i32, from: i32, to: i32, one: [u8; 256]) {
     let at: u64 = (row * kit.DOTS_WIDE + from).to_u64()
-    if part <= 0 || part >= 16 {
-        let one: [u8; 256] = if part <= 0 { now } else { next }
-        for _ in from..to {
-            pic[at] = one[pic[at].to_u64()]
-            at += 1
-        }
-        return
-    }
-    let four: i32 = (row & 3) * 4
-    for col in from..to {
-        let c: u64 = pic[at].to_u64()
-        pic[at] = if SOONER[(four + (col & 3)).to_u64()].to_i32() < part { next[c] } else { now[c] }
+    for _ in from..to {
+        pic[at] = one[pic[at].to_u64()]
         at += 1
     }
 }

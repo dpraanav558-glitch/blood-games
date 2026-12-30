@@ -26,7 +26,7 @@ namespace overs
     if g.train_t > 120 && g.train_t < 400 && g.head.calm == 0 && time & 3 == 0 { kit.shake(mut pic, 0, (time >> 2) & 1) }
     if !is_far { helper_signs(g, mut pic, time) } else { run_sign(g, mut pic, time) }
     board(g, mut pic, 8, 8)
-    if !is_far { field_map(g, mut pic, 349, 38) }
+    if !is_far { field_map(g, mut pic, 347, 40) }
     if is_far { g.points.paint_fine(mut pic) }
     if g.card == 1 { over_card(g, mut pic) }
     if g.sign_t > 0 { sign_of(g, mut pic) }
@@ -179,7 +179,8 @@ fn people_near(g: Game, mut pic: [u8], time: i32) {
         let at: Point = spot_near(f.x, 0, f.z)
         if at.x < -14 || at.x > 398 { continue }
         let high: i32 = dots_near(425, f.z)
-        kit.shadow(mut pic, at.x + 4, at.y + 1, high / 4, 2)
+        if g.light < 130 { long_shadow(mut pic, at.x + 2, at.y - 1, high / 3, high * 3) }
+        kit.shadow(mut pic, at.x + 2, at.y + 1, high / 4, 2)
         let glad: bool = g.mode == CLOSE && g.t > 10 && is_wicket(g.sign) && g.sign_t > 0
         let p: [i32; 22] = if glad { cheer_front(g.t + best * 9) } else { if g.mode == WAIT { FRONT_STAND } else { FRONT_WAIT } }
         front(mut pic, at.x, at.y, high, lane_look(best), p, kit.BLUE)
@@ -244,33 +245,46 @@ fn ball_near(g: Game, mut pic: [u8]) {
     kit.dot(mut pic, at.x - r / 2, y - r / 2, 'W')
 }
 
-/// In the first over a cross shows where the ball will touch the ground, a ring when to hit, and an arrow where to.
+/// Chalk has a grain: not every dot takes.
+@inline(never) @overflow(wrap)
+fn chalk_ring(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, c: u8) {
+    for a in 0i32..64 {
+        if a % 11 == 9 { continue }
+        let at_x: i32 = x + kit.cos(a * 4) * rx / 256
+        let at_y: i32 = y + kit.sin(a * 4) * ry / 256
+        box(mut pic, at_x - 1, at_y, 3, 2, kit.tone(kit.WOOD, 2))
+        box(mut pic, at_x - 1, at_y - 1, 2, 2, c)
+    }
+}
+
+/// In the first over chalk on the pitch shows where the ball will land, a ring that closes when to hit, and an arrow where to.
 @overflow(wrap)
 fn teach_ground(g: Game, mut pic: [u8]) {
     let d: Delivery = g.d
     let at: Point = spot_near(d.pitch_x, 0, d.pitch_z)
-    let big: i32 = 9 + kit.abs(kit.sin(g.head.time.to_i32() * 5)) / 90
+    let chalk: u8 = kit.tone(kit.SAND, 7)
     if g.mode == RUN_UP || g.ball.bounces == 0 {
-        for i in 0i32..2 {
-            kit.line(mut pic, at.x - big, at.y - 3 + i, at.x + big, at.y + 3 + i, 'k')
-            kit.line(mut pic, at.x - big, at.y + 3 + i, at.x + big, at.y - 3 + i, 'k')
+        // The place where it lands: a ring, and dust that waits.
+        let big: i32 = 11 + kit.abs(kit.sin(g.head.time.to_i32() * 5)) / 80
+        chalk_ring(mut pic, at.x, at.y, big, big * 2 / 5, chalk)
+        for i in 0i32..14 {
+            let n: i32 = kit.hash(i + 33).to_i32()
+            box(mut pic, at.x - 6 + n % 13, at.y - 3 + (n >> 6) % 6, 2, 1, if n & 4096 == 0 { chalk } else { kit.tone(kit.SAND, 6) })
         }
-        kit.line(mut pic, at.x - big, at.y - 3, at.x + big, at.y + 3, 'Y')
-        kit.line(mut pic, at.x - big, at.y + 3, at.x + big, at.y - 3, 'Y')
     }
     // The shot that suits this ball best and goes where nobody stands.
-    if g.press_t < 0 && g.aim == PUSH { ground_arrow(mut pic, best_shot(g), 'c', 'k') }
+    if g.press_t < 0 && g.aim == PUSH { ground_arrow(mut pic, best_shot(g), chalk) }
     if g.mode == FLIGHT && g.press_t < 0 {
         let left: i32 = ideal(g) - g.t
         if left > -6 {
-            let meet: Point = spot_near(d.aim_x, d.meet_h, MEET)
-            let r: i32 = 8 + kit.max(left, 0) * 3 / 4
-            let c: u8 = if kit.abs(left) <= 3 { 'G' } else { 'Y' }
-            kit.ring(mut pic, meet.x, meet.y, r + 1, 'k')
-            kit.ring(mut pic, meet.x, meet.y, r, c)
-            if kit.abs(left) <= 4 {
-                kit.ring(mut pic, meet.x, meet.y, r - 1, c)
-                edged_tiny(mut pic, meet.x + 14, meet.y - 5, "HIT", 'G')
+            let meet: Point = spot_near(d.aim_x, 0, MEET)
+            let r: i32 = 12 + kit.max(left, 0)
+            let now: bool = kit.abs(left) <= 4
+            chalk_ring(mut pic, meet.x, meet.y, 12, 5, chalk)
+            chalk_ring(mut pic, meet.x, meet.y, r, r * 2 / 5, if now { kit.tone(kit.GOLD, 6) } else { chalk })
+            if now {
+                chalk_ring(mut pic, meet.x, meet.y, r + 3, (r + 3) * 2 / 5, kit.tone(kit.GOLD, 6))
+                edged_tiny(mut pic, meet.x + 20, meet.y - 4, "HIT", kit.tone(kit.GOLD, 7))
             }
         }
     }
@@ -293,33 +307,40 @@ fn best_shot(g: Game) -> i32 {
     best
 }
 
-/// An arrow in front of the bat that shows where a shot goes.
+/// An arrow drawn in chalk on the earth at the batter's feet: where a shot goes.
 @inline(never) @overflow(wrap)
-fn ground_arrow(mut pic: [u8], shot: i32, c: u8, edge: u8) {
+fn ground_arrow(mut pic: [u8], shot: i32, c: u8) {
     let way: i32 = [0i32, 0, 32, 64, 96, 128, -96, -64, -32][shot.to_u64()]
     let s: i32 = kit.sin(way)
-    let k: i32 = kit.cos(way) * 3 / 4
-    let from_x: i32 = 204 + s * 14 / 256
-    let from_y: i32 = 226 - k * 14 / 256
-    let long: i32 = if shot == PUSH || shot == BLOCK { 24 } else { 44 }
-    let to_x: i32 = 204 + s * long / 256
-    let to_y: i32 = 226 - k * long / 256
-    let back: i32 = long - 11
-    for pass in 0i32..2 {
-        let r: i32 = 2 - pass
-        let ink: u8 = if pass == 0 { edge } else { c }
-        rod(mut pic, from_x, from_y, to_x, to_y, r, r, ink)
-        for side in 0i32..2 {
-            let b: i32 = side * 20 - 10
-            rod(mut pic, 204 + (s * back - k * b) / 256, 226 - (k * back + s * b) / 256, to_x, to_y, r, r, ink)
-        }
+    let k: i32 = kit.cos(way) / 2
+    let long: i32 = if shot == PUSH || shot == BLOCK { 34 } else { 52 }
+    let x: i32 = 190
+    let y: i32 = 238
+    // Short strokes, and two for the head.
+    let at: i32 = 14
+    while at < long - 4 {
+        chalk_line(mut pic, x + s * at / 256, y - k * at / 256, x + s * (at + 6) / 256, y - k * (at + 6) / 256, c)
+        at += 9
     }
+    let tip_x: i32 = x + s * long / 256
+    let tip_y: i32 = y - k * long / 256
+    let back: i32 = long - 13
+    for side in 0i32..2 {
+        let b: i32 = side * 20 - 10
+        chalk_line(mut pic, x + (s * back - kit.cos(way) * b) / 256, y - (k * back + s * b / 2) / 256, tip_x, tip_y, c)
+    }
+}
+
+@inline(never) @overflow(wrap)
+fn chalk_line(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
+    rod(mut pic, x0, y0 + 1, x1, y1 + 1, 1, 1, kit.tone(kit.WOOD, 2))
+    rod(mut pic, x0, y0, x1, y1, 1, 1, c)
 }
 
 /// The direction that is held, and how the last hit was timed.
 @overflow(wrap)
 fn helper_signs(g: Game, mut pic: [u8], time: i32) {
-    if (g.mode == RUN_UP || g.mode == FLIGHT) && g.press_t < 0 && (g.aim != PUSH || g.is_down == 1) { ground_arrow(mut pic, g.aim, if g.aim_up == 1 { 'O' } else { 'Y' }, 'k') }
+    if (g.mode == RUN_UP || g.mode == FLIGHT) && g.press_t < 0 && (g.aim != PUSH || g.is_down == 1) { ground_arrow(mut pic, g.aim, kit.tone(if g.aim_up == 1 { kit.RED } else { kit.GOLD }, 6)) }
     if g.tell_t > 0 && g.tell_t < 50 {
         let up: i32 = (54 - g.tell_t) / 5
         let c: u8 = match g.tell {
@@ -549,29 +570,30 @@ fn plate(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) {
     box(mut pic, x + w - 8, y - 2, 2, 4, 'g')
 }
 
-/// A small map of the ground: where they stand, and where the hit would go.
-@overflow(wrap)
+/// The field chalked on a slate that hangs like the score board: a cross for every man, the ring is the batter.
+@inline(never) @overflow(wrap)
 fn field_map(g: Game, mut pic: [u8], x: i32, y: i32) {
-    kit.disc(mut pic, x, y, 28, 'k')
-    kit.disc(mut pic, x, y, 27, 'z')
-    kit.disc(mut pic, x, y, 25, 'v')
+    plate(mut pic, x - 29, y - 30, 59, 62, kit.tone(kit.WOOD, 3))
+    box(mut pic, x - 26, y - 27, 53, 56, kit.tone(kit.SEA, 1))
+    let chalk: u8 = kit.tone(kit.SAND, 7)
+    for a in 0i32..48 {
+        kit.dot(mut pic, x + kit.cos(a * 16 / 3) * 24 / 256, y + 1 + kit.sin(a * 16 / 3) * 25 / 256, kit.tone(kit.STONE, 5))
+    }
     let bat_y: i32 = y + MIDDLE * 24 / ROPE
     if g.press_t < 0 && (g.mode == RUN_UP || g.mode == FLIGHT) && g.aim != PUSH && g.aim != BLOCK {
         let way: i32 = WAYS[g.aim.to_u64()]
         let far: i32 = rope_at(way) * 24 / ROPE - 1
-        rod(mut pic, x, bat_y, x + kit.sin(way) * far / 256, bat_y - kit.cos(way) * far / 256, 1, 1, if g.aim_up == 1 { 'O' } else { 'Y' })
+        rod(mut pic, x, bat_y, x + kit.sin(way) * far / 256, bat_y - kit.cos(way) * far / 256, 0, 0, kit.tone(if g.aim_up == 1 { kit.RED } else { kit.GOLD }, 6))
     }
-    box(mut pic, x - 1, bat_y - 13, 3, 14, 'S')
-    for i in 1..11 {
+    box(mut pic, x - 1, bat_y - 13, 3, 14, kit.tone(kit.SAND, 3))
+    for i in 2..11 {
         let f: Fielder = g.team[i]
         let at_x: i32 = x + f.home_x * 24 / ROPE
-        let at_y: i32 = kit.max(y - (f.home_z - MIDDLE) * 24 / ROPE, y - 25)
-        if i == 1 { continue }
-        box(mut pic, at_x - 2, at_y - 2, 5, 5, 'k')
-        box(mut pic, at_x - 1, at_y - 1, 3, 3, 'W')
+        let at_y: i32 = kit.max(y - (f.home_z - MIDDLE) * 24 / ROPE, y - 24)
+        kit.line(mut pic, at_x - 2, at_y - 2, at_x + 2, at_y + 2, chalk)
+        kit.line(mut pic, at_x - 2, at_y + 2, at_x + 2, at_y - 2, chalk)
     }
-    box(mut pic, x - 2, bat_y - 1, 5, 5, 'k')
-    box(mut pic, x - 1, bat_y, 3, 3, 'R')
+    kit.ring(mut pic, x, bat_y + 1, 3, kit.tone(kit.GOLD, 6))
 }
 
 /// Whether there is time for one run more.
@@ -649,9 +671,11 @@ fn sign_of(g: Game, mut pic: [u8]) {
 /// The label of a matchbox: the number of the over, and what is needed.
 @inline(never) @overflow(wrap)
 fn over_card(g: Game, mut pic: [u8]) {
-    let away: i32 = if g.head.calm == 1 { 0 } else { kit.max(10 - g.t, 0) * kit.max(10 - g.t, 0) * 2 + (if g.long - g.t < 8 { (8 - g.long + g.t) * (8 - g.long + g.t) * 3 } else { 0 }) }
+    // It drops from above, goes a little too far and comes back, and leaves as it came.
+    let drop: i32 = if g.t < 9 { -(9 - g.t) * (9 - g.t) * 3 } else { if g.t < 17 { (g.t - 9) * (17 - g.t) / 2 } else { 0 } }
+    let away: i32 = if g.head.calm == 1 { 0 } else { drop - (if g.long - g.t < 8 { (8 - g.long + g.t) * (8 - g.long + g.t) * 4 } else { 0 }) }
     let x: i32 = 102
-    let y: i32 = 112 + away
+    let y: i32 = 96 + away
     box(mut pic, x - 2, y - 2, 184, 96, 'k')
     box(mut pic, x, y, 180, 92, 'z')
     box(mut pic, x + 3, y + 3, 174, 86, 'r')
