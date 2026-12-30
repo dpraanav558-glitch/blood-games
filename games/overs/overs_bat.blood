@@ -17,7 +17,7 @@ struct Stance {
     step: i32
 }
 
-pub const TALL: i32 = 100
+pub const TALL: i32 = 110
 const FEET_X: i32 = 142
 const FEET_Y: i32 = 258
 
@@ -100,16 +100,15 @@ fn mix_stance(a: Stance, b: Stance, part: i32) -> Stance {
     }
 }
 
-/// How Imran stands now.
+/// How Imran stands now, `t` steps into his swing when he swings.
 @overflow(wrap)
-fn stance_of(g: Game) -> Stance {
+fn stance_of(g: Game, t: i32) -> Stance {
     let time: i32 = g.head.time.to_i32()
     if g.swing_t > 0 {
         let meet: Point = if g.mode == CLOSE || g.mode == AWAY { spot_near(g.met_x, g.met_h, g.met_z) } else { spot_near(g.d.aim_x, g.d.meet_h, MEET) }
         if g.hit.quality == MISSED { meet = spot_near(g.d.aim_x + 14, g.d.meet_h + 30, MEET) }
         let mid: Stance = at_ball(g.shot, meet.x, meet.y, g.is_loft == 1)
         let end: Stance = after(g.shot, g.is_loft == 1)
-        let t: i32 = g.swing_t
         if t <= SWING { return mix_stance(lifted(), mid, t * t * 256 / (SWING * SWING)) }
         // Fast out of the hit, and then slower.
         let on: i32 = kit.min(t - SWING, 14)
@@ -130,11 +129,12 @@ fn arm_to(x: i32, y: i32, long: i32) -> Point {
     Point { x: to - bend, y: to + bend }
 }
 
-/// Paints Imran and his bat. The answer is where his bones are.
+/// Paints Imran and his bat, three quarters from behind: he looks up the pitch at the bowler.
 @inline(never) @overflow(wrap)
 fn paint_imran(g: Game, mut pic: [u8]) {
-    let s: Stance = stance_of(g)
+    let s: Stance = stance_of(g, g.swing_t)
     let x: i32 = FEET_X + s.step
+    let time: i32 = g.head.time.to_i32()
     let bare: kit.Bones = kit.bones(x, FEET_Y, TALL, s.body, 1)
     let arm: i32 = TALL * 17 / 100
     let top_y: i32 = bare.neck_y + TALL * 4 / 100
@@ -142,26 +142,149 @@ fn paint_imran(g: Game, mut pic: [u8]) {
     let ux: i32 = kit.sin(s.bat)
     let uy: i32 = kit.cos(s.bat)
     let far: Point = arm_to(s.grip_x, s.grip_y, arm)
-    let near: Point = arm_to(s.grip_x + ux * 6 / 256, s.grip_y + uy * 6 / 256, arm)
+    let near: Point = arm_to(s.grip_x + ux * 7 / 256, s.grip_y + uy * 7 / 256, arm)
     let p: kit.Pose = s.body
     p.far_arm = far.x
     p.far_hand = far.y
     p.near_arm = near.x
     p.near_hand = near.y
-    long_shadow(mut pic, x + 4, FEET_Y, 34, 92)
+    let b: kit.Bones = kit.bones(x, FEET_Y, TALL, p, 1)
+    long_shadow(mut pic, x + 4, FEET_Y, 36, 96)
     let grip_x: i32 = bare.neck_x + s.grip_x
     let grip_y: i32 = top_y + s.grip_y
     let turn: i32 = s.bat & 255
     // Over the shoulder the bat is behind him.
     let is_behind: bool = turn > 124 && turn < 232
+    // The line that the blade draws through the air.
+    if g.swing_t > 1 && g.swing_t < SWING + 8 {
+        let was: Stance = stance_of(g, g.swing_t - 2)
+        let by: i32 = s.bat - was.bat
+        if kit.abs(by) > 8 {
+            let wide: i32 = kit.clamp(by * 2, -110, 110)
+            for i in 0i32..28 {
+                let a: i32 = s.bat - wide * i / 28
+                for r in [46i32, 40, 33] {
+                    if i < 34 - r / 2 || (i & 1) == 0 { box(mut pic, grip_x + kit.sin(a) * r / 256, grip_y + kit.cos(a) * r / 256, 2, if i < 14 { 2 } else { 1 }, kit.tone(kit.SAND, 7)) }
+                }
+            }
+        }
+    }
     if is_behind { bat(mut pic, grip_x, grip_y, s.bat) }
-    let b: kit.Bones = body(mut pic, x, FEET_Y, TALL, imran(), p, 1, AWAY_FROM, kit.CALM, kit.RED, 1)
+    batter(mut pic, b, time, g.swing_t)
     if !is_behind { bat(mut pic, grip_x, grip_y, s.bat) }
-    // The hands lie over the handle.
-    kit.disc(mut pic, b.far_hand_x, b.far_hand_y, 4, 'k')
-    kit.ball(mut pic, b.far_hand_x, b.far_hand_y, 3, kit.SKIN, 3)
-    kit.disc(mut pic, b.near_hand_x, b.near_hand_y, 4, 'k')
-    kit.ball(mut pic, b.near_hand_x, b.near_hand_y, 3, kit.SKIN, 4)
+    glove(mut pic, b.far_hand_x, b.far_hand_y, ux, uy)
+    glove(mut pic, b.near_hand_x, b.near_hand_y, ux, uy)
+}
+
+/// A batting glove around the handle: a padded back, the fingers side by side, a red strap at the wrist.
+@inline(never) @overflow(wrap)
+fn glove(mut pic: [u8], x: i32, y: i32, ux: i32, uy: i32) {
+    kit.disc(mut pic, x, y, 6, 'k')
+    kit.disc(mut pic, x, y, 5, kit.tone(kit.STONE, 6))
+    for i in -1i32..2 {
+        let ax: i32 = x + ux * i * 3 / 256
+        let ay: i32 = y + uy * i * 3 / 256
+        rod(mut pic, ax, ay, ax + uy * 5 / 256, ay - ux * 5 / 256, 1, 1, 'k')
+        rod(mut pic, ax, ay, ax + uy * 4 / 256, ay - ux * 4 / 256, 0, 0, kit.tone(kit.STONE, 7))
+    }
+    rod(mut pic, x - uy * 4 / 256 - ux * 3 / 256, y + ux * 4 / 256 - uy * 3 / 256, x - uy * 4 / 256 + ux * 3 / 256, y + ux * 4 / 256 + uy * 3 / 256, 1, 1, kit.tone(kit.RED, 4))
+}
+
+/// Imran himself: legs, the one pad of the mill lane, the back of a white shirt with its number, and his head.
+@inline(never) @overflow(wrap)
+fn batter(mut pic: [u8], b: kit.Bones, time: i32, swing: i32) {
+    let shirt: i32 = kit.STONE
+    let chest_y: i32 = b.neck_y + 7
+    for pass in 0i32..2 {
+        let e: i32 = 1 - pass
+        let is_edge: bool = pass == 0
+        // The far arm, mostly hidden.
+        limb_of(mut pic, b.neck_x + 5, chest_y, b.far_elbow_x, b.far_elbow_y, 5 + e, 4 + e, shirt, 5, is_edge)
+        limb_of(mut pic, b.far_elbow_x, b.far_elbow_y, b.far_hand_x, b.far_hand_y, 3 + e, 3 + e, kit.SKIN, 3, is_edge)
+        for side in 0i32..2 {
+            let kx: i32 = if side == 0 { b.far_knee_x } else { b.near_knee_x }
+            let ky: i32 = if side == 0 { b.far_knee_y } else { b.near_knee_y }
+            let fx: i32 = if side == 0 { b.far_foot_x } else { b.near_foot_x }
+            let fy: i32 = if side == 0 { b.far_foot_y } else { b.near_foot_y }
+            let hx: i32 = b.hip_x + (if side == 0 { 3 } else { -3 })
+            limb_of(mut pic, hx, b.hip_y, kx, ky, 7 + e, 5 + e, shirt, 5 + side, is_edge)
+            limb_of(mut pic, kx, ky, fx, fy - 5, 5 + e, 3 + e, shirt, 5 + side, is_edge)
+            // A shoe with its heel to us, a sole and a stripe.
+            limb_of(mut pic, fx - 1, fy - 3, fx + 7, fy - 3, 3 + e, 2 + e, shirt, 6, is_edge)
+            if !is_edge {
+                box(mut pic, fx - 4, fy - 1, 14, 2, kit.tone(kit.WOOD, 3))
+                box(mut pic, fx - 2, fy - 4, 6, 1, kit.tone(kit.RED, 4))
+                rod(mut pic, kx - 2, ky - 2, kx + 3, ky + 3, 0, 0, kit.tone(shirt, 4))
+            }
+            if side == 0 { pad_on(mut pic, b.hip_x, b.hip_y, kx, ky, fx, fy, TALL, 1, is_edge) }
+        }
+        // The back of the shirt, broad at the shoulders.
+        let back: [i32; 12] = [
+            b.neck_x - 7 - e, b.neck_y + 1 - e, b.neck_x + 6 + e, b.neck_y + 1 - e, b.neck_x + 12 + e, b.neck_y + 9
+            b.hip_x + 9 + e, b.hip_y + 3 + e, b.hip_x - 9 - e, b.hip_y + 3 + e, b.neck_x - 14 - e, b.neck_y + 10,
+        ]
+        kit.shape_of(mut pic, back, if is_edge { 'k' } else { kit.tone(shirt, 6) })
+    }
+    // The side away from the sun, the light on the near shoulder, and folds that follow the turn.
+    let turned: i32 = kit.clamp(swing, 0, 8)
+    kit.shape_of(mut pic, [b.neck_x + 5, b.neck_y + 4, b.neck_x + 11, b.neck_y + 9, b.hip_x + 8, b.hip_y + 2, b.hip_x + 2, b.hip_y + 2], kit.tone(shirt, 5))
+    rod(mut pic, b.neck_x - 11, b.neck_y + 9, b.neck_x - 4, b.neck_y + 3, 1, 1, kit.tone(shirt, 7))
+    rod(mut pic, b.neck_x - 12, b.neck_y + 11, b.hip_x - 8, b.hip_y - 2, 0, 0, kit.tone(kit.GOLD, 6))
+    kit.line(mut pic, b.hip_x - 8, b.hip_y - 8 - turned, b.hip_x + 3, b.hip_y - 4, kit.tone(shirt, 4))
+    kit.line(mut pic, b.hip_x - 6, b.hip_y - 3, b.hip_x + 7, b.hip_y - 10 - turned, kit.tone(shirt, 4))
+    kit.line(mut pic, b.neck_x - 9, b.neck_y + 14, b.neck_x + 2 + turned, b.neck_y + 19, kit.tone(shirt, 5))
+    box(mut pic, b.hip_x - 9, b.hip_y + 1, 19, 2, kit.tone(kit.RED, 3))
+    // His number, sewn on by hand.
+    let nx: i32 = (b.neck_x + b.hip_x * 3) / 4 - 7
+    let ny: i32 = (b.neck_y + b.hip_y * 2) / 3 + 1
+    box(mut pic, nx - 1, ny - 1, 13, 13, kit.tone(kit.RED, 2))
+    box(mut pic, nx, ny, 11, 11, kit.tone(kit.RED, 4))
+    kit.tiny(mut pic, nx + 3, ny + 2, "7", kit.tone(kit.SAND, 7))
+    // Neck and collar.
+    let x: i32 = b.head_x
+    let y: i32 = b.head_y
+    let r: i32 = b.head_r + 1
+    limb_of(mut pic, b.neck_x, b.neck_y + 2, x, y + r / 2, 4, 4, kit.SKIN, 3, false)
+    rod(mut pic, b.neck_x - 6, b.neck_y + 1, b.neck_x, b.neck_y + 4, 1, 1, kit.tone(shirt, 7))
+    rod(mut pic, b.neck_x, b.neck_y + 4, b.neck_x + 6, b.neck_y, 1, 1, kit.tone(shirt, 7))
+    // The head: hair with the light on it, then the cheek, the jaw and an ear.
+    kit.disc(mut pic, x, y, r + 1, 'k')
+    kit.disc(mut pic, x, y, r, kit.tone(kit.NIGHT, 1))
+    let face: [i32; 14] = [x + r / 4, y - r / 5, x + r - 1, y - r / 4, x + r + 2, y + r / 4, x + r - 1, y + r / 3, x + r - 2, y + r * 3 / 4, x + r / 3, y + r + 1, x, y + r / 2]
+    kit.shape_of(mut pic, face, kit.tone(kit.SKIN, 4))
+    kit.line(mut pic, x + r - 2, y + r * 3 / 4, x + r / 3, y + r + 1, kit.tone(kit.SKIN, 1))
+    kit.line(mut pic, x + r / 3, y + r + 1, x, y + r / 2, kit.tone(kit.SKIN, 2))
+    box(mut pic, x + r - 4, y, 3, 1, kit.tone(kit.NIGHT, 0))
+    box(mut pic, x + r - 3, y + 2, 2, 2, 'k')
+    kit.dot(mut pic, x + r - 2, y + r / 2 + 2, kit.tone(kit.SKIN, 1))
+    kit.disc(mut pic, x + 1, y + r / 4, 3, kit.tone(kit.SKIN, 1))
+    kit.disc(mut pic, x + 1, y + r / 4, 2, kit.tone(kit.SKIN, 5))
+    kit.dot(mut pic, x + 1, y + r / 4, kit.tone(kit.SKIN, 2))
+    for i in 0i32..3 {
+        rod(mut pic, x - r + 3 + i * 3, y - r / 2 - i, x - r / 3 + i * 4, y - r + 2, 0, 0, kit.tone(kit.NIGHT, 4 - i / 2))
+        kit.line(mut pic, x - r + 2 + i * 3, y + r / 4 + i, x - r + 5 + i * 3, y + r / 2 + i, kit.tone(kit.NIGHT, 3))
+    }
+    // The red band of the mill lane, knotted behind, with its two loose ends.
+    rod(mut pic, x - r + 1, y - r / 8, x, y - r / 3, 2, 2, kit.tone(kit.RED, 4))
+    rod(mut pic, x, y - r / 3, x + r - 1, y - r / 2, 2, 2, kit.tone(kit.RED, 4))
+    kit.line(mut pic, x - r + 2, y - r / 8 - 2, x, y - r / 3 - 2, kit.tone(kit.RED, 6))
+    let flap: i32 = kit.sin(time * 6) / 80 + kit.min(swing, 8) / 2
+    for i in 0i32..2 {
+        let ex: i32 = x - r - 8 - i * 2 - flap
+        let ey: i32 = y + 1 + i * 8 - flap * (1 - i)
+        rod(mut pic, x - r, y - r / 8, ex, ey, 2, 1, 'k')
+        rod(mut pic, x - r, y - r / 8, ex, ey, 1, 0, kit.tone(kit.RED, 4 - i))
+    }
+    kit.disc(mut pic, x - r + 1, y - r / 8, 2, kit.tone(kit.RED, 3))
+    // The near arm, with a short sleeve.
+    for pass in 0i32..2 {
+        let e: i32 = 1 - pass
+        let is_edge: bool = pass == 0
+        let sx: i32 = b.neck_x - 9
+        limb_of(mut pic, b.near_elbow_x, b.near_elbow_y, b.near_hand_x, b.near_hand_y, 4 + e, 3 + e, kit.SKIN, 4, is_edge)
+        limb_of(mut pic, sx, chest_y + 1, b.near_elbow_x, b.near_elbow_y, 4 + e, 4 + e, kit.SKIN, 4, is_edge)
+        limb_of(mut pic, sx, chest_y + 1, (sx + b.near_elbow_x * 2) / 3, (chest_y + b.near_elbow_y * 2) / 3, 6 + e, 5 + e, shirt, 7, is_edge)
+    }
 }
 
 /// A bat, held at (`x`, `y`), that points where `turn` says.
@@ -192,6 +315,8 @@ pub fn bat(mut pic: [u8], x: i32, y: i32, turn: i32) {
         let at: i32 = 34 + i * 3
         kit.line(mut pic, x + (ux * at - uy * 3) / 256, y + (uy * at + ux * 3) / 256, x + (ux * at + uy * 3) / 256, y + (uy * at - ux * 3) / 256, kit.tone(kit.RED, 4))
     }
+    rod(mut pic, x + ux * 22 / 256, y + uy * 22 / 256, x + ux * 28 / 256, y + uy * 28 / 256, 2, 2, kit.tone(kit.SEA, 3))
+    rod(mut pic, x + ux * 24 / 256, y + uy * 24 / 256, x + ux * 26 / 256, y + uy * 26 / 256, 1, 1, kit.tone(kit.SAND, 7))
     rod(mut pic, x - ux * 5 / 256, y - uy * 5 / 256, x + ux * 13 / 256, y + uy * 13 / 256, 2, 2, 'k')
     tube(mut pic, x - ux * 4 / 256, y - uy * 4 / 256, x + ux * 12 / 256, y + uy * 12 / 256, 1, 1, kit.RED, 4)
 }
