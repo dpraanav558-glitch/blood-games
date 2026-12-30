@@ -6,14 +6,14 @@ namespace pins
 
 const FAR: i32 = 99_999
 
-fn look(map: [i32], at: i32) -> i32 { map[at.to_u64()] }
+@overflow(wrap) fn look(map: [i32], at: i32) -> i32 { map[at.to_u64()] }
 
 /// How a way is chosen. Careful ones keep off scissors and magnets.
 const MOODS: i32 = 4
 
 /// Marks every square that is closed now, also the ones of all pins.
-fn close(g: Game, is_careful: bool, mut shut: [i32]) {
-    for at in 0..345 {
+@inline(never) @overflow(wrap) fn close(g: Game, is_careful: bool, mut shut: [i32]) {
+    for at in 0..285 {
         let what: u8 = g.ground[at]
         let is_shut: bool = g.thread[at] != 0 || what == NOTE || what == RULER || what == MAGNET_BODY
             || (is_careful && (what == RAIL || what == BEAM))
@@ -29,7 +29,7 @@ fn close(g: Game, is_careful: bool, mut shut: [i32]) {
 }
 
 /// What each square costs. The space around the pins that come later should stay free.
-fn price(g: Game, shut: [i32], from_stop: i32, mood: i32, mut cost: [i32]) {
+@inline(never) @overflow(wrap) fn price(g: Game, shut: [i32], from_stop: i32, mood: i32, mut cost: [i32]) {
     let near_pin: i32 = [4i32, 9, 0, 3][mood.to_u64()]
     let near_wall: i32 = [1i32, 0, 0, 3][mood.to_u64()]
     for at in 0i32..CELLS {
@@ -37,7 +37,7 @@ fn price(g: Game, shut: [i32], from_stop: i32, mood: i32, mut cost: [i32]) {
         let sum: i32 = 4 + (if what == RAIL || what == BEAM { 16 } else { if what == STICKY { 2 } else { 0 } })
         if near_wall > 0 {
             for way in 0i32..4 {
-                let next: i32 = beside(at, way)
+                let next: i32 = g.on(at, way)
                 if next < 0 || look(shut, next) == 1 { sum += near_wall }
             }
         }
@@ -59,17 +59,10 @@ fn price(g: Game, shut: [i32], from_stop: i32, mood: i32, mut cost: [i32]) {
     }
 }
 
-/// The other end of a hole, or -1.
-fn other_hole(g: Game, at: i32) -> i32 {
-    if g.hole_a < 0 { return NOBODY }
-    if at == g.hole_a { g.hole_b } else { if at == g.hole_b { g.hole_a } else { NOBODY } }
-}
-
-/// The cheapest way from one square to another. `before` says for each square where one comes from. A square that is
-/// reached through a hole has the square in front of the hole there.
-fn find(g: Game, shut: [i32], cost: [i32], from: i32, goal: i32, mut before: [i32]) -> bool {
-    let far: [i32; 345] = [99_999; 345]
-    let is_waiting: [i32; 345] = [0; 345]
+/// The cheapest way from one square to another. `before` says for each square where one comes from.
+@inline(never) @overflow(wrap) fn find(g: Game, shut: [i32], cost: [i32], from: i32, goal: i32, mut before: [i32]) -> bool {
+    let far: [i32; 285] = [99_999; 285]
+    let is_waiting: [i32; 285] = [0; 285]
     let queue: [i32; 512] = [0; 512]
     let first: i32 = 0
     let last: i32 = 1
@@ -82,10 +75,8 @@ fn find(g: Game, shut: [i32], cost: [i32], from: i32, goal: i32, mut before: [i3
         // Nothing cheaper can come from here.
         if look(far, at) < look(far, goal) && at != goal {
             for way in 0i32..4 {
-                let next: i32 = beside(at, way)
+                let next: i32 = g.on(at, way)
                 if next >= 0 && look(shut, next) == 0 {
-                    let out: i32 = other_hole(g, next)
-                    if out >= 0 && look(shut, out) == 0 { next = out }
                     let sum: i32 = look(far, at) + look(cost, next)
                     if sum < look(far, next) {
                         far[next.to_u64()] = sum
@@ -105,10 +96,10 @@ fn find(g: Game, shut: [i32], cost: [i32], from: i32, goal: i32, mut before: [i3
 
 /// The whole way from a square over all stops from `stop` on, square after square, into `whole`. The answer is its length,
 /// or 0 when there is none.
-fn whole_way(g: Game, start: i32, stop: i32, mood: i32, is_careful: bool, mut whole: [i32]) -> i32 {
-    let shut: [i32; 345] = [0; 345]
-    let cost: [i32; 345] = [0; 345]
-    let before: [i32; 345] = [0; 345]
+@inline(never) @overflow(wrap) fn whole_way(g: Game, start: i32, stop: i32, mood: i32, is_careful: bool, mut whole: [i32]) -> i32 {
+    let shut: [i32; 285] = [0; 285]
+    let cost: [i32; 285] = [0; 285]
+    let before: [i32; 285] = [0; 285]
     close(g, is_careful, mut shut)
     let from: i32 = start
     let long: i32 = 0
@@ -121,16 +112,10 @@ fn whole_way(g: Game, start: i32, stop: i32, mood: i32, is_careful: bool, mut wh
         // From the goal back to the start, and then turned around.
         let first: i32 = long
         let at: i32 = goal
-        while at != from && long < 340 {
+        while at != from && long < 280 {
             whole[long.to_u64()] = at
             long += 1
             shut[at.to_u64()] = 1
-            let out: i32 = other_hole(g, at)
-            if out >= 0 && at != goal && look(shut, out) == 0 {
-                whole[long.to_u64()] = out
-                long += 1
-                shut[out.to_u64()] = 1
-            }
             if g.plan.second == 1 { shut[mirror(at).to_u64()] = 1 }
             at = look(before, at)
         }
@@ -148,10 +133,10 @@ fn whole_way(g: Game, start: i32, stop: i32, mood: i32, is_careful: bool, mut wh
 }
 
 /// Whether the next stop can still be reached at all.
-fn can_go_on(g: Game) -> bool {
-    let shut: [i32; 345] = [0; 345]
-    let cost: [i32; 345] = [1; 345]
-    let before: [i32; 345] = [0; 345]
+@inline(never) @overflow(wrap) fn can_go_on(g: Game) -> bool {
+    let shut: [i32; 285] = [0; 285]
+    let cost: [i32; 285] = [1; 285]
+    let before: [i32; 285] = [0; 285]
     close(g, false, mut shut)
     let goal: i32 = g.pin(g.next).at
     shut[goal.to_u64()] = 0
@@ -160,9 +145,9 @@ fn can_go_on(g: Game) -> bool {
 }
 
 /// Where a loose pin lands: near the lower edge, and where the needle can still get to it.
-fn landing(g: Game, at: i32) -> i32 {
-    let shut: [i32; 345] = [0; 345]
-    let cost: [i32; 345] = [1; 345]
+@inline(never) @overflow(wrap) fn landing(g: Game, at: i32) -> i32 {
+    let shut: [i32; 285] = [0; 285]
+    let cost: [i32; 285] = [1; 285]
     close(g, true, mut shut)
     for step in 0i32..46 {
         // First straight below, then further and further to the sides.
@@ -171,7 +156,7 @@ fn landing(g: Game, at: i32) -> i32 {
         let row: i32 = ROWS - 1 - (step & 1)
         let to: i32 = row * COLS + col
         if col >= 1 && col < COLS - 1 && row > at / COLS && look(shut, to) == 0 && g.lies(to) == FREE && to != g.to {
-            let before: [i32; 345] = [0; 345]
+            let before: [i32; 285] = [0; 285]
             if find(g, shut, cost, g.to, to, mut before) { return to }
         }
     }

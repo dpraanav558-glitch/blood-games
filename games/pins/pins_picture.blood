@@ -1,0 +1,114 @@
+// The things that vanished, painted in colour in any size: big when the thread is pulled tight, and small wherever they
+// turn up again.
+
+namespace pins
+
+@overflow(wrap) fn dye_hue(d: i32) -> i32 { (DYES.byte((d * 2 % 72).to_u64()) - '0').to_i32() }
+
+/// A place of a drawing in 1/16 of a square of the board. The corners lie in the middle of a square, where the pins are.
+@inline(never) @overflow(wrap) fn fine(d: i32, c: (i32, i32)) -> (i32, i32) {
+    for i in 0..corners_of(d) {
+        let raw: (i32, i32) = spot(CORNERS[d.to_u64()], i * 2)
+        if raw.0 == c.0 && raw.1 == c.1 { return ((c.0 * 4 + 2) / 5 * 16, c.1 * 16) }
+    }
+    (c.0 * 64 / 5, c.1 * 16)
+}
+
+/// Paints a thing. (`x`, `y`) is the middle of the first square of its sheet, `size` how many dots a square has, and `way`
+/// is -1 for a mirrored one.
+@inline(never) @overflow(wrap) fn thing(mut pic: [u8], x: i32, y: i32, d: i32, size: i32, way: i32) {
+    let count: i32 = corners_of(d)
+    let hue: i32 = dye_hue(d)
+    let at: [i32; 20] = [0; 20]
+    let inner: [i32; 20] = [0; 20]
+    let sum_x: i32 = 0
+    let sum_y: i32 = 0
+    for i in 0..count {
+        let c: (i32, i32) = corner(d, i)
+        at[(i * 2).to_u64()] = x + way * c.0 * size
+        at[(i * 2 + 1).to_u64()] = y + c.1 * size
+        sum_x += c.0
+        sum_y += c.1
+    }
+    let mid_x: i32 = x + way * sum_x * size / count
+    let mid_y: i32 = y + sum_y * size / count
+    for i in 0..count {
+        let k: u64 = (i * 2).to_u64()
+        inner[k] = mid_x + (at[k] - mid_x) * 7 / 8 - size / 4
+        inner[k + 1] = mid_y + (at[k + 1] - mid_y) * 7 / 8 - size / 4
+    }
+    let many: u64 = (count * 2).to_u64()
+    let edge: i32 = size / 8
+    // The dark edge, the side in the shade, and the side in the light.
+    for i in 0..count {
+        let a: u64 = (i * 2).to_u64()
+        let b: u64 = ((i + 1) % count * 2).to_u64()
+        kit.rod(mut pic, at[a], at[a + 1], at[b], at[b + 1], 1 + edge, 1 + edge, kit.tone(hue, 0))
+    }
+    // The star is a lantern: its middle is open, and there is light in it.
+    if d == 9 { kit.disc(mut pic, mid_x, mid_y, size * 7 / 2, kit.tone(kit.GOLD, 7)) }
+    kit.shape_of(mut pic, at[0..many], kit.tone(hue, 3))
+    kit.shape_of(mut pic, inner[0..many], kit.tone(hue, 4))
+    if size > 7 { hatching(mut pic, x, y, size, way, hue) }
+    details(mut pic, x, y, d, size, way, kit.tone(hue, 1), kit.tone(hue, 6))
+}
+
+/// Short strokes of light over the upper left half, as with a dry brush.
+@inline(never) @overflow(wrap) fn hatching(mut pic: [u8], x: i32, y: i32, size: i32, way: i32, hue: i32) {
+    let from: i32 = if way > 0 { x } else { x - 16 * size }
+    let mid: u8 = kit.tone(hue, 4)
+    for row in 0..13 * size {
+        for col in 0..17 * size {
+            if (col + row) % 7 < 2 && (col / 3 + row * 2) % 5 != 0 && col + row < 15 * size {
+                let px: i32 = from + col
+                let py: i32 = y + row
+                if kit.look(pic, px, py) == mid { kit.dot(mut pic, px, py, kit.tone(hue, 5)) }
+            }
+        }
+    }
+}
+
+/// The strokes inside a drawing: lines, rings and spots.
+@inline(never) @overflow(wrap) fn details(mut pic: [u8], x: i32, y: i32, d: i32, size: i32, way: i32, dark: u8, light: u8) {
+    let text: str = LINES[d.to_u64()]
+    let long: i32 = text.len().to_i32()
+    let r: i32 = size / 10
+    let at: i32 = 0
+    while at + 1 < long {
+        let first: u8 = text.byte(at.to_u64())
+        if first >= '0' && first <= '9' && at + 2 < long {
+            let c: (i32, i32) = fine(d, spot(text, at + 1))
+            let px: i32 = x + way * c.0 * size / 16
+            let py: i32 = y + c.1 * size / 16
+            let wide: i32 = (first - '0').to_i32() * size - size / 4
+            kit.disc(mut pic, px, py, wide, dark)
+            if wide > 3 {
+                kit.disc(mut pic, px, py, wide - 1 - r, light)
+                kit.disc(mut pic, px, py, wide / 3, dark)
+            }
+            at += 3
+        } else {
+            let old: (i32, i32) = fine(d, spot(text, at))
+            at += 2
+            if at + 1 >= long || text.byte(at.to_u64()) == ' ' { kit.disc(mut pic, x + way * old.0 * size / 16, y + old.1 * size / 16, kit.max(size / 6, 1), dark) }
+            while at + 1 < long && text.byte(at.to_u64()) != ' ' {
+                let next: (i32, i32) = fine(d, spot(text, at))
+                let x0: i32 = x + way * old.0 * size / 16
+                let y0: i32 = y + old.1 * size / 16
+                let x1: i32 = x + way * next.0 * size / 16
+                let y1: i32 = y + next.1 * size / 16
+                if size > 7 { kit.line(mut pic, x0 + 2, y0 + 2, x1 + 2, y1 + 2, light) }
+                if r > 0 { kit.rod(mut pic, x0, y0, x1, y1, r, r, dark) } else { kit.line(mut pic, x0, y0, x1, y1, dark) }
+                old = next
+                at += 2
+            }
+        }
+        // Over the gap.
+        if at < long && text.byte(at.to_u64()) == ' ' { at += 1 }
+    }
+}
+
+/// How the thing of a small picture gets into a box: its size for a sheet of 17 by 13 squares.
+@inline(never) @overflow(wrap) fn small_thing(mut pic: [u8], x: i32, y: i32, d: i32, size: i32) {
+    thing(mut pic, x - 8 * size, y - 6 * size, d, size, 1)
+}

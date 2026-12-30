@@ -5,7 +5,7 @@ namespace pins
 
 const TRIES: i32 = 60
 
-fn make_board(mut g: Game) {
+@overflow(wrap) fn make_board(mut g: Game) {
     g.drawing = drawing_of(g.level, g.shift)
     for try in 0i32..TRIES {
         if is_made(mut g, try) { return }
@@ -20,12 +20,13 @@ fn make_board(mut g: Game) {
 }
 
 /// The first tries want everything of the plan. Later ones are content with fewer notes.
-fn is_made(mut g: Game, try: i32) -> bool {
+@inline(never) @overflow(wrap) fn is_made(mut g: Game, try: i32) -> bool {
     clear_board(mut g)
-    if !place_pins(mut g, g.plan.holes == 1 && try < 40) { return false }
+    if !place_pins(mut g, g.plan.wall == 1 && try < 40) { return false }
+    if g.plan.edge == 1 && !place_edge(mut g, try) { return false }
+    if g.plan.behind == 1 { g.gate = g.head.between(1, ROWS - 4) }
     if g.plan.spools == 1 && !place_spool(mut g) { return false }
     number_pins(mut g)
-    if g.plan.holes == 1 && !place_holes(mut g) { return false }
     for i in 0..g.plan.scissors { if !place_scissors(mut g, i) { return false } }
     for i in 0..g.plan.magnets { if !place_magnet(mut g, i) { return false } }
     for i in 0..g.plan.sliding { if !place_rail(mut g) && i == 0 { return false } }
@@ -43,7 +44,7 @@ fn is_made(mut g: Game, try: i32) -> bool {
     measure(mut g)
 }
 
-fn clear_board(mut g: Game) {
+@inline(never) @overflow(wrap) fn clear_board(mut g: Game) {
     for c in mut g.ground { c = FREE }
     for c in mut g.thread { c = 0 }
     for c in mut g.way { c = 0 }
@@ -57,19 +58,17 @@ fn clear_board(mut g: Game) {
     g.stops = 0
     g.all_pins = 0
     g.next = 1
-    g.hole_a = NOBODY
-    g.hole_b = NOBODY
+    g.gate = NOBODY
     g.ruler = NOBODY
     g.long = 0
-    g.jumped = 999
     g.touched_ago = 999
     g.par = 0
 }
 
 /// Whether there is a good way over the whole board. If so, the needle gets ready on the first pin.
-fn measure(mut g: Game) -> bool {
+@inline(never) @overflow(wrap) fn measure(mut g: Game) -> bool {
     let start: i32 = g.pins[0].at
-    let whole: [i32; 345] = [0; 345]
+    let whole: [i32; 285] = [0; 285]
     let best: i32 = 0
     for mood in 0i32..MOODS {
         let long: i32 = whole_way(g, start, 1, mood, true, mut whole)
@@ -87,8 +86,9 @@ fn measure(mut g: Game) -> bool {
     true
 }
 
-/// The corners of the drawing. With `is_split` a ruler stands between the first and the last pins.
-fn place_pins(mut g: Game, is_split: bool) -> bool {
+/// The corners of the drawing. With `is_split` a ruler stands between the first and the last pins, and one
+/// has to go behind the board.
+@inline(never) @overflow(wrap) fn place_pins(mut g: Game, is_split: bool) -> bool {
     let d: i32 = g.drawing
     let corners: i32 = corners_of(d)
     let is_double: bool = g.plan.second == 1
@@ -122,6 +122,9 @@ fn place_pins(mut g: Game, is_split: bool) -> bool {
         let at: i32 = places[((i + first) % count).to_u64()]
         g.pins[i.to_u64()] = Pin { at, home: at, ..no_pin() }
     }
+    g.is_flipped = if is_flipped { 1 } else { 0 }
+    g.off_x = if is_flipped { if is_double { COLS - 1 - dx } else { low.0 + high.0 + dx } } else { dx }
+    g.off_y = dy
     g.stops = count
     g.all_pins = count
     true
@@ -129,7 +132,7 @@ fn place_pins(mut g: Game, is_split: bool) -> bool {
 
 /// Looks for a column without pins that leaves the first ones on one side and the others on the other. The answer is the
 /// pin to begin with, or -1.
-fn split(mut g: Game, places: [i32], count: i32) -> i32 {
+@inline(never) @overflow(wrap) fn split(mut g: Game, places: [i32], count: i32) -> i32 {
     for _ in 0..12 {
         let col: i32 = g.head.between(5, COLS - 6)
         let changes: i32 = 0
@@ -154,8 +157,10 @@ fn split(mut g: Game, places: [i32], count: i32) -> i32 {
 }
 
 /// Whether nothing lies on a square, and no pin is nearer than `room` squares to it.
-fn is_bare(g: Game, at: i32, room: i32) -> bool {
+@inline(never) @overflow(wrap) fn is_bare(g: Game, at: i32, room: i32) -> bool {
     if at < 0 || g.lies(at) != FREE { return false }
+    // The lifted sides stay free.
+    if g.gate >= 0 && at / COLS >= g.gate && at / COLS < g.gate + 3 && (at % COLS < 2 || at % COLS > COLS - 3) { return false }
     for i in 0..g.all_pins {
         let p: Pin = g.pin(i)
         for k in p.rail_low..p.rail_high + 1 {
@@ -169,7 +174,7 @@ fn is_bare(g: Game, at: i32, room: i32) -> bool {
 }
 
 /// A square between two pins that follow each other, a little to the side: there everybody comes by.
-fn between_pins(mut g: Game, off: i32) -> i32 {
+@inline(never) @overflow(wrap) fn between_pins(mut g: Game, off: i32) -> i32 {
     let i: i32 = g.head.below(g.stops - 1)
     let a: i32 = g.pin(i).at
     let b: i32 = g.pin(i + 1).at
@@ -181,7 +186,7 @@ fn between_pins(mut g: Game, off: i32) -> i32 {
 }
 
 /// The spool stands somewhere between the pins of the first thread and those of the second one.
-fn place_spool(mut g: Game) -> bool {
+@inline(never) @overflow(wrap) fn place_spool(mut g: Game) -> bool {
     let middle: i32 = g.stops / 2
     for _ in 0..40 {
         let at: i32 = g.head.between(2, ROWS - 3) * COLS + g.head.between(2, COLS - 3)
@@ -202,7 +207,7 @@ fn place_spool(mut g: Game) -> bool {
 }
 
 /// The numbers begin again after a spool, and with BACKWARDS they go down.
-fn number_pins(mut g: Game) {
+@inline(never) @overflow(wrap) fn number_pins(mut g: Game) {
     let middle: i32 = g.stops
     for i in 0..g.stops { if g.pin(i).kind == SPOOL { middle = i } }
     for i in 0..g.stops {
@@ -212,34 +217,43 @@ fn number_pins(mut g: Game) {
     }
 }
 
-/// Two holes, on both sides of the ruler when there is one.
-fn place_holes(mut g: Game) -> bool {
-    for _ in 0..60 {
-        let a: i32 = g.head.between(1, ROWS - 2) * COLS + g.head.between(1, COLS - 2)
-        let b: i32 = g.head.between(1, ROWS - 2) * COLS + g.head.between(1, COLS - 2)
-        let is_apart: bool = if g.ruler >= 0 { (a % COLS < g.ruler) != (b % COLS < g.ruler) } else { kit.abs(a % COLS - b % COLS) > 8 }
-        if is_apart && is_bare(g, a, 2) && is_bare(g, b, 2) && has_air(g, a) && has_air(g, b) {
-            g.hole_a = a
-            g.hole_b = b
-            g.ground[a.to_u64()] = HOLE
-            g.ground[b.to_u64()] = HOLE
-            return true
+/// The column of the pin on the frame. It is nearly always the same one: right below the name of the board.
+const EDGE_COL: i32 = 13
+
+/// Puts a pin on the upper frame, where it makes the way as little longer as possible.
+@inline(never) @overflow(wrap) fn place_edge(mut g: Game, try: i32) -> bool {
+    let at: i32 = if try < 24 { EDGE_COL } else { g.head.between(2, COLS - 3) }
+    if !is_bare(g, at, 1) || g.lies(at + COLS) != FREE { return false }
+    let best: i32 = 0
+    let least: i32 = FAR
+    for i in 1..g.stops + 1 {
+        let a: i32 = g.pin(i - 1).at
+        let more: i32 = steps_between(g, a, at)
+        if i < g.stops { more += steps_between(g, at, g.pin(i).at) - steps_between(g, a, g.pin(i).at) }
+        if more < least {
+            least = more
+            best = i
         }
     }
-    false
-}
-
-/// Whether all four neighbours are free.
-fn has_air(g: Game, at: i32) -> bool {
-    for way in 0i32..4 {
-        let next: i32 = beside(at, way)
-        if next < 0 || g.lies(next) != FREE { return false }
+    let i: i32 = g.stops
+    while i > best {
+        g.pins[i.to_u64()] = g.pin(i - 1)
+        i -= 1
     }
+    g.pins[best.to_u64()] = Pin { kind: EDGE, at, home: at, ..no_pin() }
+    g.stops += 1
+    g.all_pins += 1
     true
 }
 
+/// How far two squares are from each other. The other side of a ruler is very far.
+@inline(never) @overflow(wrap) fn steps_between(g: Game, a: i32, b: i32) -> i32 {
+    let is_across: bool = g.ruler >= 0 && (a % COLS < g.ruler) != (b % COLS < g.ruler)
+    kit.abs(a % COLS - b % COLS) + kit.abs(a / COLS - b / COLS) + (if is_across { 100 } else { 0 })
+}
+
 /// Scissors walk right across a way that one would like to take.
-fn place_scissors(mut g: Game, which: i32) -> bool {
+@inline(never) @overflow(wrap) fn place_scissors(mut g: Game, which: i32) -> bool {
     for _ in 0..40 {
         let middle: i32 = between_pins(mut g, 1)
         let way: i32 = g.head.below(2)
@@ -265,7 +279,7 @@ fn place_scissors(mut g: Game, which: i32) -> bool {
     false
 }
 
-fn place_magnet(mut g: Game, which: i32) -> bool {
+@inline(never) @overflow(wrap) fn place_magnet(mut g: Game, which: i32) -> bool {
     for _ in 0..40 {
         let middle: i32 = between_pins(mut g, 1)
         let way: i32 = g.head.below(4)
@@ -293,7 +307,7 @@ fn place_magnet(mut g: Game, which: i32) -> bool {
 }
 
 /// Puts one of the later pins on a rail.
-fn place_rail(mut g: Game) -> bool {
+@inline(never) @overflow(wrap) fn place_rail(mut g: Game) -> bool {
     for _ in 0..20 {
         let i: u64 = g.head.between(1, g.stops - 1).to_u64()
         let p: Pin = g.pins[i]
@@ -329,7 +343,7 @@ fn place_rail(mut g: Game) -> bool {
 /// Digits that nobody takes for right ones when they are mirrored.
 const MIRRORED: [i32; 4] = [4, 3, 7, 6]
 
-fn place_decoy(mut g: Game, which: i32) {
+@inline(never) @overflow(wrap) fn place_decoy(mut g: Game, which: i32) {
     for _ in 0..40 {
         let at: i32 = g.head.between(1, ROWS - 2) * COLS + g.head.between(1, COLS - 2)
         if is_bare(g, at, 2) {
@@ -341,7 +355,7 @@ fn place_decoy(mut g: Game, which: i32) {
     }
 }
 
-fn place_note(mut g: Game) {
+@inline(never) @overflow(wrap) fn place_note(mut g: Game) {
     if g.sheet_count >= 12 { return }
     for _ in 0..30 {
         let w: i32 = g.head.between(2, 4)
@@ -364,7 +378,7 @@ fn place_note(mut g: Game) {
     }
 }
 
-fn place_tape(mut g: Game) {
+@inline(never) @overflow(wrap) fn place_tape(mut g: Game) {
     if g.tape_count >= 4 { return }
     for _ in 0..30 {
         let long: i32 = g.head.between(5, 8)
