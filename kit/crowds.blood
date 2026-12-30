@@ -1,0 +1,175 @@
+// Many people at once, and the dark corners that hold the eye in the middle of a picture.
+
+namespace kit
+
+// What a crowd does. Add FROM_BEHIND when they look into the picture, away from the one who plays.
+pub const QUIET: i32 = 0
+pub const KEEN: i32 = 1
+pub const CHEERING_ON: i32 = 2
+pub const FROM_BEHIND: i32 = 8
+
+priv const CROWD_HUES: [i32; 9] = [1, 2, 3, 4, 5, 6, 7, 11, 9]
+
+/// A crowd that stands along a line: the left end is `x`, the feet are at `y`, it is `w` dots wide, and a grown-up of it is
+/// about `high` dots high (16 to 60). The same `seed` gives the same people. `time` moves them, each in their own time.
+@inline(never)
+@overflow(wrap)
+pub fn onlookers(mut pic: [u8], x: i32, y: i32, w: i32, high: i32, seed: u32, time: i32, mood: i32) {
+    let behind: bool = mood & FROM_BEHIND != 0
+    let keen: i32 = mood & 7
+    let rest: u32 = seed * 2654435761 + 12345
+    let at: i32 = x + high / 8
+    let end: i32 = x + w - high / 8
+    while at < end {
+        rest = rest * 1103515245 + 12345
+        let one: i32 = (rest >> 8).to_i32() & 0xfffff
+        let child: bool = one % 7 == 0
+        let h: i32 = high * (if child { 58 + one % 12 } else { 84 + (one >> 3) % 24 }) / 100
+        onlooker(mut pic, at, y - (one >> 5) % (high / 12 + 1), h, one, time, keen, behind)
+        // Close together, and now and then a gap.
+        at += high * (26 + (one >> 7) % 12) / 100 + (if (one >> 11) % 9 == 0 { high / 4 } else { 0 })
+    }
+}
+
+/// A small round: two boxes instead of a row for every line.
+@inline(never)
+@overflow(wrap)
+priv fn head_shape(mut pic: [u8], x: i32, y: i32, r: i32, c: u8) {
+    if r > 7 {
+        disc(mut pic, x, y, r, c)
+        return
+    }
+    let cut: i32 = (r + 1) / 3
+    fill(mut pic, x - r + cut, y - r, (r - cut) * 2 + 1, r * 2 + 1, c)
+    fill(mut pic, x - r, y - r + cut, r * 2 + 1, (r - cut) * 2 + 1, c)
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn onlooker(mut pic: [u8], x: i32, y: i32, h: i32, one: i32, time: i32, keen: i32, behind: bool) {
+    let woman: bool = (one >> 4) & 1 == 0
+    let hue: i32 = CROWD_HUES[((one >> 6) % 9).to_u64()]
+    let shade: i32 = 3 + (one >> 9) % 3
+    let low_hue: i32 = if woman { hue } else { if (one >> 12) & 1 == 0 { NIGHT } else { WOOD } }
+    let low_shade: i32 = if woman { shade - 1 } else { 2 + (one >> 13) % 3 }
+    let skin: i32 = 2 + (one >> 14) % 4
+    // Everybody moves in their own time.
+    let when: i32 = time + (one & 255)
+    let jumps: bool = keen == 2 && (when / 40 + one) % 3 != 0
+    let hop: i32 = if jumps { abs(sin(when * 8)) * h / 3200 } else { 0 }
+    let sway: i32 = if keen == 0 { if (when / 90) % 5 == 0 { 1 } else { 0 } } else { if (when / 30) % 3 == 0 { 1 } else { 0 } }
+    let hr: i32 = max(h * 11 / 100, 2)
+    let half: i32 = max(h * (if woman { 12 } else { 14 }) / 100, 2)
+    let head_y: i32 = y - h + hr - hop
+    let neck_y: i32 = head_y + hr
+    let hip_y: i32 = y - h * 42 / 100 - hop
+    let dark: u8 = tone(hue, shade - 3)
+    // Legs.
+    if woman {
+        let skirt: i32 = half * 4 / 5
+        fill(mut pic, x - skirt - 1, hip_y, skirt * 2 + 3, y - hop - hip_y, dark)
+        fill(mut pic, x - skirt, hip_y, skirt * 2 + 1, y - hop - hip_y - 1, tone(low_hue, low_shade))
+        fill(mut pic, x, hip_y + 2, 1, y - hop - hip_y - 4, tone(low_hue, low_shade - 2))
+    } else {
+        let leg: i32 = max(half * 2 / 3, 2)
+        fill(mut pic, x - leg - 1, hip_y, leg * 2 + 3, y - hop - hip_y, tone(low_hue, low_shade - 3))
+        fill(mut pic, x - leg, hip_y, leg, y - hop - hip_y - 1, tone(low_hue, low_shade))
+        fill(mut pic, x + 2, hip_y, leg - 1, y - hop - hip_y - 1, tone(low_hue, low_shade - 1))
+    }
+    // The body, with round shoulders and light on its left.
+    let body: i32 = hip_y - neck_y + 1
+    fill(mut pic, x - half + 1, neck_y - 1, half * 2 - 1, 1, dark)
+    fill(mut pic, x - half - 1, neck_y + 1, half * 2 + 3, body - 1, dark)
+    fill(mut pic, x - half + 1, neck_y, half * 2 - 1, 1, tone(hue, shade + 1))
+    fill(mut pic, x - half, neck_y + 1, half * 2 + 1, body - 2, tone(hue, shade))
+    fill(mut pic, x - half, neck_y + 1, max(half / 3, 1), body - 2, tone(hue, shade + 1))
+    fill(mut pic, x + half / 2 + 1, neck_y + 2, half - half / 2, body - 3, tone(hue, shade - 1))
+    if woman && (one >> 16) % 3 == 0 { line(mut pic, x - half + 1, neck_y + 1, x + half - 1, hip_y - 1, tone(GOLD, 5)) }
+    // Arms: up and waving, or at the sides, or one raised to point.
+    let up: bool = jumps || (keen == 1 && (when / 70 + one) % 4 == 0)
+    let skin_c: u8 = tone(SKIN, skin)
+    for i in 0i32..2 {
+        let side: i32 = i * 2 - 1
+        let sx: i32 = x + side * half
+        if up && (jumps || i == one & 1) {
+            let wave: i32 = sin(when * 10 + i * 128) * hr / 512
+            let hx: i32 = sx + side * hr / 2 + wave
+            let hy: i32 = head_y - hr - hop
+            rod(mut pic, sx, neck_y + 2, hx, hy, 1, 0, tone(hue, shade - i))
+            fill(mut pic, hx - hr / 4, hy - hr / 2, hr / 2 + 1, hr / 2 + 1, skin_c)
+        } else {
+            fill(mut pic, sx - i, neck_y + 2, 2, body * 3 / 4, tone(hue, shade - 1 - i))
+            fill(mut pic, sx - i, neck_y + 2 + body * 3 / 4, 2, max(hr / 2, 2), skin_c)
+        }
+    }
+    // The head.
+    let hx: i32 = x + sway
+    let hair: u8 = if (one >> 17) % 8 == 0 { tone(STONE, 5) } else { tone(NIGHT, 1) }
+    head_shape(mut pic, hx, head_y, hr + 1, 'k')
+    if woman { head_shape(mut pic, hx + (one & 2) - 1, head_y + hr / 2, hr * 3 / 4, hair) }
+    head_shape(mut pic, hx, head_y, hr, hair)
+    if !behind {
+        head_shape(mut pic, hx, head_y + hr / 4, hr * 3 / 4, skin_c)
+        fill(mut pic, hx - hr / 2, head_y, 1, max(hr / 4, 1), 'k')
+        fill(mut pic, hx + hr / 3, head_y, 1, max(hr / 4, 1), 'k')
+        if up && hr >= 3 { fill(mut pic, hx - hr / 4, head_y + hr / 2, hr / 2 + 1, max(hr / 3, 1), tone(RED, 1)) }
+    } else {
+        fill(mut pic, hx - hr / 3, head_y + hr * 3 / 4, hr * 2 / 3 + 1, hr / 3 + 1, tone(SKIN, skin - 1))
+    }
+    fill(mut pic, hx - hr / 2, head_y - hr * 3 / 4, max(hr / 2, 1), 1, tone(NIGHT, 3))
+    // Some wear a turban, a cap or a scarf.
+    let worn: i32 = (one >> 2) % 11
+    if worn < 3 {
+        let c_hue: i32 = CROWD_HUES[((one >> 10) % 9).to_u64()]
+        if worn == 2 && woman {
+            fill(mut pic, hx - hr, head_y - hr, hr * 2 + 1, hr / 2 + 1, tone(c_hue, 5))
+            fill(mut pic, hx - hr - 1, head_y - hr / 2, 2, hr * 2, tone(c_hue, 4))
+        } else if !woman {
+            fill(mut pic, hx - hr + 1, head_y - hr - 1, hr * 2 - 1, 1, tone(c_hue, 6))
+            fill(mut pic, hx - hr, head_y - hr, hr * 2 + 1, hr * 2 / 3, tone(if worn == 0 { SAND } else { c_hue }, if worn == 0 { 7 } else { 4 }))
+        }
+    }
+}
+
+/// In which of 16 dots of a square of 4 by 4 the dark comes first.
+priv const DUSK: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// Darkens the corners of a box softly, with dots. `strong` is 1 for a hint, 2 for an evening, 3 for a night.
+@inline(never)
+@overflow(wrap)
+pub fn edges(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, strong: i32) {
+    let pw: i32 = wide_of(pic)
+    let hw: i32 = max(w / 2, 1)
+    let hh: i32 = max(h / 2, 1)
+    let cx: i32 = x + hw
+    let cy: i32 = y + hh
+    for row in max(y, 0)..min(y + h, high_of(pic)) {
+        let dy: i32 = (row - cy) * 256 / hh
+        let down: i32 = dy * dy / 256
+        // Only what lies far enough from the middle: the rest of the row is left alone.
+        let clear_half: i32 = root(max(230 - down, 0) * 256) * hw / 256
+        for side in 0i32..2 {
+            let from: i32 = max(if side == 0 { x } else { cx + clear_half }, 0)
+            let to: i32 = min(if side == 0 { cx - clear_half } else { x + w }, pw)
+            // Four dots share one strength, and the pattern lets them in one after the other.
+            let col: i32 = from
+            while col < to {
+                let dx: i32 = (col - cx) * 256 / hw
+                // 256 at the middle of a side and 512 in a corner: how many sixteenths get darker.
+                let dusk: i32 = (dx * dx / 256 + down - 230) * strong / 12
+                let next: i32 = min((col | 3) + 1, to)
+                for now in col..next {
+                    let over: i32 = dusk - DUSK[((row & 3) * 4 + (now & 3)).to_u64()].to_i32()
+                    if over > 0 {
+                        let at: u64 = (row * pw + now).to_u64()
+                        let c: u8 = pic[at]
+                        // The finer colours lie in order, so the next darker one is just before.
+                        let less: u8 = if c >= 128 && (c & 7) != 0 { c - 1 } else { darker(c) }
+                        pic[at] = if over > 16 { darker(less) } else { less }
+                    }
+                }
+                col = next
+            }
+        }
+    }
+}
