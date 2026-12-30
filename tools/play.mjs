@@ -22,6 +22,12 @@ import { COLOURS, facts, GRID_HIGH, GRID_WIDE, HERE, HIGH, Play, png, sheet, WID
 import { listen } from "./listen.mjs";
 import { MOMENTS, readStory } from "./story.mjs";
 
+// The time this program has worked, in ms. The time on the wall also counts the waiting when other programs are busy.
+const clock = () => {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+};
+
 const [name, ...rest] = process.argv.slice(2);
 const flag = (word) => rest.includes(word);
 const value = (word) => (flag(word) ? rest[rest.indexOf(word) + 1] : undefined);
@@ -329,9 +335,9 @@ function scenes() {
       for (let time = 0; time <= 900; time += every) {
         const where = `moment ${number}, step ${time}${calm ? ", calm" : ""}`;
         try {
-          const start = performance.now();
+          const start = clock();
           const one = play.scene(number, time, calm);
-          took.push(performance.now() - start);
+          took.push(clock() - start);
           views.add(Buffer.from(one).toString("latin1"));
           const strange = one.find((letter) => !known.has(letter));
           if (strange === 0) fault(`${where}: some dots are not painted`);
@@ -358,12 +364,12 @@ function scenes() {
   const took = { step: [], paint: [] };
   while (play.steps < 1500 && !play.head().over) {
     const buttons = play.robot();
-    const start = performance.now();
+    const start = clock();
     play.step(...buttons);
-    const between = performance.now();
+    const between = clock();
     play.paint();
     took.step.push(between - start);
-    took.paint.push(performance.now() - between);
+    took.paint.push(clock() - between);
   }
   // The middle one of all, because now and then the computer is busy with something else.
   const [step, paint] = [took.step, took.paint].map((list) => middle(list.slice(200)));

@@ -1,0 +1,196 @@
+// Tests of Fair Weight: what has to be true whatever the seed.
+
+namespace weight
+
+fn new_game(seed: u64, level: u32) -> Game {
+    let g: Game = Game.default()
+    start(mut g, seed.to_u32(), level * 256)
+    g
+}
+
+/// Lets the robot play for so many steps, or until the end.
+fn robot_plays(mut g: Game, steps: i32) {
+    for _ in 0..steps {
+        if g.head.over == 1 { return }
+        let press: u32 = careful(g)
+        step(mut g, press & 255, 0, 0)
+    }
+}
+
+test "every stage is harder than the one before, and no step is big" {
+    for s in 1i32..100 {
+        let a: Plan = plan(s)
+        let b: Plan = plan(s + 1)
+        assert b.wait <= a.wait && b.gap <= a.gap && b.close <= a.close && b.rush >= a.rush && b.most >= a.most
+        assert b.gust >= a.gust && b.two >= a.two && b.rest <= a.rest && b.calm <= a.calm
+        assert b.wait * 100 >= a.wait * 95 && b.gap * 100 >= a.gap * 95
+    }
+    assert plan(100).wait > 250 && plan(100).close > GRAM && plan(100).calm > 25
+}
+
+test "a beam comes to rest, level when both pans are equal, and tips to the heavier one" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    g.phase = COMING
+    for more in [-300i32, -40, -3, 0, 3, 40, 300] {
+        g.big = 500
+        g.spice = (500 + more) * GRAM
+        for _ in 0..400 { scale_step(mut g, false) }
+        assert kit.abs(g.spin) < 40
+        if more == 0 { assert kit.abs(g.tip) < 100 }
+        if more != 0 { assert kit.sign(g.tip) == kit.sign(more) && kit.abs(g.tip) >= kit.min(kit.abs(more) * 100, 1500) }
+    }
+}
+
+test "what leaves the scoop lands on the pan, all of it" (seed: u64) {
+    for spice in 0i32..5 {
+        let g: Game = new_game(seed, 1)
+        g.phase = WEIGHING
+        g.guests[0].spice = spice
+        g.sneeze_in = 0
+        let all: i32 = 0
+        for i in 0i32..160 {
+            g.head.time += 1
+            scale_step(mut g, i < 90)
+            all += g.flow
+        }
+        assert g.falling == 0 && g.flow == 0
+        assert g.spice + g.pod == all && g.spice > 60 * GRAM
+        for one in g.air { assert one == 0 }
+    }
+}
+
+test "nobody who does nothing loses in the first ten seconds" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    for _ in 0..600 { step(mut g, 0, 0, 0) }
+    assert g.lost == 0 && g.head.over == 0 && g.head.score == 0
+    for _ in 0..12000 { step(mut g, 0, 0, 0) }
+    assert g.head.over == 1 && g.lost == PATIENT && g.head.score == 0
+}
+
+test "an exact order is worth more than a rough one, and less than ordered comes back" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    g.phase = WEIGHING
+    g.spice = 100 * GRAM
+    hand_over(mut g)
+    let exact: u32 = g.head.score
+    assert (g.word == EXACT || g.word == PERFECT) && exact >= 100 && g.phase == PACKING
+    g = new_game(seed, 1)
+    g.phase = WEIGHING
+    g.spice = 104 * GRAM
+    hand_over(mut g)
+    assert g.word == GOOD && g.head.score > 0 && g.head.score < exact
+    g = new_game(seed, 1)
+    g.phase = WEIGHING
+    g.guests[0].grams = 120
+    g.spice = 100 * GRAM
+    hand_over(mut g)
+    assert g.word == SHORT && g.head.score == 0 && g.phase == WEIGHING && g.lost == 0
+}
+
+test "after the notebook the right weight is the order and the pinch" (seed: u64) {
+    for extra in 0i32..5 {
+        let g: Game = new_game(seed, 1)
+        new_page(mut g)
+        assert g.page == 1 && g.names == 3 && g.book[0].who == ZUBEIDA
+        let owed: i32 = g.book[1].owed
+        g.guests[0].who = g.book[1].who
+        g.guests[0].grams = 200
+        begin_order(mut g)
+        assert g.slip > 0 && owed_now(g, g.guests[0]) == owed
+        g.phase = WEIGHING
+        g.little = extra
+        g.spice = g.brass()
+        hand_over(mut g)
+        if extra * LITTLE < owed { assert g.word == FORGOTTEN && g.paid == 0 && g.head.score < 100 && g.book[1].left == 2 }
+        if extra * LITTLE == owed { assert g.word == PAID && g.paid == 1 && g.head.score >= 400 && g.book[1].left == 1 }
+        if extra * LITTLE > owed { assert g.word == TOO_MUCH && g.paid == 0 && g.head.score == 20 && g.book[1].left == 2 }
+        // The slip is there only once.
+        begin_order(mut g)
+        assert g.slip == 0
+    }
+}
+
+test "the notebook has the people who got the light half-kilo" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    for _ in 0..9000 {
+        if g.page == 1 { break }
+        robot_plays(mut g, 1)
+    }
+    assert g.page == 1 && g.strokes == 3
+    for who in g.owed_to { assert who >= 0 && entry_of(g, who) >= 0 }
+    // Not before the first minute is almost over, and not long after it.
+    assert g.head.time > 3000 && g.head.time < 5400
+}
+
+test "a page has every name once, and every pinch can be put on with the little weights" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    for _ in 0..12 {
+        new_page(mut g)
+        assert g.names >= 3 && g.names <= 6
+        for i in 0..g.names {
+            let line: Entry = g.book[i.to_u64()]
+            assert line.who >= 0 && line.who < PEOPLE && line.left == 2 && line.owed >= 10 && line.owed <= 40
+            assert entry_of(g, line.who) == i
+        }
+        assert g.page == 1 || entry_of(g, ZUBEIDA) < 0
+    }
+}
+
+test "a page that is paid back brings a customer back" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    new_page(mut g)
+    g.lost = 2
+    for i in 0..g.names { g.book[i.to_u64()].left = 0 }
+    g.phase = PACKING
+    after_packing(mut g)
+    assert g.lost == 1 && g.page == 2 && g.phase == PAGE
+}
+
+test "nobody stands in the shop twice, and every order can be weighed" (seed: u64) {
+    let g: Game = new_game(seed, 1 + (seed % 90).to_u32())
+    for _ in 0..12000 {
+        if g.head.over == 1 { break }
+        robot_plays(mut g, 1)
+        for i in 0..g.many {
+            let one: Guest = g.guests[i.to_u64()]
+            assert one.who >= 0 && one.spice >= 0 && one.spice < 5 && one.full >= 34000 * (100 - kit.clamp((g.clock / STAGE - 90) / 2, 0, 50)) / 100
+            assert one.grams >= 50 && one.grams <= 500 && one.grams % LITTLE == 0
+            let more: i32 = one.grams % 50 + (if g.page > 0 { owed_now(g, one) } else { 0 })
+            assert more <= LITTLES * LITTLE
+            for k in i + 1..g.many { assert g.guests[k.to_u64()].who != one.who }
+        }
+    }
+}
+
+test "the robot gets through the whole story" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    let has_brought: bool = false
+    for _ in 0..16000 {
+        if g.head.over == 1 { break }
+        robot_plays(mut g, 1)
+        if g.phase == BACK {
+            // She stands at the counter, and nowhere else.
+            has_brought = true
+            assert !is_here(g, ZUBEIDA) || g.leaving > 0
+            assert g.gift >= 10 && g.gift <= 30
+        }
+    }
+    assert g.page >= 2 && has_brought && g.shelf > SHELVES && g.paid >= 6
+}
+
+test "a finger can do everything" {
+    let g: Game = new_game(3, 1)
+    for _ in 0..30 { step(mut g, 0, 0, 0) }
+    assert g.phase == WEIGHING
+    for _ in 0..30 { step(mut g, kit.NEAR | kit.TOUCH, 140, 60) }
+    assert g.spice + g.falling > 10 * GRAM
+    for _ in 0..40 { step(mut g, kit.NEAR, 140, 60) }
+    step(mut g, kit.NEAR | kit.TOUCH, 74, 104)
+    assert g.little == 1
+    step(mut g, kit.NEAR, 74, 104)
+    step(mut g, kit.NEAR | kit.TOUCH, 74, 70)
+    assert g.little == 0
+    let had: i32 = g.spice
+    for _ in 0..30 { step(mut g, kit.NEAR | kit.TOUCH, 134, 104) }
+    assert g.spice < had
+}
