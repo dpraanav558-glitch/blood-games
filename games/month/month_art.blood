@@ -24,6 +24,10 @@ fn paint(g: Game, mut pic: [u8]) {
     let turn: i32 = if is_out(g.clock) { 9 } else { if g.wind != 0 { t * 3 } else { t } }
     kit.ceiling_fan(mut pic, 98, BEAM, 78, kit.BY_DAY, turn)
     kit.ceiling_fan(mut pic, 296, BEAM, 78, kit.BY_DAY, turn + 30)
+    if hour_of(g.clock) >= 4 && g.act != MIDNIGHT {
+        window_rain(mut pic, 55, 84, 25, 178, 12, t)
+        window_rain(mut pic, 141, 84, 25, 178, 12, t + 23)
+    }
     in_the_door(g, mut pic, t)
     if g.act == MIDNIGHT {
         for i in 0i32..4 { pile(mut pic, i, g.piles[i.to_u64()]) }
@@ -57,9 +61,9 @@ fn paint(g: Game, mut pic: [u8]) {
             kit.fill(mut pic, x - 4, y - 1, 9, 3, kit.tone(kit.VIOLET, 2))
         }
     }
-    // Her hand goes over the number, never the other way round.
-    g.points.paint_fine(mut pic)
+    // The number floats up beside her wrist, under the plate and over everything else.
     own_hand(g, mut pic, t)
+    g.points.paint_fine(mut pic)
     g.sparks.paint_fine(mut pic)
     if g.words_left > 0 && g.words != NO_WORDS { say(g, mut pic) }
     if g.shaking > 0 && g.head.calm == 0 { kit.shake(mut pic, kit.sin(g.shaking * 60) * g.shaking / 1200, 0) }
@@ -75,29 +79,53 @@ fn say(g: Game, mut pic: [u8]) {
         SAY_NEW_STAMP => "A NEW STAMP"
         _ => MONTH_NAMES[(month_of(g.clock) % 12).to_u64()]
     }
-    kit.text_edged_mid(mut pic, 192, 192 - kit.max(g.words_left - 60, 0) / 8, words, if g.words == SAY_TEA { kit.tone(kit.GOLD, 7) } else { 'W' }, 'k')
+    // On the green cloth, away from her hand, so that no slip hides behind a word.
+    kit.text_edged_mid(mut pic, if g.x >> 7 < 192 { 278 } else { 132 }, 264 + kit.max(g.words_left - 60, 0) / 8, words, if g.words == SAY_TEA { kit.tone(kit.GOLD, 7) } else { 'W' }, 'k')
 }
 
-/// Mahadev at his table. While the light is out he holds the lantern, and at midnight he has gone home.
+/// Mahadev at his table: with the tray early, pouring later, on his stool when it is late. While the light is out he holds
+/// the lantern.
 fn in_the_door(g: Game, mut pic: [u8], t: i32) {
     if g.act == MIDNIGHT {
         if g.act_time > 300 && g.tea.many > 0 {
-            tea_in_glass(mut pic, 310, 183, 13)
-            tea_in_glass(mut pic, 319, 183, 13)
-            steam(mut pic, 309, 168, 16, t)
-            steam(mut pic, 318, 168, 14, t + 40)
+            kit.shine(mut pic, 315, 170, 30, 3)
+            tea_in_glass(mut pic, 308, 183, 22)
+            tea_in_glass(mut pic, 323, 183, 22)
+            steam(mut pic, 306, 159, 22, t)
+            steam(mut pic, 321, 159, 18, t + 40)
         }
         return
     }
+    let hour: i32 = hour_of(g.clock)
     let is_dark: bool = is_out(g.clock)
-    let pose: kit.Pose = if is_dark { kit.holding(t) } else { if g.stapler_on == 1 { kit.pointing(t) } else { kit.standing(t) } }
-    let b: kit.Bones = kit.person(mut pic, 286, 208, 66, mahadev(), pose, if g.stapler_on == 1 || is_dark { -1 } else { 1 })
+    let is_busy: bool = is_dark || g.stapler_on == 1
+    let is_seated: bool = hour >= 4 && !is_busy
+    // An old man's back, and the weight moving from one leg to the other.
+    let stoop: kit.Pose = kit.between(kit.standing(t), kit.bowing(150), 70)
+    let pose: kit.Pose = if is_dark { kit.holding(t) } else { if g.stapler_on == 1 { kit.pointing(t) } else { if is_seated { kit.sitting() } else { if hour >= 2 { kit.bowing(90 + kit.sin(t * 2) * 50 / 256) } else { if t % 420 < 260 { kit.holding(t) } else { stoop } } } } }
+    let x: i32 = if is_seated { 282 } else { 284 }
+    kit.shadow(mut pic, x + 2, 208, 15, 3)
+    if is_seated {
+        kit.fill(mut pic, x - 14, 190, 22, 4, 'k')
+        kit.fill(mut pic, x - 13, 191, 20, 2, kit.tone(kit.WOOD, 5))
+        kit.fill(mut pic, x - 11, 194, 3, 14, kit.tone(kit.WOOD, 1))
+        kit.fill(mut pic, x + 2, 194, 3, 14, kit.tone(kit.WOOD, 1))
+    }
+    let b: kit.Bones = kit.person(mut pic, x, 208, 68, mahadev(), pose, if is_busy { -1 } else { 1 })
     if is_dark {
         kit.shine(mut pic, b.near_hand_x, b.near_hand_y + 8, 26, 2)
         kit.lantern(mut pic, b.near_hand_x, b.near_hand_y + 18, 18, true, kit.BY_DAY, t)
+    } else {
+        if hour < 2 && !is_busy && t % 420 < 260 {
+            kit.fill(mut pic, b.near_hand_x - 10, b.near_hand_y - 1, 24, 3, 'k')
+            kit.fill(mut pic, b.near_hand_x - 9, b.near_hand_y - 1, 22, 1, kit.tone(kit.STONE, 7))
+            tea_in_glass(mut pic, b.near_hand_x - 3, b.near_hand_y - 1, 10)
+            tea_in_glass(mut pic, b.near_hand_x + 7, b.near_hand_y - 1, 10)
+        }
     }
     // His kettle.
-    kit.kettle(mut pic, 314, 183, 6, kit.BY_DAY)
+    kit.kettle(mut pic, 316, 183, 6, kit.BY_DAY)
+    if hour >= 2 && !is_busy { steam(mut pic, 325, 170, 14, t) }
 }
 
 /// Files tied with red tape, one on the other.
@@ -127,6 +155,16 @@ fn paper(g: Game, mut pic: [u8], one: Paper, t: i32) {
     let y: i32 = (one.y >> 7) + kit.sin(t * 3) * 2 / 256
     let lean: i32 = kit.sin(t * 2) * 3 / 256 - g.way + (if g.wind > 0 { -g.way * 3 } else { 0 })
     let is_white: bool = one.flash > 4
+    // The shadow that each one throws on what is behind it.
+    if one.does != DIVES {
+        match one.kind {
+            YEAR_BOOK => kit.dim(mut pic, x - 40, y - 13, 89, 37, 1)
+            DEBIT => kit.dim(mut pic, x - 8, y - 7, 25, 23, 1)
+            CREDIT => kit.dim(mut pic, x - 7, y - 5, 24, 20, 1)
+            ENVELOPE => kit.dim(mut pic, x - 10, y - 6, 29, 21, 1)
+            _ => kit.dim(mut pic, x - 4, y - 3, 15, 14, 1)
+        }
+    }
     if one.does == DIVES {
         dart(mut pic, x, y, kit.cos(one.time * 2) * 4 * one.swing / 256, one.kind == DEBIT)
         return
@@ -173,6 +211,14 @@ fn own_hand(g: Game, mut pic: [u8], t: i32) {
     kit.rod(mut pic, x, y + 4, x, y - 12, 5, 5, 'k')
     kit.limb(mut pic, x, y + 4, x, y - 12, 4, 4, kit.WOOD, 5)
     kit.hand(mut pic, x, y + 8, 13, 192, kit.FIST, nandini(), 1)
+    // Green glass bangles with a gold one, and the gold border of her pink sleeve.
+    for i in 0i32..3 {
+        kit.fill(mut pic, x - 10, y + 17 + i * 3, 20, 2, 'k')
+        kit.fill(mut pic, x - 9, y + 17 + i * 3, 18, 1, if i == 1 { kit.tone(kit.GOLD, 7) } else { kit.tone(kit.LEAF, 6) })
+    }
+    kit.shape_of(mut pic, [x - 11, y + 25, x + 11, y + 25, x + 15, 288, x - 13, 288], 'k')
+    kit.shape_of(mut pic, [x - 10, y + 26, x + 10, y + 26, x + 14, 288, x - 12, 288], kit.tone(kit.PINK, 3))
+    kit.fill(mut pic, x - 10, y + 26, 21, 2, kit.tone(kit.GOLD, 5))
     // The plate.
     kit.panel(mut pic, x - 15, y - 24, 31, 15, kit.tone(hue, 3), 'k')
     kit.fill(mut pic, x - 14, y - 23, 29, 2, kit.tone(hue, 6))
