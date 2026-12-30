@@ -7,6 +7,18 @@ namespace returner
 @overflow(wrap)
 fn hour_of(g: Game) -> i32 { if g.level() == LAST_HOUSE { 300 } else { kit.min(g.clock * 100 / (g.plan.night / 10 + 1), 1000) } }
 
+/// The blue of the night, darkest above: the rows from `from` to `to` of a sky that is `high` dots high.
+@overflow(wrap)
+@inline(never)
+fn dusk_blue(mut pic: [u8], x: i32, from: i32, w: i32, to: i32, high: i32) {
+    for row in from..to {
+        let now: i32 = 6 + 28 * row / high
+        let four: [u8; 4] = [0; 4]
+        for i in 0i32..4 { four[i.to_u64()] = kit.mixed(kit.BLUE, now, i, row) }
+        for col in x..x + w { pic[(row * 384 + col).to_u64()] = four[(col & 3).to_u64()] }
+    }
+}
+
 @overflow(wrap)
 @cold
 fn sky(g: Game, mut pic: [u8], time: i32) {
@@ -16,10 +28,13 @@ fn sky(g: Game, mut pic: [u8], time: i32) {
     let top: i32 = floor_y(g.house.floors - 1) * 2 - 72
     let left: i32 = g.house.left * 2 - 6
     let right: i32 = g.house.right * 2 + 6
-    let mid: i32 = 6 + 28 * top / 235
-    kit.sky(mut pic, 0, 0, 384, top + 1, kit.BLUE, 6, mid)
-    kit.sky(mut pic, 0, top, left, 236 - top, kit.BLUE, mid, 34)
-    kit.sky(mut pic, right, top, 384 - right, 236 - top, kit.BLUE, mid, 34)
+    for part in 0i32..3 {
+        let x: i32 = if part == 2 { right } else { 0 }
+        let w: i32 = if part == 0 { 384 } else { if part == 1 { left } else { 384 - right } }
+        let from: i32 = if part == 0 { 0 } else { top }
+        let to: i32 = if part == 0 { top + 1 } else { 236 }
+        dusk_blue(mut pic, x, from, w, to, 236)
+    }
     if hour > 780 {
         let up: i32 = (hour - 780) * 130 / 220
         kit.melt(mut pic, 0, 236 - up, 384, up / 2, t(kit.BLUE, 2), t(kit.VIOLET, 3))
@@ -39,7 +54,7 @@ fn sky(g: Game, mut pic: [u8], time: i32) {
 @overflow(wrap)
 @cold
 fn moon(mut pic: [u8], x: i32, y: i32, phase: i32) {
-    kit.shine(mut pic, x, y, 30, 1)
+    kit.glow(mut pic, x, y, 24)
     kit.ball(mut pic, x, y, 11, kit.SAND, 6)
     kit.disc(mut pic, x - 4, y - 3, 2, t(kit.SAND, 5))
     kit.disc(mut pic, x + 3, y + 4, 2, t(kit.SAND, 5))
@@ -329,9 +344,8 @@ fn tiles(g: Game, mut pic: [u8], time: i32) {
     kit.disc(mut pic, at + 2, 276, 4, t(kit.NIGHT, 0))
     // The list: what has still to go back.
     let x: i32 = 378
-    for k in 0i32..5 {
-        let s: Spot = g.house.spots[(4 - k).to_u64()]
-        if s.kind == 0 { continue }
+    for k in 0..g.house.spots_long {
+        let s: Spot = g.house.spots[(g.house.spots_long - 1 - k).to_u64()]
         x -= 28
         let is_back: bool = s.done == 1
         kit.panel(mut pic, x, 262, 26, 25, if is_back { t(kit.SAND, 4) } else { t(kit.SAND, 7) }, t(kit.WOOD, 2))
