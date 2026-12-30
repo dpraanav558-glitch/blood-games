@@ -28,12 +28,19 @@ const THE_WEAVER: i32 = 5
 @overflow(wrap) @inline(never) fn paint_all(g: Game, mut pic: [u8]) {
     let time: i32 = g.head.time.to_i32()
     let air: i32 = air_of(back_key(g))
+    if g.phase == GLASS && g.t >= PUT_DOWN + 24 {
+        this_one_is_for_you(g.t - PUT_DOWN - 24, mut pic)
+        paint_edge(mut pic)
+        paint_signs(g, mut pic)
+        return
+    }
     for i in 0..110592 { pic[i] = g.back[i] }
     paint_mill_now(g, mut pic, air, time)
     if g.plan.has(RAIN) && g.phase != GLASS {
         for i in 0u64..4 { kit.puddle(mut pic, g.puddles[i * 2] * 2, g.puddles[i * 2 + 1] * 2, 22, kit.IN_RAIN) }
     }
     paint_counter(g, mut pic, time)
+    paint_life(g, mut pic, air, time)
     let list: [i32; 48] = [0; 48]
     let many: u64 = 0
     for i in 0i32..PLACES {
@@ -70,6 +77,7 @@ const THE_WEAVER: i32 = 5
     }
     for one in g.tables { paint_wish(g, mut pic, one) }
     if g.plan.has(RAIN) && g.phase != GLASS { kit.rain(mut pic, 3, 2, time) }
+    paint_air(g, mut pic, time)
     if g.phase == PLAY && g.part == 0 && g.head.mark < 6 { paint_hint(g, mut pic, time) }
     g.sparks.paint_fine(mut pic)
     for one in g.tags {
@@ -78,6 +86,69 @@ const THE_WEAVER: i32 = 5
     if g.phase == CLOSED { kit.dim(mut pic, 6, 28, 372, 253, kit.min(g.t / 24, 3)) }
     paint_edge(mut pic)
     paint_signs(g, mut pic)
+}
+
+/// Along the wall: while the siren goes, the shift streams out of the gate and away. In the silent part crows sit on the
+/// wall and the stools stand upside down on the tables.
+@overflow(wrap) @inline(never) fn paint_life(g: Game, mut pic: [u8], air: i32, time: i32) {
+    if g.phase == GLASS { return }
+    if is_silent(g) {
+        for i in 0i32..4 { kit.crow(mut pic, [92i32, 118, 288, 356][i.to_u64()], EAVES, 13, 1 - (i & 1) * 2, air, time + i * 50) }
+        for i in 0i32..TABLES {
+            let one: Table = g.tables[i.to_u64()]
+            if one.phase != FREE || one.empty != 0 { continue }
+            let x: i32 = one.x * 2
+            let y: i32 = one.y * 2 - 17
+            upturned(mut pic, x, y)
+        }
+        return
+    }
+    if g.is_open == 0 || g.part_t >= 420 { return }
+    for i in 0i32..10 {
+        let way: i32 = 1 - (i & 1) * 2
+        let gone: i32 = g.part_t - i * 24
+        if gone < 0 || gone > 260 { continue }
+        let x: i32 = GATE_X + way * (8 + gone * 7 / 8)
+        if x < 82 || x > 376 { continue }
+        let _: kit.Bones = kit.person(mut pic, x, WALL + 3 + i % 3, 29 + i % 4, worker(i * 31 + g.part), kit.walking(gone * 8 + i * 40, 22), way)
+    }
+}
+
+/// A stool that stands on a table with its legs up.
+@inline(never) fn upturned(mut pic: [u8], x: i32, y: i32) {
+    for k in 0i32..2 {
+        box(mut pic, x - 9 + k * 16, y - 13, 3, 13, 'k')
+        box(mut pic, x - 9 + k * 16, y - 13, 2, 12, kit.tone(kit.WOOD, 3))
+    }
+    box(mut pic, x - 10, y - 2, 21, 4, 'k')
+    box(mut pic, x - 9, y - 1, 19, 2, kit.tone(kit.WOOD, 5))
+    box(mut pic, x - 8, y - 9, 17, 2, kit.tone(kit.WOOD, 3))
+}
+
+/// Cotton from the looms that drifts in the light, or dry leaves when nobody is there.
+@overflow(wrap) @inline(never) fn paint_air(g: Game, mut pic: [u8], time: i32) {
+    if g.plan.has(RAIN) || g.phase == GLASS { return }
+    if is_silent(g) {
+        for i in 0i32..7 {
+            let h: i32 = kit.hash(i + 40).to_i32()
+            let x: i32 = 374 - (time * (2 + i % 3) / 4 + h % 300) % 292
+            let y: i32 = 118 + h / 300 % 150 + kit.sin(time * 3 + i * 40) / 60
+            box(mut pic, x, y, 4, 2, kit.tone(kit.WOOD, 3 + i % 3))
+            box(mut pic, x + 1, y - 1, 2, 1, kit.tone(kit.WOOD, 5))
+        }
+        return
+    }
+    let fluff: u8 = if is_last(g) { kit.tone(kit.GOLD, 7) } else { 'W' }
+    for i in 0i32..26 {
+        let h: i32 = kit.hash(i + 7).to_i32()
+        let x: i32 = 8 + (h % 368 + time / (3 + i % 3) + kit.sin(time + i * 30) / 40) % 368
+        let y: i32 = 30 + (h / 368 % 248 + time / (5 + i % 4)) % 248
+        kit.dot(mut pic, x, y, fluff)
+        if i % 3 == 0 {
+            kit.dot(mut pic, x + 1, y, fluff)
+            kit.dot(mut pic, x, y - 1, fluff)
+        }
+    }
 }
 
 /// The leaves of the gate, the hands of the clock, the siren and the smoke.
@@ -109,11 +180,11 @@ const THE_WEAVER: i32 = 5
 
 /// The kettles over their flames, and the glasses that are clean.
 @overflow(wrap) @inline(never) fn paint_counter(g: Game, mut pic: [u8], time: i32) {
-    for i in 0i32..5 { box(mut pic, 40 + i * 5, 140 - (time / 5 + i) % 3, 3, 4, kit.tone(kit.BLUE, 5 + i % 2)) }
+    fire(mut pic, 51, 160, 12, time)
     kettle(mut pic, 50, 141, 13, kit.GOLD)
     steam(mut pic, 68, 122, 24, time)
     if g.plan.has(GINGER) {
-        for i in 0i32..4 { box(mut pic, 42 + i * 5, 178 - (time / 5 + i) % 3, 3, 4, kit.tone(kit.BLUE, 5 + i % 2)) }
+        fire(mut pic, 50, 193, 9, time + 9)
         kettle(mut pic, 50, 179, 11, kit.LEAF)
         steam(mut pic, 65, 164, 18, time + 30)
     }
@@ -122,6 +193,12 @@ const THE_WEAVER: i32 = 5
     let shift: i32 = kit.sin(time * 2) / 64
     box(mut pic, 34 + shift, 222, 9, 1, 'W')
     box(mut pic, 48 - shift, 226, 7, 1, kit.tone(kit.BLUE, 7))
+}
+
+/// The fire in the mouth of a stove, and its light on the bricks.
+@inline(never) fn fire(mut pic: [u8], x: i32, y: i32, high: i32, time: i32) {
+    kit.glow(mut pic, x, y - 3, high)
+    for i in 0i32..3 { kit.flame(mut pic, x - 4 + i * 4, y, high - kit.abs(i - 1) * 3, time + i * 13) }
 }
 
 /// A kettle of brass, the brightest thing in the yard: a flat belly, a lid, a spout to the right, and a handle over it.
@@ -149,7 +226,9 @@ const THE_WEAVER: i32 = 5
     let y: i32 = at.1 * 2
     kit.shadow(mut pic, x, y, 40, 5)
     let b: kit.Bones = kit.person(mut pic, x - 36, y, HIGH, kit.looks(3, kit.SHORT_HAIR, kit.VEST, kit.SAND, 6, kit.RED, 3, kit.TURBAN), kit.carrying(g.cart.t * 7), 1)
-    let _: i32 = b.hip_x
+    // The bar that he pushes with.
+    kit.rod(mut pic, b.near_hand_x - 1, b.near_hand_y, x - 20, y - 20, 2, 2, 'k')
+    kit.rod(mut pic, b.near_hand_x - 1, b.near_hand_y, x - 20, y - 20, 1, 1, kit.tone(kit.WOOD, 4))
     kit.handcart(mut pic, x + 6, y, 60, 1, 3, g.cart.t * 6, air)
 }
 

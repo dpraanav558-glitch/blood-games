@@ -15,7 +15,7 @@ const EVENING: i32 = 6
 /// The light of a backdrop.
 fn air_of(key: i32) -> i32 {
     match key {
-        SILENT => kit.IN_MIST
+        SILENT => kit.IN_RAIN
         RAINY => kit.IN_RAIN
         EVENING => kit.AT_DUSK
         _ => kit.BY_DAY
@@ -36,7 +36,10 @@ const GATE_X: i32 = LANE * 2
     let air: i32 = air_of(key)
     match key {
         0 => kit.dawn_sky(mut pic, 0, 74)
-        SILENT => kit.bands(mut pic, 0, 0, 384, 80, [kit.tone(kit.STONE, 5), kit.tone(kit.STONE, 6), kit.tone(kit.SAND, 6)])
+        SILENT => {
+            kit.bands(mut pic, 0, 0, 384, 80, [kit.tone(kit.BLUE, 3), kit.tone(kit.STONE, 4), kit.tone(kit.STONE, 6)])
+            kit.disc(mut pic, 96, 38, 8, kit.tone(kit.STONE, 7))
+        }
         LAST | EVENING => kit.evening_sky(mut pic, 0, 80)
         RAINY => kit.monsoon_sky(mut pic, 0, 80, 0)
         _ => kit.noon_sky(mut pic, 0, 80)
@@ -112,6 +115,9 @@ const GATE_X: i32 = LANE * 2
     let wet: i32 = if key == RAINY { 1 } else { 0 }
     kit.bands(mut pic, 0, WALL, 384, 288 - WALL, [
         lit(kit.WOOD, 4, air), lit(kit.SAND, 4 - wet, air), lit(kit.SAND, 5 - wet, air), lit(kit.SAND, 5 - wet, air), lit(kit.SAND, 4 - wet, air), lit(kit.WOOD, 5 - wet, air)])
+    if key == SILENT { kit.bands(mut pic, 0, WALL, 384, 288 - WALL, [kit.tone(kit.STONE, 2), kit.tone(kit.STONE, 3), kit.tone(kit.STONE, 4), kit.tone(kit.STONE, 4), kit.tone(kit.STONE, 3), kit.tone(kit.BLUE, 2)]) }
+    if key == EVENING { kit.bands(mut pic, 0, WALL, 384, 288 - WALL, [kit.tone(kit.VIOLET, 2), kit.tone(kit.WOOD, 3), kit.tone(kit.WOOD, 4), kit.tone(kit.WOOD, 4), kit.tone(kit.VIOLET, 3), kit.tone(kit.VIOLET, 2)]) }
+    if key == LAST { kit.bands(mut pic, 0, WALL, 384, 288 - WALL, [kit.tone(kit.WOOD, 3), kit.tone(kit.WOOD, 5), kit.tone(kit.SAND, 4), kit.tone(kit.SAND, 5), kit.tone(kit.SAND, 4), kit.tone(kit.WOOD, 4)]) }
     for i in 0i32..180 {
         let h: i32 = kit.hash(i * 3).to_i32()
         let x: i32 = 8 + h % 368
@@ -129,21 +135,33 @@ const GATE_X: i32 = LANE * 2
         }
     }
     kit.shadow(mut pic, 250, WALL + 2, 160, 5)
+    // Late sun over the roofs, in long stripes across the yard.
+    if key == LAST {
+        for y in WALL..282 {
+            for k in 0i32..3 {
+                let from: i32 = 150 + k * 96 - (y - WALL) * 3 / 4
+                for x in kit.max(from, 6)..kit.min(from + 34 - k * 6, 378) {
+                    let at: u64 = (y * 384 + x).to_u64()
+                    if (x + y) & 1 == 0 { pic[at] = kit.lighter(pic[at]) }
+                }
+            }
+        }
+    }
 }
 
 @overflow(wrap) @inline(never) fn stone(mut pic: [u8], x: i32, y: i32, seed: i32, wet: i32, air: i32) {
     let h: i32 = kit.hash(seed).to_i32()
-    let shade: i32 = 4 + h % 3 / 2 - wet
-    box(mut pic, x, y + 1, 12, 8, lit(kit.STONE, shade - 1, air))
-    box(mut pic, x + 1, y, 10, 8, lit(kit.STONE, shade + 1, air))
-    box(mut pic, x + 1, y, 9, 1, lit(kit.STONE, shade + 2, air))
-    if h % 4 == 0 { box(mut pic, x + 3 + h % 4, y + 4, 3, 1, lit(kit.STONE, shade - 1, air)) }
+    let hue: i32 = if air == kit.BY_DAY { if h % 5 == 0 { kit.STONE } else { kit.SAND } } else { kit.STONE }
+    let shade: i32 = 4 - h / 7 % 2 - wet
+    box(mut pic, x + 1, y + 1, 11, 8, lit(hue, shade - 1, air))
+    box(mut pic, x + 1, y, 9 + h / 3 % 2, 7, lit(hue, shade, air))
+    box(mut pic, x + 2, y, 7, 1, lit(hue, shade + 2, air))
+    if h % 4 == 0 { box(mut pic, x + 3 + h % 4, y + 4, 3, 1, lit(hue, shade - 1, air)) }
 }
 
 /// Posters, bales of cloth and a bicycle.
 @overflow(wrap) @inline(never) fn beside_the_wall(mut pic: [u8], air: i32) {
-    kit.poster(mut pic, 232, 70, 18, 24, 3, air)
-    kit.poster(mut pic, 268, 72, 16, 22, 8, air)
+    film_poster(mut pic, 233, 66, air)
     kit.poster(mut pic, 128, 71, 17, 23, 5, air)
     for i in 0i32..5 {
         let x: i32 = 312 + i % 3 * 22 + i / 3 * 11
@@ -156,6 +174,31 @@ const GATE_X: i32 = LANE * 2
         box(mut pic, x + 14, y - 14, 1, 14, lit(hue, 2, air))
     }
     kit.bicycle(mut pic, 112, 114, 44, 1, true, 20, air)
+}
+
+@overflow(wrap) @inline(never) fn film_poster(mut pic: [u8], x: i32, y: i32, air: i32) {
+    box(mut pic, x - 1, y - 1, 44, 36, lit(kit.NIGHT, 0, air))
+    kit.bands(mut pic, x, y, 42, 34, [lit(kit.RED, 3, air), lit(kit.RED, 5, air), lit(kit.GOLD, 5, air), lit(kit.GOLD, 6, air)])
+    for i in 0i32..7 { kit.line(mut pic, x + 21, y + 24, x + i * 7, y, lit(kit.GOLD, 6, air)) }
+    // The hero with his hair, the heroine with a flower.
+    kit.disc(mut pic, x + 13, y + 10, 9, lit(kit.NIGHT, 1, air))
+    kit.disc(mut pic, x + 14, y + 13, 7, lit(kit.SKIN, 4, air))
+    box(mut pic, x + 11, y + 16, 7, 2, lit(kit.NIGHT, 1, air))
+    kit.disc(mut pic, x + 30, y + 12, 8, lit(kit.NIGHT, 1, air))
+    kit.disc(mut pic, x + 29, y + 15, 6, lit(kit.SKIN, 6, air))
+    kit.disc(mut pic, x + 36, y + 9, 2, lit(kit.PINK, 5, air))
+    for i in 0i32..2 { box(mut pic, x + 11 + i * 15, y + 12 + i * 2, 2, 1, lit(kit.NIGHT, 0, air)) }
+    box(mut pic, x + 27, y + 18, 5, 1, lit(kit.RED, 4, air))
+    box(mut pic, x, y + 24, 42, 10, lit(kit.BLUE, 2, air))
+    kit.tiny_mid(mut pic, x + 21, y + 26, "TOOFAN", lit(kit.GOLD, 7, air))
+}
+
+@overflow(wrap) @inline(never) fn stove(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, air: i32) {
+    box(mut pic, x - 1, y - 1, w + 2, h + 2, lit(kit.NIGHT, 0, air))
+    kit.bricks(mut pic, x, y, w, h, 4, kit.SKIN, 3, air)
+    box(mut pic, x, y, w, 2, lit(kit.STONE, 3, air))
+    kit.disc(mut pic, x + w / 2, y + h - 6, 7, lit(kit.NIGHT, 0, air))
+    box(mut pic, x + w / 2 - 7, y + h - 6, 15, 6, lit(kit.NIGHT, 0, air))
 }
 
 /// The counter of the stall, its cloth roof and the tub. The kettles and the glasses are painted in every picture.
@@ -174,11 +217,12 @@ const GATE_X: i32 = LANE * 2
         box(mut pic, x, 94, 3, 12, lit(hue, 6, there))
         box(mut pic, x, 91, 10, 3, lit(kit.STONE, 6, there))
     }
-    // The top of the counter is a sheet of zinc, the front is painted wood.
+    // The top of the counter is wood that many cups have darkened, with a rim of brass. The front is painted.
     box(mut pic, 9, 119, 63, 96, lit(kit.NIGHT, 0, air))
-    kit.bands(mut pic, 11, 121, 59, 72, [lit(kit.STONE, 5, there), lit(kit.STONE, 6, there), lit(kit.STONE, 5, there), lit(kit.STONE, 4, there)])
-    for i in 0i32..10 { box(mut pic, 14 + kit.hash(i).to_i32() % 40, 124 + i * 7, 9, 1, lit(kit.STONE, 7, there)) }
-    box(mut pic, 11, 192, 59, 3, lit(kit.STONE, 7, there))
+    kit.bands(mut pic, 11, 121, 59, 72, [lit(kit.WOOD, 5, there), lit(kit.WOOD, 4, there), lit(kit.WOOD, 3, there), lit(kit.WOOD, 3, there)])
+    for i in 0i32..4 { box(mut pic, 23 + i * 14, 124, 1, 68, lit(kit.WOOD, 2, there)) }
+    box(mut pic, 9, 119, 63, 2, lit(kit.GOLD, 6, there))
+    box(mut pic, 11, 192, 59, 3, lit(kit.GOLD, 5, there))
     box(mut pic, 11, 195, 59, 18, lit(kit.SEA, 3, air))
     for i in 0i32..4 {
         box(mut pic, 13 + i * 15, 197, 11, 14, lit(kit.SEA, 4, air))
@@ -190,9 +234,17 @@ const GATE_X: i32 = LANE * 2
         box(mut pic, x - 1, 60, 5, if i == 0 { 154 } else { 62 }, lit(kit.WOOD, 0, air))
         box(mut pic, x, 60, 3, if i == 0 { 153 } else { 61 }, lit(kit.WOOD, 4, air))
     }
-    // The stove under the kettles.
-    kit.panel(mut pic, 34, 141, 34, 9, lit(kit.NIGHT, 3, air), lit(kit.NIGHT, 0, air))
-    kit.panel(mut pic, 36, 179, 30, 8, lit(kit.NIGHT, 3, air), lit(kit.NIGHT, 0, air))
+    // A jar of biscuits, and a wet cloth that hangs over the rim.
+    box(mut pic, 14, 168, 17, 22, lit(kit.NIGHT, 0, air))
+    box(mut pic, 15, 169, 15, 20, lit(kit.SEA, 6, there))
+    for i in 0i32..10 { kit.disc(mut pic, 18 + i % 3 * 4, 185 - i / 3 * 4, 2, lit(kit.GOLD, 3 + i % 2, there)) }
+    box(mut pic, 17, 171, 2, 16, lit(kit.STONE, 7, there))
+    box(mut pic, 13, 164, 19, 5, lit(kit.RED, 4, there))
+    box(mut pic, 56, 190, 12, 15, lit(kit.SAND, 6, there))
+    for i in 0i32..3 { box(mut pic, 56, 194 + i * 4, 12, 1, lit(kit.RED, 4, there)) }
+    // The stoves under the kettles.
+    stove(mut pic, 32, 141, 38, 19, there)
+    stove(mut pic, 35, 179, 31, 14, there)
     kit.awning(mut pic, 6, 56, 72, 22, kit.RED, air, 0)
     kit.sign_board(mut pic, 10, 40, 62, 17, "SHANTA", kit.GOLD, 5, kit.RED, if kit.is_dark(air) { kit.BY_DAY } else { air })
     // The tub, and a bucket.
