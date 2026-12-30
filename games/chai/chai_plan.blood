@@ -1,84 +1,100 @@
-// What a day in the yard is: how many glasses are wanted, how fast the guests come, how long they wait, and which of the
-// new things happen.
+// How hard it is, and what each part of a day brings.
+//
+// Nothing here is a level that somebody sees: the stage from 1 to 100 rises with the time of a run.
 
 namespace chai
 
-// The new things, in the order in which they come.
-const BICYCLE: i32 = 1
-const DOG: i32 = 2
-const RAIN: i32 = 3
-const BISCUITS: i32 = 4
-const GINGER: i32 = 5
-const ORDER: i32 = 6
-const REGULARS: i32 = 7
-const POWER_CUT: i32 = 8
-const HELPER: i32 = 9
-const WEDDING: i32 = 10
-const WIND: i32 = 11
-const FESTIVAL: i32 = 12
+/// Steps of a run that count as one stage of the difficulty.
+const STAGE: i32 = 480
+/// About so many steps pass in one part of a day. Only somebody who begins later needs it.
+const PART: i32 = 2880
+const PARTS: i32 = 5
+
+// The parts of a day that are not like the others.
+const SILENT: i32 = 3
+const LAST: i32 = 4
+
+// What can happen in the yard, one bit each.
+const CART: i32 = 1
+const ORDER: i32 = 2
+const GINGER: i32 = 4
+const RAIN: i32 = 8
+const DOG: i32 = 16
 
 @derive(Copy, Default)
 @repr(C)
 struct Plan {
-    /// Glasses that the guests of the day drink together.
-    glasses: i32
-    /// Steps between two parties, and the most guests in one.
+    /// Steps in which guests come, steps between two parties, and the most people in one.
+    long: i32
     gap: i32
     party: i32
     /// Steps that a guest waits for his tea.
     patience: i32
     tables: i32
-    /// Parties that come at the same time in the rush hour. 0 when there is none.
-    rush: i32
-    /// Steps between two bicycles, two gusts of wind, and two places of the dog.
+    /// What happens besides.
+    mix: i32
+    /// Steps between two carts, and between two beds of the dog.
     pause: i32
-    /// One bit for each of the new things that this day has, and how many they are.
-    mix: u32
-    count: i32
 }
 
-fn Plan.has(p: Plan, what: i32) -> bool { p.mix & (1 << what.to_u32()) != 0 }
+fn Plan.has(p: Plan, what: i32) -> bool { p.mix & what != 0 }
 
-fn plan(level: i32) -> Plan {
+/// A number that falls quickly up to stage 14, the third wave, and slowly after that.
+fn bend(level: i32, first: i32, middle: i32, last: i32) -> i32 {
+    let at: i32 = kit.clamp(level, 1, 200)
+    if at < 14 { first + (middle - first) * (at - 1) / 13 } else { middle + (last - middle) * (at - 14) / 186 }
+}
+
+/// Everything that makes a stage hard, in part `part` of the run.
+@inline(never) fn plan(level: i32, part: i32) -> Plan {
     let p: Plan = Plan.default()
-    p.glasses = kit.ramp(level, 12, 26)
-    p.gap = bend(level, 190, 125, 105)
-    p.party = kit.min(2 + level / 10, 3)
-    p.patience = bend(level, 1400, 715, 670)
-    p.tables = kit.min(3 + level / 2, TABLES)
-    p.rush = if level < 4 { 0 } else { if level < 30 { 2 } else { 3 } }
-    p.pause = kit.ramp(level, 760, 460)
-    p.count = kit.min(kit.chapter(level), 1 + kit.clamp(level, 1, kit.LEVELS) / 25)
-    // Somebody who has just met a new thing gets it alone.
-    if kit.is_new(level) { p.count = 1 }
-    p.mix = mix_of(level, p.count)
+    p.long = 1980
+    p.gap = bend(level, 200, 160, 152)
+    p.party = if level < 9 { 2 } else { 3 }
+    p.patience = bend(level, 1150, 810, 760)
+    p.tables = if level < 7 { 4 } else { if level < 13 { 5 } else { 6 } }
+    p.pause = bend(level, 640, 520, 420)
+    p.mix = mix_of(part)
+    // Whatever stands in her way costs time, so the guests bring a little more of it.
+    for one in [CART, ORDER, GINGER, RAIN, DOG] { if part > 1 && p.has(one) { p.patience += if one == RAIN || one == GINGER { 80 } else { 45 } } }
+    match part % PARTS {
+        SILENT => {
+            // Fewer, and further apart. They do not call any more, and they do not stay long.
+            p.gap = p.gap * 5 / 2
+            p.party = 1
+            p.patience = p.patience * 3 / 4
+            p.tables = TABLES
+        }
+        LAST => {
+            p.gap = p.gap * 9 / 10
+            p.tables = TABLES
+            p.patience = p.patience * 12 / 10
+        }
+        _ => {}
+    }
     p
 }
 
-/// A number that changes quickly up to level 10 and slowly after that. Who has come this far needs no more teaching, and
-/// there are only so many glasses.
-fn bend(level: i32, first: i32, middle: i32, last: i32) -> i32 {
-    let at: i32 = kit.clamp(level, 1, kit.LEVELS)
-    if at < 10 { first + (middle - first) * (at - 1) / 9 } else { middle + (last - middle) * (at - 10) / 90 }
-}
-
-/// The newest thing, and some of the older ones: other ones on every day.
-fn mix_of(level: i32, count: i32) -> u32 {
-    if count == 0 { return 0 }
-    let newest: i32 = kit.chapter(level)
-    // After the last day there is no newest one any more.
-    let mix: u32 = if level > kit.LEVELS { 0 } else { 1 << newest.to_u32() }
-    let left: i32 = if level > kit.LEVELS { count } else { count - 1 }
-    let first: i32 = kit.hash(level * 7).to_i32()
-    for i in 0i32..newest {
-        let bit: u32 = 1 << ((first + i * stride(newest)) % newest + 1).to_u32()
-        if left > 0 && mix & bit == 0 {
-            mix |= bit
-            left -= 1
+/// What happens in a part. In the first two days every new thing comes alone.
+@inline(never) fn mix_of(part: i32) -> i32 {
+    match part {
+        0 => 0
+        1 => CART
+        2 => ORDER
+        3 => 0
+        4 => CART
+        5 => GINGER
+        6 => RAIN
+        7 => DOG
+        8 => 0
+        9 => GINGER | CART
+        _ => {
+            let place: i32 = part % PARTS
+            let chance: i32 = kit.hash(part * 31).to_i32()
+            if place == SILENT { return DOG }
+            let first: i32 = bit(chance % 5)
+            let second: i32 = bit((chance / 5 + chance % 5 + 1) % 5)
+            first | second | (if place == LAST { GINGER } else { 0 })
         }
     }
-    mix
 }
-
-/// A step that meets every number below `whole` before it comes back.
-fn stride(whole: i32) -> i32 { if whole % 5 != 0 { 5 } else { 3 } }
