@@ -1,31 +1,53 @@
-// The house as one sees it: a ray for every column of the picture, with whole numbers only.
+// The house as one sees it by the light of one candle: a ray for every second column of the picture, whole numbers only.
 //
-// It looks like an etching. A wall is a small map of its pieces, one letter for each brick, board or petal, and the pen
-// draws a line wherever one piece ends and the next begins. So the lines are thin from near and from far. All light and
-// dark is made with strokes. Along a ray, 4096 is one square, and 16 steps of `dim` make one more layer of strokes.
+// It looks like an etching that somebody has coloured by hand. Every wall is a piece of a sheet, see candle_sheet.blood,
+// and a table says how each colour looks in sixteen steps of light. Between two steps there are slanting strokes, thin
+// where the light begins to fall and thick where it is nearly gone. Along a ray, 4096 is one square.
 
 namespace candle
 
 /// The row of the eyes, and how high a wall is that is one square away.
-const EYES: i32 = 80
-const TALL: i32 = 128
+const EYES: i32 = 150
+const TALL: i32 = 256
 /// How far the eyes are behind the middle of a square, so that a wall is never too near.
 const BEHIND: i32 = 108
-/// Further away than this the pen leaves out the pieces.
-const FINE: i32 = 15000
-/// Steps that one sees a wall slide.
-const SLIDE_LOOKS: i32 = 40
+/// The table of light comes after the four sheets.
+const LIGHTS: u64 = 442368
 
-/// The paper of the houses, one after the other.
-const PAPERS: [u8; 5] = b"lzcqN"
-/// The keys and their doors: round, square and triangle.
-const COLOURS: [u8; 3] = b"RBY"
+/// How dark a stroke makes each dot of a square of 8 by 8: slanting lines with a soft edge.
+const STROKES: [u8; 64] = [
+    0, 6, 14, 22, 27, 20, 12, 4, 5, 13, 21, 28, 19, 11, 3, 1, 12, 20, 29, 18, 10, 2, 0, 7, 23, 28, 17, 9, 3, 1, 6, 15,
+    27, 16, 8, 2, 0, 5, 14, 22, 17, 9, 1, 0, 6, 13, 21, 28, 10, 2, 1, 7, 12, 22, 29, 18, 3, 0, 5, 15, 23, 27, 19, 11,
+]
+/// What the hues turn into when it is dark: warm things go brown, and everything pale goes blue and violet.
+const DUSK: [i32; 12] = [8, 1, 8, 4, 4, 5, 6, 6, 6, 10, 10, 6]
 
-/// Which walls a house has. They change together with everything new, every eight houses.
-fn wing(house: i32) -> i32 { (house - 1) / 8 % 13 }
+/// The colours in every step of light: 9 is as they are painted.
+@inline(never)
+fn paint_lights(mut table: [u8]) {
+    for step in 0i32..16 {
+        for c in 0i32..256 {
+            let now: u8 = c.to_u8()
+            let less: i32 = 9 - step
+            let is_own: bool = now == 'a' || now == 'y' || now == 'z' || now == 'O' || now == 'Y' || now == 'W'
+            if now >= 128 && now < 224 {
+                let hue: i32 = kit.hue_of(now)
+                let shade: i32 = (c & 7) - less * 3 / 4
+                if less > 3 { hue = DUSK[hue.to_u64()] }
+                // Grey stone takes the colour of the flame.
+                if hue == kit.STONE && less < 2 { hue = kit.SAND }
+                now = if less > 7 && shade < 1 { 'k' } else { ink(hue, kit.max(shade, 0)) }
+            } else {
+                if !is_own && now != 0 && less > 0 { for _ in 0..less / 2 { now = kit.darker(now) } }
+                if step < 2 && is_own { now = 'y' }
+            }
+            table[(step * 256 + c).to_u64()] = now
+        }
+    }
+}
 
 /// Where the eyes are, in 1/256 of a square, and where they look: 256 is a whole turn.
-fn eyes(g: Game) -> [i32; 3] {
+fn eyes(g: Night) -> [i32; 3] {
     let came: i32 = if g.turning == 0 { (WALK - g.slide) * 256 / WALK } else { 256 }
     let x: i32 = col_of(g.before) * (256 - came) + col_of(g.at) * came + 128
     let y: i32 = row_of(g.before) * (256 - came) + row_of(g.at) * came + 128
@@ -34,11 +56,11 @@ fn eyes(g: Game) -> [i32; 3] {
     [x - kit.cos(angle) * (BEHIND - push) / 256, y - kit.sin(angle) * (BEHIND - push) / 256, angle]
 }
 
-/// How dark it is everywhere, on the stairs and when a candle goes out.
-fn gloom(g: Game) -> i32 {
-    if g.dying > 0 { return g.dying * 2 }
-    if g.fade > 0 { return (FADE / 2 - kit.abs(g.fade - FADE / 2)) * 4 }
-    kit.min(g.dark, 12) * 4
+/// How dark it is everywhere: on the way out, on the stairs, and when a candle goes out.
+fn gloom(g: Night) -> i32 {
+    if g.dying > 0 { return g.dying * 3 }
+    if g.fade > 0 { return (FADE / 2 - kit.abs(g.fade - FADE / 2)) * 9 }
+    kit.min(g.dark, 12) * 9
 }
 
 /// What a ray meets.
@@ -47,7 +69,7 @@ fn gloom(g: Game) -> i32 {
 pub struct Hit {
     far: i32
     what: u8
-    /// The place on the wall, from 0 to 31.
+    /// The place on the wall, from 0 to 127.
     u: i32
     /// The square, and the direction in which one looks at its side.
     at: i32
@@ -57,7 +79,8 @@ pub struct Hit {
 }
 
 /// Goes from square to square along a ray until there is something in the way.
-fn look_along(g: Game, from_x: i32, from_y: i32, ray_x: i32, ray_y: i32) -> Hit {
+@overflow(wrap)
+fn look_along(g: Night, from_x: i32, from_y: i32, ray_x: i32, ray_y: i32) -> Hit {
     let x: i32 = from_x
     let y: i32 = from_y
     let dir_x: i32 = ray_x
@@ -70,7 +93,6 @@ fn look_along(g: Game, from_x: i32, from_y: i32, ray_x: i32, ray_y: i32) -> Hit 
     let along: i32 = 16_777_216 / kit.max(kit.abs(dir_y), 4)
     let to_col: i32 = across / 256 * (if dir_x < 0 { x & 255 } else { 256 - (x & 255) })
     let to_row: i32 = along / 256 * (if dir_y < 0 { y & 255 } else { 256 - (y & 255) })
-    let is_sliding: bool = g.moved_left > 180 - SLIDE_LOOKS
     let hit: Hit = Hit.default()
     for _ in 0..40 {
         let is_side: bool = to_col < to_row
@@ -87,19 +109,14 @@ fn look_along(g: Game, from_x: i32, from_y: i32, ray_x: i32, ray_y: i32) -> Hit 
         }
         hit.at = floor + row * ROW + col
         hit.what = g.grid[hit.at.to_u64()]
-        if is_sliding && (hit.at == g.moved[0] || hit.at == g.moved[1]) {
-            let done: i32 = (180 - g.moved_left) * 32 / SLIDE_LOOKS
-            let is_gone: bool = place_on(x, y, dir_x, dir_y, hit.far, is_side) < done
-            hit.what = if is_gone == (hit.at == g.moved[0]) { '.' } else { '#' }
-        }
-        let is_opening: bool = g.open_left > 0 && hit.at == g.door_at[g.opening.to_u64()]
-        if is_opening { hit.what = '0' + g.opening.to_u8() }
-        if (hit.what >= '0' && hit.what <= '2') || hit.what == 'G' {
+        let is_opening: bool = g.open_left > 0 && hit.at == g.open_at
+        if is_opening { hit.what = if g.opening == 3 { 's' } else { '0' + g.opening.to_u8() } }
+        if (hit.what >= '0' && hit.what <= '2') || hit.what == 'G' || hit.what == 'W' || is_opening {
             // A door stands in the middle of its square, and slides into the wall. Between the bars of a gate one sees on.
             let deep: i32 = hit.far + (if is_side { across } else { along }) / 2
-            let gone: i32 = if is_opening { (OPEN - g.open_left) * 32 / OPEN } else { 0 }
+            let gone: i32 = if is_opening { (OPEN - g.open_left) * 128 / OPEN } else { 0 }
             hit.u = place_on(x, y, dir_x, dir_y, deep, is_side) - gone
-            let is_solid: bool = hit.what != 'G' || hit.u % 6 < 2
+            let is_solid: bool = hit.what != 'G' || hit.u % 22 < 6
             if deep < (if is_side { to_row } else { to_col }) && hit.u >= 0 && is_solid {
                 hit.far = deep
                 return hit
@@ -107,7 +124,7 @@ fn look_along(g: Game, from_x: i32, from_y: i32, ray_x: i32, ray_y: i32) -> Hit 
         } else {
             if hit.what == 'M' {
                 hit.u = place_on(x, y, dir_x, dir_y, hit.far, is_side)
-                if hit.u < 2 || hit.u > 29 { return hit }
+                if hit.u < 12 || hit.u > 115 { return hit }
                 // The ray comes back, as if the house went on behind the glass the other way around.
                 if hit.mirror == 0 { hit.mirror = hit.far }
                 if is_side {
@@ -120,9 +137,9 @@ fn look_along(g: Game, from_x: i32, from_y: i32, ray_x: i32, ray_y: i32) -> Hit 
                     dir_y = -dir_y
                 }
             } else {
-                if !is_open(hit.what) || hit.what == 's' {
+                if !is_open(hit.what) {
                     hit.u = place_on(x, y, dir_x, dir_y, hit.far, is_side)
-                    if hit.way == 1 || hit.way == 2 { hit.u = 31 - hit.u }
+                    if hit.way == 1 || hit.way == 2 { hit.u = 127 - hit.u }
                     return hit
                 }
             }
@@ -131,150 +148,191 @@ fn look_along(g: Game, from_x: i32, from_y: i32, ray_x: i32, ray_y: i32) -> Hit 
     hit
 }
 
-/// Where on a side a ray arrives, from 0 to 31.
+/// Where on a side a ray arrives, from 0 to 127.
+@overflow(wrap)
 fn place_on(x: i32, y: i32, dir_x: i32, dir_y: i32, far: i32, is_side: bool) -> i32 {
     let place: i32 = if is_side { y * 16 + far / 16 * dir_y / 256 } else { x * 16 + far / 16 * dir_x / 256 }
-    (place >> 7) & 31
+    (place >> 5) & 127
 }
 
-/// The view, with what every column of it knows.
+/// Which picture hangs on a side of a wall. It is always the same one, so that one knows the place again.
+fn side_of(g: Night, hit: Hit) -> i32 {
+    match hit.what {
+        '0' | '1' | '2' => { return KEY_DOOR + (hit.what - '0').to_i32() }
+        'S' => { return ARCH }
+        'U' => { return STAIRS_UP }
+        'D' => { return STAIRS_DOWN }
+        'W' => { return OLD_DOOR }
+        's' => { return SHELF }
+        '#' => {}
+        _ => { return PLAIN }
+    }
+    let room: i32 = beside(hit.at, hit.way + 2)
+    let is_outer: bool = !is_in(g, hit.at)
+    if is_windy(g, room) { return if is_outer && window_way(g, room) == hit.way { OPEN_WINDOW } else { PLAIN } }
+    let bits: u32 = kit.hash(hit.at * 4 + hit.way + g.number * 2000)
+    // Lamps burn only in some of the niches, and in a dark house nobody has lit them.
+    match bits & 7 {
+        0 => if is_outer { WINDOW } else { PHOTO }
+        1 => if g.plan.lamps > 0 { PLAIN } else { NICHE }
+        2 => if is_outer { WINDOW } else { SHELF }
+        3 => PHOTO
+        _ => PLAIN
+    }
+}
+
+/// The view, with what every second column of it knows.
 struct View {
     level: i32
-    ground: u8
-    dark: i32
-    /// A square further away has this many more steps of dark. The shorter the candle, the nearer the night.
+    /// The light next to the candle, and how much of it is lost with every square.
+    light: i32
     night: i32
     depth: [i32; 192]
     mirror: [i32; 192]
     upper: [i32; 192]
     lower: [i32; 192]
-    /// How much darker it is because of the way from the candle, for the columns and the rows.
+    /// How much darker it is away from the candle, for the columns and the rows.
     aside: [i32; 192]
-    above: [i32; 144]
-    /// Where the strokes of every level are, in squares of 8 by 8 dots: asked once, because the pen is asked so often.
-    strokes: [bool; 512]
+    above: [i32; 288]
+    /// More light on some squares, from lamps.
+    shine: [i32; 480]
 }
 
-fn paint_view(g: Game, mut pic: [u8], ground: u8) {
+@overflow(wrap)
+fn paint_view(g: Night, sheets: [u8], mut pic: [u8]) {
     let eye: [i32; 3] = eyes(g)
-    let is_bobbing: bool = g.head.calm == 0 && g.turning == 0
+    let is_still: bool = g.head.calm == 1
+    let time: i32 = g.head.time.to_i32()
+    let flicker: i32 = if is_still { 0 } else { kit.sin(time * 5) / 90 + kit.sin(time * 13) / 128 }
+    let is_dawn: bool = g.number == DAWN
+    // The shorter the candle, the nearer the night.
     let see: View = View {
-        level: if is_bobbing { EYES + kit.sin(g.slide * 128 / WALK) / 170 } else { EYES },
-        ground: ground,
-        dark: gloom(g) - 14,
-        night: 11 + 9 * (g.longest - g.burn) / g.longest + g.shade,
+        level: if is_still || g.turning != 0 { EYES } else { EYES + kit.sin(g.slide * 128 / WALK) / 85 },
+        light: 176 + flicker - gloom(g) - (if is_windy(g, g.at) && !is_still { kit.abs(kit.sin(time * 9)) / 12 } else { 0 }),
+        night: if is_dawn { 12 } else { 24 + 16 * (g.longest - g.burn) / g.longest + g.shade / 2 },
         depth: [0; 192],
         mirror: [0; 192],
         upper: [0; 192],
         lower: [0; 192],
         aside: [0; 192],
-        above: [0; 144],
-        strokes: [false; 512],
+        above: [0; 288],
+        shine: [0; 480],
     }
-    // The candle is on the right, so around it there are fewer strokes.
-    for col in 0i32..kit.WIDE { see.aside[col.to_u64()] = (col - 150) * (col - 150) / 900 }
-    for row in 0i32..kit.HIGH { see.above[row.to_u64()] = (row - 92) * (row - 92) / 900 }
-    for i in 0i32..512 { see.strokes[i.to_u64()] = kit.has_stroke(i & 7, i >> 3 & 7, i >> 6) }
-    paint_walls(g, mut pic, mut see, eye)
-    paint_floor(g, mut pic, see, eye)
-    paint_rims(mut pic, see)
-    paint_things(g, mut pic, see, eye)
+    // The candle is on the right.
+    for col in 0i32..192 { see.aside[col.to_u64()] = (col - 142) * (col - 142) / 420 }
+    for row in 0i32..288 { see.above[row.to_u64()] = (row - 150) * (row - 150) / 900 }
+    for t in g.things {
+        if t.kind == LIT_LAMP {
+            for dy in -1i32..2 {
+                for dx in -1i32..2 {
+                    let at: i32 = t.at + dy * ROW + dx
+                    see.shine[at.to_u64()] += if dx == 0 && dy == 0 { 90 } else { 60 }
+                }
+            }
+        }
+    }
+    columns(g, sheets, mut pic, mut see, eye)
+    ground(g, sheets, mut pic, see, eye)
+    paint_things(g, sheets, mut pic, see, eye)
 }
 
-/// Paper with strokes on it.
-fn stroked(see: View, dim: i32, col: i32, row: i32, c: u8) -> u8 {
-    let level: i32 = kit.clamp(dim + see.aside[col.to_u64()] + see.above[row.to_u64()], 0, 127) >> 4
-    if see.strokes[(level << 6 | (row & 7) << 3 | col & 7).to_u64()] { 'k' } else { c }
-}
-
-fn paint_walls(g: Game, mut pic: [u8], mut see: View, eye: [i32; 3]) {
-    // The ray of the first column, and how it changes to the last one.
+@overflow(wrap)
+@inline(never)
+fn columns(g: Night, sheets: [u8], mut pic: [u8], mut see: View, eye: [i32; 3]) {
+    let table: [u8] = sheets[LIGHTS..LIGHTS + 4096]
     let ahead_x: i32 = kit.cos(eye[2]) * 16
     let ahead_y: i32 = kit.sin(eye[2]) * 16
     let side_x: i32 = -ahead_y * 3 / 4
     let side_y: i32 = ahead_x * 3 / 4
-    // The pieces of the column before, and the side of the wall that it was on.
-    let left: [u8; 144] = [0; 144]
-    let last_side: i32 = -1
-    let last_u: i32 = 0
-    for col in 0i32..kit.WIDE {
+    let time: i32 = if g.head.calm == 1 { 0 } else { g.head.time.to_i32() }
+    // Aaji's secret doors shine a little when she is near.
+    let knows: bool = g.aaji == 1 && is_with(g)
+    let last: Hit = Hit.default()
+    let last_side: i32 = 0
+    for col in 0i32..192 {
         let part: i32 = col * 2 - 191
         let hit: Hit = look_along(g, eye[0], eye[1], ahead_x + side_x * part / 192, ahead_y + side_y * part / 192)
         let high: i32 = TALL * 4096 / kit.max(hit.far, 200)
         let top: i32 = see.level - high / 2
-        let from: i32 = kit.max(top, TOP)
-        let to: i32 = kit.min(top + high, kit.HIGH)
+        let from: i32 = kit.max(top, 0)
+        let to: i32 = kit.min(top + high, 288)
         see.depth[col.to_u64()] = if hit.mirror > 0 { hit.mirror } else { hit.far }
         see.mirror[col.to_u64()] = hit.mirror
         see.upper[col.to_u64()] = from
         see.lower[col.to_u64()] = to
-        // Sides to the north and the south are one layer darker.
-        let dim: i32 = see.dark + hit.far / 64 * see.night / 64 + (hit.way & 1) * 16
-        if is_light(hit.what) { dim = gloom(g) - 40 }
-        if hit.what >= '0' && hit.what <= '2' { dim = kit.min(dim, 20) }
-        let side: i32 = (if hit.way & 1 == 0 { col_of(hit.at) } else { row_of(hit.at) }) * 4 + hit.way + (hit.what.to_i32() << 8)
-        let is_edge: bool = side != last_side
-        last_side = side
-        // Where the wall runs away, lines from top to bottom would come too close to each other.
-        let is_flat: bool = kit.abs(hit.u - last_u) < 2 || kit.abs(hit.u - last_u) == 31
-        last_u = hit.u
-        let art: i32 = on_the_wall(g, hit)
-        let above: u8 = '#'
-        let piece: u8 = '#'
-        let last_v: i32 = -1
+        let what: i32 = if hit.at == last.at && hit.way == last.way && hit.what == last.what && col > 0 { last_side } else { side_of(g, hit) }
+        last = hit
+        last_side = what
+        let front: i32 = beside(hit.at, hit.way + 2)
+        // Sides to the north and the south get a little less light.
+        let light: i32 = see.light - see.aside[col.to_u64()] - hit.far / 64 * see.night / 64 - (hit.way & 1) * 12 + see.shine[front.to_u64()]
+        if hit.mirror > 0 { light -= 14 }
+        match what {
+            NICHE => { light = kit.max(light, 92 - kit.abs(hit.u - 64)) }
+            ARCH => { light = kit.max(light, 130 - gloom(g)) }
+            STAIRS_UP | STAIRS_DOWN => { light = kit.max(light, 110 - gloom(g)) }
+            KEY_DOOR | 7 | 8 => { light = kit.max(light, 64 - gloom(g)) }
+            _ => {}
+        }
+        if hit.what == 's' && knows && (hit.u < 16 || hit.u > 111) { light = kit.max(light, 150 + kit.sin(time * 4) / 9) }
+        let base: i32 = side_at(what) + hit.u
+        let fine: i32 = RISE * 65536 / high
+        let v: i32 = (from - top) * fine
+        let at: i32 = from * 384 + col * 2
+        let slant: i32 = col * 2 & 7
         for row in from..to {
-            let v: i32 = (row - top) * 32 / high
-            if v != last_v { piece = piece_of(g, hit, v, art) }
-            last_v = v
-            let is_line: bool = hit.far < FINE && (piece != above || (is_flat && piece != left[row.to_u64()]))
-            let is_rim: bool = is_edge || row == top || row == top + high - 1
-            above = piece
-            left[row.to_u64()] = piece
-            let c: u8 = if piece >= 'A' && piece <= 'Z' { piece } else { see.ground }
-            pic[(row * kit.WIDE + col).to_u64()] = if is_rim || is_line || piece == '#' { 'k' } else { stroked(see, dim, col, row, c) }
+            let texel: i32 = if hit.what == 'G' { 212 } else { sheets[(base + (v >> 16) * 384).to_u64()].to_i32() }
+            let own: i32 = light - see.above[row.to_u64()]
+            let line: i32 = (row & 7) * 8 + slant
+            let one: i32 = kit.clamp(own - STROKES[line.to_u64()].to_i32(), 0, 255) >> 4
+            let two: i32 = kit.clamp(own - STROKES[(line + 1).to_u64()].to_i32(), 0, 255) >> 4
+            pic[at.to_u64()] = table[(one * 256 + texel).to_u64()]
+            pic[(at + 1).to_u64()] = table[(two * 256 + texel).to_u64()]
+            v += fine
+            at += 384
+        }
+        // Rain falls behind the arch and in the windows.
+        if what == ARCH || what == OPEN_WINDOW || what == WINDOW {
+            for i in 0i32..3 {
+                let n: i32 = kit.hash(hit.u * 9 + i).to_i32()
+                let row: i32 = from + (n + time * (7 + (n & 3))) % kit.max(to - from, 1)
+                for k in 0i32..kit.min(high / 24, 288 - row) {
+                    let seen: u8 = kit.look(pic, col * 2, row + k)
+                    if seen >= 168 && seen < 176 { kit.dot(mut pic, col * 2, row + k, ink(kit.BLUE, 6)) }
+                }
+            }
         }
     }
 }
 
-/// Boards or stones that run into the distance, and above them a dark ceiling with beams.
-fn paint_floor(g: Game, mut pic: [u8], see: View, eye: [i32; 3]) {
+/// The floor below the walls, and the beams above them.
+@overflow(wrap)
+@inline(never)
+fn ground(g: Night, sheets: [u8], mut pic: [u8], see: View, eye: [i32; 3]) {
+    let table: [u8] = sheets[LIGHTS..LIGHTS + 4096]
     let ahead_x: i32 = kit.cos(eye[2]) * 16
     let ahead_y: i32 = kit.sin(eye[2]) * 16
     let floor: i32 = g.at / FLOOR * FLOOR
-    let has_marks: bool = g.plan.cellars + g.plan.turners > 0
-    // Kitchens, towers and cellars have a floor of stone.
-    let is_stone: bool = floor > 0 && g.plan.cellars > 0 || wing(g.house) & 3 == 0 && g.house > 8
-    let above: [i32; 192] = [0; 192]
-    for row in TOP..kit.HIGH {
-        // The distance of a row of the floor, and of the row of the ceiling that is as high.
-        let far: i32 = kit.min(TALL * 4096 / kit.abs(row * 2 + 1 - see.level * 2), 81_920)
-        let dim: i32 = see.dark + far / 64 * see.night / 64
+    for row in 0i32..288 {
+        let is_floor: bool = row > see.level
+        // The distance of this row.
+        let far: i32 = kit.min(TALL * 4096 / kit.max(kit.abs(row * 2 + 1 - see.level * 2), 1), 81_920)
+        let light: i32 = see.light - see.above[row.to_u64()] - far / 64 * see.night / 64 - (if is_floor { 6 } else { 34 })
         let x: i32 = eye[0] * 256 + far * (ahead_x + ahead_y * 3 / 4) / 256
         let y: i32 = eye[1] * 256 + far * (ahead_y - ahead_x * 3 / 4) / 256
-        let more_x: i32 = far * (-ahead_y * 3 / 8) / 12288
-        let more_y: i32 = far * (ahead_x * 3 / 8) / 12288
-        let left: i32 = 0
-        let line: i32 = row * kit.WIDE
-        for col in 0i32..kit.WIDE {
-            // Places in the house in 16 parts of a square.
-            let in_x: i32 = x >> 12
-            let in_y: i32 = y >> 12
-            if row < see.upper[col.to_u64()] {
-                let beam: i32 = if in_x & 15 < 3 { 64 } else { 0 }
-                pic[(line + col).to_u64()] = stroked(see, kit.max(dim, 0) + 34 + beam, col, row, see.ground)
-            }
-            if row >= see.lower[col.to_u64()] {
-                // The boards are five parts wide, and each is as long as two squares.
-                let board: i32 = in_y / 5
-                let piece: i32 = if is_stone { in_y / 8 * 64 + (in_x + (in_y & 8) / 2) / 8 } else { board * 32 + ((in_x + board * 13) >> 5) }
-                if has_marks && in_x >= 0 && in_x < 240 && in_y >= 0 && in_y < 240 {
-                    let mark: i32 = floor_mark(g.grid[(floor + in_y / 16 * ROW + in_x / 16).to_u64()], x >> 11 & 31, y >> 11 & 31)
-                    if mark > 0 { piece = 9000 + mark }
-                }
-                let is_line: bool = far < FINE && (piece != left || piece != above[col.to_u64()] || piece == 9001)
-                pic[(line + col).to_u64()] = if is_line { 'k' } else { stroked(see, dim, col, row, see.ground) }
-                left = piece
-                above[col.to_u64()] = piece
+        let more_x: i32 = far * (-ahead_y * 3 / 4) / 12288
+        let more_y: i32 = far * (ahead_x * 3 / 4) / 12288
+        let line: i32 = row * 384
+        let base: i32 = if is_floor { FLOOR_AT } else { CEILING_AT }
+        for col in 0i32..192 {
+            if (is_floor && row >= see.lower[col.to_u64()]) || (!is_floor && row < see.upper[col.to_u64()]) {
+                let texel: i32 = sheets[(base + (y >> 10 & 63) * 384 + (x >> 10 & 63)).to_u64()].to_i32()
+                let own: i32 = light - see.aside[col.to_u64()] + see.shine[(floor + (y >> 16 & 15) * ROW + (x >> 16 & 15)).to_u64() % 480]
+                let slot: i32 = (row & 7) * 8 + (col * 2 & 7)
+                let one: i32 = kit.clamp(own - STROKES[slot.to_u64()].to_i32(), 0, 255) >> 4
+                let two: i32 = kit.clamp(own - STROKES[(slot + 1).to_u64()].to_i32(), 0, 255) >> 4
+                pic[(line + col * 2).to_u64()] = table[(one * 256 + texel).to_u64()]
+                pic[(line + col * 2 + 1).to_u64()] = table[(two * 256 + texel).to_u64()]
             }
             x += more_x
             y += more_y
@@ -282,300 +340,186 @@ fn paint_floor(g: Game, mut pic: [u8], see: View, eye: [i32; 3]) {
     }
 }
 
-/// The pieces of a trapdoor and of a round floor that turns. 0 is the floor of the house, and 1 is ink.
-fn floor_mark(what: u8, u: i32, v: i32) -> i32 {
-    let x: i32 = u - 16
-    let y: i32 = v - 16
-    if what == 'T' {
-        let edge: i32 = kit.max(kit.abs(x), kit.abs(y))
-        if edge > 13 { return 0 }
-        if edge > 11 { return 2 }
-        // The ring to lift it.
-        let ring: i32 = x * x + (y - 5) * (y - 5)
-        return if ring > 3 && ring < 11 { 1 } else { 3 + u / 5 }
-    }
-    if what != 'R' { return 0 }
-    let away: i32 = x * x + y * y
-    if away > 230 { return 0 }
-    if away > 180 { return 2 }
-    if away < 12 { return 1 }
-    3 + (if x < 0 { 1 } else { 0 }) + (if y < 0 { 2 } else { 0 }) + (if kit.abs(x) < kit.abs(y) { 4 } else { 0 })
+// ---- What stands in it ----
+
+/// A thing in the view: how far it is, its middle, its piece of the sheets, and how high it is in 1/256 of a wall.
+@derive(Copy, Default)
+@repr(C)
+struct Sprite {
+    far: i32
+    middle: i32
+    from: i32
+    w: i32
+    h: i32
+    high: i32
+    /// How far above the floor it hangs, in the same measure.
+    up: i32
+    /// 1 when it shines by itself.
+    is_bright: i32
+    way: i32
 }
 
-/// The upper and the lower rim of the mirrors.
-fn paint_rims(mut pic: [u8], see: View) {
-    for col in 0i32..kit.WIDE {
-        let far: i32 = see.mirror[col.to_u64()]
-        if far > 0 {
-            let high: i32 = TALL * 4096 / kit.max(far, 200)
-            for i in 0..high / 20 + 1 {
-                let c: u8 = if i == high / 20 || i == 0 { 'k' } else { see.ground }
-                if see.level - high / 2 + i >= TOP { kit.dot(mut pic, col, see.level - high / 2 + i, c) }
-                kit.dot(mut pic, col, see.level + high / 2 - i, c)
-            }
-        }
-    }
-}
-
-// ---- What it is made of ----
-
-/// The ways out are full of light.
-fn is_light(what: u8) -> bool { what == 'S' || what == 'L' || what == 'U' || what == 'D' }
-
-/// Which piece of the wall is at a place. Capital letters are colours.
-fn piece_of(g: Game, hit: Hit, v: i32, art: i32) -> u8 {
-    match hit.what {
-        '#' => {}
-        's' => {
-            // The paper was not hung quite straight, and there is a slit around the hole behind it.
-            if v == 4 && hit.u > 3 && hit.u < 28 { return if hit.u % 5 == 0 { 'z' } else { '#' } }
-            if v > 4 && (hit.u == 4 || hit.u == 27) { return if v % 5 == 0 { 'z' } else { '#' } }
-            if v > 4 && hit.u > 4 && hit.u < 27 { return wall_piece(g, hit.u + 5, kit.max(v - 3, 0)) }
-        }
-        'M' => { return if hit.u == 0 || hit.u == 31 { '#' } else { 'f' } }
-        'G' => { return if v < 2 || v == 16 || v > 29 { '#' } else { 'a' + (hit.u % 6).to_u8() } }
-        'S' | 'L' | 'U' | 'D' => { return way_out_piece(hit.what, hit.u, v) }
-        '0' | '1' | '2' => { return door_piece((hit.what - '0').to_i32(), hit.u, v) }
-        _ => { return '#' }
-    }
-    if art > 0 && hit.u >= 8 && hit.u < 24 {
-        let hanging: str = match art {
-            1 => NIGHT
-            2 => OPEN_NIGHT
-            3 => BOAT
-            _ => CLOCK
-        }
-        let high: i32 = hanging.len().to_i32() / 17 + 1
-        let y: i32 = v - 11 + high / 2
-        if y >= 0 && y < high {
-            let c: u8 = dot_of(hanging, 16, hit.u - 8, y)
-            if c != '.' { return c }
-        }
-    }
-    wall_piece(g, hit.u, v)
-}
-
-/// The walls themselves. What repeats is there only once.
-fn wall_piece(g: Game, across: i32, v: i32) -> u8 {
-    let u: i32 = across & 15
-    if g.at >= FLOOR && g.plan.cellars > 0 { return dot_of(STONES, 32, across, v & 15) }
-    match wing(g.house) {
-        0 => if v < 20 { dot_of(FLOWERS, 16, u, v) } else { panel_piece(u, v - 22, 8) }
-        1 => {
-            // Stripes, and a small diamond on every other one.
-            let diamond: i32 = kit.abs(u - 3) + kit.abs(v % 12 - 6)
-            if v < 2 || v > 26 { return letter(v / 2) }
-            if diamond < 1 { '#' } else { if diamond < 3 && v < 25 { 'c' } else { if u < 7 { 'a' } else { 'b' } } }
-        }
-        2 => dot_of(BOOKS, 32, across, v & 15)
-        3 => dot_of(PANES, 16, u, v & 15)
-        4 => if v < 11 { 'w' } else { if v < 13 { 'x' } else { dot_of(TILES, 16, u, (v - 13) & 15) } }
-        5 => dot_of(BRICKS, 16, u, v & 7)
-        6 => if v < 2 || v > 25 { letter(v / 2) } else { dot_of(BOARDS, 16, u, v & 15) }
-        7 => if v < 2 || v > 27 { letter(v / 2) } else { dot_of(DAMASK, 16, u, (v - 2) & 15) }
-        8 => dot_of(STONES, 32, across, v & 15)
-        9 => {
-            // Curtains in soft folds, with a rail on top and a hem.
-            if v < 3 { return letter(v / 2) }
-            let fold: i32 = (across * 4 + kit.sin(v * 7 + across / 11 * 50) / 40) / 21
-            if v > 28 { letter(fold + 10) } else { letter(fold) }
-        }
-        10 => panel_piece(u, v & 15, 16)
-        11 => if v < 16 { dot_of(GEARS, 16, u, v) } else { dot_of(GEARS, 16, u + 8, v) }
-        _ => {
-            // The boards of a roof, and its beams.
-            if across < 4 { return if v % 8 == 3 && across == 2 { '#' } else { 'a' } }
-            letter(1 + (across + v) / 6)
-        }
-    }
-}
-
-fn letter(n: i32) -> u8 { 'a' + (n % 26).to_u8() }
-
-/// Wooden panels: every line goes around the one inside.
-fn panel_piece(u: i32, v: i32, high: i32) -> u8 {
-    letter(3 + kit.clamp(kit.min(kit.min(u, 15 - u), kit.min(v, high - 1 - v)), -1, 3))
-}
-
-/// One dot of a picture that is `wide` dots wide.
-fn dot_of(art: str, wide: i32, x: i32, y: i32) -> u8 {
-    let letters: [u8] = art
-    let high: i32 = (letters.len().to_i32() + 1) / (wide + 1)
-    letters[(y % high * (wide + 1) + x % wide).to_u64()]
-}
-
-/// Which picture hangs on a side of a wall, 0 for none. It is always the same one, so that one knows the place again.
-fn on_the_wall(g: Game, hit: Hit) -> i32 {
-    if hit.what != '#' { return 0 }
-    let room: i32 = beside(hit.at, hit.way + 2)
-    let is_outer: bool = !is_in(g, hit.at)
-    if is_windy(g, room) { return if is_outer && window_way(g, room) == hit.way { 2 } else { 0 } }
-    // Not between books, plants, curtains and wheels, and not in a cellar.
-    match wing(g.house) {
-        2 | 3 | 9 | 11 => { return 0 }
-        _ => {}
-    }
-    if g.at >= FLOOR && g.plan.cellars > 0 { return 0 }
-    let bits: u32 = kit.hash(hit.at * 4 + hit.way + g.house * 2000)
-    if bits & 3 != 0 || !is_room(room) { return 0 }
-    if is_outer { 1 } else { 3 + (bits >> 2 & 1).to_i32() }
-}
-
-/// Which places belong to the shape of a key: 0 is round, 1 is square and 2 is a triangle.
-@inline(never)
-fn is_in_shape(which: i32, x: i32, y: i32, r: i32) -> bool {
-    match which {
-        0 => x * x + y * y <= r * r + r / 2
-        1 => kit.abs(x) < r && kit.abs(y) < r
-        _ => y >= -r && y < r && kit.abs(x) <= (y + r + 1) / 2
-    }
-}
-
-/// Coloured boards in a frame, and the shape of the key around the keyhole.
-fn door_piece(which: i32, u: i32, v: i32) -> u8 {
-    if u < 3 || u > 28 || v < 3 { return 'f' }
-    if is_in_shape(which, u - 16, v - 12, 7) {
-        let is_hole: bool = (kit.abs(u - 16) < 2 && kit.abs(v - 11) < 2) || (u == 16 && v > 11 && v < 16)
-        return if is_hole { '#' } else { 'p' }
-    }
-    if is_in_shape(which, u - 16, v - 12, 8) || u == 9 || u == 22 || v == 23 { '#' } else { COLOURS[which.to_u64()] }
-}
-
-/// An arch full of light, with an arrow over the steps or a ladder in it.
-fn way_out_piece(what: u8, u: i32, v: i32) -> u8 {
-    let x: i32 = kit.abs(u * 2 - 31)
-    let arch: i32 = if v < 13 { kit.root(24 * 24 - (13 - v) * (13 - v) * 4) } else { 24 }
-    if x > arch { return letter(v / 6 * 3 + u / 16) }
-    if x > arch - 5 { return 's' + (v / 5 & 1).to_u8() }
-    if what == 'L' {
-        // Two poles and rungs that lead up into the light.
-        return if (x > 9 && x < 14) || (x < 14 && v % 5 < 2) { '#' } else { 'w' }
-    }
-    // Down points the arrow to the house below, and up it is the other way around.
-    let y: i32 = if what == 'U' { 17 - v } else { v }
-    if (y > 3 && y < 10 && x < 5) || (y > 8 && x < 28 - y * 2) { return '#' }
-    let step: i32 = if what == 'U' { (28 - u) / 5 } else { (u - 4) / 5 }
-    if v > 15 + step * 3 { '#' } else { 'w' }
-}
-
-// ---- What lies in it ----
+const SHEET_C: i32 = 221184
+const SHEET_D: i32 = 331776
 
 /// Things stand on the floor and look at the player. The far ones come first, and walls hide them column by column.
-fn paint_things(g: Game, mut pic: [u8], see: View, eye: [i32; 3]) {
-    let cos: i32 = kit.cos(eye[2])
-    let sin: i32 = kit.sin(eye[2])
-    let far: [i32; 11] = [0; 11]
-    let middle: [i32; 11] = [0; 11]
-    for i in 0..11 {
-        let t: Thing = g.things[i]
-        if t.kind != NOTHING && t.kind != CARRIED && t.at / FLOOR == g.at / FLOOR {
-            let x: i32 = col_of(t.at) * 256 + 128 - eye[0]
-            let y: i32 = row_of(t.at) * 256 + 128 - eye[1]
-            if t.kind == CAT {
-                // On its way it is between two squares.
-                x += (col_of(g.cat_from) - col_of(t.at)) * g.cat_left * 256 / PAWS
-                y += (row_of(g.cat_from) - row_of(t.at)) * g.cat_left * 256 / PAWS
+@overflow(wrap)
+@inline(never)
+fn paint_things(g: Night, sheets: [u8], mut pic: [u8], see: View, eye: [i32; 3]) {
+    let list: [Sprite; 18] = [Sprite.default(); 18]
+    let n: u64 = 0
+    let time: i32 = g.head.time.to_i32()
+    for i in 0..18 {
+        let s: Sprite = Sprite.default()
+        s.way = 1
+        let x: i32 = 0
+        let y: i32 = 0
+        let is_there: bool = false
+        if i < 12 {
+            let t: Thing = g.things[i]
+            is_there = t.kind != NOTHING && t.kind != CARRIED && t.at / FLOOR == g.at / FLOOR
+            x = col_of(t.at) * 256 + 128
+            y = row_of(t.at) * 256 + 128
+            match t.kind {
+                KEY => {
+                    s = piece(SHEET_C + 208 * 384 + 220 + t.which * 40, 34, 52, 70)
+                    s.up = 46 + (if g.head.calm == 1 { 0 } else { kit.sin(time * 3) / 40 })
+                    s.is_bright = 1
+                }
+                CANDLE_END => { s = piece(SHEET_D + 160 * 384 + 4, 42, 34, 40) }
+                OLD_MAP => { s = piece(SHEET_C + 260 * 384 + 218, 76, 26, 34) }
+                LEVER => { s = piece(SHEET_D + 164 * 384 + 184 + t.which * 60, 56, 64, 90) }
+                LAMP => { s = piece(SHEET_D + 160 * 384 + 62, 46, 70, 130) }
+                LIT_LAMP => {
+                    s = piece(SHEET_D + 160 * 384 + 122, 46, 70, 130)
+                    s.is_bright = 1
+                }
+                AAJI => { s = piece(SHEET_C + 164 * 384, 72, 122, 190) }
+                CAT | HAPPY_CAT => {
+                    s = piece(SHEET_C + 76 * 384 + 240, 74, 68, 86)
+                    if g.cat_left > 0 {
+                        // On its way it is between two squares.
+                        x += (col_of(g.cat_from) - col_of(t.at)) * g.cat_left * 256 / PAWS
+                        y += (row_of(g.cat_from) - row_of(t.at)) * g.cat_left * 256 / PAWS
+                        s = piece(SHEET_C + 148 * 384 + 212 + (g.cat_left / 3 & 1) * 88, 80, 50, 62)
+                    }
+                }
+                _ => {}
             }
-            far[i] = (x * cos + y * sin) / 256
-            if far[i] > 0 { middle[i] = 96 + (y * cos - x * sin) / 256 * TALL / far[i] }
+        }
+        if i == 12 && g.aaji == 1 && g.aaji_at / FLOOR == g.at / FLOOR {
+            is_there = true
+            x = col_of(g.aaji_at) * 256 + 128 + (col_of(g.aaji_from) - col_of(g.aaji_at)) * g.aaji_left * 256 / HER_PACE
+            y = row_of(g.aaji_at) * 256 + 128 + (row_of(g.aaji_from) - row_of(g.aaji_at)) * g.aaji_left * 256 / HER_PACE
+            s = piece(SHEET_C + 164 * 384 + (if g.aaji_left > 0 { 72 + (g.aaji_left / 8 & 1) * 72 } else { 72 }), 72, 122, 190)
+        }
+        if i > 12 && i < 17 {
+            let leak: i32 = g.leaks[i - 13]
+            is_there = leak >= 0 && g.at < FLOOR
+            x = col_of(leak) * 256 + 128
+            y = row_of(leak) * 256 + 128
+            s = piece(SHEET_C + 248 * 384 + 338, 36, 38, 44)
+        }
+        if is_there {
+            x -= eye[0]
+            y -= eye[1]
+            let cos: i32 = kit.cos(eye[2])
+            let sin: i32 = kit.sin(eye[2])
+            s.far = (x * cos + y * sin) / 256
+            // Who has just come through a door stands too near to be seen.
+            if s.far > (if i == 12 { 250 } else { 50 }) {
+                s.middle = 192 + (y * cos - x * sin) / 256 * TALL / s.far
+                list[n] = s
+                n += 1
+            }
         }
     }
-    // The player himself, when he looks straight into a mirror.
-    let glass: i32 = see.mirror[96]
-    if glass > 1500 && g.turning == 0 {
-        let you: Thing = Thing { kind: YOU, at: g.at, which: 0 }
-        paint_thing(g, mut pic, see, you, 96, glass / 8 - BEHIND)
-    }
-    for _ in 0..11 {
+    for _ in 0..n {
         let next: u64 = 0
-        for i in 1..11 { if far[i] > far[next] { next = i } }
-        if far[next] < 60 { return }
-        paint_thing(g, mut pic, see, g.things[next], middle[next], far[next])
-        far[next] = 0
+        for i in 1..n { if list[i].far > list[next].far { next = i } }
+        let s: Sprite = list[next]
+        stand(sheets, mut pic, see, s)
+        // Water into the pot.
+        if s.w == 36 { pour(g, mut pic, see, s) }
+        list[next].far = 0
     }
 }
 
-/// The player in a mirror. It is no thing of the house, but it is painted like one.
-const YOU: i32 = 10
-
-/// How wide and how high a thing is. 51 of these are as high as a wall.
-fn size_of(kind: i32) -> [i32; 2] {
-    match kind {
-        KEY => [21, 33]
-        CANDLE_END => [11, 11]
-        OLD_MAP => [17, 14]
-        LEVER => [20, 20]
-        LAMP | LIT_LAMP => [20, 30]
-        YOU => [27, 40]
-        _ => [19, 17]
-    }
-}
-
-fn paint_thing(g: Game, mut pic: [u8], see: View, t: Thing, middle: i32, far: i32) {
-    let size: [i32; 2] = size_of(t.kind)
-    let wide: i32 = size[0] * TALL * 5 / far
-    let high: i32 = size[1] * TALL * 5 / far
-    let foot: i32 = see.level + TALL * 128 / far
-    // Keys float up and down.
-    if t.kind == KEY {
-        let float: i32 = if g.head.calm == 1 { 0 } else { kit.sin(g.head.time.to_i32() * 3) / 64 }
-        foot -= (8 + float) * TALL * 5 / far
-    }
-    let left: i32 = middle - wide / 2
-    for col in kit.max(left, 0)..kit.min(left + wide, kit.WIDE) {
-        let is_seen: bool = if t.kind == YOU { see.mirror[col.to_u64()] > 0 } else { far * 16 < see.depth[col.to_u64()] }
-        if is_seen {
-            for row in kit.max(foot - high, TOP)..kit.min(foot, kit.HIGH) {
-                let c: u8 = thing_dot(g, t, (col - left) * size[0] / wide, (row - foot + high) * size[1] / high)
-                if c != '.' { kit.dot(mut pic, col, row, if c == 'w' { see.ground } else { c }) }
+/// The middle of a square next to the pot tells which leak it is.
+fn pour(g: Night, mut pic: [u8], see: View, s: Sprite) {
+    for i in 0i32..4 {
+        let leak: i32 = g.leaks[i.to_u64()]
+        if leak >= 0 {
+            let eye: [i32; 3] = eyes(g)
+            let x: i32 = col_of(leak) * 256 + 128 - eye[0]
+            let y: i32 = row_of(leak) * 256 + 128 - eye[1]
+            let far: i32 = (x * kit.cos(eye[2]) + y * kit.sin(eye[2])) / 256
+            let column: i32 = s.middle / 2
+            if far == s.far && column >= 0 && column < 192 && far * 16 < see.depth[column.to_u64()] {
+                let top: i32 = see.level - TALL * 128 / far
+                let foot: i32 = see.level + TALL * 128 / far - TALL * 44 / far
+                let is_on: bool = pours(g, i, 0)
+                let step: i32 = if is_on { 11 } else { 90 }
+                let wide: i32 = kit.max(320 / far, 1)
+                let time: i32 = g.head.time.to_i32() * (if is_on { 9 } else { 5 })
+                let row: i32 = top + time % step
+                while row < foot {
+                    let shift: i32 = if is_on { (kit.hash(row / 9 + time) & 3).to_i32() - 1 } else { 0 }
+                    box(mut pic, s.middle + shift, row, wide, kit.min(7, foot - row), ink(kit.BLUE, 7))
+                    if is_on { box(mut pic, s.middle - wide * 2 - shift, row + 4, 1, 5, ink(kit.BLUE, 6)) }
+                    row += step
+                }
+                if is_on {
+                    for k in 0i32..6 {
+                        let away: i32 = (k * 40 + time * 3) % 90
+                        box(mut pic, s.middle + (k * 2 - 5) * away * 20 / far, foot - (90 - away) * away / far / 3, 2, 2, 'c')
+                    }
+                }
             }
         }
     }
-    // One sees the bell as well: lines spring from the key.
-    let is_seen: bool = middle >= 0 && middle < kit.WIDE && far * 16 < see.depth[kit.clamp(middle, 0, kit.WIDE - 1).to_u64()]
-    if t.kind == KEY && t.at == goal(g) && g.rung < 24 && is_seen {
-        rays(mut pic, middle, foot - high * 2 / 3, high / 2 + g.rung * high / 80, 2 + high / 12, COLOURS[t.which.to_u64()])
-    }
 }
 
-/// One dot of a thing, in the size of `size_of`.
-fn thing_dot(g: Game, t: Thing, x: i32, y: i32) -> u8 {
-    match t.kind {
-        KEY => key_dot(t.which, x - 10, y - 10)
-        CANDLE_END => dot_of(END_ART, 11, x, y)
-        OLD_MAP => dot_of(MAP_ART, 15, x * 15 / 17, y * 12 / 14)
-        LEVER => dot_of(LEVER_ART, 15, (if t.which == 0 { x } else { 19 - x }) * 3 / 4, y * 3 / 4)
-        YOU => dot_of(YOU_ART, 17, x * 17 / 27, y * 25 / 40)
-        LAMP | LIT_LAMP => {
-            let u: i32 = x * 13 / 20
-            let v: i32 = y * 19 / 30
-            if t.kind == LIT_LAMP && v > 0 && v < 7 && kit.abs(u - 6) < (if v < 3 { 1 } else { 3 }) {
-                return if v > 3 && kit.abs(u - 6) < 2 { 'Y' } else { 'O' }
+fn piece(from: i32, w: i32, h: i32, high: i32) -> Sprite {
+    Sprite { far: 0, middle: 0, from: from, w: w, h: h, high: high, up: 0, is_bright: 0, way: 1 }
+}
+
+@overflow(wrap)
+@inline(never)
+fn stand(sheets: [u8], mut pic: [u8], see: View, s: Sprite) {
+    let table: [u8] = sheets[LIGHTS..LIGHTS + 4096]
+    let high: i32 = s.high * TALL / s.far
+    let wide: i32 = high * s.w / s.h
+    let foot: i32 = see.level + TALL * 128 / s.far - s.up * TALL / s.far
+    if high < 3 || wide < 3 { return }
+    let top: i32 = foot - high
+    let left: i32 = s.middle - wide / 2
+    let light: i32 = see.light + 8 - s.far / 4 * see.night / 64
+    if s.is_bright == 1 { light = kit.max(light, 128) }
+    // Something dark under it, so that it stands on the floor.
+    let shadow: i32 = see.level + TALL * 128 / s.far
+    for col in kit.max(left, 0)..kit.min(left + wide, 384) {
+        if s.far * 16 < see.depth[(col / 2).to_u64()] {
+            let off: i32 = (col - s.middle) * 256 / kit.max(wide, 1)
+            let half: i32 = (128 - kit.abs(off)) * high / 2600
+            for row in kit.max(shadow - half, 0)..kit.min(shadow + half, 288) {
+                let i: u64 = (row * 384 + col).to_u64()
+                pic[i] = kit.shaded(pic[i], -2)
             }
-            dot_of(LAMP_ART, 13, u, v)
-        }
-        _ => {
-            // The key hangs from its mouth.
-            if t.kind == CAT && is_in_shape(t.which, x - 7, y - 12, 3) { return COLOURS[t.which.to_u64()] }
-            if t.kind == CAT && is_in_shape(t.which, x - 7, y - 12, 4) { return 'w' }
-            // It blinks, and it shuts its eyes while it purrs.
-            let is_shut: bool = g.head.time % 200 < 8 || (t.kind == HAPPY_CAT && g.at == t.at)
-            if is_shut && (y == 5 || y == 6) { dot_of(CAT_FACE, 19, x, y - 5) } else { dot_of(CAT_ART, 19, x, y) }
+            let from: i32 = s.from + (col - left) * s.w / wide
+            let fine: i32 = s.h * 65536 / high
+            let row: i32 = kit.max(top, 0)
+            let v: i32 = (row - top) * fine
+            let own: i32 = light - see.aside[(col / 2).to_u64()]
+            while row < kit.min(foot, 288) {
+                let texel: i32 = sheets[(from + (v >> 16) * 384).to_u64()].to_i32()
+                if texel != 0 {
+                    let one: i32 = kit.clamp(own - STROKES[((row & 7) * 8 + (col & 7)).to_u64()].to_i32(), 0, 255) >> 4
+                    pic[(row * 384 + col).to_u64()] = table[(one * 256 + texel).to_u64()]
+                }
+                v += fine
+                row += 1
+            }
         }
     }
-}
-
-/// A key: its head has the shape, and a stem with two teeth hangs from it. A line of ink goes around it, and a line of
-/// paper around that, so that it can be seen in the dark.
-fn key_dot(which: i32, x: i32, y: i32) -> u8 {
-    let hole: i32 = if which == 2 { y - 1 } else { y }
-    if is_in_shape(which, x, hole, 2) { return 'w' }
-    if is_in_shape(which, x, hole, 3) { return 'k' }
-    if is_in_shape(which, x, y, 7) { return if x + y == -5 { 'w' } else { COLOURS[which.to_u64()] } }
-    let right: i32 = if (y > 11 && y < 15) || (y > 16 && y < 20) { 6 } else { 1 }
-    if y > 5 && y < 21 && x > -2 && x <= right { return COLOURS[which.to_u64()] }
-    if is_in_shape(which, x, y, 8) { return 'k' }
-    let is_wide: bool = y > 10 && y < 21
-    if y > 5 && y < 22 && x > -3 && x <= (if is_wide { 7 } else { 2 }) { return 'k' }
-    if is_in_shape(which, x, y, 9) || (y > 5 && x > -4 && x <= (if is_wide { 8 } else { 3 })) { 'w' } else { '.' }
 }
