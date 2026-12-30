@@ -129,26 +129,46 @@ fn paint_floor(mut pic: [u8], g: Game, lights: [i32]) {
         let line: bool = (deep >= 13 && deep < 15) || (deep >= 30 && deep < 32) || (deep >= 54 && deep < 56) || (deep >= 84 && deep < 86)
         layers[i.to_u64()] = 52 - deep / 3 + (if line { 26 } else { 0 })
     }
-    for x in 0i32..384 {
+    // Two columns at a time: only the edge on top belongs to each of them alone.
+    for pair in 0i32..192 {
+        let x: i32 = pair * 2
         let at: i32 = x + g.cam * 2
         let i: u64 = kit.clamp(at >> 4, 0, 91).to_u64()
-        let top: i32 = top_at(g, x)
+        let tops: [i32; 2] = [top_at(g, x), top_at(g, x + 1)]
         // Slopes that look to the left have more of the light.
         let face: i32 = kit.clamp((g.floor[i] - g.floor[i + 1]) * 2, -18, 22)
         let spots: u32 = kit.hash((at >> 2) * 211 + 5) * kit.hash((at >> 2) + 99)
         let wave: i32 = kit.sin(at * 2) * 4 / 256 + kit.sin(at * 5 + 30) * 2 / 256 + 16
-        for y in kit.max(top, SEA_TOP)..288 {
-            let deep: i32 = y - top
-            let soft: i32 = EARLY[((y & 3) * 4 + (x & 3)).to_u64()]
-            let light: i32 = lights[(((y - SEA_TOP + (soft >> 1)) >> 3) * 49 + ((x + (soft >> 1)) >> 3)).to_u64()]
-            if light < 7 {
-                pic[(y * 384 + x).to_u64()] = 208
-                continue
+        let from: i32 = kit.max(kit.max(tops[0], tops[1]) + 5, SEA_TOP)
+        for k in 0i32..2 {
+            for y in kit.max(tops[k.to_u64()], SEA_TOP)..kit.min(from, 288) {
+                let deep: i32 = y - tops[k.to_u64()]
+                let light: i32 = light_at(lights, x + k, y)
+                dot_of(mut pic, x + k, y, kit.SEA, if light < 7 { -16 } else { (((if deep < 2 { 118 } else if deep < 5 { 84 } else { 52 + face }) * light) >> 7) - 6 })
             }
-            let s: i32 = if deep < 2 { 118 } else if deep < 5 { 84 } else { layers[(deep + wave).to_u64()] + face }
-            if deep > 5 && (spots >> ((y >> 2) & 31).to_u32()) & 5 == 5 { s -= 13 }
-            let shade: i32 = (((if s < 4 { 4 } else { s }) * light) >> 7) - 6 + soft
-            pic[(y * 384 + x).to_u64()] = if shade < 0 { 208 } else { (160 + (shade >> 4)).to_u8() }
+        }
+        let jump: i32 = EARLY[(pair & 15).to_u64()] >> 1
+        let col: i32 = (x + jump) >> 3
+        let light: i32 = 0
+        let to: u64 = (from * 384 + x).to_u64()
+        for y in from..288 {
+            // The light is the same for eight dots, and each column changes at another height.
+            let down: i32 = y - SEA_TOP + jump
+            if y == from || down & 7 == 0 { light = lights[((down >> 3) * 49 + col).to_u64()] }
+            if light < 7 {
+                pic[to] = 208
+                pic[to + 1] = 208
+            } else {
+                let s: i32 = layers[(y - tops[0] + wave).to_u64()] + face
+                if (spots >> ((y >> 2) & 31).to_u32()) & 5 == 5 { s -= 13 }
+                let shade: i32 = (((if s < 4 { 4 } else { s }) * light) >> 7) - 6
+                let row: i32 = (y & 3) * 4 + (x & 3)
+                let one: i32 = shade + EARLY[row.to_u64()]
+                let two: i32 = shade + EARLY[(row + 1).to_u64()]
+                pic[to] = if one < 0 { 208 } else { (160 + (one >> 4)).to_u8() }
+                pic[to + 1] = if two < 0 { 208 } else { (160 + (two >> 4)).to_u8() }
+            }
+            to += 384
         }
     }
     // What grows there: fans, grass and stars.
