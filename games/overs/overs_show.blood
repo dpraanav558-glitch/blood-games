@@ -1,0 +1,776 @@
+// Puts the pictures together: the people in front of the stumps, the ball, the board and the signs.
+
+namespace overs
+
+@overflow(wrap)
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    let is_far: bool = g.mode == SEARCH || (g.mode == AWAY && g.t >= CUT_AFTER)
+    if g.close_t > 0 {
+        paint_close(g, mut pic)
+        board(g, mut pic, 8, 8)
+        if g.close_t > 24 { sign_of(g, mut pic) }
+        label_frame(mut pic)
+        return
+    }
+    if is_far {
+        paint_far(g, mut pic)
+        if g.rain > 0 { paint_rain(mut pic, time, g.rain, g.head.calm == 1) }
+        if g.lamps > 0 { lamp_posts_far(mut pic) }
+        grade(mut pic, g.light, g.lamps, 192, 150, 214, 128)
+        if g.lamps > 0 { lamp_heads_far(mut pic, g.lamps, time) }
+        if g.mode == SEARCH { lanterns(g, mut pic, time) }
+    } else {
+        paint_near(g, mut pic, time)
+    }
+    if g.train_t > 120 && g.train_t < 400 && g.head.calm == 0 && time & 3 == 0 { kit.shake(mut pic, 0, (time >> 2) & 1) }
+    if !is_far { helper_signs(g, mut pic, time) } else { run_sign(g, mut pic, time) }
+    board(g, mut pic, 8, 8)
+    if !is_far { field_map(g, mut pic, 347, 40) }
+    if is_far { g.points.paint_fine(mut pic) }
+    if g.card == 1 { over_card(g, mut pic) }
+    if g.sign_t > 0 { sign_of(g, mut pic) }
+    if g.mode == STUMPS { end_card(g, mut pic) }
+    label_frame(mut pic)
+}
+
+// ------------------------------------------------------------------------------------------------------------ From behind the batter
+
+@overflow(wrap)
+fn paint_near(g: Game, mut pic: [u8], time: i32) {
+    backdrop_near(g, mut pic)
+    ground_near(g, mut pic)
+    for i in 0i32..4 {
+        // The tree stands behind the rope, and its shadow reaches onto the grass.
+        kit.shadow(mut pic, 340 - i * 16, 134 + i * 5, 46, 4)
+    }
+    banyan(mut pic, 350, 136, time)
+    if g.kite_t > 0 && g.kite_hit == 0 && g.events & KITE != 0 {
+        let x: i32 = 192 + kite_x(g.kite_t) / 14
+        let y: i32 = 34 + kit.sin(time * 3 / 2) / 40
+        kit.line(mut pic, x, y + 8, 150, 88, kit.tone(kit.STONE, 5))
+        paint_kite(mut pic, x, y, time, 11)
+    }
+    people_near(g, mut pic, time)
+    if g.over_no == 1 && (g.mode == RUN_UP || g.mode == FLIGHT) { teach_ground(g, mut pic) }
+    let ball_low: bool = g.mode == FLIGHT || g.mode == AWAY || (g.mode == CLOSE && g.sign != BOWLED)
+    // The far things first: the ball may be behind Imran or in front of him.
+    let z: i32 = g.ball.at_z()
+    if ball_low && z > 240 && !flies_behind(g) { ball_near(g, mut pic) }
+    if g.mode == STUMPS {
+        paint_end(g, mut pic, time)
+    } else {
+        stumps_near(mut pic, 0, if g.broken_end == 0 { g.broken_t } else { 0 })
+        paint_imran(g, mut pic)
+    }
+    if ball_low && z <= 240 && z > -480 { ball_near(g, mut pic) }
+    if g.mode != STUMPS { paint_farida(g, mut pic, time) }
+    if g.rain > 0 { paint_rain(mut pic, time, g.rain, g.head.calm == 1) }
+    if g.lamps > 0 { lamp_posts_near(mut pic) }
+    grade(mut pic, g.light, g.lamps, 192, 214, 224, 104)
+    if g.lamps > 0 { lamp_heads_near(mut pic, g.lamps, time) }
+    if ball_low && g.light > 60 && z > -480 && !flies_behind(g) { ball_near(g, mut pic) }
+    g.sparks.paint_fine(mut pic)
+}
+
+/// How far the bowler has come, and what he does with his arms.
+@inline(never) @overflow(wrap)
+fn paint_bowler(g: Game, mut pic: [u8], time: i32) {
+    let look: kit.Look = bowler_look(g.bowler)
+    let is_left: bool = g.bowler == LEFTY
+    let side: i32 = if is_left { -1 } else { 1 }
+    let from: i32 = if g.bowler == SPINNER { 5900 } else { 7700 }
+    let hand: i32 = HAND_Z + 60
+    let z: i32 = from
+    let p: [i32; 22] = FRONT_STAND
+    let has_ball: bool = true
+    if g.mode == RUN_UP {
+        z = hand + (from - hand) * (g.long - g.t) / g.long
+        let rest: i32 = g.long - g.t
+        if rest > 20 {
+            // Steps of about two metres, and shorter ones for the old man.
+            let phase: i32 = z * 256 / (if g.bowler == SPINNER { 420 } else { 820 })
+            p = blend_front(FRONT_RUN_A, FRONT_RUN_B, (kit.sin(phase) + 256) / 2)
+            let up: i32 = kit.abs(kit.cos(phase)) / 80
+            for i in 0..11 { p[i * 2 + 1] += up }
+            if rest < 28 { p = blend_front(FRONT_GATHER, p, (rest - 20) * 32) }
+        } else {
+            if rest > 8 { p = blend_front(FRONT_LOAD, FRONT_GATHER, (rest - 8) * 256 / 12) } else { p = blend_front(FRONT_HIGH, FRONT_LOAD, rest * 32) }
+        }
+    } else {
+        if g.mode == FLIGHT || g.mode == AWAY || g.mode == CLOSE {
+            has_ball = false
+            let t: i32 = if g.mode == FLIGHT { g.t } else { g.d.meet_t + g.t }
+            z = kit.max(hand - t * 14, hand - 420)
+            p = if t < 12 { blend_front(FRONT_HIGH, FRONT_AFTER, t * 256 / 12) } else { blend_front(FRONT_AFTER, FRONT_WAIT, kit.min((t - 12) * 10, 256)) }
+            if g.mode == CLOSE && g.t > 8 && is_wicket(g.sign) && g.sign_t > 0 { p = cheer_front(g.t) }
+            if g.helped == SLOW_BALL && g.helped_t > 0 && t > 40 { p = FRONT_HIPS }
+        } else {
+            // He rubs the ball on his cloth, and throws it up a little.
+            p[8] = -9
+            p[9] = 46 + kit.abs(kit.sin(time * 5)) / 80
+            if g.helped == SLOW_BALL && g.helped_t > 0 { p = FRONT_HIPS }
+        }
+    }
+    if is_left { p = turned(p) }
+    let at: Point = spot_near(side * 170, 0, z)
+    let high: i32 = dots_near(if g.bowler == LEFTY { 478 } else { 440 }, z)
+    kit.shadow(mut pic, at.x + 6, at.y + 1, 13, 3)
+    let hands: [i32; 4] = front(mut pic, at.x, at.y, high, look, p, kit.BLUE)
+    if !has_ball { return }
+    let hx: i32 = if is_left { hands[2] } else { hands[0] }
+    let hy: i32 = if is_left { hands[3] } else { hands[1] }
+    let rest: i32 = g.long - g.t
+    if g.mode == RUN_UP && rest < 22 {
+        if g.d.kind >= SLOWER {
+            // The back of the hand comes first: this one will be slow.
+            kit.disc(mut pic, hx, hy, 3, 'k')
+            kit.disc(mut pic, hx, hy, 2, 'q')
+            kit.disc(mut pic, hx + side * 3, hy + 3, 1, 'R')
+            return
+        }
+        if g.bowler == SPINNER {
+            // The wrist turns, to the side where the ball will go.
+            let bow: i32 = kit.sign(g.d.turn)
+            kit.line(mut pic, hx - 5, hy - 4 + bow * 2, hx, hy - 7, 'z')
+            kit.line(mut pic, hx, hy - 7, hx + 5, hy - 4 - bow * 2, 'z')
+        }
+    }
+    kit.disc(mut pic, hx, hy - 2, 2, 'k')
+    kit.disc(mut pic, hx, hy - 2, 1, 'R')
+}
+
+pub fn is_wicket(sign: i32) -> bool { sign >= BOWLED && sign <= RUN_OUT }
+
+/// Both arms up, and a jump.
+@inline(never) @overflow(wrap)
+fn cheer_front(t: i32) -> [i32; 22] {
+    let p: [i32; 22] = FRONT_SIX
+    let up: i32 = kit.max(kit.sin(t * 9), 0) / 26
+    for i in 0..11 { p[i * 2 + 1] += up }
+    p
+}
+
+/// What the umpire shows.
+@overflow(wrap)
+fn umpire_pose(g: Game, time: i32) -> [i32; 22] {
+    if g.call_t <= 0 || g.call_t > 100 { return if g.helped_t > 0 && (g.helped == CALLED || g.helped == TAKEN_BACK) { FRONT_HIPS } else { FRONT_STAND } }
+    match g.call {
+        1 => blend_front(FRONT_FOUR_A, FRONT_FOUR_B, (kit.sin(time * 8) + 256) / 2)
+        2 => FRONT_SIX
+        7 => FRONT_NO_BALL
+        _ => FRONT_FINGER
+    }
+}
+
+/// Everybody between the batter and the wall, the farthest first.
+@inline(never) @overflow(wrap)
+fn people_near(g: Game, mut pic: [u8], time: i32) {
+    let done: [bool; 11] = [false; 11]
+    for _ in 0i32..9 {
+        let best: i32 = -1
+        for i in 2i32..11 {
+            let z: i32 = g.team[i.to_u64()].home_z
+            if !done[i.to_u64()] && z > 700 && (best < 0 || z > g.team[best.to_u64()].home_z) { best = i }
+        }
+        if best < 0 { break }
+        done[best.to_u64()] = true
+        let f: Fielder = g.team[best.to_u64()]
+        let at: Point = spot_near(f.x, 0, f.z)
+        if at.x < -14 || at.x > 398 { continue }
+        let high: i32 = dots_near(425, f.z)
+        if g.light < 130 { long_shadow(mut pic, at.x + 2, at.y - 1, high / 3, high * 3) }
+        kit.shadow(mut pic, at.x + 2, at.y + 1, high / 4, 2)
+        let glad: bool = g.mode == CLOSE && g.t > 10 && is_wicket(g.sign) && g.sign_t > 0
+        let p: [i32; 22] = if glad { cheer_front(g.t + best * 9) } else { if g.mode == WAIT { FRONT_STAND } else { FRONT_WAIT } }
+        front(mut pic, at.x, at.y, high, lane_look(best), p, kit.BLUE)
+    }
+    let side: i32 = if g.bowler == LEFTY { -1 } else { 1 }
+    let u: Point = spot_near(-side * 200, 0, 5900)
+    kit.shadow(mut pic, u.x + 5, u.y + 1, 12, 3)
+    front(mut pic, u.x, u.y, dots_near(440, 5900), umpire_look(), umpire_pose(g, time), -1)
+    let is_first: bool = g.mode == RUN_UP && g.t < g.long - 8
+    if is_first { paint_bowler(g, mut pic, time) }
+    stumps_near(mut pic, PITCH, 0)
+    // The boy at the other end leaves early.
+    let away: i32 = if g.mode == FLIGHT { kit.min(g.t * 6, 240) } else { 0 }
+    let n: Point = spot_near(-side * 640, 0, PITCH - 300 - away)
+    let high: i32 = dots_near(410, PITCH - 300 - away)
+    kit.shadow(mut pic, n.x + 5, n.y + 1, 11, 3)
+    let pose: [i32; 22] = if away > 0 { blend_front(FRONT_WAIT, FRONT_RUN_A, away) } else { FRONT_STAND }
+    let hands: [i32; 4] = front(mut pic, n.x, n.y, high, partner_look(), pose, kit.RED)
+    rod(mut pic, hands[2], hands[3], hands[2] + 3, hands[3] + 15, 2, 2, 'k')
+    tube(mut pic, hands[2], hands[3] + 5, hands[2] + 3, hands[3] + 15, 1, 1, kit.GOLD, 6)
+    if !is_first { paint_bowler(g, mut pic, time) }
+}
+
+/// The others of the railway lane.
+pub fn lane_look(i: i32) -> kit.Look {
+    match i % 5 {
+        0 => kit.looks(4, kit.SHORT_HAIR, kit.SHIRT, kit.STONE, 7, kit.STONE, 6, 0)
+        1 => kit.looks(3, kit.SHORT_HAIR, kit.VEST, kit.STONE, 7, kit.STONE, 6, 0)
+        2 => kit.looks(4, kit.PLAIT, kit.SHIRT, kit.STONE, 7, kit.STONE, 6, 0)
+        3 => kit.looks(4, kit.THIN, kit.LUNGI, kit.STONE, 7, kit.BLUE, 5, kit.MOUSTACHE)
+        _ => kit.looks(5, kit.CURLS, kit.SHIRT, kit.STONE, 7, kit.STONE, 6, 0)
+    }
+}
+
+/// The ball on its way, with its shadow and its seam.
+@overflow(wrap)
+fn ball_near(g: Game, mut pic: [u8]) {
+    let x: i32 = g.ball.at_x()
+    let z: i32 = g.ball.at_z()
+    let h: i32 = g.ball.at_h()
+    let low: Point = spot_near(x, 0, z)
+    let at: Point = spot_near(x, h, z)
+    let r: i32 = kit.clamp(dots_near(21, z), 2, 7)
+    if z > 0 {
+        for i in -1i32..2 { box(mut pic, low.x - r - 1 + kit.abs(i), low.y + i, r * 2 + 3 - kit.abs(i) * 2, 1, kit.tone(kit.SAND, 1)) }
+    }
+    // A short trail, so that the eye finds it.
+    if g.mode == FLIGHT && g.t > 2 {
+        let was: Point = spot_near(x - g.ball.vx * 2 / FINE, h - g.ball.vh * 2 / FINE, z - g.ball.vz * 2 / FINE)
+        kit.disc(mut pic, was.x, was.y - r, kit.max(r - 1, 1), 'm')
+    }
+    let y: i32 = at.y - r
+    kit.disc(mut pic, at.x, y, r + 1, 'k')
+    kit.disc(mut pic, at.x, y, r, 'r')
+    kit.disc(mut pic, at.x - r / 4, y - r / 4, r * 2 / 3, 'R')
+    if r > 2 {
+        let turn: i32 = g.t * (if g.d.turn != 0 { 21 } else { 34 })
+        let sx: i32 = kit.cos(turn) * r / 300
+        let sy: i32 = kit.sin(turn) * r / 300
+        kit.line(mut pic, at.x - sx, y - sy, at.x + sx, y + sy, 'q')
+    }
+    kit.dot(mut pic, at.x - r / 2, y - r / 2, 'W')
+}
+
+/// Chalk has a grain: not every dot takes.
+@inline(never) @overflow(wrap)
+fn chalk_ring(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, c: u8) {
+    for a in 0i32..64 {
+        if a % 11 == 9 { continue }
+        let at_x: i32 = x + kit.cos(a * 4) * rx / 256
+        let at_y: i32 = y + kit.sin(a * 4) * ry / 256
+        box(mut pic, at_x - 1, at_y, 3, 2, kit.tone(kit.WOOD, 2))
+        box(mut pic, at_x - 1, at_y - 1, 2, 2, c)
+    }
+}
+
+/// In the first over chalk on the pitch shows where the ball will land, a ring that closes when to hit, and an arrow where to.
+@overflow(wrap)
+fn teach_ground(g: Game, mut pic: [u8]) {
+    let d: Delivery = g.d
+    let at: Point = spot_near(d.pitch_x, 0, d.pitch_z)
+    let chalk: u8 = kit.tone(kit.SAND, 7)
+    if g.mode == RUN_UP || g.ball.bounces == 0 {
+        // The place where it lands: a ring, and dust that waits.
+        let big: i32 = 11 + kit.abs(kit.sin(g.head.time.to_i32() * 5)) / 80
+        chalk_ring(mut pic, at.x, at.y, big, big * 2 / 5, chalk)
+        for i in 0i32..14 {
+            let n: i32 = kit.hash(i + 33).to_i32()
+            box(mut pic, at.x - 6 + n % 13, at.y - 3 + (n >> 6) % 6, 2, 1, if n & 4096 == 0 { chalk } else { kit.tone(kit.SAND, 6) })
+        }
+    }
+    // The shot that suits this ball best and goes where nobody stands.
+    if g.press_t < 0 && g.aim == PUSH { ground_arrow(mut pic, best_shot(g), chalk) }
+    if g.mode == FLIGHT && g.press_t < 0 {
+        let left: i32 = ideal(g) - g.t
+        if left > -6 {
+            let meet: Point = spot_near(d.aim_x, 0, MEET)
+            let r: i32 = 12 + kit.max(left, 0)
+            let now: bool = kit.abs(left) <= 4
+            chalk_ring(mut pic, meet.x, meet.y, 12, 5, chalk)
+            chalk_ring(mut pic, meet.x, meet.y, r, r * 2 / 5, if now { kit.tone(kit.GOLD, 6) } else { chalk })
+            if now {
+                chalk_ring(mut pic, meet.x, meet.y, r + 3, (r + 3) * 2 / 5, kit.tone(kit.GOLD, 6))
+                edged_tiny(mut pic, meet.x + 20, meet.y - 4, "HIT", kit.tone(kit.GOLD, 7))
+            }
+        }
+    }
+}
+
+/// The shot for this ball with an open way to the rope, for the arrow of the first over.
+fn best_shot(g: Game) -> i32 {
+    let best: i32 = PUSH
+    let most: i32 = -1
+    for shot in 1i32..9 {
+        if shot == BLOCK || shot == LATE || shot == SWEEP { continue }
+        let way: i32 = WAYS[shot.to_u64()]
+        let n: i32 = suits(shot, g.d.length, g.d.line) * 2
+        for i in 0i32..7 { if DOORS[i.to_u64()] == way && g.open & (1i32 << i) != 0 && n > 0 { n += 3 } }
+        if n > most {
+            most = n
+            best = shot
+        }
+    }
+    best
+}
+
+/// An arrow drawn in chalk on the earth at the batter's feet: where a shot goes.
+@inline(never) @overflow(wrap)
+fn ground_arrow(mut pic: [u8], shot: i32, c: u8) {
+    let way: i32 = [0i32, 0, 32, 64, 96, 128, -96, -64, -32][shot.to_u64()]
+    let s: i32 = kit.sin(way)
+    let k: i32 = kit.cos(way) / 2
+    let long: i32 = if shot == PUSH || shot == BLOCK { 34 } else { 52 }
+    let x: i32 = 190
+    let y: i32 = 238
+    // Short strokes, and two for the head.
+    let at: i32 = 14
+    while at < long - 4 {
+        chalk_line(mut pic, x + s * at / 256, y - k * at / 256, x + s * (at + 6) / 256, y - k * (at + 6) / 256, c)
+        at += 9
+    }
+    let tip_x: i32 = x + s * long / 256
+    let tip_y: i32 = y - k * long / 256
+    let back: i32 = long - 13
+    for side in 0i32..2 {
+        let b: i32 = side * 20 - 10
+        chalk_line(mut pic, x + (s * back - kit.cos(way) * b) / 256, y - (k * back + s * b / 2) / 256, tip_x, tip_y, c)
+    }
+}
+
+@inline(never) @overflow(wrap)
+fn chalk_line(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
+    rod(mut pic, x0, y0 + 1, x1, y1 + 1, 1, 1, kit.tone(kit.WOOD, 2))
+    rod(mut pic, x0, y0, x1, y1, 1, 1, c)
+}
+
+/// The direction that is held, and how the last hit was timed.
+@overflow(wrap)
+fn helper_signs(g: Game, mut pic: [u8], time: i32) {
+    if (g.mode == RUN_UP || g.mode == FLIGHT) && g.press_t < 0 && (g.aim != PUSH || g.is_down == 1) { ground_arrow(mut pic, g.aim, kit.tone(if g.aim_up == 1 { kit.RED } else { kit.GOLD }, 6)) }
+    if g.tell_t > 0 && g.tell_t < 50 {
+        let up: i32 = (54 - g.tell_t) / 5
+        let c: u8 = match g.tell {
+            1 => 'Y'
+            2 => 'W'
+            3 => 'C'
+            _ => 'P'
+        }
+        let word: str = match g.tell {
+            1 => "PERFECT"
+            2 => "GOOD"
+            3 => "EARLY"
+            _ => "LATE"
+        }
+        edged_tiny(mut pic, 236, 206 - up, word, c)
+    }
+}
+
+@inline(never) @overflow(wrap)
+fn edged_tiny(mut pic: [u8], x: i32, y: i32, words: str, c: u8) {
+    for i in 0i32..4 { kit.tiny(mut pic, x + (i & 1) * 2 - 1, y + (i >> 1) * 2 - 1, words, 'k') }
+    kit.tiny(mut pic, x, y, words, c)
+}
+
+/// Whether the ball went off the edge of the bat into Farida's gloves.
+fn flies_behind(g: Game) -> bool { g.mode == CLOSE && g.press_t >= 0 && g.hit.quality == EDGED && g.hit.is_behind == 1 }
+
+/// Farida, low behind the stumps. She talks with her hands.
+@inline(never) @overflow(wrap)
+fn paint_farida(g: Game, mut pic: [u8], time: i32) {
+    let p: kit.Pose = kit.Pose.default()
+    let x: i32 = 292
+    let y: i32 = 306
+    p.lean = 34
+    p.near_leg = 74
+    p.near_foot = -26
+    p.far_leg = 66
+    p.far_foot = -18
+    p.up = -24
+    p.near_arm = 34
+    p.near_hand = 70
+    p.far_arm = 44
+    p.far_hand = 62
+    p.nod = -2
+    let is_up: bool = false
+    if g.mode == FLIGHT && g.ball.at_z() < 1500 && g.press_t < 0 {
+        // She goes with the ball.
+        x += kit.clamp((g.d.late_x - 60) / 6, -14, 8)
+        p.near_hand = 84
+        p.far_hand = 80
+    }
+    if g.mode == CLOSE && g.t > 3 {
+        let t: i32 = g.t
+        if is_wicket(g.sign) && g.sign_t > 0 && t > 8 {
+            is_up = true
+            p.near_arm = 118 + kit.sin(t * 12) / 40
+            p.near_hand = 124
+            p.far_arm = 134 - kit.sin(t * 12) / 40
+            p.far_hand = 130
+            p.nod = 10
+        } else {
+            // Clapping, or a head that says no.
+            let clap: i32 = kit.abs(kit.sin(t * 9)) / 16
+            p.near_arm = 40 + clap
+            p.near_hand = 104 - clap
+            p.far_arm = 40 - clap / 2
+            p.far_hand = 104 + clap / 2
+            p.nod = kit.sin(t * 7) / 24
+        }
+    }
+    if g.mode == WAIT {
+        is_up = true
+        p.near_arm = 24
+        p.near_hand = 92
+        p.far_arm = 20
+        p.far_hand = 88
+        if g.helped_t > 0 {
+            // It was nothing. She looks at the sky.
+            p.nod = 24
+            p.near_arm = -30
+            p.near_hand = 60
+        } else {
+            if (time / 90) & 3 == 1 { p.nod = kit.sin(time * 6) / 26 }
+        }
+    }
+    if is_up {
+        p.lean = 4
+        p.up = 0
+        p.near_leg = 4
+        p.near_foot = 0
+        p.far_leg = -6
+        p.far_foot = 0
+        y = 362
+        x = 300
+    }
+    let b: kit.Bones = body(mut pic, x, y, 118, farida(), p, -1, ASIDE, kit.CALM, kit.BLUE, 0)
+    // Gloves that are older than she is.
+    for i in 0i32..2 {
+        let hx: i32 = if i == 0 { b.far_hand_x } else { b.near_hand_x }
+        let hy: i32 = if i == 0 { b.far_hand_y } else { b.near_hand_y }
+        kit.disc(mut pic, hx, hy, 9, 'k')
+        kit.ball(mut pic, hx, hy, 8, kit.LEAF, 4 + i)
+        for k in -1i32..2 { kit.line(mut pic, hx + k * 3, hy - 6, hx + k * 3, hy + 1, kit.tone(kit.LEAF, 2)) }
+        box(mut pic, hx - 7, hy + 5, 14, 3, kit.tone(kit.SAND, 6))
+    }
+    let has_it: bool = g.mode == CLOSE && g.ball.at_z() <= -400 && g.ball.bounces >= 0 && (g.sign_t == 0 || g.sign == CAUGHT)
+    if flies_behind(g) && g.t < 9 {
+        // Off the edge and into the gloves.
+        let from: Point = spot_near(g.met_x, g.met_h, g.met_z)
+        let at_x: i32 = from.x + (b.near_hand_x - from.x) * g.t / 9
+        let at_y: i32 = from.y + (b.near_hand_y - from.y) * g.t / 9
+        spot(mut pic, at_x, at_y, 6, 'k')
+        spot(mut pic, at_x, at_y, 5, 'r')
+        spot(mut pic, at_x - 1, at_y - 1, 3, 'R')
+        return
+    }
+    if has_it || flies_behind(g) {
+        kit.disc(mut pic, b.near_hand_x - 3, b.near_hand_y - 3, 5, 'k')
+        kit.disc(mut pic, b.near_hand_x - 3, b.near_hand_y - 3, 4, 'r')
+        kit.disc(mut pic, b.near_hand_x - 4, b.near_hand_y - 4, 2, 'R')
+    }
+}
+
+// --------------------------------------------------------------------------------------------------------------- Rain and lamps
+
+@overflow(wrap)
+fn paint_rain(mut pic: [u8], time: i32, much: i32, calm: bool) {
+    let far: i32 = if calm { 0 } else { time }
+    for i in 0..much * 6 / 10 {
+        let n: i32 = kit.hash(i + 2000).to_i32()
+        let y: i32 = (n % 300 + far * 7) % 300 - 6
+        let x: i32 = ((n >> 6) * 3 + 600 - far) % 400
+        kit.line(mut pic, x, y, x - 1, y + 7, if i & 1 == 0 { 's' } else { 'c' })
+    }
+}
+
+const LAMP_X: [i32; 2] = [118, 262]
+
+@overflow(wrap)
+fn lamp_posts_near(mut pic: [u8]) {
+    for x in LAMP_X {
+        box(mut pic, x - 2, 30, 5, 88, 'k')
+        box(mut pic, x - 1, 30, 2, 88, kit.tone(kit.STONE, 4))
+        box(mut pic, x - 9, 24, 19, 9, 'k')
+    }
+}
+
+@inline(never) @overflow(wrap)
+fn lamp_heads_near(mut pic: [u8], on: i32, time: i32) {
+    for i in 0..2 {
+        let x: i32 = LAMP_X[i]
+        let is_on: bool = on > 60 + i.to_i32() * 30 || (on > 30 && (time / 3) & 3 == 0)
+        box(mut pic, x - 8, 25, 17, 7, if is_on { 'Y' } else { 'd' })
+        if is_on {
+            box(mut pic, x - 7, 26, 15, 4, 'W')
+            kit.shine(mut pic, x, 28, 26, 1)
+        }
+    }
+}
+
+@overflow(wrap)
+fn lamp_posts_far(mut pic: [u8]) {
+    for i in 0i32..2 {
+        let x: i32 = 134 + i * 116
+        box(mut pic, x - 2, 8, 5, 48, 'k')
+        box(mut pic, x - 1, 8, 2, 48, kit.tone(kit.STONE, 5))
+    }
+}
+
+@overflow(wrap)
+fn lamp_heads_far(mut pic: [u8], on: i32, time: i32) {
+    for i in 0i32..2 {
+        let x: i32 = 134 + i * 116
+        let is_on: bool = on > 60 + i * 30 || (on > 30 && (time / 3) & 3 == 0)
+        box(mut pic, x - 9, 6, 19, 8, 'k')
+        box(mut pic, x - 8, 7, 17, 6, if is_on { 'Y' } else { 'd' })
+        if is_on { box(mut pic, x - 7, 8, 15, 3, 'W') }
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------- Board and signs
+
+/// The board of the maidan: tin plates on hooks that somebody turns by hand.
+@inline(never) @overflow(wrap)
+fn board(g: Game, mut pic: [u8], x: i32, y: i32) {
+    box(mut pic, x, y, 108, 58, 'k')
+    box(mut pic, x + 1, y + 1, 106, 56, 't')
+    box(mut pic, x + 1, y + 1, 106, 1, 'T')
+    box(mut pic, x + 1, y + 1, 1, 56, 'T')
+    for i in 1i32..4 { box(mut pic, x + 2, y + i * 14, 104, 1, 'u') }
+    let is_met: bool = g.need <= 0
+    kit.tiny(mut pic, x + 6, y + 4, "NEED", 'z')
+    kit.tiny(mut pic, x + 60, y + 4, "BALLS", 'z')
+    // The plate turns over when the number changes.
+    plate(mut pic, x + 5, y + 16, 44, 21, if is_met { if (g.goal_t / 8) & 1 == 0 || g.goal_t > 64 { kit.tone(kit.SEA, 2) } else { kit.tone(kit.SEA, 4) } } else { 'k' })
+    if is_met {
+        // Chalked on the plate.
+        kit.tiny(mut pic, x + 15, y + 22, "DONE", kit.tone(kit.SAND, 7))
+        kit.line(mut pic, x + 13, y + 32, x + 40, y + 30, kit.tone(kit.SAND, 7))
+    } else {
+        kit.count(mut pic, x + 27, y + 20, g.need, 0, 'Y')
+    }
+    plate(mut pic, x + 59, y + 16, 44, 21, 'k')
+    for i in 0i32..6 {
+        // One round mark for each ball that is left.
+        let at_x: i32 = x + 65 + i * 6 + i / 3
+        if i < g.left { kit.disc(mut pic, at_x, y + 26, 2, 'R') } else { box(mut pic, at_x - 1, y + 26, 3, 1, 'd') }
+    }
+    kit.tiny(mut pic, x + 6, y + 44, "RUNS", 'z')
+    kit.tiny_count(mut pic, x + 42, y + 44, g.runs, -1, 'W')
+    for i in 0..g.most_wickets {
+        let at_x: i32 = x + 101 - i * 9
+        // One that was given back shines for a while.
+        let c: u8 = if i < g.wickets { if g.back_t > 0 && i == g.wickets - 1 && (g.back_t / 8) & 1 == 0 { 'G' } else { 'y' } } else { 'u' }
+        for k in 0i32..3 { box(mut pic, at_x - 3 + k * 2, y + 43, 1, 11, c) }
+        if i < g.wickets { box(mut pic, at_x - 3, y + 42, 5, 1, 'z') }
+    }
+}
+
+@inline(never) @overflow(wrap)
+fn plate(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) {
+    box(mut pic, x, y, w, h, 'k')
+    box(mut pic, x + 1, y + 1, w - 2, h - 2, c)
+    box(mut pic, x + 1, y + 1, w - 2, 1, 'd')
+    box(mut pic, x + 6, y - 2, 2, 4, 'g')
+    box(mut pic, x + w - 8, y - 2, 2, 4, 'g')
+}
+
+/// The field chalked on a slate that hangs like the score board: a cross for every man, the ring is the batter.
+@inline(never) @overflow(wrap)
+fn field_map(g: Game, mut pic: [u8], x: i32, y: i32) {
+    plate(mut pic, x - 29, y - 30, 59, 62, kit.tone(kit.WOOD, 3))
+    box(mut pic, x - 26, y - 27, 53, 56, kit.tone(kit.SEA, 1))
+    let chalk: u8 = kit.tone(kit.SAND, 7)
+    for a in 0i32..48 {
+        kit.dot(mut pic, x + kit.cos(a * 16 / 3) * 24 / 256, y + 1 + kit.sin(a * 16 / 3) * 25 / 256, kit.tone(kit.STONE, 5))
+    }
+    let bat_y: i32 = y + MIDDLE * 24 / ROPE
+    if g.press_t < 0 && (g.mode == RUN_UP || g.mode == FLIGHT) && g.aim != PUSH && g.aim != BLOCK {
+        let way: i32 = WAYS[g.aim.to_u64()]
+        let far: i32 = rope_at(way) * 24 / ROPE - 1
+        rod(mut pic, x, bat_y, x + kit.sin(way) * far / 256, bat_y - kit.cos(way) * far / 256, 0, 0, kit.tone(if g.aim_up == 1 { kit.RED } else { kit.GOLD }, 6))
+    }
+    box(mut pic, x - 1, bat_y - 13, 3, 14, kit.tone(kit.SAND, 3))
+    for i in 2..11 {
+        let f: Fielder = g.team[i]
+        let at_x: i32 = x + f.home_x * 24 / ROPE
+        let at_y: i32 = kit.max(y - (f.home_z - MIDDLE) * 24 / ROPE, y - 24)
+        kit.line(mut pic, at_x - 2, at_y - 2, at_x + 2, at_y + 2, chalk)
+        kit.line(mut pic, at_x - 2, at_y + 2, at_x + 2, at_y - 2, chalk)
+    }
+    kit.ring(mut pic, x, bat_y + 1, 3, kit.tone(kit.GOLD, 6))
+}
+
+/// Whether there is time for one run more.
+fn run_sign(g: Game, mut pic: [u8], time: i32) {
+    if g.mode != AWAY || g.dead_t > 0 || g.chase.rope > 0 || (g.chase.is_catch == 1 && g.is_dropped == 0) || g.sign == NOT_OUT { return }
+    if g.held < 0 && g.throw_long == 0 && g.t < CUT_AFTER { return }
+    let spare: i32 = to_spare(g)
+    let kind: i32 = if spare > 16 { 0 } else { if spare > -4 { 1 } else { 2 } }
+    let ground: u8 = [b"v"[0], b"o"[0], b"m"[0]][kind.to_u64()]
+    let x: i32 = 140
+    let y: i32 = 246
+    kit.panel(mut pic, x, y, 104, 24, 'z', 'k')
+    box(mut pic, x + 2, y + 2, 100, 20, ground)
+    let word: str = if kind == 0 { "SAFE" } else { if kind == 1 { "RISKY" } else { "MAD" } }
+    kit.text(mut pic, x + 30, y + 5, word, 'W')
+    // Somebody runs, or stays.
+    let step: i32 = if kind == 2 { 0 } else { time * 12 }
+    small_one(mut pic, x + 15, y + 21, 18, kit.RED, 0, 9, 0, step, 1, kind != 2)
+    if g.run_next == 1 { box(mut pic, x + 2, y + 21, 100, 2, 'Y') }
+}
+
+/// A star of a printed label with a word in it.
+@inline(never) @overflow(wrap)
+fn star(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, c: u8, rim: u8) {
+    for pass in 0i32..3 {
+        let grow: i32 = 5 - pass * 3
+        let at: [i32; 32] = [0; 32]
+        for i in 0i32..16 {
+            let out: bool = i & 1 == 0
+            let r: i32 = if out { 256 } else { 190 }
+            at[(i * 2).to_u64()] = x + kit.cos(i * 16 + 8) * (rx + grow) / 256 * r / 256
+            at[(i * 2 + 1).to_u64()] = y + kit.sin(i * 16 + 8) * (ry + grow) / 256 * r / 256
+        }
+        kit.shape_of(mut pic, at, if pass == 0 { 'k' } else { if pass == 1 { rim } else { c } })
+    }
+}
+
+@overflow(wrap)
+fn sign_of(g: Game, mut pic: [u8]) {
+    let word: str = match g.sign {
+        1 => "FOUR"
+        2 => "SIX"
+        3 => "OUT"
+        4 => "LBW"
+        5 => "CAUGHT"
+        6 => "RUN OUT"
+        7 => "NO BALL"
+        8 => "DROPPED"
+        9 => "GO ON"
+        10 => "KITE 100"
+        11 => "NOT OUT"
+        _ => "TRIAL BALL"
+    }
+    let is_big: bool = g.sign < 7 || g.sign >= NOT_OUT || g.sign == KITE_HIT || g.sign == NO_BALL
+    let ground: u8 = if is_wicket(g.sign) { 'n' } else { if g.sign == FOUR || g.sign == SIX || g.sign == KITE_HIT { 'r' } else { 'f' } }
+    // Between the board and the map, where it hides nothing that matters.
+    let y: i32 = if g.mode == AWAY { 40 } else { 50 }
+    if !is_big {
+        let half: i32 = word.len().to_i32() * 6 + 10
+        kit.panel(mut pic, 216 - half, y - 12, half * 2, 24, ground, 'k')
+        kit.frame(mut pic, 216 - half + 2, y - 10, half * 2 - 4, 20, 'y')
+        kit.text_mid(mut pic, 216, y - 7, word, 'z')
+        return
+    }
+    let age: i32 = if g.close_t > 0 { g.close_t - 24 } else { kit.min(84 - g.sign_t + (if g.sign <= SIX { -4 } else { 0 }), 60) }
+    let grow: i32 = if age < 7 { 40 + age * 9 } else { 100 }
+    let x: i32 = 216
+    let long: i32 = if word.len() < 5 { word.len().to_i32() * 12 + 30 } else { word.len().to_i32() * 6 + 32 }
+    star(mut pic, x, y, long * grow / 100, 36 * grow / 100, ground, 'y')
+    if age >= 4 {
+        if word.len() < 5 { kit.title_mid(mut pic, x, y - 14, word, 'z', 'k') } else { kit.text_edged_mid(mut pic, x, y - 7, word, 'z', 'k') }
+    }
+}
+
+/// The label of a matchbox: the number of the over, and what is needed.
+@inline(never) @overflow(wrap)
+fn over_card(g: Game, mut pic: [u8]) {
+    // It drops from above, goes a little too far and comes back, and leaves as it came.
+    let drop: i32 = if g.t < 9 { -(9 - g.t) * (9 - g.t) * 3 } else { if g.t < 17 { (g.t - 9) * (17 - g.t) / 2 } else { 0 } }
+    let away: i32 = if g.head.calm == 1 { 0 } else { drop - (if g.long - g.t < 8 { (8 - g.long + g.t) * (8 - g.long + g.t) * 4 } else { 0 }) }
+    let x: i32 = 102
+    let y: i32 = 96 + away
+    box(mut pic, x - 2, y - 2, 184, 96, 'k')
+    box(mut pic, x, y, 180, 92, 'z')
+    box(mut pic, x + 3, y + 3, 174, 86, 'r')
+    // Rays behind the number.
+    for i in 0i32..12 {
+        let a: i32 = 128 + i * 11
+        if i & 1 == 0 { kit.shape_of(mut pic, [192, y + 62, 192 + kit.cos(a) * 80 / 256, y + 62 + kit.sin(a) * 56 / 256, 192 + kit.cos(a + 11) * 80 / 256, y + 62 + kit.sin(a + 11) * 56 / 256], 'E') }
+    }
+    kit.frame(mut pic, x + 5, y + 5, 170, 82, 'y')
+    box(mut pic, x + 6, y + 58, 168, 28, 'n')
+    box(mut pic, x + 6, y + 57, 168, 1, 'y')
+    kit.title_mid(mut pic, 192 - (if g.over_no > 9 { 24 } else { 12 }), y + 18, "OVER", 'z', 'k')
+    let n: i32 = g.over_no
+    let nx: i32 = if n > 9 { 192 + 60 } else { 192 + 54 }
+    big_number(mut pic, nx, y + 18, n)
+    let left: i32 = 192 - (kit.long(g.need) + 9) * 6 + 1
+    kit.count(mut pic, left, y + 65, g.need, -1, 'Y')
+    kit.text(mut pic, left + kit.long(g.need) * 12 + 12, y + 65, "TO GO ON", 'z')
+}
+
+/// Digits 28 dots high.
+@overflow(wrap)
+fn big_number(mut pic: [u8], x: i32, y: i32, n: i32) {
+    let words: [str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    let tens: i32 = n / 10 % 10
+    if n > 9 { kit.title_mid(mut pic, x - 12, y, words[tens.to_u64()], 'Y', 'k') }
+    kit.title_mid(mut pic, x + (if n > 9 { 12 } else { 0 }), y, words[(n % 10).to_u64()], 'Y', 'k')
+}
+
+/// The end of the match, printed over the sky.
+@overflow(wrap)
+fn end_card(g: Game, mut pic: [u8]) {
+    if g.t < 24 { return }
+    let y: i32 = 20
+    box(mut pic, 128, y, 176, 48, 'k')
+    box(mut pic, 130, y + 2, 172, 44, 'z')
+    box(mut pic, 133, y + 5, 166, 38, 'r')
+    kit.frame(mut pic, 135, y + 7, 162, 34, 'y')
+    kit.title_mid(mut pic, 216, y + 10, "STUMPS", 'z', 'k')
+}
+
+/// After the last ball they shake hands, and somebody already comes with the tea.
+@overflow(wrap)
+fn paint_end(g: Game, mut pic: [u8], time: i32) {
+    let t: i32 = kit.min(g.t, 60)
+    let come: i32 = (60 - t) * (60 - t) / 40
+    let shake: i32 = if g.t > 60 && g.t < 130 { kit.sin(g.t * 18) / 80 } else { 0 }
+    // A boy with six glasses in a wire basket.
+    let boy: Point = spot_near(700 - g.t * 2, 0, 2600 - g.t * 3)
+    let high: i32 = dots_near(330, 2600 - g.t * 3)
+    kit.shadow(mut pic, boy.x + 6, boy.y + 1, 14, 3)
+    let phase: i32 = g.t * 9
+    let hands: [i32; 4] = front(mut pic, boy.x, boy.y, high, kit.looks(4, kit.SHORT_HAIR, kit.VEST, kit.GOLD, 5, kit.RED, 3, 0), blend_front(FRONT_RUN_A, FRONT_RUN_B, (kit.sin(phase) + 256) / 2), -1)
+    kit.line(mut pic, hands[0], hands[1], hands[0], hands[1] + 9, 'k')
+    box(mut pic, hands[0] - 9, hands[1] + 9, 19, 9, 'k')
+    for i in 0i32..4 {
+        box(mut pic, hands[0] - 7 + i * 4, hands[1] + 8, 3, 8, kit.tone(kit.SAND, 7))
+        box(mut pic, hands[0] - 7 + i * 4, hands[1] + 11, 3, 5, kit.tone(kit.GOLD, 3))
+    }
+    let p: kit.Pose = kit.standing(time)
+    let reach: i32 = kit.min(g.t * 3, 62)
+    p.near_arm = -6
+    p.near_hand = 10
+    p.far_arm = reach * 3 / 5
+    p.far_hand = reach + 14 + shake
+    long_shadow(mut pic, 144, 262, 24, 60)
+    let q: kit.Pose = kit.standing(time + 40)
+    q.far_arm = -8
+    q.far_hand = 14
+    q.near_arm = reach * 3 / 5
+    q.near_hand = reach + 14 - shake
+    q.nod = if g.t > 70 { 8 } else { 0 }
+    let mood: i32 = if g.t > 40 { kit.HAPPY } else { kit.CALM }
+    let f: kit.Bones = body(mut pic, 214 + come, 268, 104, farida(), q, -1, ASIDE, mood, kit.BLUE, 0)
+    let b: kit.Bones = body(mut pic, 146, 264, 108, imran(), p, 1, ASIDE, mood, kit.RED, 1)
+    bat(mut pic, b.near_hand_x - 3, b.near_hand_y, 250)
+    kit.ball(mut pic, b.near_hand_x, b.near_hand_y, 4, kit.SKIN, 4)
+    kit.ball(mut pic, f.near_hand_x, f.near_hand_y, 4, kit.SKIN, 4)
+}
+
+/// The printed edge of the label around every picture.
+@inline(never) @overflow(wrap)
+pub fn label_frame(mut pic: [u8]) {
+    let w: i32 = kit.DOTS_WIDE
+    let h: i32 = kit.DOTS_HIGH
+    kit.frame(mut pic, 0, 0, w, h, 'k')
+    kit.frame(mut pic, 1, 1, w - 2, h - 2, 'y')
+    kit.frame(mut pic, 2, 2, w - 4, h - 4, 'y')
+    kit.frame(mut pic, 3, 3, w - 6, h - 6, 'r')
+    kit.frame(mut pic, 4, 4, w - 8, h - 8, 'k')
+    for i in 0i32..4 {
+        // A small sun in every corner.
+        let x: i32 = if i & 1 == 0 { 5 } else { w - 6 }
+        let y: i32 = if i < 2 { 5 } else { h - 6 }
+        kit.disc(mut pic, x, y, 5, 'k')
+        kit.disc(mut pic, x, y, 4, 'r')
+        kit.disc(mut pic, x, y, 2, 'y')
+    }
+}
