@@ -1,0 +1,414 @@
+// The slips: how a bundle comes in, how its rows go, darts, envelopes, the wind of the fan, and the questions that fall.
+
+namespace month
+
+// The kinds of paper.
+const NOTHING: i32 = 0
+/// A cash memo with a torn edge, DR.
+const DEBIT: i32 = 1
+/// A round blue credit note, CR.
+const CREDIT: i32 = 2
+/// Small ones out of an envelope.
+const SMALL_DEBIT: i32 = 3
+const SMALL_CREDIT: i32 = 4
+const ENVELOPE: i32 = 5
+/// The book of the year.
+const YEAR_BOOK: i32 = 6
+
+// What a paper does.
+const IN_ROW: i32 = 0
+/// It folds itself, and one sees it.
+const FOLDS: i32 = 1
+const DIVES: i32 = 2
+/// Back to its place, from above.
+const COMES_BACK: i32 = 3
+
+const FOLD_STEPS: i32 = 42
+/// The place of the first slip of the first row, and how far they are from each other.
+const TOP_Y: i32 = 33
+const COL: i32 = 17
+const ROW: i32 = 14
+const SIDE: i32 = 8
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Paper {
+    kind: i32
+    does: i32
+    time: i32
+    /// Its place among the rows, in steps of the grid.
+    hx: i32
+    hy: i32
+    /// Where it is now, in 1/256.
+    x: i32
+    y: i32
+    /// Where a dive began, and which way it swings.
+    from_x: i32
+    swing: i32
+    /// Stamps that it still needs, and how many it needed at first.
+    needs: i32
+    needed: i32
+    flash: i32
+}
+
+fn no_paper() -> Paper { Paper.default() }
+
+fn half_wide(kind: i32) -> i32 {
+    match kind {
+        YEAR_BOOK => 22
+        SMALL_DEBIT | SMALL_CREDIT => 4
+        _ => 7
+    }
+}
+
+fn half_high(kind: i32) -> i32 {
+    match kind {
+        YEAR_BOOK => 9
+        SMALL_DEBIT | SMALL_CREDIT => 4
+        _ => 6
+    }
+}
+
+/// Debit or credit, or 0 for an envelope and the book.
+fn side_of(kind: i32) -> i32 {
+    match kind {
+        DEBIT | SMALL_DEBIT => DEBIT
+        CREDIT | SMALL_CREDIT => CREDIT
+        _ => 0
+    }
+}
+
+/// Bundles have shapes: full, an arrow, two columns, gaps like a chess board, an arch.
+fn is_there(shape: i32, row: i32, col: i32, rows: i32, cols: i32) -> bool {
+    let off: i32 = kit.abs(col * 2 - cols + 1)
+    match shape {
+        1 => row < rows - 1 || off <= 2
+        2 => off > 1 || row == 0
+        3 => (row + col) & 1 == 0 || row == 0
+        4 => row == 0 || off >= 3
+        _ => true
+    }
+}
+
+fn new_bundle(mut g: Game) {
+    let p: Plan = g.plan
+    g.bundle += 1
+    let shape: i32 = if g.bundle == 1 { 0 } else { g.head.below(5) }
+    let has_book: bool = has(g.clock, BOOK) && (g.bundle % 3 == 0 || (g.clock < EVENING && g.clock % HOUR < 700))
+    let rows: i32 = if has_book { kit.min(p.rows, 3) } else { p.rows }
+    let first: i32 = -(p.cols - 1) * COL / 2
+    let i: u64 = 0
+    for one in mut g.papers { one = no_paper() }
+    if has_book {
+        g.papers[0] = Paper { kind: YEAR_BOOK, does: 0, time: 0, hx: 0, hy: 0, x: 0, y: 0, from_x: 0, swing: 1, needs: 6, needed: 6, flash: 0 }
+        i = 1
+    }
+    for row in 0i32..rows {
+        for col in 0i32..p.cols {
+            if !is_there(shape, row, col, rows, p.cols) || i >= 40 { continue }
+            // Debit and credit in turn, with a mistake now and then.
+            let kind: i32 = if ((row + col + g.bundle) & 1 == 0) != g.head.chance(1, 6) { DEBIT } else { CREDIT }
+            let needs: i32 = 1
+            if has(g.clock, ENVELOPES) && g.head.below(100) < p.odd / 2 { kind = ENVELOPE }
+            if has(g.clock, TAPE) && kind != ENVELOPE && g.head.below(100) < p.odd { needs = 2 }
+            let y: i32 = row * ROW + (if has_book { 17 } else { 0 })
+            g.papers[i] = Paper { kind, does: 0, time: 0, hx: first + col * COL, hy: y, x: 0, y: 0, from_x: 0, swing: if col & 1 == 0 { 1 } else { -1 }, needs, needed: needs, flash: 0 }
+            i += 1
+        }
+    }
+    g.whole = i.to_i32()
+    g.bx = 96 * 256
+    g.by = TOP_Y * 256
+    g.way = if g.bundle & 1 == 1 { 1 } else { -1 }
+    g.enter = 76 * 256
+    g.sinks = 0
+    put_in_rows(mut g)
+}
+
+fn put_in_rows(mut g: Game) {
+    for one in mut g.papers {
+        if one.kind != NOTHING && one.does <= FOLDS {
+            one.x = g.bx + one.hx * 256
+            one.y = g.by + one.hy * 256 - g.enter
+        }
+    }
+}
+
+fn how_many(g: Game) -> i32 {
+    let n: i32 = 0
+    for one in g.papers { if one.kind != NOTHING { n += 1 } }
+    n
+}
+
+/// How deep the lowest slip of the rows is, in steps of the grid.
+fn lowest(g: Game) -> i32 {
+    let low: i32 = 0
+    for one in g.papers { if one.kind != NOTHING && one.does <= FOLDS { low = kit.max(low, (one.y >> 8) + half_high(one.kind)) } }
+    low
+}
+
+/// How fast the rows go now: the fewer slips are left, the faster, and the wind helps.
+fn pace(g: Game, left: i32) -> i32 {
+    let v: i32 = g.plan.speed + g.plan.speed * (g.whole - left) / kit.max(g.whole, 1)
+    if g.wind > 0 { v = v * 3 / 2 }
+    kit.min(v, 420)
+}
+
+fn papers_step(mut g: Game) {
+    let left: i32 = how_many(g)
+    if left == 0 {
+        g.next_bundle += 1
+        if g.next_bundle == 1 {
+            win(mut g, 100)
+            g.head.say(kit.GOOD, 72)
+        }
+        if g.next_bundle > 40 {
+            g.next_bundle = 0
+            new_bundle(mut g)
+        }
+        return
+    }
+    if g.enter > 0 { g.enter = kit.max(g.enter - kit.max(g.enter / 14, 200), 0) }
+    wind_step(mut g)
+    rows_step(mut g, left)
+    put_in_rows(mut g)
+    darts_step(mut g)
+    for one in mut g.papers { one.flash = kit.max(one.flash - 1, 0) }
+    if lowest(g) >= DESK_Y {
+        // They have landed. She sweeps them up, and they begin from above.
+        g.enter = g.by - TOP_Y * 256
+        g.by = TOP_Y * 256
+        g.sinks = 0
+        lose_stamp(mut g, SAY_LATE)
+    }
+}
+
+fn rows_step(mut g: Game, left: i32) {
+    if g.sinks > 0 {
+        // Down at the side, softly.
+        g.sinks -= 1
+        g.by += g.plan.drop * 256 / 16
+        return
+    }
+    g.bx += g.way * pace(g, left)
+    let least: i32 = 999
+    let most: i32 = -999
+    for one in g.papers {
+        if one.kind != NOTHING && one.does <= FOLDS {
+            least = kit.min(least, (g.bx >> 8) + one.hx - half_wide(one.kind))
+            most = kit.max(most, (g.bx >> 8) + one.hx + half_wide(one.kind))
+        }
+    }
+    if (g.way < 0 && least < SIDE && least != 999) || (g.way > 0 && most > 192 - SIDE) {
+        g.way = -g.way
+        g.sinks = 16
+    }
+}
+
+/// The fan goes wild now and then. One hears and sees it for a second before the wind comes.
+fn wind_step(mut g: Game) {
+    if !has(g.clock, WIND) { return }
+    if g.wind != 0 {
+        g.wind += if g.wind < 0 { 1 } else { -1 }
+        if g.wind == 0 && g.next_wind == 0 {
+            g.wind = 100
+            g.next_wind = g.head.between(500, 800)
+            g.head.say(kit.SWISH, 40)
+        }
+        return
+    }
+    g.next_wind -= 1
+    if g.next_wind <= 0 {
+        g.next_wind = 0
+        g.wind = -70
+        g.head.say(kit.KNOCK, 40)
+    }
+}
+
+/// Where a dart will be `t` steps after its dive has begun.
+fn dart_x(one: Paper, t: i32) -> i32 { kit.clamp(one.from_x + kit.sin(t * 2) * 26 * one.swing, 12 * 256, 180 * 256) }
+
+fn darts_step(mut g: Game) {
+    let vy: i32 = g.plan.dive
+    let is_hit: bool = false
+    let flying: i32 = 0
+    for one in mut g.papers {
+        if one.kind == NOTHING || one.does == IN_ROW { continue }
+        one.time += 1
+        if one.does == FOLDS {
+            flying += 1
+            if one.time >= FOLD_STEPS {
+                one.does = DIVES
+                one.time = 0
+                one.from_x = one.x
+                g.head.say(kit.SWISH, 62)
+            }
+            continue
+        }
+        if one.does == DIVES {
+            flying += 1
+            one.y += kit.min(vy * one.time / 20, vy)
+            one.x = dart_x(one, one.time)
+            if g.safe == 0 && kit.abs((one.x >> 8) - (g.x >> 8)) <= HAND_HALF + 4 && kit.abs((one.y >> 8) - STAMP_Y) <= 7 { is_hit = true }
+            if one.y > 152 * 256 {
+                one.does = COMES_BACK
+                one.y = 10 * 256
+            }
+            continue
+        }
+        // Home again.
+        let home_x: i32 = g.bx + one.hx * 256
+        let home_y: i32 = g.by + one.hy * 256 - g.enter
+        one.x = kit.toward(one.x, home_x, 700)
+        one.y = kit.toward(one.y, home_y, 420)
+        if one.x == home_x && one.y == home_y { one.does = IN_ROW }
+    }
+    if is_hit {
+        for one in mut g.papers { if one.does == DIVES && kit.abs((one.y >> 8) - STAMP_Y) <= 7 { one.y = 150 * 256 } }
+        lose_stamp(mut g, SAY_BLOT)
+        return
+    }
+    if !has(g.clock, DARTS) || g.enter > 0 { return }
+    g.next_dart -= 1
+    if g.next_dart > 0 || flying >= (if g.plan.dart < 190 { 2 } else { 1 }) { return }
+    let pick: i32 = -1
+    let seen: i32 = 0
+    for i in 0i32..44 {
+        let one: Paper = g.papers[i.to_u64()]
+        if (one.kind == DEBIT || one.kind == CREDIT) && one.does == IN_ROW {
+            seen += 1
+            if g.head.below(seen) == 0 { pick = i }
+        }
+    }
+    if pick < 0 { return }
+    g.papers[pick.to_u64()].does = FOLDS
+    g.papers[pick.to_u64()].time = 0
+    g.head.say(kit.TICK, 66)
+    g.next_dart = g.plan.dart * g.head.between(75, 125) / 100
+}
+
+// ------------------------------------------------------------------------------------------------------------------- Questions
+
+/// The lowest slip in a column near this place, or -1.
+fn lowest_near(g: Game, x: i32) -> i32 {
+    let best: i32 = -1
+    let low: i32 = -99999
+    for i in 0i32..44 {
+        let one: Paper = g.papers[i.to_u64()]
+        if one.kind == NOTHING || one.does != IN_ROW { continue }
+        // Much deeper counts more than a little nearer.
+        let worth: i32 = (one.y >> 8) - kit.abs((one.x >> 8) - x) * 4
+        if worth > low {
+            low = worth
+            best = i
+        }
+    }
+    best
+}
+
+fn asks_step(mut g: Game) {
+    let falling: i32 = 0
+    let is_hit: bool = false
+    for i in 0u64..12 {
+        let q: Question = g.asks[i]
+        if q.on == 0 { continue }
+        falling += 1
+        q.age += 1
+        q.y += q.vy
+        let x: i32 = q.x >> 8
+        let y: i32 = q.y >> 8
+        let pile: i32 = pile_at(g, x, y + 3)
+        if pile >= 0 {
+            q.on = 0
+            g.piles[pile.to_u64()] -= 1
+            g.sparks.burst(mut g.head, x, y, 5, 190, 'z')
+            g.head.say(kit.TICK, 45)
+        }
+        if g.safe == 0 && kit.abs(x - (g.x >> 8)) <= HAND_HALF + 2 && kit.abs(y - STAMP_Y) <= 7 {
+            q.on = 0
+            is_hit = true
+        }
+        if y > 146 { q.on = 0 }
+        g.asks[i] = q
+    }
+    if is_hit {
+        lose_stamp(mut g, SAY_BLOT)
+        return
+    }
+    g.next_ask -= 1
+    if g.next_ask > 0 || falling >= g.plan.most || g.enter > 0 { return }
+    let near: i32 = if g.head.below(100) < g.plan.aimed { g.x >> 8 } else { g.head.between(14, 178) }
+    let from: i32 = lowest_near(g, near)
+    if from < 0 { return }
+    let one: Paper = g.papers[from.to_u64()]
+    for q in mut g.asks {
+        if q.on == 0 {
+            q = Question { on: 1, x: one.x, y: one.y + 6 * 256, vy: g.plan.fall, age: 0 }
+            break
+        }
+    }
+    g.next_ask = g.plan.ask * g.head.between(60, 140) / 100
+}
+
+// --------------------------------------------------------------------------------------------------------------------- Stamped
+
+/// Leaves the picture with its stamp on it.
+fn fly_off(mut g: Game, one: Paper) {
+    g.done[g.next_done.to_u64()] = Done { left: 22, x: one.x >> 8, y: one.y >> 8, kind: one.kind, way: one.swing }
+    g.next_done = (g.next_done + 1) & 7
+}
+
+fn hits_paper(mut g: Game, x: i32, y: i32) -> bool {
+    for i in 0u64..44 {
+        let one: Paper = g.papers[i]
+        if one.kind == NOTHING || kit.abs((one.x >> 8) - x) > half_wide(one.kind) + 1 || kit.abs((one.y >> 8) - y) > half_high(one.kind) + 1 { continue }
+        stamp_paper(mut g, i, x, y)
+        return true
+    }
+    false
+}
+
+fn stamp_paper(mut g: Game, i: u64, x: i32, y: i32) {
+    let one: Paper = g.papers[i]
+    if one.needs > 1 {
+        g.papers[i].needs -= 1
+        g.papers[i].flash = 8
+        win(mut g, 10)
+        g.head.say(kit.THUD, 60 - one.needs * 2)
+        return
+    }
+    g.papers[i].kind = NOTHING
+    g.head.mark += 1
+    g.sparks.burst(mut g.head, x, y, 6, 230, 'A')
+    fly_off(mut g, one)
+    if one.kind == ENVELOPE {
+        win(mut g, 25)
+        g.head.say(kit.BOUNCE, 70)
+        open_envelope(mut g, one)
+        return
+    }
+    if one.kind == YEAR_BOOK {
+        win(mut g, 300)
+        g.head.say(kit.FANFARE, 72)
+        g.sparks.burst(mut g.head, x, y, 16, 340, 'r')
+        return
+    }
+    let more: i32 = if one.does == DIVES { 50 } else { 0 }
+    win(mut g, balance(mut g, side_of(one.kind)) + more)
+}
+
+/// Two small ones come out of it, side by side.
+fn open_envelope(mut g: Game, was: Paper) {
+    let out: i32 = 0
+    for one in mut g.papers {
+        if out < 2 && one.kind == NOTHING {
+            one = was
+            one.kind = if out == 0 { SMALL_DEBIT } else { SMALL_CREDIT }
+            one.hx += out * 10 - 5
+            one.x = one.x + (out * 10 - 5) * 256
+            one.needs = 1
+            one.needed = 1
+            out += 1
+        }
+    }
+}

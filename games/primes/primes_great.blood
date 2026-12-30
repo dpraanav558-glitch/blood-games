@@ -1,0 +1,163 @@
+// The number that does not break. 97 comes in the third minute, bigger than all the others, and ink bounces off it. The
+// same number is scratched into the wood of the desk. Whoever flies around it three times lifts the lid, reads who has been
+// here before, and gets a plane that Mrs Salvi has folded: it flies along for a while.
+
+namespace primes
+
+const NOT_YET: i32 = 0
+/// Written on the paper, and it trembles.
+const IS_WRITTEN: i32 = 1
+const FLOATS: i32 = 2
+const IS_DONE: i32 = 3
+
+const GREAT_R: i32 = 15
+/// Three times around, in 1/256 of a turn.
+const AROUND: i32 = 768
+/// Steps that the lid is open.
+const LID_OPEN: i32 = 230
+
+@derive(Copy, Default)
+@repr(C)
+struct Great {
+    state: i32
+    time: i32
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    /// How far the plane has flown around it: above 0 with the clock. And the angle at which it was seen last, or -1.
+    around: i32
+    seen: i32
+    shake: i32
+}
+
+/// The plane of Mrs Salvi.
+@derive(Copy, Default)
+@repr(C)
+struct Pal {
+    left: i32
+    wait: i32
+    at: Plane
+}
+
+fn great_step(mut g: Game) {
+    if g.great.state == IS_DONE || !knows(g.page, GREAT) { return }
+    g.great.time += 1
+    g.great.shake = kit.max(g.great.shake - 1, 0)
+    if g.great.state == NOT_YET {
+        if g.gone > 0 { return }
+        g.great = Great { state: IS_WRITTEN, time: 0, x: kit.around(g.plane.x + WIDTH / 2, WIDTH), y: HEIGHT / 2, vx: 24, vy: 10, around: 0, seen: -1, shake: 0 }
+        g.head.say(kit.THUD, 40)
+        return
+    }
+    if g.great.state == IS_WRITTEN {
+        if g.great.time < 140 { return }
+        g.great.state = FLOATS
+        g.great.time = 0
+        g.head.say(kit.THUD, 44)
+    }
+    g.great.x = kit.around(g.great.x + g.great.vx, WIDTH)
+    g.great.y = kit.around(g.great.y + g.great.vy, HEIGHT)
+    if g.great.time % 600 == 200 { tell(mut g, FLY_AROUND, 240) }
+    if g.gone > 0 {
+        g.great.seen = -1
+        return
+    }
+    let dx: i32 = gap_x(g.great.x, g.plane.x) >> 8
+    let dy: i32 = gap_y(g.great.y, g.plane.y) >> 8
+    let away: i32 = kit.length(dx, dy)
+    if away > 50 {
+        g.great.seen = -1
+        return
+    }
+    let now: i32 = kit.direction(dx, dy)
+    if g.great.seen >= 0 {
+        let by: i32 = turn_to(g.great.seen, now)
+        let before: i32 = kit.abs(g.great.around) / 256
+        // To turn back costs only a part of the way.
+        g.great.around += if by * g.great.around < 0 { by / 2 } else { by }
+        let after: i32 = kit.abs(g.great.around) / 256
+        if after > before {
+            g.head.say(kit.GOOD, 60 + after * 4)
+            g.head.score += 97
+            float(mut g, g.great.x, g.great.y - 6400, 97)
+        }
+        // It holds on to whoever flies around it, so that this is easy.
+        if away > 22 && kit.abs(g.plane.vx) + kit.abs(g.plane.vy) > 200 {
+            g.plane.vx -= dx * 9 / away
+            g.plane.vy -= dy * 9 / away
+        }
+    }
+    g.great.seen = now
+    if kit.abs(g.great.around) >= AROUND { lift_the_lid(mut g) }
+}
+
+/// Ink bounces off, and one hears that this is another kind of number.
+fn great_meets(mut g: Game, i: u64) {
+    if g.great.state != FLOATS && g.great.state != IS_WRITTEN { return }
+    let s: Shot = g.shots[i]
+    if s.left == 0 || far(s.x, s.y, g.great.x, g.great.y) > GREAT_R + 2 { return }
+    g.shots[i].left = 0
+    g.great.shake = 14
+    g.head.say(kit.KNOCK, 40)
+    scatter(mut g, s.x, s.y, 5, 260, INK)
+    if g.great.time > 30 && g.words_left < 60 { tell(mut g, FLY_AROUND, 160) }
+}
+
+fn lift_the_lid(mut g: Game) {
+    g.great.state = IS_DONE
+    g.head.score += 970
+    g.phase = LID
+    g.phase_time = 0
+    for s in mut g.shots { s = Shot.default() }
+    g.head.say(kit.THUD, 36)
+    g.head.say(kit.FANFARE, 60)
+}
+
+/// Everything waits. Then the lid falls shut, and a second plane is there.
+fn lid_step(mut g: Game) {
+    if g.phase_time == LID_OPEN - 14 { g.head.say(kit.THUD, 38) }
+    if g.phase_time < LID_OPEN { return }
+    g.phase = PLAY
+    g.phase_time = 0
+    g.safe = kit.max(g.safe, 120)
+    scatter(mut g, g.great.x, g.great.y, 16, 500, MARKER)
+    g.pal = Pal { left: 1300, wait: 60, at: Plane { x: WIDTH - 2000, y: 0, vx: 0, vy: 0, angle: 100, turning: 0 } }
+    g.head.say(kit.SWISH, 66)
+    tell(mut g, HER_PLANE, 200)
+}
+
+/// It flies beside the plane of Faiz, a little behind, and flicks at what is near.
+fn pal_step(mut g: Game) {
+    if g.pal.left == 0 { return }
+    g.pal.left -= 1
+    let p: Plane = g.pal.at
+    // Its place is behind him on the left. In the end it flies home over the upper edge.
+    let to_x: i32 = g.plane.x - kit.cos(g.plane.angle) * 14 + kit.sin(g.plane.angle) * 16
+    let to_y: i32 = g.plane.y - kit.sin(g.plane.angle) * 14 - kit.cos(g.plane.angle) * 16
+    let dx: i32 = gap_x(p.x, to_x)
+    let dy: i32 = gap_y(p.y, to_y)
+    p.vx = kit.clamp(dx / 14, -600, 600)
+    p.vy = kit.clamp(dy / 14, -600, 600)
+    p.x = kit.around(p.x + p.vx, WIDTH)
+    p.y = kit.around(p.y + p.vy, HEIGHT)
+    let goal: i32 = g.plane.angle
+    let near: i32 = 70
+    for t in g.things {
+        if t.kind == NUMBER && t.born == 0 {
+            let v: (i32, i32) = speed_now(t)
+            let aim: (i32, i32) = lead(p, t.x, t.y, v.0, v.1)
+            if aim.1 < near {
+                near = aim.1
+                goal = aim.0
+            }
+        }
+    }
+    let off: i32 = turn_to(p.angle, goal)
+    p.angle = (p.angle + kit.clamp(off, -6, 6)) & 255
+    g.pal.at = p
+    g.pal.wait = kit.max(g.pal.wait - 1, 0)
+    if near < 70 && kit.abs(off) < 5 && g.pal.wait == 0 {
+        if add_shot(mut g, p, 0) { g.pal.wait = 50 }
+    }
+}

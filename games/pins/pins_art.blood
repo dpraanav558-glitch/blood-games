@@ -1,441 +1,176 @@
-// What Pin to Pin looks like: the cork board of a detective, with paper, tape and pins on it, and a soft shadow to the
-// lower right under everything. pins_things.blood paints what is pinned to it, and pins_signs.blood the cards and scenes.
+// What Pin to Pin looks like: a cork board in the lobby of a housing society, in the light of every hour of the day, with
+// paper, tape and pins on it, and a soft shadow to the lower right under everything.
 
 namespace pins
 
-/// The boards of the 13 chapters. In each: the ground, two colours of crumbs, the shadow, and the frame with its light and
-/// its dark side.
-const LOOKS: [[u8; 7]; 13] = [
-    b"STaTtTu", b"TtStutk", b"hvjvTSt", b"egwgdgx", b"sbcbged", b"ayzoEoF", b"qpwpFEk",
-    b"NhwhINU", b"ZAwAVAQ", b"yHaHutk", b"csWsdgx", b"INCUTSt", b"bisiHyF",
-]
-/// What the ground is made of: cork, felt, linen, or a sheet of metal.
-const GROUNDS: [i32; 13] = [0i32, 0, 1, 2, 1, 2, 0, 2, 1, 0, 3, 1, 2]
-
-/// After the last chapter the boards come again, in another order.
-fn look_of(level: i32) -> u64 {
-    if level <= kit.LEVELS { kit.chapter(level).to_u64() } else { (kit.hash(level / 4) % 13).to_u64() }
+/// Paints everything that stands still in this level, once.
+@inline(never) @overflow(wrap) fn pin_up(mut g: Game) {
+    let pic: [u8; 110592] = [0; 110592]
+    lobby_top(mut pic, g.level)
+    cork(mut pic, g.level)
+    frame_of(mut pic, g.gate)
+    paint_flat(g, mut pic, shadow_of(g.level))
+    lobby_side(mut pic, g.level)
+    for i in 0..110592 { g.back[i] = pic[i] }
 }
 
-@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+/// The thread is tight: everything else is off the board, and the thing that has vanished gets its colours.
+@inline(never) @overflow(wrap) fn hang_picture(mut g: Game) {
+    let pic: [u8; 110592] = [0; 110592]
+    lobby_top(mut pic, g.level)
+    name_plate(mut pic, NAMES[g.drawing.to_u64()], FLATS[owner(g.level).to_u64()])
+    cork(mut pic, g.level)
+    frame_of(mut pic, NOBODY)
+    let way: i32 = if g.is_flipped == 1 { -1 } else { 1 }
+    let x: i32 = 16 + g.off_x * 16
+    let y: i32 = 48 + g.off_y * 16
+    lobby_side(mut pic, g.level)
+    cast(mut pic, x + 7, y + 9, g.drawing, 16, way, shadow_of(g.level))
+    // On paper of its own colour nobody would see it.
+    let hue: i32 = dye_hue(g.drawing)
+    thing(mut pic, x, y, g.drawing, 16, way, if hue == ground_of(g.level).0 { kit.GOLD } else { hue })
+    for i in 0..110592 { g.back[i] = pic[i] }
+}
+
+/// The shadow of a thing.
+@inline(never) @overflow(wrap) fn cast(mut pic: [u8], x: i32, y: i32, d: i32, size: i32, way: i32, c: u8) {
+    let at: [i32; 80] = [0; 80]
+    let many: u64 = outline(mut at, x, y, d, size, way)
+    kit.shape_of(mut pic, at[0..many], c)
+}
+
+@overflow(wrap) @export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
     if g.phase == FINALE {
-        paint_finale(g, mut pic)
+        turn_around(mut pic, g.back, g.since(), g.head.calm == 1, g.level, face_of(g))
         return
     }
     if g.phase == CASE {
-        paint_case(g, mut pic)
+        case_closed(mut pic, case_of(g.number()), g.since(), g.head.calm == 1)
         return
     }
-    let look: [u8; 7] = LOOKS[look_of(g.number())]
-    paint_ground(mut pic, look, GROUNDS[look_of(g.number())], g.number())
-    paint_flat(g, mut pic, look)
+    for i in 0..110592 { pic[i] = g.back[i] }
+    beside_the_board(mut pic, face_of(g))
+    let shadow: u8 = shadow_of(g.number())
     let is_tight: bool = g.is_tight()
-    paint_pins(g, mut pic, look, true)
-    if is_tight { paint_tight(g, mut pic, look) } else { paint_threads(g, mut pic, look) }
-    paint_pins(g, mut pic, look, false)
     if !is_tight {
-        for i in 0..g.plan.scissors { paint_scissors(g, mut pic, look, g.scissors[i.to_u64()]) }
-        paint_button(g, mut pic, look)
+        for i in 0..g.plan.magnets { paint_pull(g, mut pic, g.magnets[i.to_u64()]) }
+        paint_pins(g, mut pic, shadow, true)
+        paint_threads(g, mut pic, shadow)
+    } else { paint_tight(g, mut pic, shadow) }
+    paint_pins(g, mut pic, shadow, false)
+    if !is_tight {
+        for i in 0..g.plan.scissors { paint_scissors(g, mut pic, g.scissors[i.to_u64()], shadow) }
+        if g.gate >= 0 { paint_gate(g, mut pic) }
+        paint_button(g, mut pic, shadow)
         if g.phase == RUN && g.is_going == 0 { paint_ways(g, mut pic) }
-        if g.phase != LOST { paint_needles(g, mut pic, look) }
+        paint_needles(g, mut pic, shadow)
     }
-    g.sparks.paint(mut pic)
     if g.plan.dark == 1 && !is_tight && g.phase != CARD { paint_dark(g, mut pic) }
-    if g.points_left > 0 {
-        // Red with a white edge, so that it can be read on every board.
-        let y: i32 = g.points_y + g.points_left / 4 - 12
-        for way in 0i32..4 { kit.number_mid(mut pic, g.points_x + across(way), y + along(way), g.points, 'w') }
-        kit.number_mid(mut pic, g.points_x, y, g.points, 'R')
-    }
-    if g.shaking > 0 && g.head.calm == 0 {
-        let time: i32 = g.time()
-        kit.shake(mut pic, kit.cos(time * 90) / 110, kit.sin(time * 70) / 110)
-    }
-    paint_line(g, mut pic, look)
+    tube_light(g, mut pic)
+    peeping(g, mut pic)
+    if !is_tight && g.plan.dark == 0 && g.phase == RUN { twinkle(g, mut pic) }
+    g.sparks.paint_fine(mut pic)
+    if g.points_left > 0 && !is_tight { float_points(g, mut pic) }
+    paint_hearts(g, mut pic)
     if g.phase == CARD { paint_card(g, mut pic) }
-    if g.phase == PHOTO { paint_photo(g, mut pic) }
+    if g.phase == PHOTO { paint_sum(g, mut pic) }
     paint_why(g, mut pic)
 }
 
-/// A full box, some dots away from the corner of the thing that it belongs to.
-fn box(mut pic: [u8], x: i32, y: i32, dx: i32, dy: i32, w: i32, h: i32, c: u8) { kit.fill(mut pic, x + dx, y + dy, w, h, c) }
-
-/// The frame: shadow on the board, wood, light and dark edges.
-const WOOD: [[u8; 5]; 11] = [
-    [4, 20, 184, 2, 3], [4, 20, 2, 120, 3], [0, 16, 192, 4, 4], [0, 140, 192, 4, 4], [0, 16, 4, 128, 4], [188, 16, 4, 128, 4],
-    [0, 140, 192, 1, 5], [188, 20, 1, 120, 5], [3, 19, 186, 1, 6], [3, 19, 1, 122, 6], [0, 143, 192, 1, 6],
-]
-/// The beam above it, with its grain, and a paper label in the middle.
-const BEAM_AND_LABEL: [[u8; 5]; 9] = [
-    [0, 0, 192, 16, 4], [0, 0, 192, 1, 5], [8, 3, 22, 1, 6], [40, 12, 20, 1, 6], [128, 4, 18, 1, 6], [150, 13, 26, 1, 6],
-    [71, 4, 52, 11, 6], [69, 2, 52, 11, 'l'], [69, 12, 52, 1, 'e'],
-]
-
-/// Many boxes at once: place, size, and a colour. A colour below 7 is one of the look.
-fn boxes(mut pic: [u8], x: i32, y: i32, list: [[u8; 5]], look: [u8]) {
-    for one in list {
-        let c: u8 = if one[4] < 7 { look[one[4].to_u64()] } else { one[4] }
-        box(mut pic, x, y, one[0].to_i32(), one[1].to_i32(), one[2].to_i32(), one[3].to_i32(), c)
-    }
+@inline(never) @overflow(wrap) fn float_points(g: Game, mut pic: [u8]) {
+    // Next to Nalini, where there is nothing else to read.
+    kit.count_edged(mut pic, 352, 98 + g.points_left / 4, g.points, 0, 'Y', 'k')
 }
 
-/// The bare board in its frame.
-fn paint_ground(mut pic: [u8], look: [u8], kind: i32, level: i32) {
-    kit.fill(mut pic, 0, 16, kit.WIDE, 128, look[0])
-    // Sunlight falls through a window, every level from a little further on.
-    if kind != 3 {
-        let sun: i32 = 20 + kit.around(level * 23, 110)
-        for y in 0i32..120 {
-            for pane in 0i32..2 {
-                let from: i32 = sun + pane * 27 - y / 3
-                if y % 62 > 5 { kit.fill(mut pic, from, TOP + y, 22, 1, kit.lighter(look[0])) }
-            }
-        }
-    }
-    for cell in 0i32..CELLS {
-        let bits: i32 = kit.hash(cell + level * 400).to_i32()
-        let x: i32 = LEFT + cell % COLS * 8
-        let y: i32 = TOP + cell / COLS * 8
-        match kind {
-            0 => {
-                // Crumbs of cork, one or two dots each.
-                kit.fill(mut pic, x + (bits & 7), y + (bits >> 3 & 7), 1 + (bits >> 6 & 1), 1, look[1])
-                if bits >> 7 & 3 == 0 { kit.fill(mut pic, x + (bits >> 9 & 7), y + (bits >> 12 & 7), 2, 1, look[2]) }
-                if bits >> 8 & 7 == 1 { kit.fill(mut pic, x + (bits >> 5 & 7), y + (bits >> 10 & 7), 2, 2, look[1]) }
-            }
-            1 => {
-                kit.dot(mut pic, x + (bits & 7), y + (bits >> 3 & 7), look[1])
-                kit.dot(mut pic, x + (bits >> 6 & 7), y + (bits >> 9 & 7), look[2])
-            }
-            2 => {
-                box(mut pic, x, y, 1, 2, 2, 1, look[1])
-                box(mut pic, x, y, 6, 5, 1, 2, look[1])
-                kit.dot(mut pic, x + 4, y + 7, look[2])
-            }
-            _ => { if bits & 3 == 0 { kit.fill(mut pic, x, y + (bits >> 3 & 7), 6 + (bits >> 6 & 15), 1, look[2]) } }
-        }
-    }
-    // The ring that a cup has left.
-    if kind != 3 {
-        let x: i32 = 30 + (kit.hash(level + 70) % 130).to_i32()
-        let y: i32 = 46 + (kit.hash(level + 90) % 70).to_i32()
-        kit.ring(mut pic, x, y, 11, look[1])
-        kit.ring(mut pic, x, y, 10, look[1])
-        box(mut pic, x, y, 5, -12, 5, 6, look[0])
-    }
-    // Somebody has written on the board, and torn off old papers: only the corners are left.
-    let word: str = ["WHO?", "WHY?", "?", "WHEN?"][(level * 5 + level / 8 & 3).to_u64()]
-    let word_x: i32 = 52 + (kit.hash(level + 20) % 90).to_i32()
-    let word_y: i32 = 90 + (kit.hash(level + 30) % 30).to_i32()
-    kit.huge_mid(mut pic, word_x, word_y, word, look[1], look[0])
-    for i in 0i32..4 {
-        for k in 0i32..9 {
-            let w: i32 = 11 - k - (kit.hash(level * 7 + i * 9 + k) % 3).to_i32()
-            let y: i32 = if i < 2 { TOP + k } else { 139 - k }
-            if (level + i) % 3 > 0 { kit.fill(mut pic, if i & 1 == 0 { LEFT } else { 188 - w }, y, w, 1, 'l') }
-        }
-    }
-    // The frame: light from the upper left, and its own shadow on the board.
-    boxes(mut pic, 0, 0, WOOD, look)
+/// Arrows that show the way out and in where the sides of the board are lifted.
+@inline(never) @overflow(wrap) fn paint_gate(g: Game, mut pic: [u8]) {
+    let y: i32 = 40 + g.gate * 16 + 24
+    let nudge: i32 = if g.head.calm == 1 { 0 } else { kit.abs(kit.sin(g.time() * 3)) / 80 }
+    arrow(mut pic, 5 - nudge, y, 2, 'Y')
+    arrow(mut pic, 312 + nudge, y, 0, 'Y')
 }
 
-/// The line on top: hearts, the number of the clue on a label, and a bead for each pin.
-fn paint_line(g: Game, mut pic: [u8], look: [u8]) {
-    boxes(mut pic, 0, 0, BEAM_AND_LABEL, look)
-    kit.write(mut pic, 74, 4, "CLUE", 'k')
-    kit.number(mut pic, 101, 4, g.number(), 'm')
-    for i in 0..kit.max(g.hearts, HEARTS) {
-        let x: i32 = 6 + i * 11
+/// Hearts of paper, pinned over the letter boxes.
+@inline(never) @overflow(wrap) fn paint_hearts(g: Game, mut pic: [u8]) {
+    let many: i32 = kit.max(g.hearts, HEARTS)
+    let step: i32 = if many > 3 { 60 / many } else { 19 }
+    for i in 0..many {
+        let x: i32 = 352 - many * step / 2 + i * step + 1
         let is_last: bool = g.hearts == 1 && g.time() / 16 & 1 == 0
-        let c: u8 = if i < g.hearts { if is_last { 'Y' } else { 'R' } } else { look[6] }
-        if i < g.hearts { kit.shape(mut pic, x + 1, 6, kit.HEART, 1, 'k') }
-        kit.shape(mut pic, x, 5, kit.HEART, 1, c)
-        if i < g.hearts { kit.fill(mut pic, x + 1, 6, 1, 1, 'W') }
+        heart(mut pic, x + 7, 15, 7, 'k')
+        if i < g.hearts {
+            heart(mut pic, x + 7, 15, 5, if is_last { 'Y' } else { 'R' })
+            box(mut pic, x, 11, 3, 0, 3, 2, 'W')
+        } else { heart(mut pic, x + 7, 15, 5, kit.tone(kit.SAND, 3)) }
     }
-    if g.extra_shown > 0 && g.time() / 8 & 1 == 0 { kit.small(mut pic, 51, 6, "+1", 'Y') }
-    // Beads on a string: what is done, and what is next.
-    let left: i32 = 188 - g.stops * 5
-    kit.fill(mut pic, left, 8, g.stops * 5 - 2, 1, look[6])
-    for i in 0..g.stops {
-        let c: u8 = if i < g.next { 'R' } else { if i == g.next { 'Y' } else { 'l' } }
-        let p: Pin = g.pin(i)
-        if i < g.next && p.is_blue == 1 { c = 'B' }
-        kit.fill(mut pic, left + i * 5, 6, 4, 5, look[6])
-        kit.fill(mut pic, left + i * 5, 6, 3, 4, c)
-    }
+    if g.extra_shown > 0 && g.time() / 8 & 1 == 0 { kit.text_edged_mid(mut pic, 352, 26, "+1", 'Y', 'k') }
 }
 
-// The thread. It is made of small steps, so that it lies in round corners.
-
-/// Where a thread is that comes into a square by one way and leaves it by another, after `t` of 8 parts. -1 is no way:
-/// then it begins or ends in the middle.
-fn bend(from: i32, to: i32, t: i32) -> (i32, i32) {
-    let back: i32 = (8 - t) * (8 - t)
-    let on: i32 = t * t
-    let x: i32 = (if to >= 0 { across(to) * on } else { 0 }) - (if from >= 0 { across(from) * back } else { 0 })
-    let y: i32 = (if to >= 0 { along(to) * on } else { 0 }) - (if from >= 0 { along(from) * back } else { 0 })
-    ((x * 4 + 32) >> 6, (y * 4 + 32) >> 6)
+@inline(never) @overflow(wrap) fn heart(mut pic: [u8], x: i32, y: i32, r: i32, c: u8) {
+    for side in 0i32..2 { kit.disc(mut pic, x + (side * 2 - 1) * (r / 2 + 1), y - r / 3, r * 2 / 3, c) }
+    kit.shape_of(mut pic, [x - r - 1, y - r / 4, x + r + 1, y - r / 4, x, y + r], c)
 }
 
-/// The way from a square to the next one of the thread, or -1 when a hole lies between them.
-fn way_on(from: i32, to: i32) -> i32 {
-    for way in 0i32..4 { if beside(from, way) == to { return way } }
-    NOBODY
-}
-
-/// Three layers: the shadow of all the thread, its dark side, and its light side.
-fn paint_threads(g: Game, mut pic: [u8], look: [u8]) {
-    for layer_of in 0i32..3 {
-        paint_thread(g, mut pic, look, layer_of, false)
-        if g.plan.second == 1 { paint_thread(g, mut pic, look, layer_of, true) }
+/// The tube light over the board. Now and then it blinks.
+@inline(never) @overflow(wrap) fn tube_light(g: Game, mut pic: [u8]) {
+    let t: i32 = g.time()
+    if g.level > HOME { return }
+    let is_off: bool = g.head.calm == 0 && t % 400 < 26 && t / 3 & 1 == 0
+    box(mut pic, 76, 28, 0, 0, 168, 6, 'k')
+    box(mut pic, 76, 28, 4, 1, 160, 4, if is_off { kit.tone(kit.STONE, 4) } else { 'W' })
+    box(mut pic, 76, 28, 1, 1, 3, 4, kit.tone(kit.STONE, 3))
+    box(mut pic, 76, 28, 164, 1, 3, 4, kit.tone(kit.STONE, 3))
+    if !is_off {
+        box(mut pic, 76, 28, 4, 4, 160, 1, kit.tone(kit.SEA, 7))
+        box(mut pic, 76, 28, 6, 6, 156, 2, kit.tone(kit.SEA, 6))
     }
 }
 
-/// Two by two dots of thread. The colours are the dark side, the light side, and the shine where it is twisted.
-fn knot(mut pic: [u8], look: [u8], x: i32, y: i32, t: i32, coat: i32, colours: str) {
-    match coat {
-        0 => box(mut pic, x, y, 2, 2, 2, 2, look[3])
-        1 => box(mut pic, x, y, 0, 1, 2, 2, colours.byte(0))
-        _ => {
-            box(mut pic, x, y, 0, 0, 2, 2, colours.byte(1))
-            if t & 3 == 1 { kit.dot(mut pic, x, y, colours.byte(2)) }
-        }
-    }
-}
-
-fn paint_thread(g: Game, mut pic: [u8], look: [u8], coat: i32, is_mirrored: bool) {
-    let wound: i32 = if g.next > 0 { g.pin(g.next - 1).touched } else { 0 }
-    let blue_from: i32 = 9999
-    for i in 0..g.next { if g.pin(i).kind == SPOOL { blue_from = g.pin(i).touched } }
-    // Up to the needle: the last square is only gone through in part.
-    let is_on: bool = g.is_going == 1 && g.stuck == 0 && g.phase == RUN
-    let from: i32 = NOBODY
-    for i in 0..g.long {
-        let at: i32 = g.path(i)
-        let to: i32 = if i < g.long - 1 { way_on(at, g.path(i + 1)) } else { if is_on { g.dir } else { NOBODY } }
-        let first: i32 = if from < 0 { 4 } else { 0 }
-        let last: i32 = if i == g.long - 1 { 4 + (if is_on { kit.min(g.gone / 128, 4) } else { 0 }) } else { if to < 0 { 4 } else { 8 } }
-        let is_blue: bool = is_mirrored || i >= blue_from
-        // Wound thread is darker, and does not shine.
-        let colours: str = if i > wound { if is_blue { "iBc" } else { "mRq" } } else { if is_blue { "ibb" } else { "mrr" } }
-        for t in first..last { stitch(mut pic, look, at, bend(from, to, t), t, coat, colours, is_mirrored) }
-        from = to
-        if i == g.long - 1 && is_on && g.gone > 512 {
-            for t in 0..g.gone / 128 - 4 { stitch(mut pic, look, g.to, bend(to, NOBODY, t), t, coat, colours, is_mirrored) }
-        }
-    }
-}
-
-fn stitch(mut pic: [u8], look: [u8], at: i32, off: (i32, i32), t: i32, coat: i32, colours: str, is_mirrored: bool) {
-    let x: i32 = x_of(at) + off.0 - 1
-    if is_mirrored { x = kit.WIDE - 2 - x }
-    let y: i32 = y_of(at) + off.1 - 1
-    knot(mut pic, look, x, y, t, coat, colours)
-}
-
-/// The thread is pulled tight: every square of it goes to its place on a straight line from pin to pin.
-fn paint_tight(g: Game, mut pic: [u8], look: [u8]) {
-    let part: i32 = if g.phase == PHOTO { 32 } else { kit.clamp(g.since() - 6, 0, 32) }
-    // Quick at first, and slower at the end.
-    let far: i32 = 1024 - (32 - part) * (32 - part)
-    for coat in 0i32..3 {
-        pull(g, mut pic, look, far, coat, false)
-        if g.plan.second == 1 { pull(g, mut pic, look, far, coat, true) }
-        // At last it goes back to the first pin, or over to the other half.
-        if part > 24 {
-            let first: i32 = g.pins[0].home
-            let last: i32 = g.pin(g.stops - 1).home
-            if g.plan.second == 1 {
-                rope(mut pic, look, x_of(first), y_of(first), x_of(mirror(first)), y_of(first), coat, false)
-                rope(mut pic, look, x_of(last), y_of(last), x_of(mirror(last)), y_of(last), coat, false)
-            } else {
-                rope(mut pic, look, x_of(last), y_of(last), x_of(first), y_of(first), coat, g.pin(g.stops - 1).is_blue == 1)
-            }
-        }
-    }
-}
-
-fn pull(g: Game, mut pic: [u8], look: [u8], far: i32, coat: i32, is_mirrored: bool) {
-    let i: i32 = 0
-    while i + 1 < g.stops {
-        // A spool is no corner of the drawing.
-        let after: i32 = if g.pin(i + 1).kind == SPOOL { i + 2 } else { i + 1 }
-        let a: Pin = g.pin(i)
-        let b: Pin = g.pin(after)
-        let first: i32 = a.touched & 511
-        let long: i32 = kit.max((b.touched & 511) - first, 1)
-        let old_x: i32 = x_of(a.home)
-        let old_y: i32 = y_of(a.home)
-        for one in 0..long + 1 {
-            let k: i32 = one & 511
-            let at: i32 = g.path(kit.min(first + k, (g.long & 511) - 1))
-            let goal_x: i32 = x_of(a.home) + (x_of(b.home) - x_of(a.home)) * k / long
-            let goal_y: i32 = y_of(a.home) + (y_of(b.home) - y_of(a.home)) * k / long
-            let x: i32 = x_of(at) + (goal_x - x_of(at)) * far / 1024
-            let y: i32 = y_of(at) + (goal_y - y_of(at)) * far / 1024
-            // Behind a hole it goes on somewhere else, until it is nearly straight.
-            if k > 0 && kit.abs(x - old_x) + kit.abs(y - old_y) < 40 {
-                let left: i32 = if is_mirrored { kit.WIDE - old_x } else { old_x }
-                let right: i32 = if is_mirrored { kit.WIDE - x } else { x }
-                rope(mut pic, look, left, old_y, right, y, coat, is_mirrored || b.is_blue == 1)
-            }
-            old_x = x
-            old_y = y
-        }
-        i = after
-    }
-}
-
-/// A straight piece of thread.
-fn rope(mut pic: [u8], look: [u8], x0: i32, y0: i32, x1: i32, y1: i32, coat: i32, is_blue: bool) {
-    let long: i32 = kit.max(kit.max(kit.abs(x1 - x0), kit.abs(y1 - y0)), 1)
-    for i in 0..long + 1 {
-        let x: i32 = x0 + (x1 - x0) * i / long - 1
-        let y: i32 = y0 + (y1 - y0) * i / long - 1
-        knot(mut pic, look, x, y, i, coat, if is_blue { "iBc" } else { "mRq" })
-    }
-}
-
-fn paint_needles(g: Game, mut pic: [u8], look: [u8]) {
-    let here: i32 = g.here()
-    let from: i32 = if g.long > 1 { way_on(g.path(g.long - 2), here) } else { NOBODY }
-    let at: i32 = here
-    let off: (i32, i32) = (0, 0)
-    let angle: i32 = g.dir * 64
-    if g.is_going == 1 {
-        let t: i32 = kit.min(g.gone / 128, 8)
-        if g.stuck > 0 {
-            // It pushes against what is in its way.
-            off = (across(g.dir) * (g.stuck >> 1 & 1), along(g.dir) * (g.stuck >> 1 & 1))
-        } else {
-            if t < 4 {
-                off = bend(from, g.dir, t + 4)
-                // From the old way over to the new one.
-                let old: i32 = if from < 0 { g.dir } else { from }
-                angle = old * 64 + (((g.dir - old + 1) & 3) - 1) * (4 + t) * 8
-            } else {
-                at = g.to
-                off = bend(g.dir, NOBODY, t - 4)
-            }
-        }
-    } else {
-        // At rest it looks at the way it has come, or to the side.
-        angle = 226
-    }
-    let x: i32 = x_of(at) + off.0
-    let y: i32 = y_of(at) + off.1
-    if g.jumped < 5 { return }
-    paint_needle(mut pic, look, x, y, angle)
-    if g.plan.second == 1 { paint_needle(mut pic, look, kit.WIDE - x, y, 128 - angle) }
-}
-
-/// A silver needle, 15 dots long. Most of it lies behind the end of the thread, so its tip shows where that is.
-fn paint_needle(mut pic: [u8], look: [u8], x: i32, y: i32, angle: i32) {
-    let right: i32 = kit.cos(angle)
-    let down: i32 = kit.sin(angle)
-    for pass in 0i32..3 {
-        for k in -8i32..7 {
-            let px: i32 = x + ((right * k + 128) >> 8)
-            let py: i32 = y + ((down * k + 128) >> 8)
-            let is_tip: bool = k > 4
-            match pass {
-                0 => box(mut pic, px, py, 1, 2, 2, 2, look[3])
-                1 => { if is_tip { box(mut pic, px, py, -1, -1, 2, 2, 'x') } else { box(mut pic, px, py, -2, -2, 4, 4, 'x') } }
-                _ => {
-                    if is_tip { kit.dot(mut pic, px - 1, py - 1, 'W') } else {
-                        box(mut pic, px, py, -1, -1, 2, 2, if k & 7 < 2 { 'e' } else { 'W' })
-                    }
-                }
-            }
-        }
-    }
-    // The eye.
-    kit.fill(mut pic, x + ((right * -6 + 128) >> 8) - 1, y + ((down * -6 + 128) >> 8) - 1, 2, 1, 'x')
-}
-
-const ARROW: str = """
-    ...kk...
-    ..kWWk..
-    .kWWWWk.
-    kWWWWWWk
-    kkkkkkkk
-    """
-
-/// Little arrows around the needle when it waits: the ways that are free.
-fn paint_ways(g: Game, mut pic: [u8]) {
-    let here: i32 = g.here()
-    let beat: i32 = if g.head.calm == 1 { 0 } else { g.time() / 14 & 1 }
-    for way in 0i32..4 {
-        if blocks(g, beside(here, way)) == 0 {
-            turned(mut pic, x_of(here) + across(way) * (13 + beat), y_of(here) + along(way) * (13 + beat), ARROW, way + 1)
-        }
-    }
-}
-
-/// A small picture turned by quarters around its middle. It looks up when `quarters` is 0.
-fn turned(mut pic: [u8], x: i32, y: i32, art: str, quarters: i32) { turn(mut pic, x, y, art, quarters, 0) }
-
-/// The same, all in one colour when `dye` is not 0.
-fn turn(mut pic: [u8], x: i32, y: i32, art: str, quarters: i32, dye: u8) {
-    let letters: [u8] = art
-    let w: i32 = kit.wide(art)
-    let h: i32 = (letters.len().to_i32() + 1) / (w + 1)
-    let col: i32 = 0
-    let row: i32 = 0
-    for c in letters {
-        if c == '\n' {
-            row += 1
-            col = 0
-        } else {
-            if c != '.' {
-                let right: i32 = col - w / 2
-                let down: i32 = row - h / 2
-                let one: u8 = if dye != 0 { dye } else { c }
-                match quarters & 3 {
-                    0 => kit.dot(mut pic, x + right, y + down, one)
-                    1 => kit.dot(mut pic, x - down, y + right, one)
-                    2 => kit.dot(mut pic, x - right, y - down, one)
-                    _ => kit.dot(mut pic, x + down, y - right, one)
-                }
-            }
-            col += 1
-        }
-    }
+/// One head of a pin after the other catches the light.
+@inline(never) @overflow(wrap) fn twinkle(g: Game, mut pic: [u8]) {
+    let t: i32 = g.time()
+    if g.head.calm == 1 || g.all_pins == 0 || t % 50 >= 10 { return }
+    let p: Pin = g.pin(t / 50 % g.all_pins)
+    let x: i32 = pin_x(p) - 3
+    let y: i32 = pin_y(p) - 3
+    let r: i32 = 5 - kit.abs(t % 50 - 5)
+    box(mut pic, x, y, -r, 0, r * 2 + 1, 1, 'W')
+    box(mut pic, x, y, 0, -r, 1, r * 2 + 1, 'W')
 }
 
 /// The lamp is out: a torch shines on what is around the needle. The heads of the pins shine a little.
-fn paint_dark(g: Game, mut pic: [u8]) {
+@inline(never) @overflow(wrap) fn paint_dark(g: Game, mut pic: [u8]) {
     let place: (i32, i32) = needle(g)
-    let one: (i32, i32) = (place.0 & 255, place.1 & 255)
-    let reach: i32 = g.plan.torch
+    let x: i32 = place.0 * 2
+    let y: i32 = place.1 * 2
+    let reach: i32 = g.plan.torch * 2
     // It goes out while one looks, and not at once.
-    let is_soft: bool = g.phase == RUN && g.long == 1 && g.rest < 12
-    for row in 16i32..kit.HIGH {
-        for col in 0i32..kit.WIDE {
-            let far: i32 = (col - one.0) * (col - one.0) + (row - one.1) * (row - one.1)
-            if g.plan.second == 1 {
-                let x: i32 = kit.WIDE - one.0
-                far = kit.min(far, (col - x) * (col - x) + (row - one.1) * (row - one.1))
-            }
+    let is_soft: bool = g.phase == RUN && g.long == 1 && g.rest < 14
+    let into: [u8; 256] = [0; 256]
+    let half: [u8; 256] = [0; 256]
+    for i in 0i32..256 {
+        half[i.to_u64()] = kit.darker(i.to_u8())
+        into[i.to_u64()] = if is_soft { kit.darker(i.to_u8()) } else { kit.tone(kit.NIGHT, (if i < 128 { 3 } else { i & 7 }) / 3) }
+    }
+    for row in 32i32..288 {
+        for col in 0i32..320 {
+            let dx: i32 = col - x
+            if g.plan.second == 1 && col > 160 { dx = col - (BOTH * 2 - x) }
+            let far: i32 = dx * dx + (row - y) * (row - y)
             if far > reach * reach {
-                let at: u64 = (row * kit.WIDE + col).to_u64()
-                pic[at] = kit.darker(pic[at])
-                if far > (reach + 5) * (reach + 5) && !is_soft {
-                    pic[at] = kit.darker(pic[at])
-                    if far > (reach + 9) * (reach + 9) { pic[at] = kit.darker(pic[at]) }
-                }
+                let at: u64 = (row * 384 + col).to_u64()
+                pic[at] = if far > (reach + 9) * (reach + 9) || (col + row) & 1 == 0 { into[pic[at].to_u64()] } else { half[pic[at].to_u64()] }
             }
         }
     }
-    let p: Pin = g.pin(g.next)
-    let y: i32 = pin_y(p)
-    let shine: i32 = if g.time() / 20 % 3 == 0 { 1 } else { 0 }
     for i in 0..g.all_pins {
         let q: Pin = g.pin(i)
-        kit.fill(mut pic, pin_x(q) - 2, pin_y(q) - 3, 2, 1, 'e')
+        box(mut pic, pin_x(q), pin_y(q), -4, -4, 3, 2, 'e')
     }
-    if kit.length(pin_x(p) - one.0, y - one.1) > reach {
-        kit.ring(mut pic, pin_x(p), y, 6 + shine, 'y')
-        if p.kind == PIN { kit.number_mid(mut pic, pin_x(p) + 1, y + 9, p.label, 'Y') }
+    let p: Pin = g.pin(g.next)
+    if kit.length(pin_x(p) - x, pin_y(p) - y) > reach {
+        push_pin(mut pic, pin_x(p), pin_y(p), kit.GOLD, p.is_blue == 1, 'k')
+        kit.ring(mut pic, pin_x(p), pin_y(p), 11 + g.time() / 10 % 5, 'y')
+        if p.kind != SPOOL { kit.count_edged(mut pic, pin_x(p), pin_y(p) + 11, p.label, 0, 'Y', 'k') }
     }
 }

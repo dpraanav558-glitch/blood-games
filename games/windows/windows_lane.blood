@@ -1,0 +1,425 @@
+// The lane without its people: the sky, the towers of the city that still have power, the houses, and the stones of the
+// ground. It is painted once for every house and lies ready in `Game.back`.
+//
+// The look of the whole game: a night in deep blues, and every lamp a small golden stage.
+
+namespace windows
+
+/// Where a place of the house lies in the picture, and how big it is there.
+const CELL_W: i32 = WIDE_PLACE * 2
+const CELL_H: i32 = HIGH_PLACE * 2
+/// Where the house stands.
+const FOOT: i32 = (HOUSE_Y + ROWS * HIGH_PLACE) * 2 + 10
+
+fn cell_x(place: i32) -> i32 { HOUSE_X * 2 + place % COLS * CELL_W }
+
+fn cell_y(place: i32) -> i32 { HOUSE_Y * 2 + place / COLS * CELL_H }
+
+/// A box, all in one colour.
+fn box(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) { kit.fill(mut pic, x, y, w, h, c) }
+
+fn some(n: i32, count: i32) -> i32 { (kit.hash(n) % count.to_u32()).to_i32() }
+
+/// The hues of the painted boards. The night takes most of the light from them.
+const WALLS: [i32; 8] = [4, 7, 3, 6, 2, 5, 11, 8]
+
+fn hue_of(level: i32) -> i32 { WALLS[(level * 3 % 8).to_u64()] }
+
+/// What the windows of a house look like at the top: 0 is straight, 1 round, 2 pointed, 3 cut.
+fn arch_of(level: i32) -> i32 { (level * 5 + level / 4) % 4 }
+
+fn paint_house(h: House, mut pic: [u8]) {
+    let n: i32 = h.level
+    heaven(mut pic, n)
+    // The neighbours on both sides, a little smaller, and dark as everything here.
+    front(mut pic, -196 + n % 5 * 12, 38, [2i32, 3, 1, 5][(n % 4).to_u64()], 0, kit.NIGHT, 2, n + 3, false)
+    front(mut pic, 236 + n % 4 * 12, 38, [5i32, 1, 3, 2][(n % 4).to_u64()], 1, kit.NIGHT, 2, n + 5, false)
+    // The pole with the box that has failed.
+    kit.wire_pole(mut pic, if n & 1 == 0 { 368 } else { 14 }, 196, 158, kit.AT_NIGHT)
+    kit.wires(mut pic, -20, 60, 404, 48, 14, 2, 2 + n % 3, kit.AT_NIGHT, 0)
+    if n > 4 { kit.washing(mut pic, -10, 104 + n % 3 * 14, 404, 26, n, kit.FAR_NIGHT, 0) }
+    stones(mut pic, n)
+    front(mut pic, HOUSE_X * 2, HOUSE_Y * 2, h.design, h.is_mirrored, kit.NIGHT, 2, n, true)
+    stairs(mut pic, h)
+    for i in 0..PLACES {
+        let kind: u8 = h.kinds[i.to_u64()]
+        if is_window(kind) { dark_window(mut pic, cell_x(i), cell_y(i), arch_of(n), i + n) } else {
+            if kind == '=' { niche(mut pic, cell_x(i), cell_y(i), kit.NIGHT, i * 5 + n) }
+        }
+        // One storey has a carved balcony.
+        if i / COLS == 1 + n % 2 && (is_window(kind) || kind == '=') { balcony(mut pic, cell_x(i), cell_y(i)) }
+    }
+    lane_things(mut pic, n)
+}
+
+fn heaven(mut pic: [u8], n: i32) {
+    kit.night_sky(mut pic, 0, 176, 0)
+    kit.moon(mut pic, if n % 3 == 0 { 78 } else { 306 }, 56, 19, 5 + n % 4)
+    // The towers all around have light. Only the lane has none.
+    kit.skyline(mut pic, 172, 124, 2, n / 3, n * 11, kit.FAR_NIGHT)
+}
+
+/// Old stones in rows that get higher towards the front. Their joints run to a place far behind the houses.
+fn stones(mut pic: [u8], n: i32) {
+    box(mut pic, 0, 171, 384, 10, kit.tone(kit.NIGHT, 1))
+    kit.sky(mut pic, 0, 178, 384, 110, kit.NIGHT, 26, 44)
+    let y: i32 = 181
+    let high: i32 = 5
+    for r in 0i32..11 {
+        let u: i32 = -1100 + some(r * 7 + n, 90)
+        while u < 1100 {
+            let wide: i32 = 88 + some(u + r * 401 + n, 60)
+            let x: i32 = 192 + u * (y - 60) / 480
+            let end: i32 = 192 + u * (y + high - 60) / 480
+            let long: i32 = wide * (y - 60) / 480
+            let kind: i32 = some(u * 3 + r * 17, 10)
+            if kind < 2 { kit.sky(mut pic, x + 2, y + 1, long - 3, high - 1, kit.NIGHT, 38 + r * 2, 48 + r * 2) }
+            if kind == 4 { kit.sky(mut pic, x + 2, y + 1, long - 3, high - 1, kit.VIOLET, 14, 22) }
+            kit.line(mut pic, x, y, end, y + high, kit.tone(kit.NIGHT, 1))
+            // The moon on some of the edges.
+            if kind > 5 { box(mut pic, x + 3, y + 1, long / 2, 1, kit.tone(kit.NIGHT, 4)) }
+            u += wide
+        }
+        box(mut pic, 0, y, 384, 1, kit.tone(kit.NIGHT, 1))
+        y += high
+        high += 1 + r / 3
+    }
+    // A gutter along the houses with some grass.
+    for i in 0i32..40 {
+        let x: i32 = some(i * 7 + n, 384)
+        box(mut pic, x, 178 - some(i, 4), 1, 4, kit.tone(kit.LEAF, 2 + i % 2))
+    }
+}
+
+/// The front of a house out of its letters. Its rows are painted from the ground up, so that eaves lie over the walls.
+fn front(mut pic: [u8], x: i32, y: i32, design: i32, is_mirrored: i32, hue: i32, shade: i32, n: i32, is_near: bool) {
+    let foot: i32 = y + ROWS * CELL_H + 10
+    for r in 0..ROWS {
+        let row: i32 = ROWS - 1 - r
+        for col in 0..COLS {
+            let place: i32 = row * COLS + col
+            let letter: u8 = letter_at(design, is_mirrored, place)
+            let cx: i32 = x + col * CELL_W
+            let cy: i32 = y + row * CELL_H
+            let left: u8 = if col > 0 { letter_at(design, is_mirrored, place - 1) } else { '.' }
+            let right: u8 = if col < COLS - 1 { letter_at(design, is_mirrored, place + 1) } else { '.' }
+            let above: u8 = if row > 0 { letter_at(design, is_mirrored, place - COLS) } else { '.' }
+            match letter {
+                '.' => {}
+                'r' => slope(mut pic, cx, cy, if left == '.' { 1 } else { if right == '.' { -1 } else { 0 } }, is_near)
+                'o' => {
+                    if left == 'r' || left == 'o' || right == 'r' || right == 'o' { slope(mut pic, cx, cy, 0, is_near) }
+                    gable(mut pic, cx, cy, hue, shade, n, is_near)
+                }
+                _ => {
+                    boards(mut pic, cx, cy, hue, shade, place * 7 + n, left == '.', right == '.')
+                    if row == ROWS - 1 { box(mut pic, cx, cy + CELL_H, CELL_W, 10, kit.tone(kit.STONE, if is_near { 3 } else { 1 })) }
+                    if above == '.' { eave(mut pic, cx, cy, left == '.', right == '.', is_near) } else { lace(mut pic, cx, cy, is_near) }
+                    if letter == '#' && is_near { doorway(mut pic, cx, cy, hue, foot) }
+                }
+            }
+        }
+    }
+    if !is_near { return }
+    // A step of stone in front of everything, with light on its edge.
+    for col in 0..COLS {
+        if letter_at(design, is_mirrored, 21 + col) != '.' {
+            box(mut pic, x + col * CELL_W, foot - 10, CELL_W, 1, kit.tone(kit.STONE, 5))
+            box(mut pic, x + col * CELL_W, foot - 5, CELL_W, 1, kit.tone(kit.STONE, 1))
+            box(mut pic, x + col * CELL_W, foot, CELL_W, 3, kit.tone(kit.NIGHT, 0))
+        }
+    }
+}
+
+/// Painted boards, one over the other, with the dirt of many monsoons.
+priv fn boards(mut pic: [u8], x: i32, y: i32, hue: i32, shade: i32, n: i32, is_left: bool, is_right: bool) {
+    kit.sky(mut pic, x, y, CELL_W, CELL_H, hue, shade * 16 + 4, shade * 16 - 6)
+    for i in 0i32..6 { box(mut pic, x, y + 5 + i * 6, CELL_W, 1, kit.tone(hue, shade - 1)) }
+    for i in 0i32..3 {
+        let sx: i32 = x + some(n + i * 31, CELL_W)
+        box(mut pic, sx, y, 1 + i % 2, 6 + some(n * 3 + i, 22), kit.tone(hue, shade - 1))
+    }
+    if is_left { box(mut pic, x, y, 3, CELL_H, kit.tone(hue, shade + 2)) }
+    if is_right { box(mut pic, x + CELL_W - 5, y, 5, CELL_H, kit.tone(hue, shade - 2)) }
+}
+
+/// The carved white board between two storeys.
+fn lace(mut pic: [u8], x: i32, y: i32, is_near: bool) {
+    let c: i32 = if is_near { 5 } else { 3 }
+    box(mut pic, x, y - 2, CELL_W, 3, kit.tone(kit.NIGHT, c))
+    box(mut pic, x, y + 1, CELL_W, 1, kit.tone(kit.NIGHT, 1))
+    for i in 0i32..8 { box(mut pic, x + i * 6 + 1, y + 1, 3, 1, kit.tone(kit.NIGHT, c)) }
+}
+
+/// Rows of clay tiles, each with a light upper edge.
+fn tiles(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, is_near: bool) {
+    let hue: i32 = if is_near { kit.RED } else { kit.NIGHT }
+    let low: i32 = if is_near { 1 } else { 0 }
+    for r in 0..h / 5 + 1 {
+        let high: i32 = kit.min(5, h - r * 5)
+        if high > 0 {
+            box(mut pic, x, y + r * 5, w, high, kit.tone(hue, 1))
+            box(mut pic, x, y + r * 5, w, 1, kit.tone(hue, 2))
+            for i in 0..w / 6 + 1 {
+                let tx: i32 = x + i * 6 + r % 2 * 3
+                if tx < x + w { box(mut pic, tx, y + r * 5, 1, high, kit.tone(hue, 0))
+                if tx + 2 < x + w && is_near { box(mut pic, tx + 2, y + r * 5, 2, 1, kit.tone(kit.VIOLET, 2 + low)) } }
+            }
+        }
+    }
+}
+
+priv fn eave(mut pic: [u8], x: i32, y: i32, is_left: bool, is_right: bool, is_near: bool) {
+    let from: i32 = x - (if is_left { 7 } else { 0 })
+    let wide: i32 = x + CELL_W + (if is_right { 7 } else { 0 }) - from
+    tiles(mut pic, from, y - 10, wide, 10, is_near)
+    box(mut pic, from, y, wide, 3, kit.tone(kit.NIGHT, if is_near { 5 } else { 3 }))
+    box(mut pic, from, y + 3, wide, 2, 'k')
+    for i in 0..wide / 6 { box(mut pic, from + i * 6 + 1, y + 3, 3, 2, kit.tone(kit.NIGHT, if is_near { 5 } else { 3 })) }
+}
+
+/// A piece of the roof. `way` 1 rises to the right, -1 to the left, 0 is in the middle.
+fn slope(mut pic: [u8], x: i32, y: i32, way: i32, is_near: bool) {
+    for r in 0i32..4 {
+        let cut: i32 = (3 - r) * 11
+        tiles(mut pic, if way > 0 { x + cut - 7 } else { x }, y + r * 9, CELL_W - (if way == 0 { 0 } else { cut - 7 }), 9, is_near)
+    }
+    if way == 0 || is_near { box(mut pic, if way > 0 { x + 27 } else { x }, y - 2, if way == 0 { CELL_W } else { 21 }, 3, kit.tone(if is_near { kit.RED } else { kit.NIGHT }, 4)) }
+}
+
+/// The gable of a room under the roof, with a small wooden cross where nobody has put up an aerial.
+fn gable(mut pic: [u8], x: i32, y: i32, hue: i32, shade: i32, n: i32, is_near: bool) {
+    boards(mut pic, x, y, hue, shade, n + x, true, true)
+    let mid: i32 = x + CELL_W / 2
+    // At the top of the picture there is no room for a high one.
+    let high: i32 = if y < 40 { 9 } else { 15 }
+    let up: [i32; 6] = [x, y + 1, mid, y - high, x + CELL_W, y + 1]
+    kit.shape_of(mut pic, up, kit.tone(hue, shade))
+    let c: i32 = if is_near { kit.RED } else { kit.NIGHT }
+    kit.rod(mut pic, x - 5, y + 4, mid, y - high - 2, 2, 2, kit.tone(c, 4))
+    kit.rod(mut pic, mid, y - high - 2, x + CELL_W + 5, y + 4, 2, 2, kit.tone(c, 2))
+    if !is_near || high < 15 { return }
+    kit.disc(mut pic, mid, y - 6, 3, kit.tone(kit.NIGHT, 1))
+    kit.ring(mut pic, mid, y - 6, 3, kit.tone(kit.NIGHT, 5))
+    if some(n + x, 3) > 0 {
+        box(mut pic, mid - 1, y - 29, 2, 11, kit.tone(kit.SAND, 5))
+        box(mut pic, mid - 4, y - 26, 8, 2, kit.tone(kit.SAND, 5))
+    } else {
+        box(mut pic, mid, y - 32, 1, 14, kit.tone(kit.NIGHT, 5))
+        for i in 0i32..3 { box(mut pic, mid - 6 + i, y - 31 + i * 4, 13 - i * 2, 1, kit.tone(kit.NIGHT, 5)) }
+    }
+}
+
+/// The door, half open, with a mat and a lamp that does not burn.
+fn doorway(mut pic: [u8], x: i32, y: i32, hue: i32, foot: i32) {
+    box(mut pic, x + 9, y + 3, 30, CELL_H - 3, 'k')
+    box(mut pic, x + 11, y + 5, 26, CELL_H - 5, kit.tone(kit.NIGHT, 0))
+    for i in 0i32..2 {
+        let dx: i32 = x + 11 + i * 17
+        kit.sky(mut pic, dx, y + 5, 9, CELL_H - 5, kit.LEAF, 34, 20)
+        box(mut pic, dx + 2, y + 9, 5, 9, kit.tone(kit.LEAF, 1))
+        box(mut pic, dx + 2, y + 21, 5, 11, kit.tone(kit.LEAF, 1))
+        box(mut pic, dx, y + 5, 1, CELL_H - 5, kit.tone(kit.LEAF, 4))
+    }
+    box(mut pic, x + 7, y + 1, 34, 3, kit.tone(kit.NIGHT, 5))
+    // Two steps down to the lane.
+    box(mut pic, x + 4, foot - 6, 40, 6, kit.tone(kit.STONE, 4))
+    box(mut pic, x + 4, foot - 6, 40, 1, kit.tone(kit.STONE, 6))
+    box(mut pic, x, foot, 48, 5, kit.tone(kit.STONE, 3))
+    box(mut pic, x, foot, 48, 1, kit.tone(kit.STONE, 5))
+    box(mut pic, x + 5, y + 9, 2, 6, kit.tone(kit.WOOD, 4))
+    kit.ball(mut pic, x + 5, y + 17, 2, kit.NIGHT, 4)
+    box(mut pic, x + 20, y + 2, 8, 1, kit.tone(hue, 5))
+}
+
+// ---- Windows ----
+
+/// Cuts the upper corners of a window, so that it gets the arch of its house.
+fn arch(mut pic: [u8], x: i32, y: i32, w: i32, kind: i32, c: u8) {
+    let cuts: [i32; 21] = [9, 6, 4, 3, 2, 1, 1, 15, 12, 9, 6, 4, 2, 1, 6, 5, 4, 3, 2, 1, 0]
+    if kind == 0 { return }
+    for i in 0i32..7 {
+        let cut: i32 = cuts[((kind - 1) * 7 + i).to_u64()]
+        if cut > 0 {
+            box(mut pic, x, y + i, cut, 1, c)
+            box(mut pic, x + w - cut, y + i, cut, 1, c)
+        }
+    }
+}
+
+/// The frame around a pane: a dark edge, a painted bar, a sill.
+fn window_frame(mut pic: [u8], x: i32, y: i32, c: u8, sill: u8) {
+    box(mut pic, x + 3, y + 3, 42, 30, 'k')
+    kit.frame(mut pic, x + 4, y + 4, 40, 28, c)
+    kit.frame(mut pic, x + 5, y + 5, 38, 26, c)
+    box(mut pic, x + 1, y + 32, 46, 3, sill)
+    box(mut pic, x + 1, y + 35, 46, 1, 'k')
+}
+
+fn dark_window(mut pic: [u8], x: i32, y: i32, kind: i32, n: i32) {
+    window_frame(mut pic, x, y, kit.tone(kit.NIGHT, 4), kit.tone(kit.NIGHT, 5))
+    kit.sky(mut pic, x + 6, y + 6, 36, 24, kit.BLUE, 2, 18)
+    // The moon in the glass.
+    for i in 0i32..10 {
+        box(mut pic, x + 18 - i, y + 8 + i, 4, 1, kit.tone(kit.BLUE, 2))
+        box(mut pic, x + 25 - i, y + 8 + i, 1, 1, kit.tone(kit.BLUE, 2))
+    }
+    box(mut pic, x + 23, y + 6, 2, 24, kit.tone(kit.NIGHT, 3))
+    box(mut pic, x + 6, y + 15, 36, 1, kit.tone(kit.NIGHT, 3))
+    arch(mut pic, x + 6, y + 6, 36, kind, kit.tone(kit.NIGHT, 4))
+    if some(n, 5) < 2 { flower_box(mut pic, x, y, n) }
+}
+
+/// A box with flowers on the sill, or a row of old tins.
+fn flower_box(mut pic: [u8], x: i32, y: i32, n: i32) {
+    for i in 0i32..7 {
+        let fx: i32 = x + 7 + i * 5 + some(i + n, 3)
+        kit.egg(mut pic, fx, y + 31 - some(i * 3 + n, 2), 3, 3, kit.LEAF, 2)
+        box(mut pic, fx - 1 + i % 2, y + 29 - some(i * 3 + n, 3), 2, 2, kit.tone(if n & 1 == 0 { kit.PINK } else { kit.RED }, 4))
+    }
+    box(mut pic, x + 4, y + 32, 40, 4, kit.tone(kit.SKIN, 2))
+    box(mut pic, x + 4, y + 32, 40, 1, kit.tone(kit.SKIN, 4))
+}
+
+/// What hangs on a wall without a window: an old film of paint where one was, a small oratory, a bicycle wheel, a plant.
+fn niche(mut pic: [u8], x: i32, y: i32, hue: i32, n: i32) {
+    match some(n, 5) {
+        0 => {
+            // A little house for a candle, with its cross.
+            box(mut pic, x + 16, y + 11, 16, 18, 'k')
+            box(mut pic, x + 17, y + 12, 14, 16, kit.tone(kit.NIGHT, 5))
+            box(mut pic, x + 19, y + 14, 10, 14, kit.tone(kit.BLUE, 1))
+            box(mut pic, x + 23, y + 16, 2, 9, kit.tone(kit.SAND, 6))
+            box(mut pic, x + 20, y + 18, 8, 2, kit.tone(kit.SAND, 6))
+            let top: [i32; 6] = [x + 14, y + 11, x + 24, y + 4, x + 34, y + 11]
+            kit.shape_of(mut pic, top, kit.tone(kit.RED, 3))
+        }
+        1 => {
+            kit.ring(mut pic, x + 24, y + 19, 9, kit.tone(kit.NIGHT, 1))
+            kit.ring(mut pic, x + 24, y + 18, 9, kit.tone(kit.NIGHT, 5))
+            kit.line(mut pic, x + 24, y + 9, x + 24, y + 27, kit.tone(kit.NIGHT, 4))
+            kit.line(mut pic, x + 15, y + 18, x + 33, y + 18, kit.tone(kit.NIGHT, 4))
+        }
+        2 => {
+            kit.rod(mut pic, x + 24, y + 6, x + 24, y + 14, 0, 0, kit.tone(kit.NIGHT, 4))
+            for i in 0i32..6 { kit.egg(mut pic, x + 14 + i * 4, y + 17 + some(i + n, 6), 3, 4, kit.LEAF, 2 + i % 2) }
+            box(mut pic, x + 19, y + 14, 10, 6, kit.tone(kit.SKIN, 2))
+        }
+        3 => {
+            // The bricks of a window that somebody has closed.
+            for r in 0i32..6 { for c in 0i32..5 { box(mut pic, x + 8 + c * 7 - r % 2 * 3, y + 6 + r * 4, 6, 3, kit.tone(hue, 1 + (r + c * 2) % 3 / 2)) } }
+        }
+        _ => {
+            box(mut pic, x + 14, y + 8, 20, 22, kit.tone(kit.NIGHT, 1))
+            box(mut pic, x + 14, y + 7, 20, 22, kit.tone(kit.SAND, 3))
+            box(mut pic, x + 17, y + 10, 14, 8, kit.tone(kit.RED, 2))
+            for i in 0i32..3 { box(mut pic, x + 17, y + 20 + i * 3, 14 - i * 3, 1, kit.tone(kit.SAND, 1)) }
+        }
+    }
+}
+
+/// A carved rail with turned posts, under the windows of one storey.
+fn balcony(mut pic: [u8], x: i32, y: i32) {
+    box(mut pic, x, y + 33, CELL_W, 2, kit.tone(kit.NIGHT, 5))
+    box(mut pic, x, y + 40, CELL_W, 2, 'k')
+    for i in 0i32..8 {
+        box(mut pic, x + i * 6 + 1, y + 35, 3, 5, kit.tone(kit.NIGHT, 1))
+        box(mut pic, x + i * 6 + 2, y + 35, 1, 5, kit.tone(kit.NIGHT, 4))
+        box(mut pic, x + i * 6 + 1, y + 37, 3, 1, kit.tone(kit.NIGHT, 4))
+    }
+}
+
+/// The column where the outside stairs stand, or -1: beside the ground floor, where there is room.
+fn stairs_at(design: i32, is_mirrored: i32) -> i32 {
+    let first: i32 = -1
+    let last: i32 = -1
+    for col in 0..COLS {
+        if letter_at(design, is_mirrored, 21 + col) != '.' {
+            if first < 0 { first = col }
+            last = col
+        }
+    }
+    if first > 0 { first - 1 } else { if last < COLS - 1 { last + 1 } else { -1 } }
+}
+
+/// Wooden stairs up the outside of the house to the first floor, as they have them in Khotachiwadi.
+fn stairs(mut pic: [u8], h: House) {
+    let col: i32 = stairs_at(h.design, h.is_mirrored)
+    if col < 0 { return }
+    let way: i32 = if letter_at(h.design, h.is_mirrored, 21 + kit.min(col + 1, COLS - 1)) != '.' && col < COLS - 1 { 1 } else { -1 }
+    let x: i32 = HOUSE_X * 2 + col * CELL_W + (if way > 0 { 2 } else { 45 })
+    let y: i32 = FOOT + 1
+    for i in 0i32..9 {
+        let sx: i32 = x + way * i * 5 - (if way > 0 { 0 } else { 6 })
+        let sy: i32 = y - i * 5
+        box(mut pic, sx, sy - 5, 8, 5, kit.tone(kit.NIGHT, 1))
+        box(mut pic, sx, sy - 5, 8, 2, kit.tone(kit.NIGHT, 4))
+        if i % 2 == 0 { box(mut pic, sx + 3, sy - 21, 2, 16, kit.tone(kit.NIGHT, 3)) }
+    }
+    kit.rod(mut pic, x, y - 21, x + way * 43, y - 64, 1, 1, kit.tone(kit.NIGHT, 5))
+    kit.line(mut pic, x, y, x + way * 43, y - 43, 'k')
+}
+
+/// What stands at the sides of the lane: a well, a cross where a candle burns, pots, a hibiscus, a bicycle. Each house
+/// has its own two, and the middle stays free for the flying.
+fn lane_things(mut pic: [u8], n: i32) {
+    let left: i32 = n % 3
+    for side in 0i32..2 {
+        let x: i32 = if side == 0 { 30 } else { 352 }
+        match (left + side * (1 + n / 3 % 2)) % 3 {
+            0 => well(mut pic, x, 232),
+            1 => wayside_cross(mut pic, x, 236),
+            _ => {
+                kit.bush(mut pic, x + (if side == 0 { -16 } else { 16 }), 224, 34, kit.RED, n, kit.AT_NIGHT)
+                for i in 0i32..5 { bloom(mut pic, x - 14 + some(n + i * 7, 28) + (if side == 0 { -12 } else { 12 }), 198 + some(n * 3 + i, 20)) }
+                kit.bicycle(mut pic, x + (if side == 0 { 14 } else { -14 }), 236, 44, 1 - side * 2, false, 0, kit.AT_NIGHT)
+            }
+        }
+    }
+    // Pots of tulsi and geranium along the step.
+    for i in 0i32..7 {
+        let x: i32 = 30 + some(n * 11 + i * 5, 14) + i * 50
+        if x < 150 || x > 232 {
+            box(mut pic, x - 4, 184, 9, 7, kit.tone(kit.SKIN, 2))
+            box(mut pic, x - 5, 183, 11, 2, kit.tone(kit.SKIN, 4))
+            kit.egg(mut pic, x, 179, 5, 4, kit.LEAF, 2)
+            kit.egg(mut pic, x - 2, 177, 3, 3, kit.LEAF, 3)
+            if i % 2 == n % 2 { bloom(mut pic, x + 2, 176) }
+        }
+    }
+}
+
+fn bloom(mut pic: [u8], x: i32, y: i32) {
+    box(mut pic, x - 2, y, 5, 1, kit.tone(kit.RED, 3))
+    box(mut pic, x, y - 2, 1, 5, kit.tone(kit.RED, 3))
+    box(mut pic, x - 1, y - 1, 3, 3, kit.tone(kit.RED, 4))
+    box(mut pic, x, y, 1, 1, kit.tone(kit.GOLD, 5))
+}
+
+fn well(mut pic: [u8], x: i32, y: i32) {
+    kit.shadow(mut pic, x, y + 1, 26, 4)
+    for i in 0i32..2 { box(mut pic, x - 20 + i * 38, y - 46, 3, 30, kit.tone(kit.WOOD, 2)) }
+    box(mut pic, x - 23, y - 48, 47, 4, kit.tone(kit.WOOD, 3))
+    box(mut pic, x - 23, y - 48, 47, 1, kit.tone(kit.NIGHT, 5))
+    kit.ring(mut pic, x, y - 40, 4, kit.tone(kit.NIGHT, 4))
+    box(mut pic, x + 4, y - 40, 1, 24, kit.tone(kit.SAND, 3))
+    box(mut pic, x - 22, y - 17, 45, 18, 'k')
+    for r in 0i32..3 { for c in 0i32..6 { box(mut pic, x - 21 + c * 8 - r % 2 * 3, y - 16 + r * 6, 7, 5, kit.tone(kit.STONE, 2 + (r + c) % 3 / 2)) } }
+    kit.egg(mut pic, x, y - 17, 23, 5, kit.STONE, 4)
+    kit.egg(mut pic, x, y - 17, 17, 3, kit.NIGHT, 0)
+    box(mut pic, x - 5, y - 18, 8, 1, kit.tone(kit.BLUE, 5))
+}
+
+/// A stone cross by the way, with marigolds. Its candle is lit in `candles_of_the_lane`.
+fn wayside_cross(mut pic: [u8], x: i32, y: i32) {
+    kit.shadow(mut pic, x, y + 1, 16, 3)
+    box(mut pic, x - 13, y - 8, 27, 9, 'k')
+    box(mut pic, x - 12, y - 7, 25, 7, kit.tone(kit.STONE, 2))
+    box(mut pic, x - 12, y - 7, 25, 1, kit.tone(kit.STONE, 4))
+    box(mut pic, x - 3, y - 46, 7, 39, 'k')
+    box(mut pic, x - 10, y - 39, 21, 7, 'k')
+    box(mut pic, x - 2, y - 45, 5, 37, kit.tone(kit.STONE, 4))
+    box(mut pic, x - 9, y - 38, 19, 5, kit.tone(kit.STONE, 4))
+    box(mut pic, x - 2, y - 45, 2, 37, kit.tone(kit.STONE, 5))
+    for i in 0i32..7 { kit.disc(mut pic, x - 6 + i * 2, y - 27 - (i - 3) * (i - 3), 2, kit.tone(kit.GOLD, 2 + i % 2)) }
+}

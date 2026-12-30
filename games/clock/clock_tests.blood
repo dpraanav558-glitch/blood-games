@@ -1,0 +1,261 @@
+// Tests of Second Hand: whether every clock can be repaired, and whether its wheels turn as real ones do.
+
+namespace clock
+
+/// A clock as it is with every wheel where it belongs.
+priv fn solved(level: i32) -> Works {
+    let z: Works = Works.default()
+    make(mut z, level, SEEDS[(level - 1).to_u64()].to_i32())
+    for i in 0..z.many { if z.pins[i.to_u64()].wheel == 0 { z.pins[i.to_u64()].wheel = z.answer[i.to_u64()] } }
+    z.beat = z.right_beat
+    z.couple()
+    z
+}
+
+test "all hundred clocks can be repaired" {
+    for level in 1i32..101 {
+        let z: Works = Works.default()
+        assert make(mut z, level, SEEDS[(level - 1).to_u64()].to_i32())
+        // It stands at first, and the wheels that it needs lie in the tray.
+        assert !z.is_right() && z.par > 0
+        let left: [i32; 8] = z.tray
+        for i in 0..z.many {
+            if z.pins[i.to_u64()].wheel == 0 && z.answer[i.to_u64()] != 0 {
+                let found: bool = false
+                for one in mut left {
+                    if !found && one == z.answer[i.to_u64()] {
+                        one = 0
+                        found = true
+                    }
+                }
+                assert found
+            }
+        }
+        assert solved(level).is_right()
+    }
+}
+
+test "wheels fit where they belong, one after the other" {
+    let lost: i32 = 0
+    for level in 1i32..101 {
+        let z: Works = Works.default()
+        make(mut z, level, SEEDS[(level - 1).to_u64()].to_i32())
+        for i in 0..z.many {
+            if z.pins[i.to_u64()].wheel == 0 && z.answer[i.to_u64()] != 0 {
+                if !z.fits(i, z.answer[i.to_u64()]) { lost += 1 }
+                z.pins[i.to_u64()].wheel = z.answer[i.to_u64()]
+            }
+        }
+    }
+    assert lost == 0
+}
+
+/// Two or three pins in a row, with their wheels.
+priv fn row(a: i32, b: i32, far: i32) -> Works {
+    let z: Works = Works.default()
+    z.beat = 1
+    add_pin(mut z, 30, 50, SPRING, a)
+    add_pin(mut z, 30 + far, 50, FREE, b)
+    z.pins[0].want_up = 1
+    z
+}
+
+test "a wheel with twice as many teeth turns back, half as fast" {
+    let z: Works = row(6, 12, 18)
+    z.couple()
+    assert z.pins[1].up == -1 && z.pins[1].down == 2 && z.locked == 0
+    // Too far away, nothing happens.
+    z = row(6, 12, 21)
+    z.couple()
+    assert z.pins[1].up == 0
+    // And too near, it does not fit.
+    assert !row(6, 0, 15).fits(1, 12)
+}
+
+test "three wheels in a ring lock" {
+    let z: Works = row(12, 12, 24)
+    add_pin(mut z, 42, 71, FREE, 12)
+    z.couple()
+    assert z.locked == 1 && z.pins[0].up == 0
+}
+
+test "a double wheel makes the way longer" {
+    // 8 teeth on 24, and from the 8 beside those on 24 again: once in nine turns.
+    let z: Works = row(6, double(18, 6), 24)
+    add_pin(mut z, 78, 50, FREE, 18)
+    z.couple()
+    assert z.pins[2].up == 1 && z.pins[2].down == 9
+}
+
+test "belts, twisted belts and screws" {
+    for kind in 1i32..4 {
+        let z: Works = row(6, 6, 50)
+        z.pins[0].other = 2
+        z.pins[0].belt = kind
+        z.pins[1].other = 1
+        z.pins[1].belt = if kind == SCREW { SCREW_END } else { kind }
+        z.couple()
+        assert z.pins[1].up == (if kind == CROSSED { -1 } else { 1 }) && z.pins[1].down == (if kind == SCREW { 4 } else { 1 })
+    }
+    // Nobody can turn a screw from its far end.
+    let z: Works = row(6, 6, 50)
+    z.pins[0].other = 2
+    z.pins[0].belt = SCREW_END
+    z.pins[1].other = 1
+    z.pins[1].belt = SCREW
+    z.couple()
+    assert z.locked == 1
+}
+
+test "a broken wheel is not good enough" {
+    let z: Works = row(6, 12 + BROKEN, 18)
+    z.pins[1].kind = HANDS
+    z.pins[1].want_up = -1
+    z.pins[1].want_down = 2
+    z.couple()
+    assert z.pins[1].up == -1 && !z.is_right()
+    z.pins[1].wheel = 12
+    z.couple()
+    assert z.is_right()
+}
+
+test "teeth lie between teeth" {
+    let seen: i32 = 0
+    let wrong: i32 = 0
+    for level in 1i32..101 {
+        let z: Works = solved(level)
+        z.settle()
+        // The first wheel after the spring: where they touch, one has a tooth and the other one a gap.
+        for i in 1..z.many {
+            let p: Pin = z.pins[0]
+            let q: Pin = z.pins[i.to_u64()]
+            let m: Meet = meet(p.wheel, q.wheel, square_far(p, q))
+            if m.how == MESH {
+                let toward: i32 = kit.direction((q.x - p.x) * 16, (q.y - p.y) * 16) * 256
+                let a: i32 = ((toward - p.base) * teeth(m.a)) & 65535
+                let b: i32 = ((toward + 32768 - q.base) * teeth(m.b)) & 65535
+                let off: i32 = (a + b) & 65535
+                seen += 1
+                if off < 32768 - 3000 || off > 32768 + 3000 { wrong += 1 }
+            }
+        }
+    }
+    assert seen > 90 && wrong == 0
+}
+
+test "every chapter is harder than the one before" {
+    // Something to do, things that mislead, and the oil: the first level of a chapter is easy, so whole chapters count.
+    let before: i32 = 0
+    for chapter in 0i32..12 {
+        let all: i32 = 0
+        for level in chapter * 8 + 1..chapter * 8 + 9 {
+            let p: Plan = plan(level)
+            all += p.gaps * 20 + p.long * 5 + p.traps * 5 + p.spare * 6 + p.side * 5 + p.hush * 4 + p.has_beat * 9 + p.springs * 6
+                + p.belt * 6 + p.doubles * 6 + p.broken * 4 + p.is_backwards * 9 + level * 2
+        }
+        assert all > before
+        before = all
+    }
+}
+
+test "what is new is there" {
+    for new in 1i32..13 {
+        let level: i32 = new * 8 + 1
+        let z: Works = solved(level)
+        let found: bool = false
+        for i in 0..z.many {
+            let p: Pin = z.pins[i.to_u64()]
+            found = found || match new {
+                TWO_HANDS => p.kind == SECONDS
+                DOUBLE_WHEEL => is_double(p.wheel)
+                ITS_CHIME => p.kind == CHIME
+                BELTS => p.belt == BELT
+                BACKWARDS => p.kind == HANDS && p.want_up < 0
+                CUCKOO | STATION => p.kind == BIRD
+                SCREWS => p.belt == SCREW
+                TWISTED => p.belt == CROSSED
+                TWO_SPRINGS => p.kind == SPRING && i > 0
+                _ => false
+            }
+        }
+        if new == BAD_TEETH { for one in z.slots { if is_broken(one) { found = true } } }
+        if new == PENDULUM { found = z.has_beat == 1 && z.right_beat != 1 }
+        assert found
+    }
+}
+
+test "from the turn on a bell has to stay still" {
+    for level in FOUND..QUIET { assert plan(level).side_kind == CHIME && plan(level).hush == 0 }
+    for level in QUIET..33 {
+        assert plan(level).hush > 0
+        let z: Works = solved(level)
+        let quiet: i32 = 0
+        for p in z.pins { if p.kind == HUSH && p.up == 0 && p.wheel != 0 { quiet += 1 } }
+        assert quiet == plan(level).hush
+    }
+}
+
+/// Lets the robot play until the level is over. Returns the steps.
+priv fn robot_plays(mut g: Game) -> i32 {
+    let level: u32 = g.head.level
+    let steps: i32 = 0
+    while g.head.level == level && g.head.over == 0 && steps < 14000 {
+        step(mut g, robot(g) & 255, 0, 0)
+        steps += 1
+    }
+    steps
+}
+
+test "the robot repairs a clock of every chapter" (seed: u64) {
+    let g: Game = Game.default()
+    let level: i32 = 1 + (seed * 37 % 100).to_i32()
+    g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+    robot_plays(mut g)
+    assert g.level() == level + 1 && g.head.score > 0
+}
+
+test "Sudha can have her clock back in three ways" {
+    let g: Game = Game.default()
+    let seen: u32 = 0
+    for seed in 1u32..9 {
+        g_new(mut g, seed, CHOICE.to_u32() * 256)
+        let wish: i32 = wishes(g)
+        if seen & (1 << wish.to_u32()) == 0 {
+            seen = seen | (1 << wish.to_u32())
+            robot_plays(mut g)
+            assert g.choice == wish && g.level() == CHOICE + 1
+        }
+    }
+    assert seen == 14
+}
+
+test "one can lose, and only when all the oil is burnt" {
+    let g: Game = Game.default()
+    g_new(mut g, 5, 256)
+    let steps: i32 = 0
+    while g.head.over == 0 && steps < 20000 {
+        step(mut g, 0, 0, 0)
+        steps += 1
+    }
+    assert g.head.over == 1 && steps > g.full + g.full * 2 / 5
+}
+
+test "a finger can drag a wheel to its pin" {
+    let g: Game = Game.default()
+    g_new(mut g, 5, 256)
+    for _ in 0..SHOP_LONG + 5 { step(mut g, 0, 0, 0) }
+    let from: (i32, i32) = place_of(g, 0)
+    let pin: i32 = next_pin(g, 0)
+    let to: Pin = g.works.pins[pin.to_u64()]
+    for i in 0i32..21 { step(mut g, kit.TOUCH | kit.NEAR, from.0 + (to.x - from.0) * i / 20, from.1 + (to.y - from.1) * i / 20) }
+    assert g.carry != 0
+    step(mut g, 0, 0, 0)
+    assert g.carry == 0 && g.works.is_right()
+    // And with two taps as well.
+    g_new(mut g, 5, 256)
+    for _ in 0..SHOP_LONG + 5 { step(mut g, 0, 0, 0) }
+    for i in 0i32..4 { step(mut g, if i < 2 { kit.TOUCH | kit.NEAR } else { 0 }, from.0, from.1) }
+    assert g.carry != 0
+    for i in 0i32..4 { step(mut g, if i < 2 { kit.TOUCH | kit.NEAR } else { 0 }, to.x, to.y) }
+    assert g.works.is_right()
+}

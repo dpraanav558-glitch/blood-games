@@ -1,0 +1,55 @@
+// What a careful player would do: aims at the middle of the next window, and lies down on the water when there is time.
+
+namespace scale
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { careful(g) }
+
+fn careful(g: Game) -> u32 {
+    if g.head.over == 1 || g.ending > 0 { return 0 }
+    // One press, with the hand off before it.
+    let press: u32 = if g.head.held == 0 { kit.FIRE } else { 0 }
+    if g.wait > 0 { return if g.wait < WAITS - 20 { press } else { 0 } }
+    if g.turn == SILENT { return if g.now > 50 { press } else { 0 } }
+    if g.turn == SHE_SINGS { return kit.FIRE }
+    if g.turn > CLIMBING && g.turn < TURNED { return 0 }
+    toward_height(g, wanted_height(g))
+}
+
+/// Where the voice should be now.
+fn wanted_height(g: Game) -> i32 {
+    let y: i32 = g.y >> 8
+    for i in 0..g.many.to_u64() {
+        let one: Wall = g.walls[i]
+        let left: i32 = one.x - g.scroll()
+        if is_window(one) && one.state != BROKEN && left + one.w > VOICE_X {
+            let away: i32 = kit.max((left - VOICE_X) * 256 / kit.max(g.speed, 100), 0)
+            let u: i32 = kit.max(VOICE_X - left, 0) + 5
+            let c: i32 = middle_of(one, u, g.clock + away)
+            if one.kind == BLIND { c += 1 }
+            if one.pair == 1 && kit.abs(BOTH - c - y) < kit.abs(c - y) { c = BOTH - c }
+            return rest_or(g, y, c, away)
+        }
+        if one.kind == HIGHEST { return height(7) }
+    }
+    rest_or(g, y, height(3), 200)
+}
+
+/// Down to the water, if there is time for it and for the way back, and breath is missing.
+fn rest_or(g: Game, y: i32, c: i32, away: i32) -> i32 {
+    let missing: i32 = g.full() - g.breath
+    // In the middle of a line only somebody who needs it goes down.
+    let is_worth: bool = missing > g.full() / 3 || (away > 90 && missing > 300) || (g.rests == 1 && missing > 0)
+    if !is_worth { return c }
+    let spare: i32 = if g.rests == 1 || kit.abs(g.vy) > 200 { 4 } else { 20 }
+    if away > travels(WATER - y) + travels(WATER - c) + spare { return WATER + 9 }
+    if g.pair == 1 && away > travels(y - TOP) + travels(BOTH - c - TOP) + spare { return TOP - 9 }
+    c
+}
+
+/// Holds or lets go so that the voice comes to rest at this height.
+fn toward_height(g: Game, want: i32) -> u32 {
+    let stop: i32 = if g.vy < 0 { g.y - g.vy * g.vy / (2 * SINK) } else { g.y + g.vy * g.vy / (2 * LIFT) }
+    // Whoever holds goes on a little longer, so that the hand stays calm.
+    let calm: i32 = if g.head.held & kit.FIRE != 0 { -300 } else { 300 }
+    if stop > want * 256 + calm { kit.FIRE } else { 0 }
+}

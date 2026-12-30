@@ -1,144 +1,92 @@
-// Tests of One More Book: monotonic 100-storey difficulty, all 12 new rules, bookmarks, robot, music, and painting.
+// Tests of One More Book: the house, the difficulty, and the way to the moon and back.
 
 namespace books
 
-/// Everything that makes a storey harder, in one number.
-priv fn weight(p: Plan) -> i32 {
-    p.speed + (MAX_W - p.shelf_w) * 4 + p.special + p.wind_power / 2 + p.sway_amp * 5 + p.slip_dist * 4 + p.hazards * 12
+test "the places come in their order, and none is skipped" {
+    let last: i32 = 0
+    for units in 0i32..MOON {
+        assert place_at(units) == last || place_at(units) == last + 1
+        last = place_at(units)
+    }
+    assert last == STARS
 }
 
-/// Waits out an intro card and drops the current book at `want_x` dots.
-priv fn drop_at(mut g: Game, want_x: i32) {
-    let safety: i32 = 0
-    while g.state == STATE_CARD && safety < 120 {
-        step_game(mut g, 0, 0, 0)
-        safety += 1
-    }
-    while g.state == STATE_SLIDING && safety < 700 {
-        let cur: i32 = (g.cur_x + 128) >> 8
-        let press: u32 = if kit.abs(cur - want_x) <= 1 && (g.head.held & kit.FIRE) == 0 { kit.FIRE } else { 0 }
-        step_game(mut g, press, 0, 0)
-        safety += 1
-    }
-    while (g.state == STATE_DROPPING || g.state == STATE_SLIPPING) && safety < 800 {
-        step_game(mut g, 0, 0, 0)
-        safety += 1
+test "it gets harder and never easier" {
+    for stage in 1i32..200 {
+        let a: Plan = plan(stage)
+        let b: Plan = plan(stage + 1)
+        assert b.speed >= a.speed && b.near <= a.near && b.gain <= a.gain && b.rest <= a.rest && b.drift >= a.drift
+        assert a.speed > 100 && a.speed < 700 && a.rest >= 16
+        assert kinder(a).speed < a.speed
     }
 }
 
-test "every storey is harder than the one before" {
-    for level in 1i32..100 { assert weight(plan(level + 1)) > weight(plan(level)) }
-    assert weight(plan(101)) == weight(plan(100))
-    assert weight(plan(100)) > weight(plan(1)) * 3
-}
-
-test "each of the twelve new things stands alone on its debut storey" {
-    for what in 1i32..13 {
-        let level: i32 = what * 8 + 1
-        let p: Plan = plan(level)
-        assert kit.is_new(level)
-        assert p.flags == feature_bit(what)
-    }
-    let finale: Plan = plan(100)
-    for what in 1i32..13 { assert finale.has(what) }
-}
-
-test "a player who does nothing is safe at first" (seed: u64) {
+test "the robot gets to the moon, pulls out the first book and builds the next pile" (seed: u64) {
     let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for _ in 0..900 { g_step(mut g, 0, 0, 0) }
-    assert g.head.over == 0 && g.bookmarks == START_BOOKMARKS && g.head.score == 0 && g.placed == 0
+    g_new(mut g, seed.to_u32(), 256)
+    let steps: i32 = 0
+    while (g.round < 1 || g.placed < 30) && steps < 30000 {
+        g_step(mut g, g_robot(g), 0, 0)
+        steps += 1
+    }
+    assert g.round == 1 && g.lives == LIVES && g.head.over == 0
+    assert g.pulls == 0 && g.bonus == 3000
+    assert g.best > 20
 }
 
-test "three perfect books widen the next and ten clear a storey" (seed: u64) {
+test "every place can be begun, and the robot goes on there" (seed: u64) {
+    for i in 0u32..10 {
+        let g: Game = Game.default()
+        g_new(mut g, seed.to_u32() + i, 256 * (1 + i * 9))
+        for _ in 0..1500 { g_step(mut g, g_robot(g), 0, 0) }
+        assert g.lives >= LIVES - 1 && g.head.mark >= 6
+    }
+}
+
+test "the picture book lies at the very bottom" (seed: u64) {
     let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    // Trim first book slightly so widening has room to show.
-    drop_at(mut g, g.target_x + 8)
-    let trimmed: i32 = g.top_w
-    assert trimmed == g.shelf_w - 8 && g.streak == 0
-
-    for k in 1i32..4 {
-        drop_at(mut g, g.target_x)
-        assert g.streak == k
-    }
-    assert g.cur_w == kit.min(trimmed + 6, MAX_W)
-
-    // Finish the remaining books of storey 1.
-    while g.level() == 1 && g.placed < 12 { drop_at(mut g, g.target_x) }
-    assert g.level() == 2 && g.state == STATE_TALLY && g.head.mark == 10
+    g_new(mut g, seed.to_u32(), 256)
+    for _ in 0..600 { g_step(mut g, g_robot(g), 0, 0) }
+    assert g.foot[0].look == PICTURE_BOOK && g.foot[0].y == 0 && g.foot[1].look != PICTURE_BOOK
 }
 
-test "three misses spend all bookmarks and freeze the game" (seed: u64) {
+test "whoever does nothing loses nothing" (seed: u64) {
     let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    // The first one is only practice.
-    drop_at(mut g, g.min_x >> 8)
-    assert g.bookmarks == START_BOOKMARKS && g.state == STATE_RECOVER
-    while g.head.time < PRACTICE || g.state != STATE_SLIDING { g_step(mut g, 0, 0, 0) }
-    for miss in 1i32..4 {
-        drop_at(mut g, g.min_x >> 8)
-        assert g.bookmarks == START_BOOKMARKS - miss
-        if miss < 3 {
-            assert g.state == STATE_RECOVER
-            for _ in 0..RECOVER_STEPS + 2 { g_step(mut g, 0, 0, 0) }
-            assert g.state == STATE_SLIDING && g.head.over == 0
-        }
-    }
-    assert g.state == STATE_DYING
-    for _ in 0..OVER_STEPS { g_step(mut g, 0, 0, 0) }
-    assert g.head.over == 1
-    let frozen: u32 = g.head.time
-    for _ in 0..30 { g_step(mut g, kit.FIRE | kit.TOUCH, 96, 72) }
-    assert g.head.over == 1 && g.head.time == frozen
+    g_new(mut g, seed.to_u32(), 256)
+    for _ in 0..3000 { g_step(mut g, 0, 0, 0) }
+    assert g.lives == LIVES && g.head.score == 0
 }
 
-test "the robot clears storeys across chapters" (seed: u64) {
+test "whoever only presses does not get far, but gets the first ten seconds" (seed: u64) {
     let g: Game = Game.default()
-    let sample: [i32; 7] = [1, 9, 25, 49, 65, 81, 97]
-    for level in sample {
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
-        assert g.level() == level
-        let steps: i32 = 0
-        while g.level() == level && g.head.over == 0 && steps < 4800 {
-            let press: u32 = g_robot(g)
-            g_step(mut g, press & 255, 0, 0)
-            steps += 1
-        }
-        assert g.level() == level + 1
+    g_new(mut g, seed.to_u32(), 256)
+    let steps: i32 = 0
+    while g.head.over == 0 && steps < 20000 {
+        g_step(mut g, if steps / 6 % 2 == 0 { kit.FIRE } else { 0 }, 0, 0)
+        steps += 1
+        if steps == 600 { assert g.lives == LIVES }
     }
+    assert steps < 9000
 }
 
-test "music stays in range and changes on higher storeys" {
-    let g1: Game = Game.default()
-    let g58: Game = Game.default()
-    g_new(mut g1, 5, 256)
-    g_new(mut g58, 5, 58 * 256)
-    let diff: i32 = 0
-    for beat in 0u32..512 {
-        let a: u32 = g_music(g1, beat)
-        let b: u32 = g_music(g58, beat)
-        if a != b { diff += 1 }
-        assert (a >> 24) <= 6 && (b >> 24) <= 6
-    }
-    assert diff > 40
-}
-
-test "painting only writes valid colours across all thirteen chapters" (seed: u64) {
+test "a book never becomes wider than the pile can carry, and never has a hole" (seed: u64) {
     let g: Game = Game.default()
-    let pic: [u8; 27648] = ['k'; 27648]
-    for ch in 0i32..13 {
-        let level: i32 = ch * 8 + 1
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
-        // Paint intro card and active play.
-        g_paint(g, mut pic)
-        for _ in 0..100 { g_step(mut g, 0, 0, 0) }
-        g_paint(g, mut pic)
-        for c in pic { assert (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+    g_new(mut g, seed.to_u32(), 256)
+    for i in 0u32..6000 {
+        // A clumsy one: a few steps too late, every time by another number.
+        let wish: u32 = if (i + seed.to_u32()) % 97 < 6 { 0 } else { g_robot(g) }
+        g_step(mut g, wish, 0, 0)
+        assert g.w >= 3 && g.w <= MOST_WIDE && g.top_w >= 3
+        assert g.top_x > 0 && g.top_x + g.top_w < kit.WIDE
+        if g.placed > 1 { assert g.from_top(0).y == g.from_top(1).y + g.from_top(1).h }
     }
-    // Paint the level 100 finale scene too.
-    g.state = STATE_SCENE
-    g.scene = 260
-    g_paint(g, mut pic)
-    for c in pic { assert (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+}
+
+test "whoever pulls too early may try again" {
+    let g: Game = Game.default()
+    g_new(mut g, 3, 256)
+    g.act = PULL
+    g.clock = 30
+    while g.act == PULL { g_step(mut g, if g.clock % 40 == 0 { kit.FIRE } else { 0 }, 0, 0) }
+    assert g.act == UP && g.bonus > 0 && g.lives == LIVES
 }

@@ -3,12 +3,78 @@
 
 namespace mole
 
-const TRIES: i32 = 40
+const TRIES: i32 = 300
 /// What a square costs that nobody can go through, and how far away something is that cannot be reached.
 const WALL: i32 = 999
 const LOST: i32 = 9999
 
+/// Makes a garden, and lets the robot dig through it before anybody sees it. The time that it takes says how long the sun
+/// waits, and a garden in which even the robot gets a stone on its head is made anew.
 fn make_garden(mut g: Game) {
+    let best: i32 = 0
+    for tries in 0i32..5 {
+        let before: u32 = g.head.seed
+        build(mut g)
+        let after: u32 = g.head.seed
+        best = rehearse(mut g)
+        // The same garden once more, untouched.
+        g.head.seed = before
+        build(mut g)
+        g.head.seed = after
+        if best > 0 { break }
+    }
+    if best <= 0 { best = way_through(g) * 2 }
+    // To find again what is gone in the evening costs time as well.
+    if g.plan.has(THIEF) { best += 200 }
+    let steps: i32 = best * g.plan.patience / 100
+    if g.head.help == 1 { steps = steps * 6 / 5 }
+    g.time_whole = kit.clamp((steps + SECOND / 2) / SECOND, 10, 90) * SECOND
+    if g.garden == 1 { g.time_whole = 60 * SECOND }
+    g.day_long = g.time_whole
+    g.time_left = g.time_whole
+}
+
+/// How many steps the robot needs for this garden, or 0 when it is hurt or does not come home. It leaves the garden dug up.
+fn rehearse(mut g: Game) -> i32 {
+    let head: kit.Head = g.head
+    let has_more: i32 = g.has_more
+    g.has_more = 1
+    g.hearts = HEARTS
+    g.day_long = 999999
+    g.time_whole = 999999
+    g.time_left = 999999
+    g.lean = 0
+    g.hold = 0
+    g.next = 0
+    g.next_left = 0
+    g.safe = 0
+    g.row = 0
+    g.row_left = 0
+    g.quiet = 0
+    g.phase = DIG
+    g.clock = 0
+    g.head.held = 0
+    g.head.pressed = 0
+    let steps: i32 = 0
+    while g.phase == DIG && steps < 5400 && g.hearts == HEARTS {
+        // It only makes up its mind when it reaches a square.
+        let press: u32 = if g.mole.whole - g.mole.done > 1 || g.mole.dizzy > 0 { 0 } else { careful(g) }
+        g.head.pressed = press & (press ^ g.head.held)
+        g.head.held = press
+        g.clock += 1
+        steps += 1
+        dig(mut g)
+    }
+    let is_home: bool = g.phase == COUNT
+    g.head = head
+    g.has_more = has_more
+    g.sparks.start(14)
+    g.points.start()
+    if is_home { steps } else { 0 }
+}
+
+/// One garden that can be done, and everything in it at its beginning.
+fn build(mut g: Game) {
     g.rows = if g.plan.has(DEEP) { DEEP_ROWS } else { ROWS }
     let tries: i32 = 0
     let is_done: bool = false
@@ -19,6 +85,7 @@ fn make_garden(mut g: Game) {
     }
     for kind in 0i32..5 {
         g.wanted[kind.to_u64()] = 0
+        g.found[kind.to_u64()] = 0
         g.stolen[kind.to_u64()] = 0
     }
     g.had = 0
@@ -28,20 +95,25 @@ fn make_garden(mut g: Game) {
             g.had |= 1 << t.kind
         }
     }
-    let extra: i32 = if g.plan.has(RAIN) { 120 } else { 100 }
-    let steps: i32 = way_through(g) / 100 * g.plan.patience / 100 * extra
-    g.time_whole = kit.clamp(steps, 20 * SECOND, 90 * SECOND) / SECOND * SECOND
-    if g.garden == 1 { g.time_whole = 60 * SECOND }
-    g.time_left = g.time_whole
+    // In the den where one comes for the first time something lies already.
+    if g.den >= 0 && g.garden < FIRST[RIVAL.to_u64()] {
+        g.stolen[SILVER.to_u64()] = 1
+        g.wanted[SILVER.to_u64()] += 1
+        g.had |= 1 << SILVER
+    }
+    g.was_robbed = 0
+    g.thief_left = 0
+    g.thief_at = 0
+    g.den_seen = 0
     g.rain = 7 * SECOND
     g.water = 0
     g.flood = kit.clamp(g.rows * 4 + g.plan.grown * g.rows / 50, 0, g.rows * SQUARE * 2 / 3)
-    g.roller = -40
-    g.roller_wait = 6 * SECOND
+    g.cart = -40
+    g.cart_wait = 6 * SECOND
     for c in mut g.crumbs { c = Crumb.default() }
-    g.cricket = 0
-    g.cricket_way = if g.head.chance(1, 2) { 1 } else { -1 }
-    g.cricket_wait = g.head.between(6, 14) * SECOND
+    g.band = -40
+    g.band_way = if g.head.chance(1, 2) { 1 } else { -1 }
+    g.band_wait = g.head.between(6, 14) * SECOND
 }
 
 /// One try. When it is `plain`, it has nothing that could stand in the way.
@@ -61,20 +133,34 @@ fn lay_out(mut g: Game, is_plain: bool) {
     g.mole.from = home
     g.mole.home = home
     g.mole.side = if is_left { 1 } else { -1 }
+    // She begins on the other side.
+    let other: i32 = if is_left { g.head.between(11, 13) } else { g.head.between(2, 4) }
     g.rival = Digger.default()
-    g.rival.home = if is_left { g.head.between(11, 14) } else { g.head.between(1, 4) }
-    g.rival.at = g.rival.home
-    g.rival.from = g.rival.home
     g.rival.side = -g.mole.side
-    g.rival.rest = 5 * SECOND
-    if g.plan.has(RIVAL) { g.rival.is_there = 1 }
+    g.den = -1
+    g.friend = OTHER
+    if g.garden >= DEN_FROM && g.garden < RAINS_FROM { dig_den(mut g, other) }
+    if g.plan.has(RIVAL) {
+        g.rival.is_there = 1
+        g.rival.at = g.den
+        g.rival.rest = 5 * SECOND
+    }
+    if g.plan.has(FRIEND) {
+        g.rival.is_there = 1
+        // Without rain she comes out of the same hill, a little later.
+        g.rival.at = home
+        g.rival.rest = 10 * SECOND
+        g.friend = PARTNER
+        if g.plan.has(RAIN) { bury_her(mut g, other) }
+    }
+    g.rival.from = g.rival.at
     // The door of the hill, and a few old tunnels.
     g.ground[(home + COLS).to_u64()] = FREE
     for _ in 0..1 + g.head.below(2) + g.rows / 15 {
         let row: i32 = g.head.between(3, g.rows - 2)
         let long: i32 = g.head.between(3, 6)
         let col: i32 = g.head.between(0, COLS - long)
-        for i in 0..long { g.ground[(row * COLS + col + i).to_u64()] = FREE }
+        for i in 0..long { if g.ground[(row * COLS + col + i).to_u64()] == EARTH { g.ground[(row * COLS + col + i).to_u64()] = FREE } }
     }
     let p: Plan = g.plan
     let size: i32 = g.rows / 10
@@ -92,6 +178,28 @@ fn lay_out(mut g: Game, is_plain: bool) {
     }
     for _ in 0..1 + size { put(mut g, WORM, find(mut g, 3, g.rows - 1, 3)) }
     if p.has(SNAILS) { for _ in 0..(1 + p.grown / 50) * size { add_snail(mut g) } }
+}
+
+/// Her den: a room at the end of a tunnel that comes down from the lawn, with a bend in it.
+fn dig_den(mut g: Game, col: i32) {
+    let row: i32 = g.head.between(6, 7)
+    let bend: i32 = g.head.between(3, 4)
+    let from: i32 = kit.clamp(col + (if g.head.chance(1, 2) { 2 } else { -2 }), 1, COLS - 2)
+    for y in 1..bend + 1 { g.ground[(y * COLS + from).to_u64()] = FREE }
+    for x in kit.min(from, col)..kit.max(from, col) + 1 { g.ground[(bend * COLS + x).to_u64()] = FREE }
+    for y in bend..row + 1 { g.ground[(y * COLS + col).to_u64()] = FREE }
+    for x in col - 1..col + 2 { g.ground[(row * COLS + x).to_u64()] = FREE }
+    g.den = row * COLS + col
+}
+
+/// The rain has pressed the clay together all around her.
+fn bury_her(mut g: Game, col: i32) {
+    let row: i32 = g.rows - g.head.between(3, 4)
+    let at: i32 = row * COLS + col
+    for dy in -1i32..2 { for dx in -1i32..2 { g.ground[(at + dy * COLS + dx).to_u64()] = HARD } }
+    g.ground[at.to_u64()] = FREE
+    g.rival.at = at
+    g.friend = STUCK
 }
 
 /// A free square of earth between two rows, away from things of the same kind when there is room for that. -1 when there
@@ -304,20 +412,24 @@ fn can_be_done(g: Game) -> bool {
     if !is_there(g, MUSHROOMS, MUSHROOM) || !is_there(g, MAGNETS, MAGNET) || !is_there(g, TINS, TIN) || !is_there(g, SNAILS, SNAIL) {
         return false
     }
+    let metals: i32 = 0
+    for i in 0..g.count { if is_metal(g.things[i.to_u64()].kind) { metals += 1 } }
+    metals == g.plan.metals && is_in_reach(g)
+}
+
+/// Whether a way leads from the hill to every metal, to the den and to her.
+fn is_in_reach(g: Game) -> bool {
     let cost: [i32; 320] = [WALL; 320]
     let far: [i32; 320] = [LOST; 320]
     costs(g, WALL, mut cost)
     far[g.mole.home.to_u64()] = 0
     spread(g, cost, mut far)
-    let metals: i32 = 0
     for i in 0..g.count {
         let t: Thing = g.things[i.to_u64()]
-        if is_metal(t.kind) {
-            metals += 1
-            if far[t.at.to_u64()] >= WALL { return false }
-        }
+        if is_metal(t.kind) && far[t.at.to_u64()] >= WALL { return false }
     }
-    metals == g.plan.metals
+    if g.den >= 0 && far[g.den.to_u64()] >= WALL { return false }
+    g.friend != STUCK || far[g.rival.at.to_u64()] < WALL
 }
 
 /// How many steps a straight way takes: always to the nearest metal, and home at the end.

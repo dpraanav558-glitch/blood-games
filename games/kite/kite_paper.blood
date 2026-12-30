@@ -1,0 +1,274 @@
+// Paper, bamboo and thread: every kite in every direction, the lines between hands and kites, lanterns and birds.
+
+namespace kite
+
+/// Two hues for each paper: the ground and the pattern.
+const PAPERS: [i32; 16] = [
+    2i32, 6, 4, 2, 7, 11, 3, 2, 6, 2, 5, 11, 2, 5, 11, 7,
+]
+/// Hetal's kite: red, with a patch. That of her brother has the same patch on the other side, and has seen more sun.
+const RED_KITE: i32 = 100
+const HIS_KITE: i32 = 101
+
+/// The hue and the shade of the paper at a place of a kite. Both parts of the place go from -64 to 64, up is below 0.
+@inline(always) @overflow(wrap) fn paper_at(kind: i32, paper: i32, u: i32, v: i32) -> (i32, i32) {
+    let side: i32 = kit.abs(u)
+    if paper >= RED_KITE {
+        // A patch of blue cotton with a light seam, and a yellow tail.
+        let to_side: i32 = if paper == HIS_KITE { -u } else { u }
+        let is_patch: bool = to_side > 4 && to_side < 34 && v > -24 && v < 6
+        if is_patch {
+            let is_seam: bool = to_side < 8 || to_side > 30 || v < -20 || v > 2
+            return if is_seam { (kit.SAND, 6) } else { (kit.BLUE, 4) }
+        }
+        if v > 46 { return (kit.GOLD, 5) }
+        if paper == HIS_KITE && side + kit.abs(v + 4) > 48 { return (kit.GOLD, 5) }
+        return (kit.RED, 4)
+    }
+    let base: i32 = PAPERS[(paper * 2).to_u64()]
+    let other: i32 = PAPERS[(paper * 2 + 1).to_u64()]
+    if v > 46 { return (other, 5) }
+    match kind {
+        1 => {
+            // Two eyes.
+            let from: i32 = (side - 22) * (side - 22) + (v + 10) * (v + 10)
+            if from < 34 { return (kit.NIGHT, 1) }
+            if from < 150 { return (kit.SAND, 7) }
+            if from < 210 { return (kit.NIGHT, 1) }
+            (base, 5)
+        }
+        2 => {
+            // A moon.
+            let from: i32 = u * u + (v + 8) * (v + 8)
+            let cut: i32 = (u - 12) * (u - 12) + (v + 15) * (v + 15)
+            if from < 640 && cut > 460 { return (kit.SAND, 7) }
+            (if base == kit.SAND { kit.NIGHT } else { base }, 3)
+        }
+        3 => {
+            // A broad belt, a dark head, and a big seal.
+            if v < -36 { return (other, 3) }
+            if v > -16 && v < 10 { return if side < 13 { (kit.GOLD, 6) } else { (kit.SAND, 7) } }
+            (kit.NIGHT, 3)
+        }
+        4 => (if ((u + v + 256) / 15) & 1 == 0 { (base, 5) } else { (if base == kit.SAND { kit.RED } else { kit.SAND }, 7 - (u & 0)) })
+        _ => if v < -20 - side / 3 { (other, 5) } else { (base, 5) }
+    }
+}
+
+/// A kite of paper. `nose` is where it points (192 is up), `r` half its height, `flap` bends the wings (0 to 16).
+@overflow(wrap) fn patang(mut pic: [u8], x: i32, y: i32, r: i32, nose: i32, kind: i32, paper: i32, flap: i32) {
+    let turn: i32 = nose - 192
+    let c: i32 = kit.cos(turn)
+    let s: i32 = kit.sin(turn)
+    let wide: i32 = 65536 / (66 - flap)
+    let edge: i32 = 256 + 420 / r
+    let thin: i32 = kit.max(72 / r, 2)
+    let reach: i32 = r * 9 / 8 + 2
+    // One dot in 1/65536 of a sixty-fourth of the height.
+    let one: i32 = 16384 / r
+    // A big one that stands about upright has nothing outside of its four sides in the upper three quarters, so each row
+    // begins near where the last one did, and ends with the paper.
+    let is_big: bool = r > 40 && kit.abs(turn) < 40
+    let last: i32 = -reach
+    for py in kit.max(-reach, -y)..kit.min(reach + 1, 288 - y) {
+        let half: i32 = kit.root(reach * reach - py * py)
+        let is_quick: bool = is_big && py < r / 2
+        let begin: i32 = kit.max(kit.max(-half, if is_quick { last - 14 } else { -reach }), -x)
+        let at: i32 = (y + py) * 384 + x + begin
+        let was_in: bool = false
+        // Where this dot is on the paper. From one dot to the next both parts change by the same step.
+        let u_now: i32 = (begin * c + py * s) * one
+        let v_now: i32 = (py * c - begin * s) * one
+        for px in begin..kit.min(half + 1, 384 - x) {
+            let u: i32 = u_now >> 16
+            let v: i32 = v_now >> 16
+            u_now += c * one
+            v_now -= s * one
+            let side: i32 = kit.abs(u)
+            let high: i32 = if v < -8 { ((-8 - v) * 1170) >> 8 } else { ((v + 8) * 936) >> 8 }
+            let far: i32 = ((side * wide) >> 8) + high
+            // The little stiff tail that every paper kite has.
+            let is_low: bool = v > 43 && v < 68 + thin * 2
+            let is_tail: bool = is_low && v > 46 && v < 68 && side < (v - 42) * 7 / 8
+            if far <= 256 || is_tail {
+                let sheet: (i32, i32) = paper_at(kind, paper, u, v)
+                let light: i32 = if px + py < -r * 5 / 8 { 1 } else { if px + py > r / 2 { -1 } else { 0 } }
+                let bow: i32 = -45 + ((u * u * 153) >> 14)
+                let is_bone: bool = side <= thin / 2 || (kit.abs(v - bow) <= thin / 2 + 1 && far < 250)
+                if is_bone { light -= 2 }
+                pic[at.to_u64()] = kit.tone(sheet.0, sheet.1 + light)
+                if !was_in {
+                    was_in = true
+                    last = px
+                }
+            } else {
+                if far <= edge || (is_low && side < (v - 42) * 7 / 8 + thin * 2) { pic[at.to_u64()] = 'k' } else {
+                    if is_quick && was_in && far > edge + 24 { break }
+                }
+            }
+            at += 1
+        }
+    }
+}
+
+/// The knot that only one person ties: two loops and two ends, on the bridle of the kite.
+@overflow(wrap) fn knot(mut pic: [u8], x: i32, y: i32, size: i32) {
+    let c: u8 = kit.tone(kit.SAND, 7)
+    if size < 2 {
+        box(mut pic, x - 1, y - 1, 3, 3, c)
+        kit.dot(mut pic, x - 3, y - 2, c)
+        kit.dot(mut pic, x + 3, y - 2, c)
+        kit.dot(mut pic, x - 2, y + 3, c)
+        kit.dot(mut pic, x + 2, y + 3, c)
+        return
+    }
+    let thick: i32 = kit.max(size / 5, 1)
+    for pass in 0i32..2 {
+        let more: i32 = if pass == 0 { 2 } else { 0 }
+        let ink: u8 = if pass == 0 { 'k' } else { c }
+        for i in 0i32..11 {
+            let a: i32 = i * 23
+            let b: i32 = a + 24
+            for side in 0i32..2 {
+                let way: i32 = side * 2 - 1
+                kit.rod(mut pic, x + way * (size + kit.cos(a) * size / 256), y - size / 3 + kit.sin(a) * size / 400, x + way * (size + kit.cos(b) * size / 256), y - size / 3 + kit.sin(b) * size / 400, thick + more / 2, thick + more / 2, ink)
+            }
+        }
+        kit.rod(mut pic, x, y, x - size, y + size * 3 / 2, thick + more / 2, thick + more / 2, ink)
+        kit.rod(mut pic, x, y, x + size, y + size * 3 / 2, thick + more / 2, thick + more / 2, ink)
+    }
+    kit.ball(mut pic, x, y - size / 6, size * 2 / 5, kit.SAND, 6)
+}
+
+/// A thread from one place to another that hangs through by `sag` dots. `thick` paints a shadow beside it.
+@overflow(wrap) fn thread(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, sag: i32, c: u8, thick: bool) {
+    let steps: i32 = 16
+    let ax: i32 = x0
+    let ay: i32 = y0
+    for i in 1..steps + 1 {
+        let bx: i32 = x0 + (x1 - x0) * i / steps
+        let by: i32 = y0 + (y1 - y0) * i / steps + sag * 4 * i * (steps - i) / (steps * steps)
+        if thick {
+            kit.line(mut pic, ax + 1, ay + 1, bx + 1, by + 1, kit.shaded(c, -3))
+            kit.line(mut pic, ax, ay + 1, bx, by + 1, c)
+        }
+        kit.line(mut pic, ax, ay, bx, by, c)
+        ax = bx
+        ay = by
+    }
+}
+
+/// The colour of a line by its tension: cotton white, then gold, orange and red.
+fn line_colour(tension: i32) -> u8 {
+    if tension < 250 { return kit.tone(kit.SAND, 7) }
+    if tension < 480 { return kit.tone(kit.GOLD, 7) }
+    if tension < 700 { return kit.tone(kit.GOLD, 6) }
+    if tension < 880 { return kit.tone(kit.GOLD, 5) }
+    if tension < 990 { return 'O' }
+    'R'
+}
+
+@overflow(wrap) fn sag_of(tension: i32, long: i32) -> i32 { long * (1000 - kit.min(tension * 2, 1000)) / 9000 + 1 }
+
+/// A lantern of thin paper with a candle in it. `size` is half its height.
+@overflow(wrap) fn lantern(mut pic: [u8], x: i32, y: i32, size: i32, time: i32) {
+    let flame: i32 = kit.sin(time * 5) / 100 + kit.sin(time * 11) / 160
+    warm(mut pic, x, y, size * 7 / 2 + flame)
+    let w: i32 = size * 3 / 4
+    kit.egg(mut pic, x, y, w + 1, size + 1, kit.WOOD, 1)
+    kit.egg(mut pic, x, y, w, size, kit.GOLD, 5)
+    kit.egg(mut pic, x, y + size / 6, w * 2 / 3, size * 2 / 3, kit.GOLD, 6)
+    kit.disc(mut pic, x, y + size / 4, kit.max(size / 4, 1), kit.tone(kit.GOLD, 7))
+    if size > 5 {
+        for i in -1i32..2 { box(mut pic, x - w * 7 / 8, y + i * size / 2, w * 7 / 4, 1, kit.tone(kit.GOLD, 4)) }
+    }
+    box(mut pic, x - w / 2, y - size - 1, w + 1, kit.max(size / 5, 1), kit.tone(kit.RED, 3))
+    box(mut pic, x - w / 2, y + size, w + 1, kit.max(size / 5, 1), kit.tone(kit.RED, 3))
+    for i in -1i32..2 { box(mut pic, x + i * w / 3, y + size + 1, 1, size / 2, kit.tone(kit.RED, 4)) }
+}
+
+/// A white heron on its way home. `beat` moves its wings, `way` is where it flies to.
+@overflow(wrap) fn heron(mut pic: [u8], x: i32, y: i32, beat: i32, way: i32, is_near: bool) {
+    let up: i32 = kit.sin(beat)
+    let wing: i32 = 9 * up / 256
+    let tip: i32 = 13 * kit.sin(beat - 30) / 256
+    for pass in 0i32..2 {
+        let more: i32 = if pass == 0 { 1 } else { 0 }
+        let c: u8 = if pass == 0 { kit.tone(kit.NIGHT, 2) } else { 'W' }
+        let shade: u8 = if pass == 0 { c } else { kit.tone(kit.STONE, 6) }
+        // The far wing, the body with neck and legs, and the near wing.
+        kit.rod(mut pic, x + way, y - 1, x + way * 3, y - 1 - wing, 1 + more, 1 + more, shade)
+        kit.rod(mut pic, x + way * 3, y - 1 - wing, x - way, y - 2 - tip, 1 + more, more, shade)
+        kit.rod(mut pic, x - way * 4, y, x + way * 4, y, 1 + more, 1 + more, c)
+        kit.rod(mut pic, x + way * 4, y, x + way * 7, y - 2, more, more, c)
+        kit.rod(mut pic, x - way * 4, y, x - way * 10, y + 1, more, more, if pass == 0 { c } else { kit.tone(kit.WOOD, 3) })
+        kit.rod(mut pic, x, y, x - way * 2, y - wing, 2 + more, 1 + more, c)
+        kit.rod(mut pic, x - way * 2, y - wing, x - way * 6, y - 1 - tip, 1 + more, more, c)
+    }
+    box(mut pic, if way > 0 { x + 8 } else { x - 10 }, y - 2, 3, 1, kit.tone(kit.GOLD, 4))
+    if is_near { kit.dot(mut pic, x + way * 7, y - 3, 'k') }
+}
+
+/// The tail of the red kite: a string with little bows of cloth, which follows wherever the kite goes.
+@derive(Copy, Default)
+@repr(C)
+pub struct Tail {
+    /// Seven places, x and y in turn, in 1/256 of a step of the grid.
+    at: [i32; 14] = [0; 14]
+}
+
+/// Steps of the grid between two bows, in 1/256.
+const BOW_GAP: i32 = 1100
+
+@overflow(wrap) fn Tail.start(mut t: Tail, x: i32, y: i32) {
+    for i in 0..7 {
+        t.at[i * 2] = x
+        t.at[i * 2 + 1] = y + i.to_i32() * 100
+    }
+}
+
+/// Every bow is pulled by the one before it, falls, and goes with the wind.
+@overflow(wrap) fn Tail.step(mut t: Tail, x: i32, y: i32, nose: i32, wind: i32) {
+    let from_x: i32 = x - kit.cos(nose) * 7
+    let from_y: i32 = y - kit.sin(nose) * 7
+    for i in 0..7 {
+        let px: i32 = t.at[i * 2] + wind / 2
+        let py: i32 = t.at[i * 2 + 1] + 150
+        let dx: i32 = kit.clamp(px - from_x, -20000, 20000)
+        let dy: i32 = kit.clamp(py - from_y, -20000, 20000)
+        let far: i32 = kit.max(kit.length(dx, dy), 1)
+        if far > BOW_GAP {
+            px = from_x + dx * BOW_GAP / far
+            py = from_y + dy * BOW_GAP / far
+        }
+        t.at[i * 2] = px
+        t.at[i * 2 + 1] = py
+        from_x = px
+        from_y = py
+    }
+}
+
+@overflow(wrap) fn Tail.paint(t: Tail, mut pic: [u8], x: i32, y: i32, nose: i32) {
+    let ax: i32 = (x - kit.cos(nose) * 7) >> 7
+    let ay: i32 = (y - kit.sin(nose) * 7) >> 7
+    for i in 0..7 {
+        let bx: i32 = t.at[i * 2] >> 7
+        let by: i32 = t.at[i * 2 + 1] >> 7
+        kit.line(mut pic, ax, ay, bx, by, 'k')
+        kit.line(mut pic, ax + 1, ay, bx + 1, by, kit.tone(kit.SAND, 6))
+        ax = bx
+        ay = by
+    }
+    for i in 0..7 {
+        let bx: i32 = t.at[i * 2] >> 7
+        let by: i32 = t.at[i * 2 + 1] >> 7
+        let hue: i32 = [kit.GOLD, kit.RED, kit.SAND][i % 3]
+        // Two small pieces of cloth, tied in the middle. They turn a little in the wind.
+        let up: i32 = (i.to_i32() & 1) * 2 - 1
+        box(mut pic, bx - 5, by - 2 - up, 5, 5, 'k')
+        box(mut pic, bx + 1, by - 2 + up, 5, 5, 'k')
+        box(mut pic, bx - 4, by - 1 - up, 3, 3, hued(hue, 6))
+        box(mut pic, bx + 2, by - 1 + up, 3, 3, hued(hue, 5))
+        box(mut pic, bx - 1, by - 1, 3, 2, hued(hue, 4))
+    }
+}

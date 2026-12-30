@@ -1,0 +1,147 @@
+// New numbers. Somebody has written them into the notebook in pencil: they tremble, and then they come loose.
+
+namespace primes
+
+/// Steps from the writing until a number comes loose. Until then it hurts nobody, but ink breaks it already.
+const TREMBLES: i32 = 90
+
+/// The first three are always the same, and easy.
+fn first_numbers(mut g: Game) {
+    if g.page > 0 { return }
+    for n in [6i32, 10, 12] {
+        let i: i32 = free_task(g)
+        let t: Thing = written(mut g, n, i)
+        t.born = 100 + i * 45
+        let _ = add_thing(mut g, t)
+    }
+    g.write_wait = 500
+}
+
+fn write_step(mut g: Game) {
+    g.write_wait = kit.max(g.write_wait - 1, 0)
+    let load: i32 = 0
+    for t in g.things { if t.kind == NUMBER { load += primes_in(t.n) } }
+    // Nobody has to wait on an empty page.
+    if load == 0 { g.write_wait = kit.min(g.write_wait, 30) }
+    let room: i32 = g.plan.work - load - (if g.great.state == FLOATS { 5 } else { 0 })
+    if g.write_wait > 0 || room < 2 || g.gone > 0 { return }
+    let i: i32 = free_task(g)
+    if i < 0 { return }
+    g.write_wait = if g.great.state == FLOATS { g.plan.gap * 3 / 2 } else { g.plan.gap }
+    let what: i32 = special_of(mut g)
+    if what == TWINS && load == 0 {
+        write_twins(mut g, i)
+        return
+    }
+    let n: i32 = if what == SQUARES { SQUARE_LIST[g.head.below(kit.min(2 + g.plan.top / 16, 7)).to_u64()] } else { number_of(mut g.head, kit.clamp(g.head.between(2, room), 2, 5), g.plan.top) }
+    let t: Thing = written(mut g, n, i)
+    match what {
+        SQUARES => { t.face = DOUBLE }
+        MINUS => { t.face = NEGATIVE }
+        TIMED => { t.left = g.plan.fuse }
+        COMPASS => { t = on_a_circle(mut g, t) }
+        _ => {}
+    }
+    let _ = add_thing(mut g, t)
+}
+
+@inline(never)
+fn free_task(g: Game) -> i32 {
+    for i in 0i32..8 { if g.tasks[i.to_u64()].n == 0 { return i } }
+    -1
+}
+
+/// What is special about the next number, or 0. The first ones on a page have the new thing.
+fn special_of(mut g: Game) -> i32 {
+    if g.fresh > 0 {
+        g.fresh -= 1
+        if is_a_kind(g.page) { return g.page }
+    }
+    if !g.head.chance(g.plan.odd, 100) { return 0 }
+    let what: i32 = [SQUARES, COMPASS, TWINS, MINUS, TIMED][g.head.below(5).to_u64()]
+    if knows(g.page, what) { what } else { 0 }
+}
+
+fn is_a_kind(what: i32) -> bool { what == SQUARES || what == COMPASS || what == TWINS || what == MINUS || what == TIMED }
+
+const SQUARE_LIST: [i32; 7] = [9i32, 25, 16, 49, 36, 81, 64]
+/// Pairs with a factor in common.
+const TWIN_LIST: [i32; 12] = [15i32, 21, 14, 35, 33, 27, 26, 39, 20, 35, 42, 77]
+
+/// A number on the paper that will come loose soon: at some distance from the plane, and on a way that does not lead to it
+/// at once.
+@inline(never)
+fn written(mut g: Game, n: i32, task: i32) -> Thing {
+    g.tasks[task.to_u64()] = Task { n: n, left: primes_in(n), is_open: 0 }
+    let t: Thing = Thing.default()
+    t.kind = NUMBER
+    t.n = n
+    t.task = task
+    t.twin = -1
+    t.born = TREMBLES
+    t.age = 0
+    let best: Thing = t
+    let most: i32 = -1
+    // The first ones stay away for ten seconds.
+    let is_early: bool = g.clock < 60
+    for _ in 0i32..(if is_early { 50 } else { 14 }) {
+        t.x = g.head.below(WIDTH)
+        t.y = g.head.below(HEIGHT)
+        let way: i32 = g.head.below(256)
+        let fast: i32 = g.plan.speed * g.head.between(80, 110) / 100
+        t.vx = kit.cos(way) * fast / 256
+        t.vy = kit.sin(way) * fast / 256
+        let near: i32 = far(t.x, t.y, g.plane.x, g.plane.y)
+        for step in 1i32..9 {
+            let to: (i32, i32) = place_after(t, step * (if is_early { 65 } else { 24 }))
+            near = kit.min(near, far(to.0, to.1, g.plane.x, g.plane.y))
+        }
+        // Not on top of another one.
+        for o in g.things { if o.kind == NUMBER && o.born > 0 && far(t.x, t.y, o.x, o.y) < 34 { near = 0 } }
+        if near > most {
+            most = near
+            best = t
+        }
+    }
+    best
+}
+
+/// A number in the arms of a compass.
+fn on_a_circle(mut g: Game, before: Thing) -> Thing {
+    let t: Thing = before
+    t.arm = g.head.between(20, 28)
+    t.angle = g.head.below(65536)
+    t.vx = 0
+    t.vy = 0
+    let quick: i32 = g.plan.speed * 41 / t.arm
+    t.turn = if g.head.chance(1, 2) { quick } else { -quick }
+    t
+}
+
+/// Two numbers on one line, that turn around its middle.
+fn write_twins(mut g: Game, first: i32) {
+    let pair: u64 = g.head.below(6).to_u64()
+    let t: Thing = written(mut g, TWIN_LIST[pair * 2], first)
+    let second: i32 = free_task(g)
+    let mid_x: i32 = t.x
+    let mid_y: i32 = t.y
+    t.arm = 19
+    t.angle = g.head.below(65536)
+    t.turn = 190
+    t.vx = t.vx * 3 / 4
+    t.vy = t.vy * 3 / 4
+    t.x = kit.around(mid_x + kit.cos(t.angle >> 8) * t.arm, WIDTH)
+    t.y = kit.around(mid_y + kit.sin(t.angle >> 8) * t.arm, HEIGHT)
+    let i: i32 = add_thing(mut g, t)
+    if i < 0 || second < 0 { return }
+    let o: Thing = t
+    o.n = TWIN_LIST[pair * 2 + 1]
+    o.task = second
+    g.tasks[second.to_u64()] = Task { n: o.n, left: primes_in(o.n), is_open: 0 }
+    o.twin = i
+    o.angle = (t.angle + 32768) & 65535
+    o.x = kit.around(mid_x + kit.cos(o.angle >> 8) * o.arm, WIDTH)
+    o.y = kit.around(mid_y + kit.sin(o.angle >> 8) * o.arm, HEIGHT)
+    let k: i32 = add_thing(mut g, o)
+    g.things[i.to_u64()].twin = k
+}

@@ -1,0 +1,449 @@
+// What makes a picture of 384 by 288 dots look round, soft and alive: light on shapes, smooth letters, grain, and small
+// pictures that are drawn in half the size and get smooth edges here.
+//
+// All places are dots of the picture. The light always comes from the left and from above.
+
+namespace kit
+
+// ------------------------------------------------------------------------------------------------- Old and small pictures
+
+/// Turns a picture of the old size, which lies in the first part of `pic`, into one of the new size. For a game that is not
+/// drawn anew yet:
+///
+///     g_paint(g, mut pic) { paint_old(g, mut pic[0..kit.OLD_SIZE]); kit.grow(mut pic) }
+@overflow(wrap)
+pub fn grow(mut pic: [u8]) {
+    if pic.len() <= OLD_SIZE { return }
+    for r in 0i32..HIGH {
+        let y: i32 = HIGH - 1 - r
+        for k in 0i32..WIDE {
+            let x: i32 = WIDE - 1 - k
+            let c: u8 = pic[(y * WIDE + x).to_u64()]
+            let at: u64 = ((y * 2 + 1) * DOTS_WIDE + x * 2).to_u64()
+            pic[at] = c
+            pic[at + 1] = c
+        }
+        // The upper row of the two last: for the first line of the picture it lies on what was just read.
+        for x in 0i32..DOTS_WIDE {
+            pic[(y * 2 * DOTS_WIDE + x).to_u64()] = pic[((y * 2 + 1) * DOTS_WIDE + x).to_u64()]
+        }
+    }
+}
+
+/// A small picture painted twice as big, with corners that are cut smooth. Draw a figure of 24 by 32 letters, and it
+/// becomes one of 48 by 64 dots without stairs. For `way` see `facing`. All rows of `art` must be equally long.
+pub fn double(mut pic: [u8], x: i32, y: i32, art: str, way: i32) { double_dyed(mut pic, x, y, art, way, 0, 0) }
+
+/// The same with one colour changed for another. When `from` is 0, the whole shape gets the colour `to`.
+@inline(never)
+@overflow(wrap)
+pub fn double_dyed(mut pic: [u8], x: i32, y: i32, art: str, way: i32, from: u8, to: u8) {
+    let signs: [u8] = art
+    let across: i32 = wide(art)
+    let down: i32 = (signs.len().to_i32() + 1) / (across + 1)
+    for row in 0..down {
+        for col in 0..across {
+            let mid: u8 = signs[(row * (across + 1) + col).to_u64()]
+            let up: u8 = if row > 0 { signs[((row - 1) * (across + 1) + col).to_u64()] } else { '.' }
+            let below: u8 = if row < down - 1 { signs[((row + 1) * (across + 1) + col).to_u64()] } else { '.' }
+            let left: u8 = if col > 0 { signs[(row * (across + 1) + col - 1).to_u64()] } else { '.' }
+            let right: u8 = if col < across - 1 { signs[(row * (across + 1) + col + 1).to_u64()] } else { '.' }
+            let a: u8 = if left == up && left != below && up != right { left } else { mid }
+            let b: u8 = if up == right && up != left && right != below { right } else { mid }
+            let c: u8 = if left == below && left != up && below != right { left } else { mid }
+            let d: u8 = if below == right && below != left && right != up { right } else { mid }
+            for part in 0i32..4 {
+                let one: u8 = match part {
+                    0 => a
+                    1 => b
+                    2 => c
+                    _ => d
+                }
+                if one != '.' {
+                    let from_left: i32 = col * 2 + (part & 1)
+                    let px: i32 = if way < 0 { x + across * 2 - 1 - from_left } else { x + from_left }
+                    dot(mut pic, px, y + row * 2 + (part >> 1), if to != 0 && (from == 0 || one == from) { to } else { one })
+                }
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------- Letters
+
+/// How much room one letter of `text` takes. It is 14 dots high, and big enough to be read on a phone.
+pub const TEXT: i32 = 12
+/// The same for `tiny`, which is 10 dots high. Nothing smaller can be read on a phone.
+pub const TINY: i32 = 8
+
+/// Words with smooth edges, 14 dots high. Capitals, digits and .,:!?+-/%'=<>
+pub fn text(mut pic: [u8], x: i32, y: i32, words: str, c: u8) { smooth_words(mut pic, x, y, words, 5, c) }
+
+pub fn text_mid(mut pic: [u8], x: i32, y: i32, words: str, c: u8) {
+    smooth_words(mut pic, x - words.len().to_i32() * TEXT / 2 + 1, y, words, 5, c)
+}
+
+/// With a dark edge all around, for words over a picture.
+@inline(never)
+pub fn text_edged(mut pic: [u8], x: i32, y: i32, words: str, c: u8, edge: u8) {
+    for dy in -1i32..2 {
+        for dx in -1i32..2 {
+            if dx != 0 || dy != 0 { smooth_words(mut pic, x + dx, y + dy, words, 5, edge) }
+        }
+    }
+    smooth_words(mut pic, x, y + 2, words, 5, edge)
+    smooth_words(mut pic, x, y, words, 5, c)
+}
+
+pub fn text_edged_mid(mut pic: [u8], x: i32, y: i32, words: str, c: u8, edge: u8) {
+    text_edged(mut pic, x - words.len().to_i32() * TEXT / 2 + 1, y, words, c, edge)
+}
+
+/// Words 10 dots high.
+pub fn tiny(mut pic: [u8], x: i32, y: i32, words: str, c: u8) { smooth_words(mut pic, x, y, words, 3, c) }
+
+pub fn tiny_mid(mut pic: [u8], x: i32, y: i32, words: str, c: u8) {
+    smooth_words(mut pic, x - words.len().to_i32() * TINY / 2 + 1, y, words, 3, c)
+}
+
+/// A number 14 dots high. `place` is -1 when `x` is its left end, 0 for its middle and 1 for its right end.
+pub fn count(mut pic: [u8], x: i32, y: i32, n: i32, place: i32, c: u8) { smooth_number(mut pic, x, y, n, place, 5, c) }
+
+/// The same with a dark edge.
+@inline(never)
+pub fn count_edged(mut pic: [u8], x: i32, y: i32, n: i32, place: i32, c: u8, edge: u8) {
+    for i in 0i32..4 { smooth_number(mut pic, x + (i & 1) * 2 - 1, y + (i >> 1) * 2 - 1, n, place, 5, edge) }
+    smooth_number(mut pic, x, y + 2, n, place, 5, edge)
+    smooth_number(mut pic, x, y, n, place, 5, c)
+}
+
+/// A number 10 dots high.
+pub fn tiny_count(mut pic: [u8], x: i32, y: i32, n: i32, place: i32, c: u8) { smooth_number(mut pic, x, y, n, place, 3, c) }
+
+/// Words 28 dots high with a shadow, for a card in the middle of the picture. 14 letters fit.
+@inline(never)
+pub fn title_mid(mut pic: [u8], x: i32, y: i32, words: str, c: u8, shade: u8) {
+    let signs: [u8] = words
+    let left: i32 = x - signs.len().to_i32() * 12 + 2
+    for pass in 0i32..2 {
+        for i in 0..signs.len() {
+            smooth_letter(mut pic, left + i.to_i32() * 24 + 3 - pass * 3, y + 3 - pass * 3, signs[i], 5, 2, if pass == 0 { shade } else { c })
+        }
+    }
+}
+
+@inline(never)
+priv fn smooth_words(mut pic: [u8], x: i32, y: i32, words: str, size: i32, c: u8) {
+    let at: i32 = x
+    let signs: [u8] = words
+    for one in signs {
+        smooth_letter(mut pic, at, y, one, size, 1, c)
+        at += size * 2 + 2
+    }
+}
+
+@inline(never)
+priv fn smooth_number(mut pic: [u8], x: i32, y: i32, n: i32, place: i32, size: i32, c: u8) {
+    let step: i32 = size * 2 + 2
+    let all: i32 = long(n) * step - 2
+    let from: i32 = x - (if place < 0 { 0 } else { if place == 0 { all / 2 } else { all } })
+    let at: i32 = from + all + 2 - step
+    let rest: i32 = n
+    if n < 0 { smooth_letter(mut pic, from, y, '-', size, 1, c) }
+    for _ in 0..long(abs(n)) {
+        smooth_letter(mut pic, at, y, '0' + abs(rest % 10).to_u8(), size, 1, c)
+        rest /= 10
+        at -= step
+    }
+}
+
+/// M, N and W in 10 by 14 dots, row after row with the left dot in the lowest bit. Cutting corners makes these three hard to tell apart, so they are drawn by hand.
+const STEEP: [u16; 42] = [
+    771, 903, 975, 1023, 891, 819, 819, 771, 771, 771, 771, 771, 771, 771,
+    771, 775, 783, 799, 795, 827, 819, 883, 867, 995, 963, 899, 771, 771,
+    771, 771, 771, 771, 771, 771, 819, 819, 891, 1023, 975, 903, 771, 771,
+]
+
+/// The same three in 6 by 10 dots.
+const SMALL_STEEP: [u16; 30] = [
+    33, 51, 63, 63, 45, 45, 33, 33, 33, 33,
+    33, 35, 39, 47, 45, 61, 57, 49, 33, 33,
+    33, 33, 33, 33, 45, 45, 63, 63, 51, 33,
+]
+
+/// One letter with its corners cut smooth, every dot of it `times` times two dots big.
+@inline(never)
+@overflow(wrap)
+priv fn smooth_letter(mut pic: [u8], x: i32, y: i32, sign: u8, size: i32, times: i32, c: u8) {
+    let place: i32 = place_of(sign)
+    if place < 0 { return }
+    if sign == 'M' || sign == 'N' || sign == 'W' {
+        let which: i32 = if sign == 'M' { 0 } else { if sign == 'N' { 1 } else { 2 } }
+        let high: i32 = if size == 5 { 14 } else { 10 }
+        for row in 0..high {
+            let line: u32 = (if size == 5 { STEEP[(which * high + row).to_u64()] } else { SMALL_STEEP[(which * high + row).to_u64()] }).to_u32()
+            for col in 0..size * 2 {
+                if line & (1 << col.to_u32()) != 0 { fill(mut pic, x + col * times, y + row * times, times, times, c) }
+            }
+        }
+        return
+    }
+    for col in 0..size {
+        for row in 0i32..7 {
+            let mid: bool = is_ink(place, size, col, row)
+            let up: bool = is_ink(place, size, col, row - 1)
+            let below: bool = is_ink(place, size, col, row + 1)
+            let left: bool = is_ink(place, size, col - 1, row)
+            let right: bool = is_ink(place, size, col + 1, row)
+            // A free corner between two dots is filled, and a corner that sticks out is cut. Only the straight back of a D and
+            // a B keeps its corners, or they would look like an O and an 8.
+            let is_back: bool = col == 0 && mid && (sign == 'D' || sign == 'B')
+            let a: bool = is_back || if left == up && left != below && up != right { left } else { mid }
+            let b: bool = if up == right && up != left && right != below { right } else { mid }
+            let d: bool = is_back || if left == below && left != up && below != right { left } else { mid }
+            let e: bool = if below == right && below != left && right != up { right } else { mid }
+            let px: i32 = x + col * 2 * times
+            let py: i32 = y + row * 2 * times
+            if a { fill(mut pic, px, py, times, times, c) }
+            if b { fill(mut pic, px + times, py, times, times, c) }
+            if d { fill(mut pic, px, py + times, times, times, c) }
+            if e { fill(mut pic, px + times, py + times, times, times, c) }
+        }
+    }
+}
+
+priv fn is_ink(place: i32, size: i32, col: i32, row: i32) -> bool {
+    if col < 0 || col >= size || row < 0 || row > 6 { return false }
+    let at: u64 = (place * size + col).to_u64()
+    let bits: u32 = (if size == 5 { BIG_LETTERS[at] } else { SMALL_LETTERS[at] }).to_u32()
+    bits & (1 << row.to_u32()) != 0
+}
+
+// ---------------------------------------------------------------------------------------------------------- Light on shapes
+
+/// How early each dot of a square of 4 by 4 goes over to the next shade, in sixteenths.
+const SOON: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// A shade between two shades: `sixteenths` goes from 0 to 127 for the eight shades of a hue, and the dots mix the two
+/// nearest ones.
+@overflow(wrap)
+pub fn mixed(hue: i32, sixteenths: i32, x: i32, y: i32) -> u8 {
+    let soon: i32 = SOON[((y & 3) * 4 + (x & 3)).to_u64()].to_i32()
+    tone(hue, (max(sixteenths, 0) + soon) / 16)
+}
+
+/// A sky, a wall in evening light, deep water: from one shade of a hue above to another one below, both in sixteenths of a
+/// shade (0 to 112). It is soft, and quick to paint.
+@inline(never)
+@overflow(wrap)
+pub fn sky(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, above: i32, below: i32) {
+    let pw: i32 = wide_of(pic)
+    let left: i32 = max(x, 0)
+    let right: i32 = min(x + w, pw)
+    for row in max(y, 0)..min(y + h, high_of(pic)) {
+        let now: i32 = max(above + (below - above) * (row - y) / max(h - 1, 1), 0)
+        // The same four dots go along the whole row.
+        let four: [u8; 4] = [0; 4]
+        for i in 0i32..4 { four[i.to_u64()] = mixed(hue, now, i, row) }
+        let from: i32 = row * pw
+        if right > left { weave(mut pic[(from + left).to_u64()..(from + right).to_u64()], four, left) }
+    }
+}
+
+/// From one hue to another one, both in one shade each: a sunset in two or three calls.
+pub fn melt(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, above: u8, below: u8) { blend(mut pic, x, y, w, h, above, below) }
+
+/// A ball with light on it: `mid` is the shade of its middle, and it gets about two shades lighter and darker around that.
+@inline(never)
+pub fn ball(mut pic: [u8], x: i32, y: i32, r: i32, hue: i32, mid: i32) { egg(mut pic, x, y, r, r, hue, mid) }
+
+/// The same with two radii.
+@inline(never)
+@overflow(wrap)
+pub fn egg(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, hue: i32, mid: i32) {
+    if rx < 1 || ry < 1 { return }
+    let pw: i32 = wide_of(pic)
+    let ph: i32 = high_of(pic)
+    let one: i32 = 4096 / rx
+    let c0: u8 = tone(hue, mid)
+    let c1: u8 = tone(hue, mid + 1)
+    let c2: u8 = tone(hue, mid - 1)
+    let c3: u8 = tone(hue, mid - 2)
+    for dy in max(-ry, -y)..min(ry + 1, ph - y) {
+        let from: i32 = (y + dy) * pw + x
+        let half: i32 = rx * root((ry * ry - dy * dy) * 64 + 32 * ry) / (ry * 8)
+        // The part of the light that is the same in the whole row, and the way it changes from dot to dot.
+        let high: i32 = dy * 128 / ry
+        let fixed: i32 = -high * 38 / 128 - high * high * 34 / 16384
+        let begin: i32 = max(-half, -x)
+        let over: i32 = begin * one
+        let at: u64 = (from + max(begin, -from)).to_u64()
+        for _ in begin..min(half + 1, pw - x) {
+            // `over` is how far to the side the dot is, in 1/4096 of the radius.
+            let light: i32 = fixed - ((over * 30) >> 12) - (((over >> 5) * (over >> 5) * 34) >> 14)
+            pic[at] = if light > 6 { c1 } else { if light > -22 { c0 } else { if light > -52 { c2 } else { c3 } } }
+            over += one
+            at += 1
+        }
+    }
+}
+
+/// A round bar from one place to another, `r` dots to each side, with light on it: an arm, a branch, a rope, a pipe. `r1`
+/// is its radius at the second place.
+@inline(never)
+pub fn limb(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, hue: i32, mid: i32) {
+    bone(mut pic, x0, y0, x1, y1, r0, r1, tone(hue, mid - 1), tone(hue, mid), tone(hue, mid + 1))
+}
+
+/// The same bar all in one colour: an outline when it is painted first and one dot wider, a shadow, a wire.
+@inline(never)
+pub fn rod(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, c: u8) {
+    bone(mut pic, x0, y0, x1, y1, r0, r1, c, c, c)
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn bone(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, dark: u8, plain: u8, light: u8) {
+    let pw: i32 = wide_of(pic)
+    let ph: i32 = high_of(pic)
+    let most: i32 = max(r0, r1)
+    let dx: i32 = x1 - x0
+    let dy: i32 = y1 - y0
+    let all: i32 = max(dx * dx + dy * dy, 1)
+    // A place on the line in 1/4096 of its length is `dot * turn` in 1/262144 of that: coarser steps leave holes in a bar
+    // across the whole picture, and a hole ends its row. Dots far beside the line are left out with one comparison.
+    let turn: i32 = 1073741824 / all
+    let beside: i32 = (most + 1) * (root(all) + 1)
+    let left: i32 = max(min(x0, x1) - most, 0)
+    let right: i32 = min(max(x0, x1) + most + 1, pw)
+    let wider: i32 = r1 - r0
+    for row in max(min(y0, y1) - most, 0)..min(max(y0, y1) + most + 1, ph) {
+        let ey: i32 = row - y0
+        let ex: i32 = left - x0
+        // Both change by the same step from one dot to the next.
+        let cross: i32 = ex * dy - ey * dx
+        let along: i32 = ex * dx + ey * dy
+        let at: u64 = (row * pw + left).to_u64()
+        let was_in: bool = false
+        for _ in left..right {
+            if cross <= beside && cross >= -beside {
+                let on: i32 = if along < 0 { 0 } else { if along > all { all } else { along } }
+                let t: i32 = (on * turn + 131072) >> 18
+                let ax: i32 = (ex * 4096 - dx * t) >> 8
+                let ay: i32 = (ey * 4096 - dy * t) >> 8
+                let r: i32 = (r0 * 4096 + wider * t + 1536) >> 8
+                if ax * ax + ay * ay <= r * r {
+                    let shine: i32 = ax * 40 + ay * 52
+                    pic[at] = if shine > 34 * r { dark } else { if shine < -30 * r { light } else { plain } }
+                    was_in = true
+                } else {
+                    // A bar has no holes: after its right side the row is done.
+                    if was_in { break }
+                }
+            }
+            ex += 1
+            cross += dy
+            along += dx
+            at += 1
+        }
+    }
+}
+
+/// A shape with straight sides, all in one colour. `at` has x and y of every corner in turn, up to 16 corners. It may have
+/// corners that point inwards.
+@inline(never)
+@overflow(wrap)
+pub fn shape_of(mut pic: [u8], at: [i32], c: u8) {
+    let pw: i32 = wide_of(pic)
+    let ph: i32 = high_of(pic)
+    let corners: u64 = at.len() / 2
+    if corners < 3 { return }
+    let first: i32 = at[1]
+    let last: i32 = at[1]
+    for i in 0..corners {
+        first = min(first, at[i * 2 + 1])
+        last = max(last, at[i * 2 + 1])
+    }
+    for row in max(first, 0)..min(last + 1, ph) {
+        // Where the sides cross this row.
+        let cuts: [i32; 16] = [0; 16]
+        let many: u64 = 0
+        for i in 0..corners {
+            let j: u64 = if i + 1 == corners { 0 } else { i + 1 }
+            let x0: i32 = at[i * 2]
+            let y0: i32 = at[i * 2 + 1]
+            let x1: i32 = at[j * 2]
+            let y1: i32 = at[j * 2 + 1]
+            if ((y0 <= row && y1 > row) || (y1 <= row && y0 > row)) && many < 16 {
+                let cut: i32 = x0 + (x1 - x0) * (row - y0) / (y1 - y0)
+                let k: u64 = many
+                while k > 0 && cuts[k - 1] > cut {
+                    cuts[k] = cuts[k - 1]
+                    k -= 1
+                }
+                cuts[k] = cut
+                many += 1
+            }
+        }
+        let k: u64 = 0
+        while k + 1 < many {
+            for col in max(cuts[k], 0)..min(cuts[k + 1] + 1, pw) { pic[(row * pw + col).to_u64()] = c }
+            k += 2
+        }
+    }
+}
+
+/// Grain over everything of one hue in a box: plaster, earth, leaves, cloth. `size` is how big a grain is, `much` how many
+/// of 16 places get lighter or darker by one shade.
+@inline(never)
+@overflow(wrap)
+pub fn grain(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, size: i32, much: i32) {
+    let pw: i32 = wide_of(pic)
+    for row in max(y, 0)..min(y + h, high_of(pic)) {
+        for col in max(x, 0)..min(x + w, pw) {
+            let n: i32 = hash((row / size) * 613 + col / size).to_i32()
+            if n & 15 < much {
+                let at: u64 = (row * pw + col).to_u64()
+                pic[at] = if n & 16 == 0 { lighter(pic[at]) } else { darker(pic[at]) }
+            }
+        }
+    }
+}
+
+/// A soft shadow on the ground: a flat egg of every second dot, one shade darker.
+@inline(never)
+@overflow(wrap)
+pub fn shadow(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32) {
+    let pw: i32 = wide_of(pic)
+    let ph: i32 = high_of(pic)
+    for dy in -ry..ry + 1 {
+        let half: i32 = rx * root((ry * ry - dy * dy) * 64) / max(ry * 8, 1)
+        for dx in -half..half + 1 {
+            let col: i32 = x + dx
+            let row: i32 = y + dy
+            if col >= 0 && col < pw && row >= 0 && row < ph {
+                let at: u64 = (row * pw + col).to_u64()
+                pic[at] = darker(pic[at])
+                if (col + row) & 1 == 0 { pic[at] = darker(pic[at]) }
+            }
+        }
+    }
+}
+
+/// Light that falls out of a lamp or a window: a round shine that makes the ground lighter, soft at its edge.
+@inline(never)
+@overflow(wrap)
+pub fn shine(mut pic: [u8], x: i32, y: i32, r: i32, strong: i32) {
+    let pw: i32 = wide_of(pic)
+    let ph: i32 = high_of(pic)
+    for row in max(y - r, 0)..min(y + r + 1, ph) {
+        for col in max(x - r, 0)..min(x + r + 1, pw) {
+            let away: i32 = (col - x) * (col - x) + (row - y) * (row - y)
+            if away <= r * r {
+                let much: i32 = strong * (r * r - away) / (r * r / 16 + 1) + SOON[((row & 3) * 4 + (col & 3)).to_u64()].to_i32()
+                let at: u64 = (row * pw + col).to_u64()
+                for _ in 0..much / 16 { pic[at] = lighter(pic[at]) }
+            }
+        }
+    }
+}

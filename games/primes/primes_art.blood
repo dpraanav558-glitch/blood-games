@@ -1,601 +1,811 @@
-// What a page of the notebook looks like: everything is drawn with a ball pen, and only the teacher has a red one.
-// The helpers for lines are in primes_pen.blood, and cards and marks in primes_cards.blood.
+// The picture of the lesson: what moves on the page, the red pen, and Mrs Salvi at the board.
 
 namespace primes
 
+/// How many bytes of the picture lie above the page.
+const ABOVE: u64 = 17664
+
+fn ink() -> u8 { kit.tone(kit.BLUE, 2) }
+
 @export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
-    let l: Look = look_of(g)
-    paper(mut pic, l)
-    if g.phase == BELL {
-        school_is_out(g, mut pic, l)
-        return
+    let time: i32 = (g.head.time & 0xFFFFFF).to_i32()
+    let is_calm: bool = g.head.calm == 1
+    for i in 0..110592 { pic[i] = g.back[i] }
+    // The classroom first, and put aside: what floats over the upper edge of the page must not cover it.
+    // The hour of the lesson goes by on the wall.
+    let minute: i32 = 20 + g.clock / 180
+    kit.wall_clock(mut pic, 362, 15, 24, 11 + minute / 60, minute % 60, kit.BY_DAY, 0)
+    board(mut pic, g)
+    teacher(mut pic, g, time)
+    let above: [u8; 17664] = [0; 17664]
+    for i in 0..ABOVE { above[i] = pic[i] }
+    for i in ABOVE..ABOVE + 384 * 80 { pic[i] = g.back[i] }
+
+    window_light(mut pic, g.clock)
+    if g.turning > 0 && !is_calm { turning_page(mut pic, TURNS - g.turning) }
+    on_the_page(mut pic, g, time, is_calm)
+
+    for i in 0..ABOVE { pic[i] = above[i] }
+    for row in TOP..288 {
+        let at: u64 = (row * 384).to_u64()
+        for i in at..at + LEFT.to_u64() { pic[i] = g.back[i] }
+        for i in at + RIGHT.to_u64()..at + 384 { pic[i] = g.back[i] }
     }
-    if g.phase == MARKING || g.phase == TEARING {
-        marks(g, mut pic, l)
-    } else {
-        doodles(mut pic, l, g.page)
-        the_page(g, mut pic, l)
-        // Somebody has knocked against the desk.
-        if g.shaking > 0 && !l.is_calm { kit.shake(mut pic, (g.shaking / 2 & 1) * 2 - 1, g.shaking / 3 & 1) }
+    for i in (FOOT * 384).to_u64()..110592 { pic[i] = g.back[i] }
+    // The hand lies on the page.
+    for row in 236i32..FOOT {
+        let at: u64 = (row * 384).to_u64()
+        for i in at + 18..at + 34 { if g.back[i] < 136 && g.back[i] > 127 || g.back[i] == 'k' { pic[i] = g.back[i] } }
     }
-    top_line(g, mut pic, l)
-    if g.phase == CARD { card(g, mut pic, l) }
-    if g.phase == TEARING && !l.is_calm { tear_off(g, mut pic, l) }
+    for i in 0..kit.min(g.planes - (if g.dying > 0 { 0 } else { 1 }), 4) { dart_of_paper(mut pic, 369, 70 + i * 30, 192, 13, kit.SEA, 0) }
+    if knows(g.page, RED_PEN) && g.dying == 0 && g.phase != LID {
+        let px: i32 = 18 + (g.pen.x >> 7)
+        let py: i32 = 46 + (g.pen.y >> 7)
+        if g.pen.state != RESTS || py >= 20 {
+            red_pen(mut pic, px, py, time)
+            // Her arm lies under everything that flies or hurts.
+            on_top(mut pic, g, time, is_calm, false)
+        }
+    }
+    // Nothing covers the classroom and the board: her arm comes from behind the edge of the desk.
+    for i in 0..384 * 44 { pic[i] = above[i] }
+    if g.phase == LID { lid(mut pic, g.phase_time, is_calm) }
+    if g.dying > 62 {
+        // The sheet lifts off, and a clean one lies under it.
+        for row in TOP..FOOT {
+            let at: u64 = (row * 384).to_u64()
+            for i in at + LEFT.to_u64() + 28..at + RIGHT.to_u64() { pic[i] = g.back[i] }
+        }
+    }
+    if g.dying > 40 { farewell(mut pic, g.dying, is_calm) }
+    if g.shaking > 0 && !is_calm { kit.shake(mut pic, (g.shaking & 1) * 4 - 2, 0) }
 }
 
-fn the_page(g: Game, mut pic: [u8], l: Look) {
+/// Mrs Salvi at her board. What she does follows the lesson.
+fn teacher(mut pic: [u8], g: Game, time: i32) {
+    let pose: kit.Pose = kit.standing(time)
+    let way: i32 = -1
+    let is_writing: bool = false
+    let idle: i32 = time / 300 % 3
+    if g.dying > 0 {
+        pose = kit.talking(time)
+    } else if g.phase == LID || (g.sum_left > 150 && g.sum_by == 0) {
+        pose = kit.clapping(time)
+    } else if g.shaking > 0 {
+        // Both hands up.
+        pose.near_arm = 95
+        pose.near_hand = 140
+        pose.far_arm = -95
+        pose.far_hand = -140
+    } else if g.words_left > 150 || (g.words_left == 0 && g.sum_left == 0 && idle == 1) {
+        is_writing = true
+        pose.near_arm = 92 + kit.sin(time * 7) / 30
+        pose.near_hand = 112 + kit.sin(time * 11) / 20
+        pose.nod = 6
+    } else if g.pen.state == HUNTS {
+        // She bends over to see.
+        pose.lean = 16
+        pose.nod = -10
+        pose.near_arm = 20
+        pose.near_hand = 120
+    } else if g.pen.state != RESTS {
+        pose.near_arm = 55 + kit.sin(time * 8) / 24
+        pose.near_hand = 96
+        pose.nod = -4
+    } else if g.sum_left > 0 || g.words_left > 0 {
+        pose = kit.pointing(time)
+    } else if idle == 2 {
+        // A hand on her hip, and a look over the class.
+        pose.near_arm = -35
+        pose.near_hand = 40
+        pose.nod = kit.sin(time * 2) / 60
+    }
+    let b: kit.Bones = kit.person(mut pic, 316, 122, 116, salvi(), pose, way)
+    if is_writing { kit.rod(mut pic, b.near_hand_x, b.near_hand_y, b.near_hand_x - 4, b.near_hand_y - 3, 1, 1, 'W') }
+}
+
+/// The old page goes over from the right to the left, and shows its empty back.
+fn turning_page(mut pic: [u8], step: i32) {
+    let edge: i32 = RIGHT - PAGE_W * step / TURNS
+    let back: i32 = kit.max(edge - (TURNS - step) * 5, LEFT)
+    kit.fill(mut pic, back, TOP, edge - back, PAGE_H, 'W')
+    kit.fill(mut pic, edge - 8, TOP, 8, PAGE_H, kit.tone(kit.SAND, 5))
+    kit.fill(mut pic, edge - 3, TOP, 3, PAGE_H, kit.tone(kit.SAND, 4))
+    hatch(mut pic, edge, TOP, kit.min(16, RIGHT - edge), PAGE_H, 3)
+}
+
+// ---- On the page ----
+
+/// The four corners of a plane: its nose, a wing, the notch at its tail and the other wing.
+@inline(never)
+fn dart(x: i32, y: i32, angle: i32, size: i32) -> [i32; 8] { banked(x, y, angle, size, 0) }
+
+/// The same in a turn: the inner wing looks narrow and the outer one wide.
+@overflow(wrap)
+@inline(never)
+fn banked(x: i32, y: i32, angle: i32, size: i32, bank: i32) -> [i32; 8] {
+    let c: i32 = kit.cos(angle) * size
+    let s: i32 = kit.sin(angle) * size
+    [
+        x + c / 256, y + s / 256,
+        x - c * 7 / 2560 + s * (7 + bank) / 2560, y - s * 7 / 2560 - c * (7 + bank) / 2560,
+        x - c * 4 / 2560, y - s * 4 / 2560,
+        x - c * 7 / 2560 - s * (7 - bank) / 2560, y - s * 7 / 2560 + c * (7 - bank) / 2560,
+    ]
+}
+
+/// A folded plane: the half towards the light is lighter.
+@overflow(wrap)
+@inline(never)
+fn dart_of_paper(mut pic: [u8], x: i32, y: i32, angle: i32, size: i32, hue: i32, bank: i32) {
+    let at: [i32; 8] = banked(x, y, angle, size, bank)
+    // The plane of Mrs Salvi has red edges.
+    let edge: u8 = if hue == kit.SAND { kit.tone(kit.RED, 4) } else { kit.tone(kit.NIGHT, 0) }
+    for i in 0..4 {
+        let j: u64 = (i + 1) % 4
+        kit.rod(mut pic, at[i * 2], at[i * 2 + 1], at[j * 2], at[j * 2 + 1], 2, 2, edge)
+    }
+    // The first wing is on the left of the way. Whichever is higher or further left gets the light.
+    let is_left_light: bool = at[2] + at[3] * 2 < at[6] + at[7] * 2
+    let light: u8 = if hue == kit.SAND { kit.tone(hue, 7) } else { kit.tone(hue, 6) }
+    let dark: u8 = if hue == kit.SAND { kit.tone(kit.RED, 6) } else { kit.tone(hue, 4) }
+    kit.shape_of(mut pic, [at[0], at[1], at[2], at[3], at[4], at[5]], if is_left_light { light } else { dark })
+    kit.shape_of(mut pic, [at[0], at[1], at[6], at[7], at[4], at[5]], if is_left_light { dark } else { light })
+    // It was a page of the notebook: its lines are still on the wings, and each wing has a second crease.
+    for side in 0u64..2 {
+        let w: u64 = 2 + side * 4
+        for k in 1i32..3 {
+            kit.line(mut pic, at[0] + (at[w] - at[0]) * (k + 1) / 4, at[1] + (at[w + 1] - at[1]) * (k + 1) / 4, at[0] + (at[4] - at[0]) * (k + 1) / 4, at[1] + (at[5] - at[1]) * (k + 1) / 4, kit.tone(hue, if (side == 0) == is_left_light { 7 } else { 5 }))
+        }
+        kit.line(mut pic, at[0], at[1], (at[w] + at[4] * 2) / 3, (at[w + 1] + at[5] * 2) / 3, kit.tone(hue, 2))
+    }
+    // The fold in the middle, where Faiz sits.
+    let c: i32 = kit.cos(angle)
+    let s: i32 = kit.sin(angle)
+    kit.rod(mut pic, at[0] - c * 2 / 256, at[1] - s * 2 / 256, at[4], at[5], 0, 1, kit.tone(hue, 2))
+}
+
+@inline(never)
+fn shaded_dart(mut pic: [u8], x: i32, y: i32, angle: i32, size: i32, bank: i32) {
+    let at: [i32; 8] = banked(x + 7 + kit.abs(bank), y + 10 + kit.abs(bank), angle, size, bank)
+    kit.shape_of(mut pic, at[0..8], kit.tone(kit.SAND, 4))
+}
+
+/// A round shadow in strokes of a pencil.
+@overflow(wrap)
+@inline(never)
+fn hatched_disc(mut pic: [u8], x: i32, y: i32, r: i32, c: u8) {
+    for dy in -r..r + 1 {
+        let half: i32 = kit.root(r * r - dy * dy)
+        let col: i32 = x - half + kit.around(dy + half, 3)
+        while col <= x + half {
+            kit.dot(mut pic, col, y + dy, c)
+            col += 3
+        }
+    }
+}
+
+fn on_the_page(mut pic: [u8], g: Game, time: i32, is_calm: bool) {
+    let beat: i32 = time / (if is_calm { 40 } else { 10 })
     for m in g.smudges {
-        if m.left > 0 { smudge_at(mut pic, l, m.x >> 8, (m.y >> 8) + TOP, kit.min(m.n, 4 + m.left / 12)) }
+        if m.left > 0 { splash(mut pic, 18 + (m.x >> 7), 46 + (m.y >> 7), m.n * 2, m.left) }
     }
-    for i in 0..TRAIL {
-        if g.trail_x[i] >= 0 { kit.fill(mut pic, g.trail_x[i] >> 8, (g.trail_y[i] >> 8) + TOP, 2, 1, l.pale) }
+    for l in g.lines { if l.left > 0 && l.drawn > 0 { red_line(mut pic, l) } }
+    // The shadow of the pen falls on the paper, below everything that floats.
+    if g.pen.state != RESTS {
+        let x: i32 = 18 + (g.pen.x >> 7)
+        let y: i32 = 46 + (g.pen.y >> 7)
+        kit.rod(mut pic, x + 10, y + 12, x + 54, y + 4, 2, 5, kit.tone(kit.SAND, 4))
     }
-    if g.solved_left > 0 { solved_sum(g, mut pic, l) }
-    if g.plan.has(CORNERS) {
-        let two: (i32, i32) = folded(g)
-        folded_corner(mut pic, l, two.0)
-        folded_corner(mut pic, l, two.1)
-    }
-    if g.plan.has(RULER) { ruler(mut pic, l, 96, 66 + TOP, g.ruler >> 8, RULER_HOLE, RULER_LONG) }
-    for one in g.lines { if one.left > 0 { red_line(mut pic, one) } }
-    if g.plan.has(TIMES) && g.pair_a >= 0 && g.pair_b >= 0 { times_line(g, mut pic, l) }
-    // The ties lie below the rings.
-    for i in 0..THINGS {
-        let t: Thing = g.things[i]
-        if t.kind == NUMBER && t.arm > 0 { tie_of(g, mut pic, l, t, i.to_i32()) }
-    }
-    // Rings on top of the stars, so that nothing dangerous is hidden.
-    for kind in [PRIME, NUMBER] {
-        for i in 0..THINGS {
-            let t: Thing = g.things[i]
-            if t.kind == kind { with_copies(g, mut pic, l, t, i.to_i32()) }
+    if lies_there(g.page) == BLOT && g.blot.r > 0 { blot(mut pic, g.blot, beat) }
+    if lies_there(g.page) == RULER { ruler(mut pic, g.ruler >> 8) }
+    trail(mut pic, g)
+    // The threads of twins and the legs of a compass lie below the numbers.
+    for t in g.things {
+        if t.kind == NUMBER && t.arm > 0 {
+            let mid: (i32, i32) = middle_of(t)
+            let x: i32 = 18 + (t.x >> 7)
+            let y: i32 = 46 + (t.y >> 7)
+            let mx: i32 = x + (gap_x(t.x, mid.0) >> 7)
+            let my: i32 = y + (gap_y(t.y, mid.1) >> 7)
+            if t.twin >= 0 { kit.rod(mut pic, x, y, mx, my, 1, 1, ink()) } else { compass(mut pic, mx, my, x, y) }
         }
     }
-    if g.blot_r > 0 { blot(mut pic, l, g.blot_x >> 8, (g.blot_y >> 8) + TOP, g.blot_r >> 8, g.blot_hit > 0) }
-    if g.plan.has(ERASER) { eraser_and_copies(g, mut pic, l) }
-    if g.pi_wait == 0 { pi(mut pic, l, g.pi_x >> 8, (pi_height(g) >> 8) + TOP) }
-    if g.plan.has(RED_PEN) && g.pen >= 0 {
-        let one: Line = g.lines[g.pen.to_u64()]
-        let bob: i32 = if g.pen_wait > 0 && !l.is_calm { (l.time / 4) & 1 } else { 0 }
-        red_pen(mut pic, one.x + one.dx * one.drawn / 256, one.y + one.dy * one.drawn / 256 + TOP - bob)
-        if g.pen_wait > 0 { kit.ring(mut pic, one.x, one.y + TOP, 3 + g.pen_wait / 8, RED) }
-    }
-    for s in g.shots {
-        if s.left > 0 { ink_dot(mut pic, l, s.x >> 8, (s.y >> 8) + TOP, s.vx, s.vy) }
-    }
-    for s in g.strokes {
-        if s.left > 0 { flying_stroke(mut pic, l, s) }
-    }
-    for f in g.floats {
-        if f.left > 0 { red_points(mut pic, l, f.x >> 8, (f.y >> 8) + TOP - (60 - f.left) / 4, f.n, f.is_big == 1) }
-    }
-    paint_plane(g, mut pic, l)
-    if g.words_left > 0 { words(g, mut pic, l) }
+    if g.great.state == FLOATS { great(mut pic, g, true, true) }
+    floats(mut pic, g)
+    on_top(mut pic, g, time, is_calm, true)
 }
 
-// ---- Numbers and primes ----
-
-/// Paints something where it is, and once more on the other side when it hangs over an edge.
-fn with_copies(g: Game, mut pic: [u8], l: Look, t: Thing, i: i32) {
-    for across in -1i32..2 {
-        for down in -1i32..2 {
-            let x: i32 = (t.x >> 8) + across * 192
-            let y: i32 = (t.y >> 8) + down * 132 + TOP
-            if x > -20 && x < 212 && y > TOP - 20 && y < 164 {
-                if t.kind == PRIME { prime(mut pic, l, t, i, x, y) } else { number(g, mut pic, l, t, i, x, y) }
-            }
-        }
+/// Points in red. They keep clear of each other and of the plane.
+fn floats(mut pic: [u8], g: Game) {
+    let hx: i32 = 18 + (g.plane.x >> 7)
+    let hy: i32 = 46 + (g.plane.y >> 7)
+    let xs: [i32; 4] = [0; 4]
+    let ys: [i32; 4] = [-99; 4]
+    for i in 0..4 {
+        let f: Note = g.floats[i]
+        if f.left == 0 { continue }
+        let x: i32 = kit.clamp(18 + (f.x >> 7), 44, 324)
+        let y: i32 = kit.clamp(46 + (f.y >> 7) - (54 - f.left) / 3, TOP + 4, FOOT - 18)
+        if kit.abs(x - hx) < 32 && kit.abs(y + 7 - hy) < 26 { y = if hy > TOP + 50 { hy - 40 } else { hy + 28 } }
+        for k in 0..i { if kit.abs(x - xs[k]) < 34 && kit.abs(y - ys[k]) < 15 { y = ys[k] + (if ys[k] > 150 { -16 } else { 16 }) } }
+        xs[i] = x
+        ys[i] = y
+        kit.count_edged(mut pic, x, y, f.n, 0, kit.tone(kit.RED, 5), kit.tone(kit.SAND, 7))
     }
 }
 
-/// A number in its ring, on its two feet and rather angry.
-fn number(g: Game, mut pic: [u8], l: Look, t: Thing, i: i32, x0: i32, y: i32) {
-    let r: i32 = size_of_thing(t)
-    let x: i32 = x0 + (if t.shake > 0 && !l.is_calm { ((t.shake / 2) & 1) * 2 - 1 } else { 0 })
-    let seed: i32 = i * 31 + l.beat * 7
-    limbs(mut pic, l, x, y, r, (l.time / (if l.is_calm { 24 } else { 8 }) + i) & 1)
-    kit.disc(mut pic, x, y, r - 1, l.paper)
-    if t.face == NEGATIVE {
-        sketched_ring(mut pic, x, y, r, i * 31 + l.time / 16, 5, l.pen)
-        kit.fill(mut pic, x - 2, y - r + 2, 5, 1, l.pen)
-    } else {
-        sketched_ring(mut pic, x, y, r, seed, 0, l.pen)
-    }
-    if t.face == DOUBLE { sketched_ring(mut pic, x, y, r + 3, seed + 3, 0, l.pen) }
-    if t.left > 0 { fuse(mut pic, l, x + 2, y - r, 3 + t.left * 9 / kit.max(g.plan.fuse, 1), t.left < 200) }
-    if t.face == UNKNOWN {
-        kit.write_mid(mut pic, x + 1, y - 3, "?", l.pen)
-        kit.dot(mut pic, x - 5, y - 2, l.pale)
-        kit.dot(mut pic, x + 6, y + 2, l.pale)
-        return
-    }
-    let has_face: bool = r > 8 && t.face != NEGATIVE
-    kit.number_mid(mut pic, x, y - (if has_face { 2 } else { 3 }), t.n, l.pen)
-    if has_face {
-        // Two eyebrows are enough.
-        kit.line(mut pic, x - 4, y - 6, x - 2, y - 5, l.pen)
-        kit.line(mut pic, x + 4, y - 6, x + 2, y - 5, l.pen)
-    }
-}
-
-/// Arms and legs of single lines, in two pictures.
-fn limbs(mut pic: [u8], l: Look, x: i32, y: i32, r: i32, step: i32) {
-    let side: i32 = step * 2 - 1
-    kit.line(mut pic, x - 3, y + r - 1, x - 3 - step, y + r + 3, l.pen)
-    kit.line(mut pic, x + 3, y + r - 1, x + 4 - step, y + r + 3, l.pen)
-    kit.dot(mut pic, x - 4 - step, y + r + 3, l.pen)
-    kit.dot(mut pic, x + 5 - step, y + r + 3, l.pen)
-    kit.line(mut pic, x - r, y + 1, x - r - 3, y + 1 + side * 2, l.pen)
-    kit.line(mut pic, x + r, y + 1, x + r + 3, y + 1 - side * 2, l.pen)
-}
-
-/// A burning thread on top of a number. It gets shorter, and at the end it is all red.
-fn fuse(mut pic: [u8], l: Look, x: i32, y: i32, long: i32, is_late: bool) {
-    let at_x: i32 = x
-    let at_y: i32 = y
-    for k in 0..long {
-        kit.fill(mut pic, at_x, at_y, 1, 2, l.pen)
-        at_x += 1
-        at_y -= [1i32, 1, 0, 0, 1, 1, 0, -1, 0, 1, 1, 0, 0][(k % 13).to_u64()]
-    }
-    let wide: i32 = if is_late { 3 } else { 2 }
-    let turned: i32 = (l.time / 6) & 1
-    for d in -wide..wide + 1 {
-        kit.dot(mut pic, at_x + d, at_y + d * turned, 'O')
-        kit.dot(mut pic, at_x - d * turned, at_y + d, 'O')
-    }
-    kit.fill(mut pic, at_x, at_y, 1, 1, 'Y')
-}
-
-/// A prime has turned into a star, and somebody has gone over it with a yellow marker.
-fn prime(mut pic: [u8], l: Look, t: Thing, i: i32, x: i32, y: i32) {
-    let is_fading: bool = t.left < FADES
-    if is_fading && !l.is_calm && (t.left / 6) & 1 == 0 { return }
-    let r: i32 = size_of_thing(t)
-    let grow: i32 = if t.age < 12 { (12 - t.age) / 3 } else { 0 }
-    let bob: i32 = if t.shake > 6 { 1 } else { 0 }
-    star(mut pic, l, x, y + bob, r + 2 + grow, i * 5 + t.age / 5, if is_fading { 0 } else { 'Y' }, if is_fading { l.pale } else { l.pen })
-    kit.number_mid(mut pic, x, y - 3 + bob, t.n, l.pen)
-}
-
-/// A star with eight points. `marker` is the colour inside, or 0.
-fn star(mut pic: [u8], l: Look, x: i32, y: i32, r: i32, angle: i32, marker: u8, c: u8) {
-    let inside: i32 = r - 4
-    if marker != 0 {
-        for dy in -r + 2..r - 1 {
-            // The strokes of the marker end a little unevenly.
-            let half: i32 = kit.root(r * r - r * 2 - dy * dy)
-            let off: i32 = wobble(dy / 3 + x / 64 * 9, 1)
-            kit.fill(mut pic, x - half + off, y + dy, half * 2, 1, marker)
-        }
-    } else {
-        kit.disc(mut pic, x, y, inside, l.paper)
-    }
-    let from: (i32, i32) = (x + ((kit.cos(angle) * r + 128) >> 8), y + ((kit.sin(angle) * r + 128) >> 8))
-    for k in 1i32..17 {
-        let far: i32 = if k & 1 == 0 { r } else { inside }
-        let to: (i32, i32) = (x + ((kit.cos(angle + k * 16) * far + 128) >> 8), y + ((kit.sin(angle + k * 16) * far + 128) >> 8))
-        kit.line(mut pic, from.0, from.1, to.0, to.1, c)
-        from = to
-    }
-}
-
-/// What holds a number that goes around: a pair of compasses, or the line to its twin.
-fn tie_of(g: Game, mut pic: [u8], l: Look, t: Thing, i: i32) {
-    let mid: (i32, i32) = middle_of(t)
-    // The middle may lie on the other side of an edge.
-    let x: i32 = kit.around(mid.0, WIDTH) >> 8
-    let y: i32 = (kit.around(mid.1, HEIGHT) >> 8) + TOP
-    let to_x: i32 = x + (kit.cos(t.angle >> 8) * t.arm >> 8)
-    let to_y: i32 = y + (kit.sin(t.angle >> 8) * t.arm >> 8)
-    let back_x: i32 = (t.x >> 8) - to_x
-    let back_y: i32 = (t.y >> 8) + TOP - to_y
-    if t.twin >= 0 {
-        stroke(mut pic, x, y, to_x, to_y, i + l.beat, l.pen)
-        if back_x != 0 || back_y != 0 { stroke(mut pic, x + back_x, y + back_y, to_x + back_x, to_y + back_y, i, l.pen) }
-        if t.twin > i { common_factor(mut pic, l, x, y, first_prime(common(t.n, g.things[t.twin.to_u64()].n))) }
-        return
-    }
-    sketched_ring(mut pic, x, y, t.arm, 3, 3, l.pale)
-    compasses(mut pic, l, x, y, to_x, to_y - size_of_thing(t))
-}
-
-fn common_factor(mut pic: [u8], l: Look, x: i32, y: i32, n: i32) {
-    kit.disc(mut pic, x, y, 5, l.paper)
-    times_sign(mut pic, x - 3, y, l.pen)
-    kit.small_number(mut pic, x, y - 2, n, l.pen)
-}
-
-/// One leg stands in the middle of the circle, and the other one leads the number.
-fn compasses(mut pic: [u8], l: Look, x: i32, y: i32, to_x: i32, to_y: i32) {
-    let top_x: i32 = (x + to_x) / 2
-    let top_y: i32 = kit.min(y, to_y) - 16
-    for side in 0i32..2 {
-        kit.line(mut pic, top_x + side, top_y, x + side, y - 1, l.pen)
-        kit.line(mut pic, top_x + side, top_y, to_x + side, to_y, l.pen)
-    }
-    kit.disc(mut pic, top_x, top_y, 2, l.paper)
-    kit.ring(mut pic, top_x, top_y, 2, l.pen)
-    kit.fill(mut pic, top_x, top_y - 6, 1, 4, l.pen)
-    kit.dot(mut pic, x, y, l.pen)
-}
-
-/// The two rings that want to become their product. The dashes between them get closer the longer they touch.
-fn times_line(g: Game, mut pic: [u8], l: Look) {
-    let a: Thing = g.things[g.pair_a.to_u64()]
-    let b: Thing = g.things[g.pair_b.to_u64()]
-    if a.kind != NUMBER || b.kind != NUMBER { return }
-    let dx: i32 = gap_x(a.x, b.x) >> 8
-    let dy: i32 = gap_y(a.y, b.y) >> 8
-    let x: i32 = a.x >> 8
-    let y: i32 = (a.y >> 8) + TOP
-    for k in 0i32..12 { kit.fill(mut pic, x + dx * k / 12, y + dy * k / 12, 2, 1, l.pale) }
-    let mid_x: i32 = x + dx / 2
-    let mid_y: i32 = y + dy / 2 - 15
-    let size: i32 = if g.touching > 0 { 3 + (l.time / 8 & 1) } else { 2 }
-    kit.line(mut pic, mid_x - size, mid_y - size, mid_x + size, mid_y + size, l.pen)
-    kit.line(mut pic, mid_x - size, mid_y + size, mid_x + size, mid_y - size, l.pen)
-    if g.touching > 0 {
-        // How long they still have to touch.
-        kit.bar(mut pic, mid_x - 8, mid_y - 9, 17, 2, g.touching, g.plan.touch, l.pen, l.pale)
-    }
-}
-
-fn smudge_at(mut pic: [u8], l: Look, x: i32, y: i32, r: i32) {
-    // Rubbed with a finger: a flat patch of slanting strokes.
-    for dy in -r / 2..r / 2 + 1 {
-        let half: i32 = kit.root(r * r - dy * dy * 4) + wobble(x + dy, 2)
-        for dx in -half..half + 1 {
-            if (dx + dy) & 3 == 0 { kit.dot(mut pic, x + dx, y + dy, l.smudge) }
-        }
-    }
-}
-
-// ---- The plane ----
-
-/// How long the plane is, from its middle to its nose.
-const NOSE: i32 = 9
-
-/// A folded sheet of paper, seen from above. `size` is NOSE for the real one.
-fn paper_plane(mut pic: [u8], l: Look, x: i32, y: i32, angle: i32, size: i32) {
-    // One of sixteen directions, so that its lines stay clean.
-    let turn: i32 = (angle + 8) / 16 * 16
-    let cos: i32 = kit.cos(turn)
-    let sin: i32 = kit.sin(turn)
-    let reach: i32 = size + 1
-    for dy in -reach..reach + 1 {
-        for dx in -reach..reach + 1 {
-            // Seen from the plane: how far ahead, and how far to the side.
-            let ahead: i32 = (dx * cos + dy * sin) / 64
-            let aside: i32 = (dy * cos - dx * sin) / 64
-            let wing: i32 = (size * 4 - ahead) * 3 / 7
-            if ahead >= -(size * 3 + kit.abs(aside)) / 2 && kit.abs(aside) <= wing {
-                kit.dot(mut pic, x + dx, y + dy, if aside > 0 { l.pale } else { FRESH })
-            }
-        }
-    }
-    let nose: (i32, i32) = turned(x, y, cos, sin, size * 4, 0)
-    let left: (i32, i32) = turned(x, y, cos, sin, -size * 3, -size * 3)
-    let right: (i32, i32) = turned(x, y, cos, sin, -size * 3, size * 3)
-    let tail: (i32, i32) = turned(x, y, cos, sin, -size * 3 / 2, 0)
-    kit.line(mut pic, nose.0, nose.1, left.0, left.1, l.pen)
-    kit.line(mut pic, nose.0, nose.1, right.0, right.1, l.pen)
-    kit.line(mut pic, left.0, left.1, tail.0, tail.1, l.pen)
-    kit.line(mut pic, right.0, right.1, tail.0, tail.1, l.pen)
-    kit.line(mut pic, nose.0, nose.1, tail.0, tail.1, l.pen)
-}
-
-/// A place seen from something that looks in a direction, in quarters of a dot.
-fn turned(x: i32, y: i32, cos: i32, sin: i32, ahead: i32, aside: i32) -> (i32, i32) {
-    (x + ((ahead * cos - aside * sin + 512) >> 10), y + ((ahead * sin + aside * cos + 512) >> 10))
-}
-
-fn paint_plane(g: Game, mut pic: [u8], l: Look) {
-    let x: i32 = g.plane.x >> 8
-    let y: i32 = (g.plane.y >> 8) + TOP
-    if g.gone > 0 || g.dying > 0 {
-        let since: i32 = kit.max(g.gone, g.dying)
-        if since < CRUMPLED || g.dying > 0 { crumpled(mut pic, l, x, y, since) } else { unfolding(mut pic, l, x, y, since - CRUMPLED) }
-        return
-    }
-    if g.safe > 0 && g.phase == PLAY {
-        if l.is_calm {
-            sketched_ring(mut pic, x, y, 12, l.beat, 4, l.pale)
-        } else {
-            if (g.safe / 5) & 1 == 1 { return }
-        }
-    }
-    let angle: i32 = g.plane.angle
-    if g.phase == PLAY && (g.head.is_held(kit.UP) || g.head.is_held(kit.TOUCH)) { wind(mut pic, l, x, y, angle) }
-    for across in -1i32..2 {
-        for down in -1i32..2 {
-            let at_x: i32 = x + across * 192
-            let at_y: i32 = y + down * 132
-            if at_x > -10 && at_x < 202 && at_y > TOP - 10 && at_y < 154 { paper_plane(mut pic, l, at_x, at_y, angle, NOSE) }
-        }
-    }
-}
-
-/// Three quick strokes behind the plane when it is pushed on.
-fn wind(mut pic: [u8], l: Look, x: i32, y: i32, angle: i32) {
-    let cos: i32 = kit.cos(angle)
-    let sin: i32 = kit.sin(angle)
-    for i in -1i32..2 {
-        let long: i32 = 8 + ((l.time / 3 + i * 5) & 3) * 5
-        let from: (i32, i32) = turned(x, y, cos, sin, -36, i * 14)
-        let to: (i32, i32) = turned(x, y, cos, sin, -36 - long, i * 14)
-        kit.line(mut pic, from.0, from.1, to.0, to.1, l.pen)
-    }
-}
-
-/// A ball of paper.
-fn crumpled(mut pic: [u8], l: Look, x: i32, y: i32, since: i32) {
-    if since > 44 { return }
-    let r: i32 = kit.min(7, 4 + since / 3)
-    let at_y: i32 = y + kit.max(since - 20, 0) / 3
-    kit.disc(mut pic, x, at_y, r, FRESH)
-    sketched_ring(mut pic, x, at_y, r + 1, 5, 0, l.pen)
-    kit.line(mut pic, x - r + 2, at_y - 2, x + 1, at_y + 1, l.pen)
-    kit.line(mut pic, x + 1, at_y + 1, x + r - 2, at_y - 3, l.pen)
-    kit.line(mut pic, x + 1, at_y + 1, x - 1, at_y + r - 1, l.pen)
-    kit.line(mut pic, x - 2, at_y - r + 1, x + 1, at_y - 2, l.pale)
-}
-
-/// A new sheet, then its first fold, then the plane.
-fn unfolding(mut pic: [u8], l: Look, x: i32, y: i32, since: i32) {
-    if since < 11 {
-        kit.fill(mut pic, x - 7, y - 9, 15, 19, FRESH)
-        kit.frame(mut pic, x - 7, y - 9, 15, 19, l.pen)
-        kit.line(mut pic, x, y - 9, x, y + 9, l.pale)
-        return
-    }
-    if since < 21 {
-        kit.fill(mut pic, x - 6, y - 1, 13, 10, FRESH)
-        for k in 0i32..7 { kit.fill(mut pic, x - k, y - 8 + k, k * 2 + 1, 1, FRESH) }
-        kit.line(mut pic, x, y - 9, x - 7, y - 1, l.pen)
-        kit.line(mut pic, x, y - 9, x + 7, y - 1, l.pen)
-        kit.line(mut pic, x - 7, y - 1, x - 7, y + 9, l.pen)
-        kit.line(mut pic, x + 7, y - 1, x + 7, y + 9, l.pen)
-        kit.line(mut pic, x - 7, y + 9, x + 7, y + 9, l.pen)
-        kit.line(mut pic, x, y - 9, x, y + 9, l.pale)
-        return
-    }
-    paper_plane(mut pic, l, x, y, 192, NOSE)
-}
-
-fn ink_dot(mut pic: [u8], l: Look, x: i32, y: i32, vx: i32, vy: i32) {
-    kit.dot(mut pic, x - vx / 150, y - vy / 150, l.pale)
-    kit.fill(mut pic, x - 1, y - 1, 3, 3, l.pen)
-}
-
-fn flying_stroke(mut pic: [u8], l: Look, s: Stroke) {
-    let c: u8 = match s.colour {
-        INK => l.pen
-        TEACHER => RED
-        MARKER => 'y'
-        _ => 'p'
-    }
-    let x: i32 = s.x >> 8
-    let y: i32 = (s.y >> 8) + TOP
-    let long: i32 = if s.left > 10 { 90 } else { 160 }
-    kit.line(mut pic, x, y, x - s.vx / long, y - s.vy / long, c)
-}
-
-// ---- What else lies on the page ----
-
-/// A line of the red pen, two dots wide. Towards its end it gets thin.
-fn red_line(mut pic: [u8], one: Line) {
-    for k in 0..one.drawn + 1 {
-        if one.left > 60 || (k / 2) & 1 == 0 {
-            let x: i32 = one.x + one.dx * k / 256
-            let y: i32 = one.y + one.dy * k / 256 + TOP + wobble(k / 9 + one.x, 1) * (if k > 4 && k < one.long - 4 { 1 } else { 0 })
-            kit.fill(mut pic, x, y, 1, 2, RED)
-            if kit.abs(one.dy) > 200 { kit.dot(mut pic, x + 1, y, RED) }
-        }
-    }
-}
-
-/// The pen of the teacher, with its point at a place.
-fn red_pen(mut pic: [u8], x: i32, y: i32) {
-    for k in 0i32..30 {
-        let at_x: i32 = x + k * 5 / 8
-        let at_y: i32 = y - k * 6 / 8
-        if k < 3 { kit.dot(mut pic, at_x, at_y, 'k') } else {
-            if k < 7 { kit.fill(mut pic, at_x - 1, at_y, 3, 2, 'e') } else {
-                kit.fill(mut pic, at_x - 2, at_y - 1, 5, 4, if k == 21 || k == 22 { FRESH } else { RED })
-                kit.fill(mut pic, at_x + 1, at_y + 1, 2, 2, 'r')
-            }
-        }
-    }
-}
-
-/// A school eraser: one half for the pencil and one for ink, in a sleeve of paper.
-fn eraser(mut pic: [u8], l: Look, x: i32, y: i32, seed: i32) {
-    kit.fill(mut pic, x - 13, y - 7, 26, 15, 'P')
-    kit.fill(mut pic, x - 3, y - 7, 16, 15, 's')
-    kit.fill(mut pic, x - 5, y - 7, 11, 15, FRESH)
-    kit.hatch(mut pic, x - 13, y + 4, 26, 4, 2, l.pen)
-    kit.fill(mut pic, x - 5, y - 7, 1, 15, l.pen)
-    kit.fill(mut pic, x + 6, y - 7, 1, 15, l.pen)
-    // It sleeps while it works.
-    kit.fill(mut pic, x - 3, y - 1, 3, 1, l.pen)
-    kit.fill(mut pic, x + 2, y - 1, 3, 1, l.pen)
-    kit.dot(mut pic, x + 1, y + 2, l.pen)
-    sketched_box(mut pic, x - 13, y - 8, 27, 16, seed, l.pen)
-}
-
-fn eraser_and_copies(g: Game, mut pic: [u8], l: Look) {
-    let rub: i32 = if g.eraser_busy > 0 && !l.is_calm { (g.eraser_busy / 2 & 1) * 2 - 1 } else { 0 }
-    for across in -1i32..2 {
-        for down in -1i32..2 {
-            let x: i32 = (g.eraser_x >> 8) + across * 192 + rub
-            let y: i32 = (g.eraser_y >> 8) + down * 132 + TOP
-            if x > -15 && x < 207 && y > TOP - 10 && y < 154 { eraser(mut pic, l, x, y, l.beat) }
-        }
-    }
-}
-
-/// An ink blot with a bad temper.
-fn blot(mut pic: [u8], l: Look, x: i32, y: i32, r: i32, is_hit: bool) {
-    let c: u8 = if is_hit { l.pale } else { l.pen }
-    kit.disc(mut pic, x, y, r * 7 / 8, c)
-    for i in 0i32..7 {
-        let far: i32 = r * 3 / 4
-        let angle: i32 = i * 37 + wobble(i, 9)
-        kit.disc(mut pic, x + kit.cos(angle) * far / 256, y + kit.sin(angle) * far / 256, r * (3 + (i & 1)) / 12, c)
-    }
-    // Drops around it.
-    for i in 0i32..3 {
-        let angle: i32 = i * 90 + 30
-        let far: i32 = r + 3 + i
-        kit.fill(mut pic, x + kit.cos(angle) * far / 256, y + kit.sin(angle) * far / 256, 2, 2, c)
-    }
-    kit.fill(mut pic, x - 4, y - 2, 3, 3, FRESH)
-    kit.fill(mut pic, x + 2, y - 2, 3, 3, FRESH)
-    kit.dot(mut pic, x - 2, y - 1, 'k')
-    kit.dot(mut pic, x + 2, y - 1, 'k')
-    kit.line(mut pic, x - 5, y - 4, x - 1, y - 2, c)
-    kit.line(mut pic, x + 5, y - 4, x + 1, y - 2, c)
-    kit.fill(mut pic, x - 1, y + 3, 3, 1, FRESH)
-}
-
-/// A corner of the page folded over. Below it one sees the desk.
-fn folded_corner(mut pic: [u8], l: Look, corner: i32) {
-    let left: i32 = if corner_x(corner) == 0 { 0 } else { 191 }
-    let top: i32 = if corner_y(corner) == 0 { TOP } else { 143 }
-    let in_x: i32 = if left == 0 { 1 } else { -1 }
-    let in_y: i32 = if top == TOP { 1 } else { -1 }
-    for a in 0..FOLD + 1 {
-        for b in 0..FOLD + 1 {
-            let c: u8 = if a + b < FOLD {
-                if (a + b * 3) % 9 == 0 { 't' } else { 'T' }
-            } else {
-                if a + b == FOLD || a == FOLD || b == FOLD { l.pen } else { FRESH }
-            }
-            kit.dot(mut pic, left + a * in_x, top + b * in_y, c)
-        }
-    }
-    // An arrow into it, that moves a little.
-    let far: i32 = 23 + (l.time / 16 & 1)
-    let x: i32 = left + far * in_x
-    let y: i32 = top + far * in_y
-    kit.line(mut pic, x, y, x + 6 * in_x, y + 6 * in_y, l.pen)
-    kit.fill(mut pic, kit.min(x, x + 3 * in_x), y, 4, 1, l.pen)
-    kit.fill(mut pic, x, kit.min(y, y + 3 * in_y), 1, 4, l.pen)
-}
-
-/// A wooden ruler, from `from` to `to` dots away from its pin.
-fn ruler(mut pic: [u8], l: Look, x: i32, y: i32, angle: i32, from: i32, to: i32) {
-    let cos: i32 = kit.cos(angle)
-    let sin: i32 = kit.sin(angle)
-    for along in from * 2..to * 2 + 1 {
-        for aside in -RULER_HALF * 2..RULER_HALF * 2 + 1 {
-            let is_edge: bool = along < from * 2 + 2 || along > to * 2 - 2 || kit.abs(aside) > RULER_HALF * 2 - 2
-            let mark: i32 = (along / 2 - from) % 10
-            let is_mark: bool = aside < 0 && along & 1 == 0 && (mark == 5 && aside < -RULER_HALF - 1 || mark == 0)
-            let c: u8 = if is_edge || is_mark { l.pen } else { if aside > 3 { 'a' } else { 'z' } }
-            kit.dot(mut pic, x + (along * cos - aside * sin + 256 >> 9), y + (along * sin + aside * cos + 256 >> 9), c)
-        }
-    }
-    kit.disc(mut pic, x, y, 2, 'g')
-    kit.ring(mut pic, x, y, 2, l.pen)
-}
-
-const PI_ART: str = """
-    .BBBBBBBBBBBBB
-    BBBBBBBBBBBBBB
-    BB.BB....BB...
-    ...BB....BB...
-    ...BB....BB...
-    ...BB....BB...
-    ..BBB....BB...
-    ..BB.....BB..B
-    .BBB.....BBBBB
-    .BB.......BBB.
-    """
-
-/// Pi never ends, and it is in a hurry.
-fn pi(mut pic: [u8], l: Look, x: i32, y: i32) {
-    star(mut pic, l, x, y, 14, l.time / 2, 'Y', l.pen)
-    kit.shape(mut pic, x - 7, y - 5, PI_ART, 1, l.pen)
-}
-
-// ---- Signs ----
-
-/// "+60" in the red of the teacher.
-fn red_points(mut pic: [u8], l: Look, x0: i32, y0: i32, n: i32, is_big: bool) {
-    let size: i32 = if is_big { 5 } else { 3 }
-    let wide: i32 = (kit.long(n) + 1) * (size + 1)
-    let x: i32 = kit.clamp(x0 - wide / 2, 15, 190 - wide)
-    let y: i32 = kit.clamp(y0, TOP + 2, 134)
-    // A little paper around it, so that it can be read on top of everything.
-    kit.fill(mut pic, x - 1, y - 1, wide + 1, size + 4 - size / 4, l.paper)
-    kit.letter(mut pic, x, y, '+', size, RED)
-    if is_big { kit.number(mut pic, x + 6, y, n, RED) } else { kit.small_number(mut pic, x + 4, y, n, RED) }
-}
-
-/// The exercise that was solved last, as it is written at the foot of the page.
-fn solved_sum(g: Game, mut pic: [u8], l: Look) {
-    let long: i32 = long_sum(g.solved)
-    let size: i32 = if long > 18 { 3 } else { 5 }
-    let written: i32 = (260 - g.solved_left) / 3
-    let wide: i32 = long * (size + 1)
-    let x: i32 = 92 - wide / 2
-    kit.fill(mut pic, x - 3, 131, kit.min(written, long) * (size + 1) + 5, 11, l.paper)
-    write_sum(mut pic, x, 133, g.solved, size, written, l.pen)
-    tick(mut pic, x + wide + 5, 132, written - long)
-}
-
-fn words(g: Game, mut pic: [u8], l: Look) {
-    let text: str = match g.words {
-        A_PRIME => "A PRIME! COLLECT IT"
-        BANG => "BANG!"
-        CLOSE => "CLOSE TO MY PEN!"
-        GOT_PI => "PI = 3.14159..."
-        EXTRA => "ONE MORE PLANE!"
-        HURRY => "FASTER, PLEASE!"
-        LAST_PLANE => "THE LAST PLANE!"
-        _ => "PAY ATTENTION!"
-    }
-    let wide: i32 = text.len().to_i32() * kit.BIG
-    kit.fill(mut pic, 96 - wide / 2 - 2, 28, wide + 4, 13, l.paper)
-    kit.write_mid(mut pic, 96, 30, text, RED)
-    stroke(mut pic, 96 - wide / 2, 39, 96 + wide / 2, 39, g.words, RED)
-}
-
-const SMALL_PLANE: str = """
-    ....B....
-    ...BBB...
-    ...BWB...
-    ..BWBWB..
-    ..BWBWB..
-    .BWWBWWB.
-    .BWBBBWB.
-    BBB...BBB
-    """
-
-/// Page, exercises and planes. A box for each exercise, that gets a tick when it is solved.
-fn top_line(g: Game, mut pic: [u8], l: Look) {
-    kit.fill(mut pic, 0, 0, kit.WIDE, TOP - 1, l.paper)
-    kit.fill(mut pic, 0, TOP - 1, kit.WIDE, 1, l.pen)
-    kit.write(mut pic, 4, 2, "PAGE", l.pen)
-    kit.number(mut pic, 32, 2, g.page, l.pen)
-    let x: i32 = 66
-    for t in g.tasks {
-        if t.n > 0 {
-            kit.frame(mut pic, x, 3, 6, 6, l.pen)
-            if t.left <= 0 {
-                if t.is_open == 1 {
-                    kit.fill(mut pic, x + 1, 5, 4, 2, l.pale)
-                } else {
-                    kit.line(mut pic, x + 1, 5, x + 2, 7, RED)
-                    kit.line(mut pic, x + 3, 6, x + 7, 1, RED)
+/// What must be seen: primes, then numbers, and the plane above all. `is_all` is false for the second time, over her arm.
+fn on_top(mut pic: [u8], g: Game, time: i32, is_calm: bool, is_all: bool) {
+    let beat: i32 = time / (if is_calm { 40 } else { 10 })
+    let hx: i32 = 18 + (g.plane.x >> 7)
+    let hy: i32 = 46 + (g.plane.y >> 7)
+    // All the stars first, and then all their digits: no star covers a figure.
+    for pass in 0i32..3 {
+        for t in g.things {
+            if t.kind == 0 || (pass == 2) != (t.kind == NUMBER) { continue }
+            let r: i32 = size_of_thing(t) * 2
+            let x: i32 = 18 + (t.x >> 7)
+            let y: i32 = 46 + (t.y >> 7)
+            // Whoever leaves the page on one side comes in on the other.
+            for k in 0i32..4 {
+                let px: i32 = x + (if k & 1 == 0 { 0 } else { if x < 184 { PAGE_W } else { -PAGE_W } })
+                let py: i32 = y + (if k < 2 { 0 } else { if y < 158 { PAGE_H } else { -PAGE_H } })
+                if !is_all && (px < LEFT || px >= RIGHT || py < TOP || py >= FOOT) { continue }
+                if px > LEFT - r - 8 && px < RIGHT + r + 8 && py > TOP - r - 8 && py < FOOT + r + 8 {
+                    if t.kind == NUMBER { number(mut pic, t, px, py, r, beat, time, hx - px, hy - py) } else { star(mut pic, t, px, py, r, time, pass) }
                 }
             }
-            x += 10
         }
     }
-    for i in 0..g.planes {
-        if i < 4 { kit.dyed(mut pic, 180 - i * 11, 2, SMALL_PLANE, 1, 'B', if g.planes == 1 && (l.time / 20) & 1 == 0 && !l.is_calm { RED } else { l.pen }) }
+    if g.pen.marked >= 0 { underline(mut pic, g) }
+    if g.great.state == IS_WRITTEN || g.great.state == FLOATS { great(mut pic, g, false, is_all) }
+    if is_all {
+        if lies_there(g.page) == ERASER && g.eraser.on == 1 { eraser(mut pic, g.eraser) }
+        if g.pi_wait == 0 { pi(mut pic, g, time) }
+        for s in g.shots {
+            if s.left > 0 {
+                let x: i32 = 18 + (s.x >> 7)
+                let y: i32 = 46 + (s.y >> 7)
+                kit.rod(mut pic, x - (s.vx >> 7), y - (s.vy >> 7), x, y, 0, 3, ink())
+                kit.dot(mut pic, x - 1, y - 1, kit.tone(kit.BLUE, 6))
+            }
+        }
+        for s in g.strokes {
+            if s.left > 0 {
+                let x: i32 = 18 + (s.x >> 7)
+                let y: i32 = 46 + (s.y >> 7)
+                let c: u8 = match s.colour {
+                    TEACHER => kit.tone(kit.RED, 5)
+                    MARKER => kit.tone(kit.GOLD, 5)
+                    CRUMB => kit.tone(kit.PINK, 5)
+                    _ => ink()
+                }
+                kit.rod(mut pic, x, y, x + (s.vx >> 6), y + (s.vy >> 6), 1, 0, c)
+                if s.left > 14 && s.colour == INK { kit.disc(mut pic, x + (s.vx >> 5), y + (s.vy >> 5), 1, c) }
+            }
+        }
+        if g.pal.left > 0 { twice_dart(mut pic, 18 + (g.pal.at.x >> 7), 46 + (g.pal.at.y >> 7), g.pal.at.angle, 17, kit.SAND, 0) }
     }
+    if is_all {
+        paint_hero(mut pic, g, time, is_calm)
+    } else if g.gone == 0 && hx >= LEFT && hx < RIGHT && hy >= TOP && hy < FOOT {
+        dart_of_paper(mut pic, hx, hy, g.plane.angle, 20, kit.SEA, kit.clamp(g.plane.turning / 4, -4, 4))
+    }
+}
+
+/// A plane and its shadow, also at the other edge of the page.
+@inline(never)
+fn twice_dart(mut pic: [u8], x: i32, y: i32, angle: i32, size: i32, hue: i32, bank: i32) {
+    let px: i32 = if x < 184 { x + PAGE_W } else { x - PAGE_W }
+    let py: i32 = if y < 158 { y + PAGE_H } else { y - PAGE_H }
+    for k in 0i32..4 {
+        let ax: i32 = if k & 1 == 0 { x } else { px }
+        let ay: i32 = if k < 2 { y } else { py }
+        if ax > LEFT - 24 && ax < RIGHT + 24 && ay > TOP - 24 && ay < FOOT + 24 {
+            shaded_dart(mut pic, ax, ay, angle, size, bank)
+            dart_of_paper(mut pic, ax, ay, angle, size, hue, bank)
+            if hue == kit.SEA {
+                // Faiz sits in the fold.
+                kit.disc(mut pic, ax, ay, 4, kit.tone(kit.NIGHT, 0))
+                kit.disc(mut pic, ax, ay, 3, kit.tone(kit.SKIN, 4))
+                kit.disc(mut pic, ax - kit.cos(angle) / 128, ay - kit.sin(angle) / 128, 2, kit.tone(kit.NIGHT, 1))
+            } else {
+                // The old tick is still on its wing.
+                tick(mut pic, ax - 5, ay, 9, 99, 1)
+            }
+        }
+    }
+}
+
+fn paint_hero(mut pic: [u8], g: Game, time: i32, is_calm: bool) {
+    let x: i32 = 18 + (g.plane.x >> 7)
+    let y: i32 = 46 + (g.plane.y >> 7)
+    if g.gone > 0 || g.dying > 0 {
+        let t: i32 = if g.dying > 0 { g.dying } else { g.gone }
+        if t < CRUMPLED {
+            // A ball of paper that hops twice.
+            let up: i32 = kit.abs(kit.sin(t * 5)) * (CRUMPLED - t) / 420
+            kit.shadow(mut pic, x + 4, y + 9, 9, 3)
+            kit.disc(mut pic, x, y - up, 10, kit.tone(kit.NIGHT, 0))
+            kit.ball(mut pic, x, y - up, 9, kit.SEA, 5)
+            kit.line(mut pic, x - 6, y - 2 - up, x + 1, y + 3 - up, kit.tone(kit.SEA, 2))
+            kit.line(mut pic, x + 1, y + 3 - up, x + 6, y - 4 - up, kit.tone(kit.SEA, 2))
+            kit.line(mut pic, x - 2, y - 7 - up, x + 1, y + 3 - up, kit.tone(kit.SEA, 3))
+        } else {
+            if g.dying == 0 { twice_dart(mut pic, x, y, 192, 4 + (t - CRUMPLED) * 15 / UNFOLDS, kit.SEA, 0) }
+        }
+        return
+    }
+    // A ring of dashes as long as nothing can hurt it.
+    if g.safe > 0 && g.head.time > 60 {
+        for i in 0i32..12 {
+            let a: i32 = i * 256 / 12 + (if is_calm { 0 } else { time })
+            if g.safe > 40 || i & 1 == 0 { kit.disc(mut pic, x + kit.cos(a) * 25 / 256, y + kit.sin(a) * 25 / 256, 1, kit.tone(kit.SEA, 5)) }
+        }
+    }
+    twice_dart(mut pic, x, y, g.plane.angle, 20, kit.SEA, kit.clamp(g.plane.turning / 4, -4, 4))
+}
+
+/// A ring drawn by hand: sixteen corners that are never quite round. `wild` is how far they stray.
+@overflow(wrap)
+@inline(never)
+fn blob(mut pic: [u8], x: i32, y: i32, r: i32, wild: i32, seed: i32, c: u8) {
+    let at: [i32; 32] = [0; 32]
+    for i in 0i32..16 {
+        let d: i32 = r + (if wild > 0 { (kit.hash(seed * 17 + i) % (wild * 2 + 1).to_u32()).to_i32() - wild } else { 0 })
+        at[(i * 2).to_u64()] = x + kit.cos(i * 16) * d / 250
+        at[(i * 2 + 1).to_u64()] = y + kit.sin(i * 16) * d / 250
+    }
+    kit.shape_of(mut pic, at[0..32], c)
+}
+
+/// A number with a ring around it, two thin legs, and no patience. Every one is drawn in its own way: fat, thin or shaky.
+@overflow(wrap)
+@inline(never)
+fn number(mut pic: [u8], t: Thing, x: i32, y0: i32, r0: i32, beat: i32, time: i32, to_x: i32, to_y: i32) {
+    let y: i32 = y0
+    let r: i32 = r0
+    if t.born > 0 {
+        // Still a word on the paper. It trembles more and more, and then the ring closes.
+        let c: u8 = kit.tone(kit.NIGHT, if t.born > 50 { 5 } else { 3 })
+        let off: i32 = if t.born < 60 { (time / 3 & 1) * 2 - 1 } else { 0 }
+        kit.count(mut pic, x + off, y - 7, t.n, 0, c)
+        let part: i32 = kit.clamp((TREMBLES - t.born) * 256 / 80, 0, 256)
+        for i in 0i32..40 {
+            let a: i32 = i * 256 / 40
+            if a < part { kit.fill(mut pic, x + kit.cos(a - 64) * r / 256, y + kit.sin(a - 64) * r / 256, 2, 2, c) }
+        }
+        return
+    }
+    let is_minus: bool = t.face == NEGATIVE
+    if t.shake > 0 { r += t.shake & 3 }
+    hatched_disc(mut pic, x + 5, y + 7, r, kit.tone(kit.SAND, 3))
+    // The legs kick.
+    if t.arm == 0 {
+        let kick: i32 = kit.sin(time * 6 + t.n * 40) * 5 / 256
+        kit.rod(mut pic, x - 6, y + r - 2, x - 8 + kick, y + r + 6, 1, 1, ink())
+        kit.rod(mut pic, x + 6, y + r - 2, x + 8 + kick, y + r + 6, 1, 1, ink())
+        kit.fill(mut pic, x - 11 + kick, y + r + 5, 4, 3, ink())
+        kit.fill(mut pic, x + 7 + kick, y + r + 5, 4, 3, ink())
+    }
+    let kind: i32 = (t.n * 7 + t.n / 5) & 3
+    let thick: i32 = [4i32, 2, 3, 2][kind.to_u64()]
+    let wild: i32 = [0i32, 0, 1, 2][kind.to_u64()]
+    let seed: i32 = t.n * 5 + (beat & 1)
+    let body: u8 = if is_minus { kit.tone(kit.NIGHT, 2) } else { if t.left > 0 { kit.tone(kit.RED, 7) } else { 'W' } }
+    if t.face == DOUBLE {
+        blob(mut pic, x, y, r + 5, 1, seed, ink())
+        blob(mut pic, x, y, r + 3, 0, 0, kit.tone(kit.BLUE, 6))
+    }
+    blob(mut pic, x, y, r, wild, seed, ink())
+    blob(mut pic, x, y, r - thick, wild, seed, kit.tone(kit.BLUE, if is_minus { 3 } else { 6 }))
+    kit.disc(mut pic, x - 1, y - 1, r - thick - 2, body)
+    // A thin one is sketched twice.
+    if kind == 1 {
+        for i in 0i32..11 {
+            let a: i32 = 90 + i * 9 + beat * 3
+            kit.dot(mut pic, x + kit.cos(a) * (r + 2) / 256, y + kit.sin(a) * (r + 2) / 256, ink())
+        }
+    }
+    // Two eyes that look for the plane, and brows when it is cross.
+    let c: u8 = if is_minus { 'W' } else { ink() }
+    if r > 15 {
+        let ex: i32 = kit.clamp(to_x / 30, -1, 1)
+        let ey: i32 = kit.clamp(to_y / 30, 0, 1)
+        for side in 0i32..2 {
+            let at: i32 = x - 6 + side * 8
+            let ey0: i32 = y - r + 6
+            kit.fill(mut pic, at, ey0, 4, 5, ink())
+            kit.fill(mut pic, at + 1, ey0 + 1, 2, 3, 'W')
+            kit.fill(mut pic, at + 1 + ex, ey0 + 1 + ey, 2, 2, ink())
+            if t.shake > 0 || t.left > 0 || kind == 3 { kit.line(mut pic, at, ey0 - 3 + side * 2, at + 4, ey0 - 1 - side * 2, c) }
+        }
+    }
+    kit.count(mut pic, x + (if is_minus { -1 } else { 0 }), y - 5, if is_minus { -t.n } else { t.n }, 0, c)
+    if t.left > 0 {
+        // The fuse gets shorter, and its end burns.
+        let long: i32 = 5 + kit.min(t.left / 70, 16)
+        kit.rod(mut pic, x + r / 2, y - r + 3, x + r / 2 + long, y - r - long / 2, 1, 1, kit.tone(kit.WOOD, 2))
+        kit.disc(mut pic, x + r / 2 + long, y - r - long / 2, 3 + (time / 4 & 1), kit.tone(kit.RED, 5))
+        kit.disc(mut pic, x + r / 2 + long, y - r - long / 2, 2, kit.tone(kit.GOLD, 7))
+    }
+}
+
+/// A prime: a star that turns slowly. Before it fades it blinks.
+@overflow(wrap)
+@inline(never)
+fn star(mut pic: [u8], t: Thing, x: i32, y: i32, r0: i32, time: i32, what: i32) {
+    if t.left < FADES && t.left / 8 & 1 == 1 { return }
+    let r: i32 = r0 + 2 + (if t.shake > 0 { 3 } else { 0 }) + (if t.age < 10 { (10 - t.age) / 2 } else { 0 })
+    let turn: i32 = kit.sin(time * 2 + t.n * 30) * 10 / 256
+    if what == 1 {
+        kit.count(mut pic, x, y - 7, t.n, 0, kit.tone(kit.WOOD, 0))
+        return
+    }
+    for pass in 0i32..3 {
+        let far: i32 = if pass == 0 { r + 3 } else { if pass == 1 { r } else { r - 3 } }
+        let at: [i32; 32] = [0; 32]
+        for i in 0i32..16 {
+            let a: i32 = i * 16 + turn - 64
+            let d: i32 = if i & 1 == 0 { far } else { far * 74 / 100 }
+            at[(i * 2).to_u64()] = x + kit.cos(a) * d / 256
+            at[(i * 2 + 1).to_u64()] = y + kit.sin(a) * d / 256
+        }
+        if pass == 0 { hatched_disc(mut pic, x + 5, y + 7, r - 2, kit.tone(kit.SAND, 3)) }
+        kit.shape_of(mut pic, at[0..32], if pass == 0 { ink() } else { kit.tone(kit.GOLD, if pass == 1 { 4 } else { 6 }) })
+    }
+    // The light of the window on its upper side.
+    for i in 0i32..9 {
+        let a: i32 = 134 + i * 8
+        kit.fill(mut pic, x + kit.cos(a) * (r - 6) / 256, y + kit.sin(a) * (r - 6) / 256, 2, 2, kit.tone(kit.GOLD, 7))
+    }
+    // A proud one gleams: a spark walks around its points.
+    let a: i32 = time * 2 + t.n * 50
+    let gx: i32 = x + kit.cos(a) * (r - 1) / 256
+    let gy: i32 = y + kit.sin(a) * (r - 1) / 256
+    let long: i32 = 2 + kit.abs(kit.sin(time * 5 + t.n * 9)) / 80
+    kit.rod(mut pic, gx - long, gy, gx + long, gy, 0, 0, 'W')
+    kit.rod(mut pic, gx, gy - long, gx, gy + long, 0, 0, 'W')
+    kit.disc(mut pic, gx, gy, 1, 'W')
+}
+
+/// 97: twice as heavy as the others, with a ring like iron. Around it one sees how often one has flown around.
+@overflow(wrap)
+fn great(mut pic: [u8], g: Game, is_way: bool, is_all: bool) {
+    let gr: Great = g.great
+    let x: i32 = 18 + (gr.x >> 7)
+    let y: i32 = 46 + (gr.y >> 7)
+    let r: i32 = GREAT_R * 2
+    let part: i32 = if gr.state == IS_WRITTEN { kit.min(gr.time * 256 / 130, 256) } else { 256 }
+    for k in 0i32..4 {
+        let px: i32 = x + (if k & 1 == 0 { 0 } else { if x < 184 { PAGE_W } else { -PAGE_W } })
+        let py: i32 = y + (if k < 2 { 0 } else { if y < 158 { PAGE_H } else { -PAGE_H } })
+        if px < LEFT - 56 || px > RIGHT + 56 || py < TOP - 56 || py > FOOT + 56 { continue }
+        if !is_all && (px < LEFT || px >= RIGHT || py < TOP || py >= FOOT) { continue }
+        // The way around it, in red, as far as it is done. It lies on the paper, below everything.
+        for i in 0i32..(if is_way { 32 } else { 0 }) {
+            let a: i32 = i * 8
+            let done: i32 = kit.abs(gr.around)
+            let is_done: bool = a < done % 256 || done >= AROUND
+            kit.disc(mut pic, px + kit.cos(a) * 52 / 256, py + kit.sin(a) * 52 / 256, if is_done { 2 } else { 1 }, kit.tone(kit.RED, if is_done { 5 } else { 6 }))
+        }
+        if is_way { continue }
+        if part == 256 {
+            let shake: i32 = if gr.shake > 0 { (gr.shake & 1) * 2 - 1 } else { 0 }
+            hatched_disc(mut pic, px + 6, py + 9, r, kit.tone(kit.SAND, 3))
+            kit.disc(mut pic, px + shake, py, r + 1, kit.tone(kit.NIGHT, 0))
+            kit.ball(mut pic, px + shake, py, r, kit.NIGHT, 4)
+            kit.disc(mut pic, px + shake, py, r - 5, kit.tone(kit.NIGHT, 0))
+            kit.disc(mut pic, px + shake - 1, py - 1, r - 6, kit.tone(kit.GOLD, 6))
+            for i in 0i32..8 { kit.disc(mut pic, px + shake + kit.cos(i * 32 + 16) * (r - 2) / 256, py + kit.sin(i * 32 + 16) * (r - 2) / 256, 1, kit.tone(kit.NIGHT, 6)) }
+        }
+        kit.text_edged_mid(mut pic, px, py - 8, "97", kit.tone(kit.NIGHT, if part < 256 { 5 } else { 1 }), kit.tone(if part < 256 { kit.SAND } else { kit.GOLD }, 6))
+        // One tick for every time around.
+        for i in 0..kit.abs(gr.around) / 256 { tick(mut pic, px - 12 + i * 12, py + 13, 7, 99, 1) }
+    }
+}
+
+fn underline(mut pic: [u8], g: Game) {
+    let t: Thing = g.things[g.pen.marked.to_u64()]
+    if t.kind != NUMBER { return }
+    let r: i32 = size_of_thing(t) * 2
+    let x: i32 = 18 + (t.x >> 7) - 20
+    let y: i32 = 46 + (t.y >> 7) + r + 8
+    let long: i32 = g.pen.under * 2
+    for i in 0i32..2 { kit.rod(mut pic, x + i * 3, y + i * 5 + 2, x + i * 3 + long, y + i * 5, 1, 1, kit.tone(kit.RED, 5)) }
+}
+
+/// A line of red ink, thicker where the pen has stopped.
+fn red_line(mut pic: [u8], l: Line) {
+    let x: i32 = 18 + l.x * 2
+    let y: i32 = 46 + l.y * 2
+    let to_x: i32 = x + l.dx * l.drawn / 128
+    let to_y: i32 = y + l.dy * l.drawn / 128
+    let c: u8 = kit.tone(kit.RED, if l.left < 60 { 6 } else { 5 })
+    kit.rod(mut pic, x, y, to_x, to_y, if l.left < 30 { 0 } else { 2 }, 1, c)
+    // When it is done, it is an arrow.
+    if l.drawn >= l.long {
+        let a: i32 = kit.direction(l.dx, l.dy)
+        for side in 0i32..2 {
+            let b: i32 = a + 128 + side * 48 - 24
+            kit.rod(mut pic, to_x, to_y, to_x + kit.cos(b) * 13 / 256, to_y + kit.sin(b) * 13 / 256, 1, 1, c)
+        }
+    }
+}
+
+/// The red pen of Mrs Salvi in her hand, with its point at a place. Her arm comes in from the side of the picture.
+@inline(never)
+fn red_pen(mut pic: [u8], x: i32, y: i32, time: i32) {
+    let wag: i32 = kit.sin(time * 9) / 160
+    let hx: i32 = x + 30 + wag
+    let hy: i32 = y - 40
+    // The sleeve goes out of the picture at the upper right.
+    kit.rod(mut pic, hx + 18, hy - 13, hx + 330, hy - 190, 10, 22, kit.tone(kit.VIOLET, 1))
+    kit.rod(mut pic, hx + 18, hy - 14, hx + 330, hy - 193, 8, 19, kit.tone(kit.VIOLET, 4))
+    kit.rod(mut pic, hx + 22, hy - 21, hx + 330, hy - 206, 1, 4, kit.tone(kit.VIOLET, 6))
+    kit.rod(mut pic, x, y, x + 12 + wag, y - 16, 1, 6, 'k')
+    kit.rod(mut pic, x + 12 + wag, y - 16, x + 50 + wag, y - 66, 7, 7, 'k')
+    kit.limb(mut pic, x, y, x + 11 + wag, y - 15, 0, 4, kit.GOLD, 5)
+    kit.limb(mut pic, x + 12 + wag, y - 16, x + 50 + wag, y - 66, 5, 6, kit.RED, 4)
+    kit.hand(mut pic, hx + 2, hy - 1, 11, 106, kit.GRIP, salvi(), 1)
+}
+
+/// Where a number broke: ink has splashed, and it dries away.
+@overflow(wrap)
+fn splash(mut pic: [u8], x: i32, y: i32, r: i32, left: i32) {
+    let c: u8 = kit.tone(kit.BLUE, if left > 300 { 4 } else { 5 })
+    let out: i32 = kit.min(420 - left, 8)
+    if left > 150 { blob(mut pic, x, y, r * out / 18, 3, x / 8 + r, kit.tone(kit.BLUE, 6)) }
+    hatched_disc(mut pic, x, y, r * kit.min(left, 200) / 320, kit.tone(kit.BLUE, 5))
+    for i in 0i32..9 {
+        let h: i32 = (kit.hash(i * 13 + x / 40 + r) & 255).to_i32()
+        let a: i32 = i * 28 + h / 16
+        let d: i32 = (r / 2 + h % 14) * out / 8 + 3
+        let dx: i32 = kit.cos(a)
+        let dy: i32 = kit.sin(a)
+        if left > 390 || (left > 250 && i % 3 == 0) { kit.rod(mut pic, x + dx * d / 512, y + dy * d / 512, x + dx * d / 256, y + dy * d / 256, 0, 1, c) }
+        if left > 80 + h / 2 { kit.disc(mut pic, x + dx * (d + 3) / 256, y + dy * (d + 3) / 256, 1 + (h & 1), c) }
+    }
+}
+
+/// The way the plane has come, dotted in pencil.
+@overflow(wrap)
+fn trail(mut pic: [u8], g: Game) {
+    for k in 0i32..16 {
+        let i: u64 = ((g.trail_at + k) % 16).to_u64()
+        let j: u64 = ((g.trail_at + k + 1) % 16).to_u64()
+        if g.trail_x[i] < 0 { continue }
+        let x: i32 = 18 + (g.trail_x[i] >> 7)
+        let y: i32 = 46 + (g.trail_y[i] >> 7)
+        let c: u8 = kit.tone(kit.NIGHT, 6 - k / 6)
+        let size: i32 = if k > 8 { 3 } else { 2 }
+        kit.fill(mut pic, x - 1, y - 1, size, size, c)
+        if k < 15 && g.trail_x[j] >= 0 {
+            let mx: i32 = (x + 18 + (g.trail_x[j] >> 7)) / 2
+            let my: i32 = (y + 46 + (g.trail_y[j] >> 7)) / 2
+            if kit.abs(mx - x) + kit.abs(my - y) < 30 { kit.fill(mut pic, mx - 1, my - 1, 2, 2, c) }
+        }
+    }
+}
+
+/// The shadow of the window frame lies on the page and creeps on as the lesson goes by.
+@overflow(wrap)
+fn window_light(mut pic: [u8], clock: i32) {
+    let paper: u8 = kit.tone(kit.SAND, 7)
+    let shade: u8 = kit.tone(kit.SAND, 6)
+    let slant: i32 = kit.max(200 - clock / 200, 60)
+    let from: i32 = 40 + kit.min(clock / 120, 130)
+    for y in 0..PAGE_H {
+        let row: i32 = TOP + y
+        let at: i32 = from + y * slant / 256
+        for bar in 0i32..3 {
+            // Two uprights and the wide frame at the side.
+            let x0: i32 = at + [0i32, 78, 156][bar.to_u64()]
+            let wide: i32 = if bar == 2 { 200 } else { 10 }
+            for x in kit.max(x0, LEFT)..kit.min(x0 + wide, RIGHT) {
+                let i: u64 = (row * 384 + x).to_u64()
+                let is_soft: bool = x - x0 < 3 || x0 + wide - x <= 3
+                if pic[i] == paper && (!is_soft || (x + row) & 1 == 0) { pic[i] = shade }
+            }
+        }
+        // The bar across.
+        let cross: i32 = y - 70 - (from - 40) / 3
+        if cross >= -10 && cross < 0 {
+            for x in kit.max(at - 90, LEFT)..kit.min(at + 156, RIGHT) {
+                let i: u64 = (row * 384 + x).to_u64()
+                if pic[i] == paper && ((cross > -8 && cross < -3) || (x + row) & 1 == 0) { pic[i] = shade }
+            }
+        }
+    }
+}
+
+/// The page is ticked, folds itself into a plane, and flies out of the window.
+@overflow(wrap)
+fn farewell(mut pic: [u8], t: i32, is_calm: bool) {
+    let fold: i32 = kit.clamp((t - 62) * 256 / 28, 0, 256)
+    let away: i32 = if is_calm { 0 } else { kit.clamp((t - 90) * 256 / 36, 0, 256) }
+    if fold == 0 {
+        tick(mut pic, 110, 150, 130, t - 40, 6)
+        return
+    }
+    // Up and over to the window at the top left.
+    let cx: i32 = 184 - 148 * away / 256
+    let cy: i32 = 158 - 140 * away / 256 - kit.sin(away / 2) * 40 / 256
+    let size: i32 = 110 - 96 * away / 256
+    let to: [i32; 8] = dart(cx, cy, 150 - away / 10, size)
+    let flat: [i32; 8] = [LEFT, TOP, RIGHT, TOP, RIGHT, FOOT, LEFT, FOOT]
+    let at: [i32; 8] = [0; 8]
+    for i in 0..8 { at[i] = flat[i] + (to[i] - flat[i]) * fold / 256 }
+    let low: [i32; 8] = [0; 8]
+    for i in 0..8 { low[i] = at[i] + (10 + away / 8) * fold / 256 }
+    kit.shape_of(mut pic, low[0..8], kit.tone(kit.SAND, 4))
+    kit.shape_of(mut pic, [at[0], at[1], at[2], at[3], at[4], at[5]], 'W')
+    kit.shape_of(mut pic, [at[0], at[1], at[4], at[5], at[6], at[7]], kit.tone(kit.SAND, 6))
+    for k in 1i32..7 {
+        kit.line(mut pic, at[0] + (at[6] - at[0]) * k / 7, at[1] + (at[7] - at[1]) * k / 7, at[2] + (at[4] - at[2]) * k / 7, at[3] + (at[5] - at[3]) * k / 7, kit.tone(kit.BLUE, 6))
+    }
+    for i in 0..4 {
+        let j: u64 = (i + 1) % 4
+        kit.rod(mut pic, at[i * 2], at[i * 2 + 1], at[j * 2], at[j * 2 + 1], 1, 1, kit.tone(kit.NIGHT, 1))
+    }
+    kit.rod(mut pic, at[0], at[1], at[4], at[5], 1, 1, kit.tone(kit.NIGHT, 3))
+    // Her tick goes with it.
+    let big: i32 = kit.max(130 - fold * 84 / 256 - away * 40 / 256, 7)
+    tick(mut pic, cx - big / 2 + 8, cy - big / 8, big, 99, kit.max(big / 24, 1))
+}
+
+/// The legs of a compass: the needle stands in the middle, and the other one carries the number.
+fn compass(mut pic: [u8], mx: i32, my: i32, x: i32, y: i32) {
+    let top_x: i32 = (mx + x) / 2
+    let top_y: i32 = kit.min(my, y) - 34
+    for i in 0i32..24 {
+        let a: i32 = i * 256 / 24
+        let r: i32 = kit.length(x - mx, y - my)
+        kit.dot(mut pic, mx + kit.cos(a) * r / 256, my + kit.sin(a) * r / 256, kit.tone(kit.NIGHT, 4))
+    }
+    kit.rod(mut pic, mx + 6, my + 6, top_x + 16, top_y + 34, 1, 2, kit.tone(kit.SAND, 4))
+    kit.rod(mut pic, mx, my, top_x, top_y, 1, 4, 'k')
+    kit.rod(mut pic, x, y, top_x, top_y, 1, 4, 'k')
+    kit.limb(mut pic, mx, my, top_x, top_y, 0, 3, kit.NIGHT, 5)
+    kit.limb(mut pic, x, y, top_x, top_y, 0, 3, kit.NIGHT, 6)
+    kit.disc(mut pic, top_x, top_y, 6, 'k')
+    kit.ball(mut pic, top_x, top_y, 5, kit.GOLD, 5)
+}
+
+@overflow(wrap)
+fn blot(mut pic: [u8], b: Blot, beat: i32) {
+    let x: i32 = 18 + (b.x >> 7)
+    let y: i32 = 46 + (b.y >> 7)
+    let r: i32 = (b.r >> 7) - 2
+    for i in 0i32..9 {
+        let a: i32 = i * 28 + 5
+        let d: i32 = r * (92 + (kit.hash(i * 7) % 26).to_i32()) / 100
+        kit.rod(mut pic, x, y, x + kit.cos(a) * d / 256, y + kit.sin(a) * d / 256, r / 2, 3 + (i & 1), ink())
+        kit.disc(mut pic, x + kit.cos(a + 9) * (r + 7) / 256, y + kit.sin(a + 9) * (r + 7) / 256, 1 + (i + beat / 3 & 1), ink())
+    }
+    kit.disc(mut pic, x, y, r * 86 / 100, kit.tone(kit.BLUE, if b.hit > 6 { 4 } else { 1 }))
+    kit.egg(mut pic, x - r / 3, y - r / 3, kit.max(r / 4, 2), kit.max(r / 6, 1), kit.BLUE, 5)
+}
+
+@overflow(wrap)
+fn ruler(mut pic: [u8], angle: i32) {
+    let c: i32 = kit.cos(angle)
+    let s: i32 = kit.sin(angle)
+    let x: i32 = 184
+    let y: i32 = 158
+    let x0: i32 = x + c * RULER_HOLE * 2 / 256
+    let y0: i32 = y + s * RULER_HOLE * 2 / 256
+    let x1: i32 = x + c * RULER_LONG * 2 / 256
+    let y1: i32 = y + s * RULER_LONG * 2 / 256
+    kit.rod(mut pic, x0 + 6, y0 + 9, x1 + 6, y1 + 9, 9, 9, kit.tone(kit.SAND, 4))
+    kit.rod(mut pic, x, y, x1, y1, 10, 10, 'k')
+    kit.rod(mut pic, x, y, x1, y1, 9, 9, kit.tone(kit.GOLD, 5))
+    kit.rod(mut pic, x - s * 4 / 256, y + c * 4 / 256, x1 - s * 4 / 256, y1 + c * 4 / 256, 3, 3, kit.tone(kit.GOLD, 6))
+    for i in 0i32..13 {
+        let d: i32 = 10 + i * 7
+        let l: i32 = if i % 5 == 0 { 9 } else { 5 }
+        kit.line(mut pic, x + (c * d + s * 9) / 256, y + (s * d - c * 9) / 256, x + (c * d + s * (9 - l)) / 256, y + (s * d - c * (9 - l)) / 256, kit.tone(kit.WOOD, 1))
+    }
+    kit.disc(mut pic, x, y, 4, 'k')
+    kit.ball(mut pic, x, y, 3, kit.NIGHT, 6)
+}
+
+fn eraser(mut pic: [u8], e: Eraser) {
+    let hop: i32 = if e.busy & 2 == 2 { 2 } else { 0 }
+    for k in 0i32..2 {
+        let x: i32 = 18 + (e.x >> 7) - k * (if e.x > WIDTH / 2 { PAGE_W } else { -PAGE_W })
+        let y: i32 = 46 + (e.y >> 7) + hop
+        if x < LEFT - 30 || x > RIGHT + 30 { continue }
+        kit.shadow(mut pic, x + 5, y + 14, 26, 7)
+        kit.shape_of(mut pic, [x - 27, y - 10, x + 20, y - 15, x + 27, y - 8, x + 27, y + 9, x - 20, y + 15, x - 27, y + 8], 'k')
+        kit.shape_of(mut pic, [x - 25, y - 9, x + 19, y - 13, x + 25, y - 7, x - 19, y - 2], kit.tone(kit.PINK, 6))
+        kit.shape_of(mut pic, [x - 19, y - 1, x + 25, y - 6, x + 25, y + 8, x - 19, y + 13], kit.tone(kit.PINK, 5))
+        kit.shape_of(mut pic, [x - 25, y - 7, x - 20, y - 1, x - 20, y + 12, x - 25, y + 7], kit.tone(kit.PINK, 3))
+        kit.shape_of(mut pic, [x - 4, y - 3, x + 25, y - 6, x + 25, y + 8, x - 4, y + 11], kit.tone(kit.SEA, 5))
+        kit.shape_of(mut pic, [x - 10, y - 10, x + 19, y - 13, x + 25, y - 7, x - 4, y - 4], kit.tone(kit.SEA, 6))
+    }
+}
+
+/// Pi wobbles by, pink and very pleased with itself.
+fn pi(mut pic: [u8], g: Game, time: i32) {
+    let x: i32 = 18 + (g.pi_x >> 7)
+    let y: i32 = 46 + (pi_height(g) >> 7)
+    hatched_disc(mut pic, x + 5, y + 8, 18, kit.tone(kit.SAND, 3))
+    kit.disc(mut pic, x, y, 20, kit.tone(kit.NIGHT, 0))
+    kit.ball(mut pic, x, y, 18, kit.PINK, 5)
+    kit.disc(mut pic, x, y, 13, kit.tone(kit.PINK, 7))
+    let c: u8 = kit.tone(kit.VIOLET, 1)
+    let sway: i32 = kit.sin(time * 5) / 200
+    kit.rod(mut pic, x - 10, y - 6, x + 10, y - 7, 1, 1, c)
+    kit.rod(mut pic, x - 4, y - 6, x - 7 + sway, y + 8, 1, 1, c)
+    kit.rod(mut pic, x + 4, y - 6, x + 7 + sway, y + 8, 1, 1, c)
+}
+
+/// The lid of the desk swings up, and one reads what stands below it.
+fn lid(mut pic: [u8], t: i32, is_calm: bool) {
+    let open: i32 = if is_calm { 256 } else { kit.min(kit.min(t * t, 256), (LID_OPEN - t) * 20) }
+    let foot: i32 = TOP + (288 - TOP) * open / 256
+    kit.fill(mut pic, 0, TOP, 384, foot - TOP, kit.tone(kit.WOOD, 1))
+    if foot < 280 {
+        kit.fill(mut pic, 0, foot - 14, 384, 14, kit.tone(kit.WOOD, 4))
+        kit.fill(mut pic, 0, foot - 14, 384, 2, kit.tone(kit.WOOD, 6))
+        kit.fill(mut pic, 0, foot, 384, 6, 'k')
+        return
+    }
+    under_the_lid(mut pic, TOP, t, is_calm)
+}
+
+/// The wood below the lid from the row `y` on. Everything here was scratched in with the point of a compass.
+fn under_the_lid(mut pic: [u8], y: i32, t: i32, is_calm: bool) {
+    wood(mut pic, 0, y, 384, 288 - y, 3)
+    for k in 0i32..3 { kit.fill(mut pic, 0, y + 24 + k * 98, 384, 2, kit.tone(kit.WOOD, 0)) }
+    knot(mut pic, 44, y + 112)
+    knot(mut pic, 332, y + 208)
+    deep_plane(mut pic, 56, y + 26, 236, 30)
+    deep_plane(mut pic, 362, y + 138, 214, 46)
+    deep_plane(mut pic, 62, y + 190, 228, 42)
+    deep_plane(mut pic, 340, y + 26, 200, 26)
+    carved(mut pic, 192, y + 56, "97 IS MINE")
+    kit.text_mid(mut pic, 193, y + 112, "S.S. 1984", kit.tone(kit.WOOD, 7))
+    kit.text_mid(mut pic, 192, y + 111, "S.S. 1984", kit.tone(kit.WOOD, 0))
+    sun_shaft(mut pic, y, t)
+    // His plane lies under the letters, and hers comes to rest beside it.
+    let in_: i32 = if is_calm { 0 } else { kit.max(130 - t, 0) }
+    kit.shadow(mut pic, 154, y + 184, 40, 9)
+    dart_of_paper(mut pic, 152, y + 170, 204, 38, kit.SEA, 0)
+    if t > 80 || is_calm {
+        kit.shadow(mut pic, 242 + in_ * 5, y + 184, 40, 9)
+        dart_of_paper(mut pic, 240 + in_ * 5, y + 170 - in_ / 3, 204 - in_ / 2, 38, kit.SAND, 0)
+    }
+}
+
+fn knot(mut pic: [u8], x: i32, y: i32) {
+    for i in 0i32..5 { kit.egg(mut pic, x, y, 18 - i * 3, 8 - i * 3 / 2, kit.WOOD, 1 + (i & 1) * 2) }
+}
+
+/// Light from the window falls across the wood, and dust turns in it.
+@overflow(wrap)
+fn sun_shaft(mut pic: [u8], y: i32, t: i32) {
+    for row in y..288 {
+        let from: i32 = 40 + (row - y) / 2
+        for col in from..kit.min(from + 190, 384) {
+            let at: u64 = (row * 384 + col).to_u64()
+            let edge: i32 = kit.min(col - from, from + 189 - col)
+            if edge > 16 || (col + row) & 1 == 0 { pic[at] = kit.lighter(pic[at]) }
+        }
+    }
+    for i in 0i32..34 {
+        let h: i32 = (kit.hash(i * 3 + 1) & 8191).to_i32()
+        let row: i32 = y + kit.around(h % 240 - t / 5, 288 - y)
+        let col: i32 = 50 + h / 45 + (row - y) / 2 + kit.sin(t + i * 40) * 6 / 256
+        kit.fill(mut pic, col, row, 1 + (i % 3) / 2, 1 + (i % 5) / 4, kit.tone(kit.GOLD, 7))
+    }
+}
+
+/// Big letters cut into wood: light at the lower lip, dark in the cut.
+fn carved(mut pic: [u8], x: i32, y: i32, words: str) {
+    kit.title_mid(mut pic, x + 3, y + 3, words, kit.tone(kit.WOOD, 7), kit.tone(kit.WOOD, 7))
+    kit.title_mid(mut pic, x - 1, y - 1, words, kit.tone(kit.WOOD, 1), kit.tone(kit.WOOD, 1))
+    kit.title_mid(mut pic, x, y, words, kit.tone(kit.WOOD, 0), 'k')
 }

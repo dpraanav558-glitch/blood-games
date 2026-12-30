@@ -1,35 +1,63 @@
 // The picture and everything that paints on it.
 //
-// A picture is 192 by 144 dots with one letter for each dot, row after row. arcade/colours.json says which colour a
-// letter is. Whatever would stick out of the picture is left out, so a game may paint anywhere.
+// A picture is 384 by 288 dots with one byte for each dot, row after row. colours.json says which colour a byte is: the
+// letters are 52 of them, and tones.blood has 96 more. Whatever would stick out of the picture is left out, so a game may
+// paint anywhere.
+//
+// The rules of a game work on a grid of 192 by 144, which is WIDE and HIGH. The picture has two dots for each step of that
+// grid, so a place in the rules times two is its place in the picture. Every function here asks the picture how big it is.
+// That is why a picture of the old size, 192 by 144, works with all of them as well: see `grow` in fine.blood.
 
 namespace kit
 
+/// The grid of the rules. The pointer comes in these steps too.
 pub const WIDE: i32 = 192
 pub const HIGH: i32 = 144
+
+/// The picture.
+pub const DOTS_WIDE: i32 = 384
+pub const DOTS_HIGH: i32 = 288
+/// How many bytes a picture of the old size has.
+pub const OLD_SIZE: u64 = 27648
+
+/// How wide and how high a picture is.
+pub fn wide_of(pic: [u8]) -> i32 { if pic.len() > OLD_SIZE { DOTS_WIDE } else { WIDE } }
+
+pub fn high_of(pic: [u8]) -> i32 { if pic.len() > OLD_SIZE { DOTS_HIGH } else { HIGH } }
 
 /// Paints everything in one colour. A game that covers the whole picture anyway can leave it out.
 pub fn clear(mut pic: [u8], c: u8) { for p in mut pic { p = c } }
 
+@overflow(wrap)
 pub fn dot(mut pic: [u8], x: i32, y: i32, c: u8) {
-    if x >= 0 && x < WIDE && y >= 0 && y < HIGH { pic[(y * WIDE + x).to_u64()] = c }
+    let pw: i32 = wide_of(pic)
+    let ph: i32 = high_of(pic)
+    if x >= 0 && x < pw && y >= 0 && y < ph { pic[(y * pw + x).to_u64()] = c }
 }
 
 /// The colour at a place. Outside of the picture it is 0.
 pub fn look(pic: [u8], x: i32, y: i32) -> u8 {
-    if x >= 0 && x < WIDE && y >= 0 && y < HIGH { pic[(y * WIDE + x).to_u64()] } else { 0 }
+    let pw: i32 = wide_of(pic)
+    let ph: i32 = high_of(pic)
+    if x >= 0 && x < pw && y >= 0 && y < ph { pic[(y * pw + x).to_u64()] } else { 0 }
 }
 
 /// A full box.
+@inline(never)
+@overflow(wrap)
 pub fn fill(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) {
+    let pw: i32 = wide_of(pic)
+    let ph: i32 = high_of(pic)
     let left: i32 = max(x, 0)
-    let right: i32 = min(x + w, WIDE)
-    for row in max(y, 0)..min(y + h, HIGH) {
-        for col in left..right { pic[(row * WIDE + col).to_u64()] = c }
+    let right: i32 = min(x + w, pw)
+    if right <= left { return }
+    for row in max(y, 0)..min(y + h, ph) {
+        clear(mut pic[(row * pw + left).to_u64()..(row * pw + right).to_u64()], c)
     }
 }
 
 /// A bar that shows how much there is: `part` of `whole` in the colour `c`, and the rest in `ground`.
+@inline(never)
 pub fn bar(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, part: i32, whole: i32, c: u8, ground: u8) {
     // Something that is not empty shows at least one dot.
     let long: i32 = if part < 1 { 0 } else { clamp(w * part / max(whole, 1), 1, w) }
@@ -38,6 +66,7 @@ pub fn bar(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, part: i32, whole: i32,
 }
 
 /// The four sides of a box.
+@inline(never)
 pub fn frame(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) {
     fill(mut pic, x, y, w, 1, c)
     fill(mut pic, x, y + h - 1, w, 1, c)
@@ -46,6 +75,7 @@ pub fn frame(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) {
 }
 
 /// A box with an edge and round corners: a card, a sign, a button.
+@inline(never)
 pub fn panel(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8, edge: u8) {
     fill(mut pic, x + 1, y + 1, w - 2, h - 2, c)
     fill(mut pic, x + 1, y, w - 2, 1, edge)
@@ -59,12 +89,16 @@ const EARLY: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 
 /// A box that goes over from one colour on top to another one below, for skies and for water. Several of them on top of
 /// each other make a sunset.
+@inline(never)
+@overflow(wrap)
 pub fn blend(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, above: u8, below: u8) {
-    for row in max(y, 0)..min(y + h, HIGH) {
+    let pw: i32 = wide_of(pic)
+    let ph: i32 = high_of(pic)
+    for row in max(y, 0)..min(y + h, ph) {
         let far: i32 = ((row - y) * 2 + 1) * 8 / max(h, 1)
-        for col in max(x, 0)..min(x + w, WIDE) {
+        for col in max(x, 0)..min(x + w, pw) {
             let early: i32 = EARLY[((row & 3) * 4 + (col & 3)).to_u64()].to_i32()
-            pic[(row * WIDE + col).to_u64()] = if early < far { below } else { above }
+            pic[(row * pw + col).to_u64()] = if early < far { below } else { above }
         }
     }
 }
@@ -78,6 +112,8 @@ pub fn mist(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) {
     }
 }
 
+@inline(never)
+@overflow(wrap)
 pub fn line(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
     let x: i32 = x0
     let y: i32 = y0
@@ -99,6 +135,7 @@ pub fn line(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
 }
 
 /// A full circle. `r` is its radius without the dot in the middle, so it is `2 * r + 1` dots wide.
+@inline(never)
 pub fn disc(mut pic: [u8], x: i32, y: i32, r: i32, c: u8) {
     for dy in -r..r + 1 {
         let half: i32 = root(r * r + r / 2 - dy * dy)
@@ -107,6 +144,7 @@ pub fn disc(mut pic: [u8], x: i32, y: i32, r: i32, c: u8) {
 }
 
 /// The edge of a circle.
+@inline(never)
 pub fn ring(mut pic: [u8], x: i32, y: i32, r: i32, c: u8) {
     for dy in -r..r + 1 {
         let half: i32 = root(r * r + r / 2 - dy * dy)
@@ -156,6 +194,8 @@ pub fn dyed(mut pic: [u8], x: i32, y: i32, art: str, way: i32, from: u8, to: u8)
     paint(mut pic, x, y, art, if way < 0 { -1 } else { 1 }, from, to)
 }
 
+@inline(never)
+@overflow(wrap)
 priv fn paint(mut pic: [u8], x: i32, y: i32, art: str, way: i32, from: u8, to: u8) {
     let start: i32 = if way < 0 { x + wide(art) - 1 } else { x }
     let col: i32 = start
@@ -174,18 +214,21 @@ priv fn paint(mut pic: [u8], x: i32, y: i32, art: str, way: i32, from: u8, to: u
 
 /// A small picture made to fit into a box of `w` by `h` dots, and made darker `dark` times: things that are far away, or
 /// that come nearer. All rows of `art` must be equally long.
+@overflow(wrap)
 pub fn fit(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, art: str, dark: i32) {
+    let pw: i32 = wide_of(pic)
+    let ph: i32 = high_of(pic)
     if w < 1 || h < 1 { return }
     let letters: [u8] = art
     let across: i32 = wide(art)
     let down: i32 = (letters.len().to_i32() + 1) / (across + 1)
-    for row in max(y, 0)..min(y + h, HIGH) {
+    for row in max(y, 0)..min(y + h, ph) {
         let from: i32 = (row - y) * down / h * (across + 1)
-        for col in max(x, 0)..min(x + w, WIDE) {
+        for col in max(x, 0)..min(x + w, pw) {
             let c: u8 = letters[(from + (col - x) * across / w).to_u64()]
             if c != '.' {
                 for _ in 0..dark { c = darker(c) }
-                pic[(row * WIDE + col).to_u64()] = c
+                pic[(row * pw + col).to_u64()] = c
             }
         }
     }
@@ -193,12 +236,14 @@ pub fn fit(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, art: str, dark: i32) {
 
 /// Moves the whole picture by a few dots, for something that shakes. Not when `Head.calm` is 1.
 pub fn shake(mut pic: [u8], dx: i32, dy: i32) {
-    for r in 0..HIGH {
-        let row: i32 = if dy > 0 { HIGH - 1 - r } else { r }
-        let from_row: i32 = clamp(row - dy, 0, HIGH - 1)
-        for k in 0..WIDE {
-            let col: i32 = if dx > 0 { WIDE - 1 - k } else { k }
-            pic[(row * WIDE + col).to_u64()] = pic[(from_row * WIDE + clamp(col - dx, 0, WIDE - 1)).to_u64()]
+    let pw: i32 = wide_of(pic)
+    let ph: i32 = high_of(pic)
+    for r in 0..ph {
+        let row: i32 = if dy > 0 { ph - 1 - r } else { r }
+        let from_row: i32 = clamp(row - dy, 0, ph - 1)
+        for k in 0..pw {
+            let col: i32 = if dx > 0 { pw - 1 - k } else { k }
+            pic[(row * pw + col).to_u64()] = pic[(from_row * pw + clamp(col - dx, 0, pw - 1)).to_u64()]
         }
     }
 }

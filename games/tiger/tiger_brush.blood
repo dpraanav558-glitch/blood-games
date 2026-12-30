@@ -1,0 +1,244 @@
+// Brushes that stay inside a frame: round shapes and round strokes with light from the upper left. The view through the
+// camera needs them, because nothing may stick out of it. All places are in 1/16 of a dot, so that a slow walk is smooth.
+
+namespace tiger
+
+/// The part of the picture that may be painted, in dots.
+@derive(Copy, Default)
+@repr(C)
+pub struct Lens {
+    left: i32
+    top: i32
+    right: i32
+    bottom: i32
+}
+
+/// The upper edge, also of a frame that slides out of the picture.
+fn Lens.first(l: Lens) -> i32 { kit.max(l.top, 0) }
+
+fn whole() -> Lens { Lens { left: 0, top: 0, right: kit.DOTS_WIDE, bottom: kit.DOTS_HIGH } }
+
+const SOON: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// Eight shades from dark to light. A flat colour has the same one eight times.
+@inline(never)
+fn flat(c: u8) -> [u8; 8] { [c; 8] }
+
+@inline(never)
+fn fur() -> [u8; 8] {
+    ['u', 'F', 'E', 'o', kit.tone(kit.GOLD, 4), kit.tone(kit.GOLD, 5), kit.tone(kit.GOLD, 6), kit.tone(kit.GOLD, 7)]
+}
+
+@inline(never)
+fn cream() -> [u8; 8] {
+    [kit.tone(kit.SAND, 1), kit.tone(kit.SAND, 2), kit.tone(kit.SAND, 3), kit.tone(kit.SAND, 4), kit.tone(kit.SAND, 5), kit.tone(kit.SAND, 6), kit.tone(kit.SAND, 7), kit.tone(kit.SAND, 7)]
+}
+
+@overflow(wrap)
+fn soon(x: i32, y: i32) -> i32 { SOON[((y & 3) * 4 + (x & 3)).to_u64()].to_i32() }
+
+/// One of eight shades, `v` in sixteenths of a shade.
+@overflow(wrap)
+fn pick(ramp: [u8; 8], v: i32, x: i32, y: i32) -> u8 { ramp[kit.clamp(v + soon(x, y) >> 4, 0, 7).to_u64()] }
+
+/// A row in one colour.
+@overflow(wrap)
+fn row_of(mut pic: [u8], lens: Lens, x0: i32, x1: i32, y: i32, c: u8) {
+    if y < lens.first() || y >= lens.bottom { return }
+    let from: i32 = kit.max(x0, lens.left)
+    let to: i32 = kit.min(x1, lens.right)
+    if to > from { kit.clear(mut pic[(y * 384 + from).to_u64()..(y * 384 + to).to_u64()], c) }
+}
+
+/// An egg with light on it. `mid` is its shade in sixteenths.
+@inline(never)
+@overflow(wrap)
+fn egg(mut pic: [u8], lens: Lens, cx: i32, cy: i32, rx: i32, ry: i32, ramp: [u8; 8], mid: i32) {
+    if rx < 8 || ry < 8 { return }
+    let is_flat: bool = ramp[0] == ramp[7]
+    for y in kit.max(cy - ry + 8 >> 4, lens.first())..kit.min((cy + ry + 8 >> 4) + 1, lens.bottom) {
+        let ey: i32 = y * 16 + 8 - cy
+        let high: i32 = ey * 256 / ry
+        if high > -256 && high < 256 {
+            let half: i32 = rx * kit.root(65536 - high * high) / 256
+            let from: i32 = cx - half + 8 >> 4
+            let to: i32 = cx + half + 8 >> 4
+            if is_flat { row_of(mut pic, lens, from, kit.max(to, from + 1), y, ramp[0]) } else {
+                let begin: i32 = kit.max(from, lens.left)
+                let step: i32 = 1048576 / rx
+                let side: i32 = (begin * 16 + 8 - cx) * (step >> 4)
+                let last: i32 = kit.min(to, lens.right)
+                if last > begin { round_row(mut pic[(y * 384 + begin).to_u64()..(y * 384 + last).to_u64()], ramp, mid, 14, 24, side, step, high * 256, 0, begin, y) }
+            }
+        }
+    }
+}
+
+/// The dots of one row of a round thing. `side` and `high` say how far a dot is from the middle, in 1/65536 of the radius,
+/// and change evenly along the row. Two dots share one light, and the pattern of `soon` keeps them soft.
+@overflow(wrap)
+priv fn round_row(mut row: [u8], ramp: [u8; 8], mid: i32, left: i32, up: i32, first: i32, step: i32, second: i32, rise: i32, x: i32, y: i32) {
+    let four: [i32; 4] = [soon(x, y), soon(x + 1, y), soon(x + 2, y), soon(x + 3, y)]
+    let side: i32 = first
+    let high: i32 = second
+    let v: i32 = 0
+    let i: i32 = 0
+    for p in mut row {
+        if i & 1 == 0 {
+            let s: i32 = side >> 8
+            let h: i32 = high >> 8
+            v = mid - (s * left + h * up >> 8) - ((s * s + h * h) * 12 >> 16)
+            side += step * 2
+            high += rise * 2
+        }
+        let w: i32 = v + four[(i & 3).to_u64()] >> 4
+        p = ramp[(if w < 0 { 0 } else { if w > 7 { 7 } else { w } }).to_u64()]
+        i += 1
+    }
+}
+
+/// A round stroke from one place to another that gets thinner or thicker. In a flat colour it is a stripe, a whisker, an
+/// edge.
+@inline(never)
+@overflow(wrap)
+fn stroke(mut pic: [u8], lens: Lens, x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, ramp: [u8; 8], mid: i32) {
+    let most: i32 = kit.max(kit.max(r0, r1), 8)
+    let dx: i32 = x1 - x0
+    let dy: i32 = y1 - y0
+    let all: i32 = kit.max((dx * dx + dy * dy) / 256, 1)
+    let beside: i32 = (most + 4) * (kit.root(dx * dx + dy * dy) + 1)
+    let is_flat: bool = ramp[0] == ramp[7]
+    if is_flat && r0 <= 22 && r1 <= 22 {
+        thin(mut pic, lens, x0, y0, dx, dy, r0, r1, ramp[0])
+        return
+    }
+    let turn: i64 = (16777216 / all).to_i64()
+    let inner: i32 = 131072 / kit.max(r0 + r1, 16)
+    let left: i32 = kit.max(kit.min(x0, x1) - most >> 4, lens.left)
+    let right: i32 = kit.min((kit.max(x0, x1) + most >> 4) + 1, lens.right)
+    for y in kit.max(kit.min(y0, y1) - most >> 4, lens.first())..kit.min((kit.max(y0, y1) + most >> 4) + 1, lens.bottom) {
+        let ey: i32 = y * 16 + 8 - y0
+        // Only the dots near the line between the two places.
+        let first: i32 = left
+        let last: i32 = right
+        if dy != 0 {
+            let a: i32 = (ey * dx - beside) / dy
+            let b: i32 = (ey * dx + beside) / dy
+            first = kit.max(first, (x0 + kit.min(a, b) >> 4) - 1)
+            last = kit.min(last, (x0 + kit.max(a, b) >> 4) + 2)
+        }
+        // The first and the last dot of this row that belong to it.
+        let from: i32 = first
+        while from < last && !is_within(from * 16 + 8 - x0, ey, dx, dy, turn, r0, r1) { from += 1 }
+        let to: i32 = last
+        while to > from && !is_within(to * 16 - 8 - x0, ey, dx, dy, turn, r0, r1) { to -= 1 }
+        if to <= from { continue }
+        if is_flat {
+            row_of(mut pic, lens, from, to, y, ramp[0])
+        } else {
+            // Between these two the light changes evenly.
+            let a: i32 = from * 16 + 8 - x0
+            let b: i32 = to * 16 - 8 - x0
+            let ta: i32 = kit.clamp((((a * dx + ey * dy).to_i64() * turn) >> 24).to_i32(), 0, 256)
+            let tb: i32 = kit.clamp((((b * dx + ey * dy).to_i64() * turn) >> 24).to_i32(), 0, 256)
+            let many: i32 = kit.max(to - from - 1, 1)
+            let sa: i32 = (a - (dx * ta >> 8)) * inner
+            let sb: i32 = (b - (dx * tb >> 8)) * inner
+            let ha: i32 = (ey - (dy * ta >> 8)) * inner
+            let hb: i32 = (ey - (dy * tb >> 8)) * inner
+            round_row(mut pic[(y * 384 + from).to_u64()..(y * 384 + to).to_u64()], ramp, mid, 20, 16, sa, (sb - sa) / many, ha, (hb - ha) / many, from, y)
+        }
+    }
+}
+
+/// A line of one or two dots: a whisker, a leaf, a stripe of somebody small.
+@inline(never)
+@overflow(wrap)
+priv fn thin(mut pic: [u8], lens: Lens, x0: i32, y0: i32, dx: i32, dy: i32, r0: i32, r1: i32, c: u8) {
+    let is_steep: bool = kit.abs(dy) > kit.abs(dx)
+    let many: i32 = kit.max(kit.max(kit.abs(dx), kit.abs(dy)) / 16, 1)
+    let step_x: i32 = dx * 256 / many
+    let step_y: i32 = dy * 256 / many
+    let x: i32 = x0 * 256
+    let y: i32 = y0 * 256
+    // From here on it is only one dot wide.
+    let wide: i32 = if r0 > 11 { if r1 > 11 { many + 1 } else { many * (r0 - 11) / (r0 - r1) } } else { 0 }
+    for i in 0..many + 1 {
+        let col: i32 = x >> 12
+        let row: i32 = y >> 12
+        if col >= lens.left && col < lens.right - 1 && row >= lens.first() && row < lens.bottom - 1 {
+            let at: u64 = (row * 384 + col).to_u64()
+            pic[at] = c
+            if i < wide { pic[at + (if is_steep { 1 } else { 384 })] = c }
+        }
+        x += step_x
+        y += step_y
+    }
+}
+
+@overflow(wrap)
+priv fn is_within(ex: i32, ey: i32, dx: i32, dy: i32, turn: i64, r0: i32, r1: i32) -> bool {
+    let t: i32 = kit.clamp((((ex * dx + ey * dy).to_i64() * turn) >> 24).to_i32(), 0, 256)
+    let ax: i32 = ex - (dx * t >> 8)
+    let ay: i32 = ey - (dy * t >> 8)
+    let r: i32 = kit.max(r0 + ((r1 - r0) * t >> 8), 8)
+    ax * ax + ay * ay <= r * r
+}
+
+/// The same shades in the light of another hour.
+@inline(never)
+fn aired(ramp: [u8; 8], air: i32) -> [u8; 8] {
+    let to: [u8; 8] = ramp
+    if air != kit.BY_DAY { for i in 0..8 { to[i] = kit.in_air(ramp[i], air) } }
+    to
+}
+
+/// One blade of grass: two dots wide, from a dark root to a light tip, bent like a bow. `colours` go from the root up.
+@inline(never)
+@overflow(wrap)
+fn blade(mut pic: [u8], lens: Lens, x: i32, y: i32, high: i32, bend: i32, colours: [u8; 4]) {
+    if high < 1 || kit.min(x, x + bend) < lens.left || kit.max(x, x + bend) > lens.right - 2 { return }
+    let bow: i32 = bend * 65536 / (high * high)
+    let quarter: i32 = high / 4 + 1
+    for k in kit.max(0, y + 1 - lens.bottom)..kit.min(high, y + 1 - lens.first()) {
+        let part: i32 = k / quarter
+        let c: u8 = colours[(part & 3).to_u64()]
+        let at: u64 = ((y - k) * 384 + x + (bow * k * k >> 16)).to_u64()
+        pic[at] = c
+        if part < 3 { pic[at + 1] = c }
+    }
+}
+
+/// A trunk that stands nearly upright: quicker than a stroke, because every row has the same light. `r0` is at its foot.
+@inline(never)
+@overflow(wrap)
+fn trunk(mut pic: [u8], x: i32, y: i32, high: i32, lean: i32, r0: i32, r1: i32, ramp: [u8; 8]) {
+    if high < 1 || x < -60 || x > 444 { return }
+    let shades: [u8; 64] = [0; 64]
+    for i in 0i32..64 {
+        let side: i32 = i - 26
+        shades[i.to_u64()] = ramp[kit.clamp(5 - side * side / 130 - (if i > 44 { 1 } else { 0 }), 0, 7).to_u64()]
+    }
+    for k in kit.max(0, y - 287)..kit.min(high, y + 1) {
+        let r: i32 = r0 + (r1 - r0) * k / high
+        let mid: i32 = x + lean * k / high
+        let from: i32 = kit.max(mid - r, 0)
+        let to: i32 = kit.min(mid + r + 1, 384)
+        if to > from {
+            let step: i32 = 16128 / (r * 2 + 1)
+            let at: i32 = (from - mid + r) * step + (if k & 1 == 0 { 0 } else { 180 })
+            trunk_row(mut pic[((y - k) * 384 + from).to_u64()..((y - k) * 384 + to).to_u64()], shades, at, step)
+            if mid - r > 0 { pic[((y - k) * 384 + from - 1).to_u64()] = ramp[0] }
+            if to < 384 { pic[((y - k) * 384 + to).to_u64()] = ramp[0] }
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn trunk_row(mut row: [u8], shades: [u8; 64], first: i32, step: i32) {
+    let at: i32 = first
+    for p in mut row {
+        p = shades[(at >> 8 & 63).to_u64()]
+        at += step
+    }
+}

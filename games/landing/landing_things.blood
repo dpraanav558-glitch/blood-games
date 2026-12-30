@@ -1,0 +1,452 @@
+// What people have brought: the lander with Aditi in its window, the boxes, the rooms that grow out of them, the lamps and
+// the footprints of the crew before.
+
+namespace landing
+
+// ---- The lander ----
+
+fn paint_ship(g: Game, mut pic: [u8], time: i32) {
+    let x: i32 = g.x * 2 / ONE
+    let y: i32 = g.y * 2 / ONE
+    let ground: i32 = g.land[kit.clamp(g.x / ONE, 0, 191).to_u64()] * 2
+    // Its shadow, and its lamp on the ground when it is near.
+    if ground - y < 90 && g.phase != STAND { kit.shadow(mut pic, x, ground + 3, 22 - (ground - y) / 6, 3) }
+    if g.plan.has(HOOK) { paint_rope(g, mut pic, x, y) }
+    let hue: i32 = hues_of(g.world)[0]
+    if g.burn == 1 {
+        // The fire lights the ground under it, and near the ground it blows the dust away.
+        let near: i32 = ground - y
+        if near < 80 {
+            for col in kit.max(x - 40, 0)..kit.min(x + 40, 383) {
+                let gy: i32 = g.land[(col / 2).to_u64()] * 2
+                let strong: i32 = 80 - near - kit.abs(col - x)
+                if strong > 0 {
+                    kit.fill(mut pic, col, gy, 1, 2, kit.tone(kit.GOLD, 6))
+                    if strong > 24 && (col + gy) & 1 == 0 { kit.fill(mut pic, col, gy + 3, 1, 2, kit.tone(kit.GOLD, 4)) }
+                }
+            }
+            if near < 44 { puffs(mut pic, x, ground, time * 2, hue) }
+        }
+        flame(mut pic, x, y + 13, kit.clamp(near - 14, 4, 15 + time * 7 % 9), time)
+    }
+    if g.side != 0 {
+        // The nozzle on the other side pushes.
+        let from: i32 = x - g.side * 17
+        for i in 0i32..4 { kit.disc(mut pic, from - g.side * i * 4, y + 1 + (time + i) % 3 - 1, 3 - i * 2 / 3, kit.tone(kit.SAND, 7 - i)) }
+    }
+    let is_scared: bool = g.phase == FLY && g.vy > box_limit(g.plan) * 2 && ground - y < 80
+    // Just after it has touched down, the legs give way and come up again, and sparks fly.
+    let t: i32 = if g.phase == STAND { g.clock } else { 99 }
+    let sink: i32 = if t < 4 { t } else { if t < 16 { (16 - t) / 3 } else { if t < 22 { -1 } else { 0 } } }
+    craft(mut pic, x, y, if g.phase == FLY { kit.clamp(g.vx / 900, -2, 2) } else { 0 }, time, if is_scared { SCARED } else { ABOARD }, sink, if g.plan.has(CAVES) { 13 } else { 16 })
+    if t < 26 { puffs(mut pic, x, y + 15, t * 4, hue) }
+    if t < 9 {
+        for i in 0i32..8 {
+            let way: i32 = i % 2 * 2 - 1
+            let sx: i32 = x + way * (15 + t * (2 + i / 3))
+            kit.fill(mut pic, sx, y + 13 - t * (i / 2 + 1) + t * t / 4, 2, 2, kit.tone(kit.GOLD, 7 - i % 2))
+        }
+    }
+    // The box that is still on board.
+    if !g.plan.has(HOOK) && places_left(g) > 0 && g.phase != BROKEN && (g.phase != STAND || g.pads[g.here.to_u64()].is_built == 0) {
+        crate_at(mut pic, x, y + 15, 12, 7, next_item(g), g.plan.has(FRAGILE))
+    }
+}
+
+/// What is in the box that is delivered next.
+fn next_item(g: Game) -> i32 {
+    for p in g.pads { if p.times > 0 && p.is_built == 0 { return p.item } }
+    0
+}
+
+/// Who is in the window: nobody, Aditi, or Aditi with round eyes.
+const EMPTY: i32 = 0
+const ABOARD: i32 = 1
+const SCARED: i32 = 2
+
+/// The round lander, from its middle. `lean` moves its top to the side a little.
+fn lander(mut pic: [u8], x: i32, y: i32, lean: i32, time: i32, mood: i32) {
+    craft(mut pic, x, y, lean, time, mood, 0, 16)
+}
+
+/// The same with legs that give way by `sink` dots, and a body `tall` dots to each side of its middle. The feet never move.
+@overflow(wrap) @inline(never)
+fn craft(mut pic: [u8], x: i32, y: i32, lean: i32, time: i32, mood: i32, sink: i32, tall: i32) {
+    let wide: i32 = tall - 1
+    let mid: i32 = y + 11 - tall + sink
+    for i in 0i32..2 {
+        let way: i32 = i * 2 - 1
+        // Hip, knee and foot. The knee goes out when the leg takes the weight.
+        let hx: i32 = x + way * 9
+        let hy: i32 = y + 2 + sink
+        let kx: i32 = x + way * (14 + sink)
+        let ky: i32 = y + 7 + sink / 2
+        let fx: i32 = x + way * 13
+        kit.rod(mut pic, hx, hy, kx, ky, 2, 2, 'k')
+        kit.rod(mut pic, kx, ky, fx, y + 13, 2, 2, 'k')
+        kit.rod(mut pic, hx, hy, kx, ky, 1, 1, kit.tone(kit.STONE, 6))
+        kit.rod(mut pic, kx, ky, fx, y + 13, 1, 1, kit.tone(kit.STONE, 5))
+        kit.disc(mut pic, kx, ky, 2, kit.tone(kit.GOLD, 5))
+        kit.fill(mut pic, fx - 5, y + 13, 11, 3, 'k')
+        kit.fill(mut pic, fx - 4, y + 13, 9, 2, kit.tone(kit.SAND, 6))
+        kit.fill(mut pic, fx - 4, y + 13, 9, 1, kit.tone(kit.SAND, 7))
+    }
+    // The nozzle.
+    kit.shape_of(mut pic, [x - 5, y + 7, x + 6, y + 7, x + 8, y + 13, x - 7, y + 13], 'k')
+    kit.shape_of(mut pic, [x - 4, y + 8, x + 5, y + 8, x + 6, y + 12, x - 5, y + 12], kit.tone(kit.STONE, 3))
+    kit.fill(mut pic, x - 4, y + 9, 3, 3, kit.tone(kit.STONE, 6))
+    let top: i32 = x + lean
+    kit.rod(mut pic, top, mid - tall, top - lean * 2, mid - tall - 6, 0, 0, kit.tone(kit.STONE, 6))
+    kit.disc(mut pic, top - lean * 2, mid - tall - 7, 2, if time / 24 % 2 == 0 { kit.tone(kit.GOLD, 7) } else { kit.tone(kit.RED, 4) })
+    kit.egg(mut pic, top, mid, wide + 1, tall + 1, kit.NIGHT, 0)
+    kit.egg(mut pic, top, mid, wide, tall, kit.SAND, 5)
+    // Plates of metal with rivets, and the sharp light on their curve.
+    for dy in [-9i32, 8] {
+        let half: i32 = wide * kit.root(kit.max(tall * tall - dy * dy, 0) * 16) / (tall * 4)
+        if dy > 0 { kit.fill(mut pic, top - half + 1, mid + dy, half * 2 - 1, 1, kit.tone(kit.SAND, 3)) }
+        for i in 0i32..4 { kit.dot(mut pic, top - half + 3 + i * (half * 2 - 6) / 3, mid + dy + 2, kit.tone(kit.STONE, 3)) }
+    }
+    // Three stripes for the flag.
+    for row in 0i32..6 {
+        let dy: i32 = tall - 8 + row
+        let half: i32 = wide * kit.root(kit.max(tall * tall - dy * dy, 0) * 16) / (tall * 4)
+        kit.fill(mut pic, top - half, mid + dy, half * 2 + 1, 1, if row < 2 { kit.tone(kit.GOLD, 4) } else { if row < 4 { 'W' } else { kit.tone(kit.LEAF, 4) } })
+    }
+    kit.line(mut pic, top - wide + 3, mid - 2, top - wide + 7, mid - tall + 5, 'W')
+    kit.line(mut pic, top + wide - 2, mid - 2, top + wide - 4, mid + 7, kit.tone(kit.SAND, 3))
+    // Aditi in her round window.
+    let wy: i32 = mid - 2
+    kit.disc(mut pic, top, wy, 10, kit.tone(kit.STONE, 3))
+    kit.disc(mut pic, top - 1, wy - 1, 9, kit.tone(kit.STONE, 6))
+    kit.disc(mut pic, top, wy, 8, kit.tone(kit.GOLD, 6))
+    if mood != EMPTY { aditi_small(mut pic, top, wy + 6, lean, time, mood == SCARED) }
+    // The glass shines at its upper left.
+    kit.fill(mut pic, top - 6, wy - 5, 2, 3, 'W')
+    kit.dot(mut pic, top - 3, wy - 6, 'W')
+}
+
+/// Dust that the legs or the engine throw up from the ground, to both sides.
+fn puffs(mut pic: [u8], x: i32, ground: i32, age: i32, hue: i32) {
+    for i in 0i32..10 {
+        let way: i32 = i % 2 * 2 - 1
+        let far: i32 = 14 + (age * (3 + i % 4) / 3 + i * 7) % 30
+        let r: i32 = kit.max(4 - far / 11, 1)
+        kit.egg(mut pic, x + way * far, ground - 1 - far * (i % 3) / 9, r + 1, r, hue, 5 - far / 16)
+    }
+}
+
+/// Her face in the window.
+@overflow(wrap) @inline(never)
+fn aditi_small(mut pic: [u8], top: i32, y: i32, lean: i32, time: i32, is_scared: bool) {
+    kit.disc(mut pic, top, y - 7, 6, kit.tone(kit.NIGHT, 1))
+    kit.egg(mut pic, top, y - 5, 4, 5, kit.SKIN, 5)
+    kit.fill(mut pic, top - 4, y - 11, 9, 3, kit.tone(kit.NIGHT, 1))
+    kit.disc(mut pic, top, y - 13, 2, kit.tone(kit.NIGHT, 1))
+    let is_blink: bool = time % 170 > 162
+    if !is_blink {
+        kit.fill(mut pic, top - 2 + lean / 2, y - 6, 1, if is_scared { 3 } else { 2 }, 'k')
+        kit.fill(mut pic, top + 2 + lean / 2, y - 6, 1, if is_scared { 3 } else { 2 }, 'k')
+    }
+    kit.dot(mut pic, top, y - 8, kit.tone(kit.RED, 4))
+    if is_scared { kit.fill(mut pic, top - 1, y - 2, 3, 2, 'k') } else { kit.fill(mut pic, top - 1, y - 2, 3, 1, kit.tone(kit.RED, 3)) }
+}
+
+fn flame(mut pic: [u8], x: i32, y: i32, long: i32, time: i32) {
+    kit.shine(mut pic, x, y + long / 2, 7 + long / 2, 2)
+    kit.rod(mut pic, x, y, x + time % 3 - 1, y + long, 6, 1, kit.tone(kit.RED, 5))
+    kit.rod(mut pic, x, y, x, y + long * 3 / 4, 4, 1, kit.tone(kit.GOLD, 6))
+    kit.rod(mut pic, x, y, x, y + long / 2, 2, 0, 'W')
+}
+
+fn paint_rope(g: Game, mut pic: [u8], x: i32, y: i32) {
+    if places_left(g) == 0 || g.rope < 0 { return }
+    let bx: i32 = x + g.swing * 2 / ONE
+    let by: i32 = y + 14 + g.rope * 2
+    kit.rod(mut pic, x, y + 10, bx, by - 13, 0, 0, kit.tone(kit.SAND, 5))
+    crate_at(mut pic, bx, by, 16, 13, next_item(g), g.plan.has(FRAGILE))
+}
+
+/// A box whose foot is at (`x`, `y`), with a strip in the colour of what is in it.
+fn crate_at(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, item: i32, is_fragile: bool) {
+    kit.panel(mut pic, x - w / 2 - 1, y - h - 1, w + 2, h + 2, kit.tone(kit.WOOD, 5), 'k')
+    kit.fill(mut pic, x - w / 2, y - h, w, 2, kit.tone(kit.WOOD, 7))
+    let hue: i32 = [kit.SEA, kit.BLUE, kit.LEAF, kit.GOLD, kit.RED, kit.PINK][item.to_u64()]
+    kit.fill(mut pic, x - 2, y - h, 4, h, kit.tone(if is_fragile { kit.RED } else { hue }, 5))
+}
+
+// ---- What the boxes hold ----
+
+/// A drawing about 20 dots high, with its foot at (`x`, `y`).
+@overflow(wrap) @inline(never)
+fn item_at(mut pic: [u8], x: i32, y: i32, item: i32, time: i32) {
+    match item {
+        AIR => {
+            for i in 0i32..2 {
+                kit.rod(mut pic, x - 5 + i * 10, y - 4, x - 5 + i * 10, y - 14, 4, 4, 'k')
+                kit.limb(mut pic, x - 5 + i * 10, y - 4, x - 5 + i * 10, y - 14, 3, 3, kit.SEA, 5)
+                kit.fill(mut pic, x - 6 + i * 10, y - 20, 3, 3, kit.tone(kit.STONE, 6))
+            }
+        }
+        WATER => {
+            // A round clay pot with a tumbler on it.
+            kit.disc(mut pic, x, y - 8, 9, 'k')
+            kit.ball(mut pic, x, y - 8, 8, kit.WOOD, 5)
+            kit.panel(mut pic, x - 5, y - 19, 11, 4, kit.tone(kit.WOOD, 6), 'k')
+            kit.fill(mut pic, x - 6, y - 9, 12, 1, kit.tone(kit.SAND, 7))
+            kit.panel(mut pic, x - 3, y - 23, 7, 6, kit.tone(kit.STONE, 7), 'k')
+        }
+        BAT => {
+            for i in 0i32..3 { kit.fill(mut pic, x + 3 + i * 4, y - 17, 2, 17, kit.tone(kit.SAND, 6)) }
+            kit.rod(mut pic, x - 6, y - 2, x - 3, y - 14, 3, 3, 'k')
+            kit.limb(mut pic, x - 6, y - 2, x - 3, y - 14, 2, 2, kit.SAND, 6)
+            kit.rod(mut pic, x - 3, y - 15, x - 1, y - 22, 1, 1, kit.tone(kit.RED, 4))
+            kit.disc(mut pic, x + 1, y - 2, 2, kit.tone(kit.RED, 5))
+        }
+        PICKLE => {
+            kit.panel(mut pic, x - 8, y - 16, 17, 16, kit.tone(kit.GOLD, 4), 'k')
+            kit.panel(mut pic, x - 6, y - 21, 13, 6, kit.tone(kit.RED, 4), 'k')
+            for i in 0i32..5 { kit.egg(mut pic, x - 4 + i * 5 % 11, y - 4 - i * 2, 3, 2, if i & 1 == 0 { kit.LEAF } else { kit.RED }, 4) }
+            kit.fill(mut pic, x - 7, y - 14, 2, 10, kit.tone(kit.SAND, 7))
+        }
+        HARMONIUM => {
+            // Its back folds in and out.
+            let air: i32 = 3 + kit.sin(time * 3) * 2 / 256
+            kit.shape_of(mut pic, [x - 11, y - 11, x + 10, y - 11, x + 10 + air, y - 19 - air, x - 9 + air, y - 19 - air], kit.tone(kit.RED, 3))
+            kit.panel(mut pic, x - 12, y - 12, 25, 12, kit.tone(kit.WOOD, 4), 'k')
+            kit.fill(mut pic, x - 10, y - 11, 21, 4, 'W')
+            for i in 0i32..5 { kit.fill(mut pic, x - 8 + i * 4, y - 11, 2, 2, 'k') }
+        }
+        _ => {
+            for i in 0i32..4 {
+                let hue: i32 = [kit.RED, kit.LEAF, kit.BLUE, kit.PINK][i.to_u64()]
+                kit.panel(mut pic, x - 10 + i % 2 * 2, y - 5 - i * 5, 19, 6, kit.tone(hue, 4), 'k')
+                kit.fill(mut pic, x + 6 + i % 2 * 2, y - 4 - i * 5, 2, 4, kit.tone(kit.SAND, 7))
+            }
+        }
+    }
+}
+
+// ---- Places ----
+
+fn paint_pad(g: Game, mut pic: [u8], p: Pad, time: i32) {
+    let x: i32 = pad_x(p, g.head.time) * 2 / ONE
+    let y: i32 = pad_y(p, g.head.time, g.sea) * 2 / ONE
+    let half: i32 = p.half * 2
+    if p.kind != STANDS || y < p.y * 2 {
+        // It hangs or swims: a tray with a round belly.
+        kit.rod(mut pic, x - half + 6, y + 5, x + half - 6, y + 5, 5, 5, 'k')
+        kit.limb(mut pic, x - half + 6, y + 5, x + half - 6, y + 5, 4, 4, kit.STONE, 4)
+        if p.kind == DRIFTS { for i in 0i32..2 { flame(mut pic, x + (i * 2 - 1) * (half - 9), y + 10, 5 + (time + i * 3) % 4, time) } }
+    }
+    if p.lit == 1 || p.gift > 0 { if g.world >= STEPS_FROM { footprints(mut pic, g, p) } }
+    if p.is_built == 1 { room_at(mut pic, p, x, y, g.world, time) }
+    // The place itself: a bright deck with warning stripes under it and a lamp at each end. Nothing else looks like this.
+    let is_free: bool = p.is_built == 0
+    kit.fill(mut pic, x - half - 1, y, half * 2 + 3, 8, 'k')
+    kit.fill(mut pic, x - half, y, half * 2 + 1, 3, if is_free { 'W' } else { kit.tone(kit.GOLD, 4) })
+    kit.fill(mut pic, x - half, y + 2, half * 2 + 1, 1, kit.tone(kit.STONE, if is_free { 5 } else { 3 }))
+    for i in 0..half * 2 + 1 { if (i + 2) / 4 % 2 == 0 { kit.fill(mut pic, x - half + i, y + 4, 1, 3, kit.tone(kit.GOLD, if is_free { 5 } else { 2 })) } }
+    if is_free {
+        let on: bool = (time / 16) % 3 != 0
+        for i in 0i32..2 {
+            let ex: i32 = x + (i * 2 - 1) * (half - 1)
+            if on { kit.shine(mut pic, ex, y - 3, 7, 3) }
+            kit.fill(mut pic, ex - 2, y - 5, 5, 5, 'k')
+            kit.fill(mut pic, ex - 1, y - 4, 3, 4, if on { kit.tone(kit.LEAF, 7) } else { kit.tone(kit.LEAF, 3) })
+        }
+        if p.times > 1 {
+            let low: i32 = if p.kind == STANDS { y + 9 } else { y + 15 }
+            kit.panel(mut pic, x - 11, low, 22, 15, kit.tone(kit.NIGHT, 0), kit.tone(kit.SAND, 5))
+            kit.tiny(mut pic, x - 8, low + 2, "X", kit.tone(kit.SAND, 5))
+            kit.tiny_count(mut pic, x + 1, low + 2, p.times, -1, kit.tone(kit.GOLD, 7))
+        }
+    }
+    if p.lit == 1 {
+        // Once a room stands there, the lamp hangs out on a mast at its side, over the edge.
+        if is_free { lamp_post(mut pic, x - half + 3, y, time) } else {
+            kit.fill(mut pic, x - half - 7, y, 8, 3, kit.tone(kit.STONE, 4))
+            lamp_post(mut pic, x - half - 6, y, time)
+        }
+    }
+    if p.gift > 0 {
+        // And the empty box is put away under the floor.
+        if is_free { gift_box(mut pic, x + half - 11, y, p.gift == 2, time) } else { gift_box(mut pic, x + half - 10, kit.min(y + 22, 286), true, time) }
+    }
+}
+
+/// Lamplight: golden dots that get fewer towards the edge.
+@overflow(wrap) @inline(never)
+fn warm(mut pic: [u8], x: i32, y: i32, r: i32) {
+    for dy in kit.max(-r, -y)..kit.min(r + 1, 288 - y) {
+        let half: i32 = kit.root(r * r - dy * dy)
+        for dx in kit.max(-half, -x)..kit.min(half + 1, 384 - x) {
+            let far: i32 = (dx * dx + dy * dy) * 16 / (r * r)
+            let soon: i32 = (((x + dx) & 3) * 5 + ((y + dy) & 3) * 7) % 16
+            if soon >= far + 2 {
+                let at: u64 = ((y + dy) * 384 + x + dx).to_u64()
+                pic[at] = if far < 3 { kit.tone(kit.GOLD, 5) } else { if far < 8 { kit.tone(kit.GOLD, 4) } else { kit.tone(kit.WOOD, 4) } }
+            }
+        }
+    }
+}
+
+/// A lamp that somebody has left burning.
+fn lamp_post(mut pic: [u8], x: i32, y: i32, time: i32) {
+    let r: i32 = 20 + kit.sin(time * 3 + x) / 128
+    warm(mut pic, x, y - 27, r)
+    kit.rod(mut pic, x, y - 1, x, y - 22, 1, 1, 'k')
+    kit.fill(mut pic, x, y - 22, 1, 22, kit.tone(kit.STONE, 6))
+    kit.panel(mut pic, x - 4, y - 32, 9, 11, kit.tone(kit.GOLD, 7), kit.tone(kit.WOOD, 2))
+    kit.fill(mut pic, x - 1, y - 29, 3, 5, 'W')
+    kit.fill(mut pic, x - 2, y - 34, 5, 2, kit.tone(kit.WOOD, 3))
+}
+
+/// Prints of heavy boots that come to the place from the side and go away again.
+fn footprints(mut pic: [u8], g: Game, p: Pad) {
+    let hue: i32 = hues_of(g.world)[0]
+    for i in 0i32..8 {
+        let x: i32 = (p.x - p.half) * 2 - 30 + i * 17
+        let y: i32 = p.y * 2 + 11 + (i & 1) * 9 + kit.abs(i - 3) * 3
+        if x > 8 && x < 370 && y < 278 { boot(mut pic, x, y, hue) }
+    }
+}
+
+/// One print of a boot that goes to the right: a long oval sole and a round heel, pressed in, the far rim in the light.
+fn boot(mut pic: [u8], x: i32, y: i32, hue: i32) {
+    let dark: u8 = kit.tone(hue, 0)
+    let light: u8 = kit.tone(hue, 6)
+    for row in 0i32..5 {
+        let cut: i32 = [2i32, 0, 0, 0, 2][row.to_u64()]
+        kit.fill(mut pic, x - 1 + cut, y + row - 2, 10 - cut * 2, 1, dark)
+        let back: i32 = [1i32, 0, 0, 0, 1][row.to_u64()]
+        kit.fill(mut pic, x - 7 + back, y + row - 2, 4 - back * 2, 1, dark)
+    }
+    kit.fill(mut pic, x + 1, y + 3, 6, 1, light)
+    kit.fill(mut pic, x - 6, y + 3, 2, 1, light)
+}
+
+/// A box of fuel with her number on it.
+fn gift_box(mut pic: [u8], x: i32, y: i32, is_open: bool, time: i32) {
+    if is_open {
+        kit.shine(mut pic, x, y - 14, 18, 4)
+        kit.shape_of(mut pic, [x - 11, y - 17, x + 8, y - 25, x + 10, y - 22, x - 9, y - 14], kit.tone(kit.WOOD, 6))
+    } else {
+        kit.ring(mut pic, x, y - 9, 15 + time / 8 % 4, kit.tone(kit.GOLD, 3))
+    }
+    kit.panel(mut pic, x - 10, y - 17, 21, 18, kit.tone(kit.SAND, 6), 'k')
+    kit.fill(mut pic, x - 9, y - 16, 19, 2, kit.tone(kit.SAND, 7))
+    kit.fill(mut pic, x + 7, y - 14, 3, 14, kit.tone(kit.SAND, 4))
+    kit.text(mut pic, x - 5, y - 14, "7", kit.tone(kit.RED, 4))
+}
+
+/// The box that Aditi leaves herself, with a star that goes up from it.
+fn paint_left(g: Game, mut pic: [u8], time: i32) {
+    let x: i32 = g.left_x * 2
+    let y: i32 = kit.min(g.left_y * 2, g.sea * 2 / ONE - 6)
+    kit.panel(mut pic, x - 9, y - 15, 19, 16, kit.tone(kit.GOLD, 5), 'k')
+    kit.fill(mut pic, x - 8, y - 14, 17, 2, kit.tone(kit.GOLD, 7))
+    kit.fill(mut pic, x - 1, y - 12, 3, 12, kit.tone(kit.RED, 4))
+    let up: i32 = if g.phase == STAND || g.phase == FLY { 24 + kit.sin(time * 2) * 3 / 256 } else { 24 }
+    small_star(mut pic, x, y - up)
+}
+
+fn small_star(mut pic: [u8], x: i32, y: i32) {
+    kit.fill(mut pic, x - 5, y, 11, 1, kit.tone(kit.GOLD, 6))
+    kit.fill(mut pic, x, y - 5, 1, 11, kit.tone(kit.GOLD, 6))
+    kit.fill(mut pic, x - 2, y - 2, 5, 5, kit.tone(kit.GOLD, 7))
+    kit.fill(mut pic, x - 1, y - 1, 3, 3, 'W')
+}
+
+// ---- Rooms ----
+
+/// A box has opened into a room: a round roof, one side open, a lamp, and somebody's thing in it.
+@overflow(wrap) @inline(never)
+fn room_at(mut pic: [u8], p: Pad, x: i32, y: i32, world: i32, time: i32) {
+    if p.grown < 1 {
+        crate_at(mut pic, x, y, 16, 13, p.item, false)
+        return
+    }
+    // It opens like a flower, a bit too far, and settles.
+    let t: i32 = p.grown * 256 / GROWN
+    let size: i32 = if t < 200 { t * 285 / 200 } else { 285 - (t - 200) * 29 / 56 }
+    let w: i32 = kit.min(p.half * 2 - 3, 34) * size / 256
+    let h: i32 = (30 + kit.min(p.half, 18) / 2) * size / 256
+    if h < 5 || w < 5 { return }
+    let is_flat: bool = p.item == BOOKS || p.item == AIR
+    for dy in 0..h + 1 {
+        // A round roof, or straight walls with a round top.
+        let up: i32 = if is_flat { kit.max(dy - h / 2, 0) * 2 } else { dy }
+        let half: i32 = w * kit.root(kit.max(h * h - up * up, 0) * 4) / (h * 2)
+        let row: i32 = y - dy
+        kit.fill(mut pic, x - half - 1, row, half * 2 + 3, 1, 'k')
+        kit.fill(mut pic, x - half, row, half * 2 + 1, 1, kit.tone(kit.SAND, 4))
+        kit.fill(mut pic, x - half, row, half / 2 + 1, 1, kit.tone(kit.SAND, 6))
+        // The room inside: light from the lamp above, and a floor.
+        let inner: i32 = half - 4
+        if dy < h - 4 && inner > 0 {
+            kit.fill(mut pic, x - inner, row, inner * 2 + 1, 1, kit.tone(if dy < 3 { kit.WOOD } else { kit.GOLD }, if dy < 3 { 3 } else { 3 + dy * 4 / h }))
+        }
+    }
+    if p.grown < GROWN * 3 / 4 { return }
+    kit.fill(mut pic, x, y - h + 4, 1, 4, 'k')
+    kit.disc(mut pic, x, y - h + 9, 3, 'W')
+    let has_room: bool = w > 24
+    homely(mut pic, x, y, w, h, p.item + world, time)
+    item_at(mut pic, if has_room { x - 8 } else { x }, y - 2, p.item, time)
+    if has_room { dweller(mut pic, x + 14, y - 2, p.item + world, time) }
+    // A mast with a small flag, which waves although there is no wind: it is made of tin.
+    if p.item == WATER || p.item == HARMONIUM {
+        kit.fill(mut pic, x, y - h - 12, 1, 12, kit.tone(kit.STONE, 6))
+        kit.fill(mut pic, x + 1, y - h - 12, 9, 2, kit.tone(kit.GOLD, 5))
+        kit.fill(mut pic, x + 1, y - h - 10, 9, 2, 'W')
+        kit.fill(mut pic, x + 1, y - h - 8, 9, 2, kit.tone(kit.LEAF, 4))
+    }
+}
+
+/// What makes a room a home: a string of marigolds, a calendar, and a kettle or a radio on a shelf.
+fn homely(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, who: i32, time: i32) {
+    let span: i32 = w * 5 / 8
+    let top: i32 = y - h + 10
+    let i: i32 = -span
+    while i <= span {
+        let sag: i32 = 3 - i * i * 3 / kit.max(span * span, 1)
+        kit.fill(mut pic, i + x, top + sag, 3, 3, kit.tone(if (i + span) / 3 % 2 == 0 { kit.GOLD } else { kit.RED }, 5))
+        kit.dot(mut pic, i + x, top + sag, kit.tone(kit.GOLD, 7))
+        if (i + span) % 9 == 0 { kit.fill(mut pic, i + x + 1, top + sag + 3, 1, 3, kit.tone(kit.LEAF, 4)) }
+        i += 3
+    }
+    if w < 20 { return }
+    // The calendar on the left wall.
+    let cx: i32 = x - w * 5 / 8 - 2
+    kit.panel(mut pic, cx, y - 22, 9, 11, 'W', kit.tone(kit.WOOD, 2))
+    kit.fill(mut pic, cx + 1, y - 21, 7, 3, kit.tone(kit.RED, 4))
+    for k in 0i32..6 { kit.dot(mut pic, cx + 2 + k % 3 * 2, y - 16 + k / 3 * 2, 'k') }
+    // A shelf on the right with the kettle or the radio.
+    let sx: i32 = x + w * 3 / 8
+    kit.fill(mut pic, sx - 8, y - 19, 17, 2, kit.tone(kit.WOOD, 2))
+    if who % 2 == 0 {
+        kit.egg(mut pic, sx, y - 23, 5, 4, kit.STONE, 5)
+        kit.line(mut pic, sx + 4, y - 23, sx + 8, y - 27, kit.tone(kit.STONE, 3))
+        kit.fill(mut pic, sx - 3, y - 29, 6, 1, 'k')
+        kit.dot(mut pic, sx - 3, y - 28, 'k')
+        kit.dot(mut pic, sx + 2, y - 28, 'k')
+        for k in 0i32..3 { kit.dot(mut pic, sx + 8 + kit.sin(time * 4 + k * 70) / 128, y - 29 - k * 3, 'W') }
+    } else {
+        kit.panel(mut pic, sx - 6, y - 27, 13, 8, kit.tone(kit.WOOD, 3), 'k')
+        for k in 0i32..3 { kit.fill(mut pic, sx - 4, y - 25 + k * 2, 5, 1, kit.tone(kit.SAND, 6)) }
+        kit.disc(mut pic, sx + 3, y - 23, 2, kit.tone(kit.GOLD, 6))
+        kit.line(mut pic, sx + 5, y - 27, sx + 9, y - 33, kit.tone(kit.STONE, 6))
+    }
+}
+
+/// Somebody small who has moved in, and waves now and then.
+fn dweller(mut pic: [u8], x: i32, y: i32, who: i32, time: i32) {
+    let hue: i32 = [kit.RED, kit.SEA, kit.PINK, kit.LEAF, kit.VIOLET][(who % 5).to_u64()]
+    let hop: i32 = if (time + who * 40) % 200 < 40 { 1 } else { 0 }
+    kit.fill(mut pic, x - 2, y - 5, 2, 5, 'k')
+    kit.fill(mut pic, x + 1, y - 5, 2, 5, 'k')
+    kit.rod(mut pic, x, y - 6, x, y - 11, 3, 2, kit.tone(hue, 4))
+    kit.disc(mut pic, x, y - 16, 3, kit.tone(kit.SKIN, 4))
+    kit.fill(mut pic, x - 3, y - 20, 7, 3, 'k')
+    kit.rod(mut pic, x + 3, y - 11, x + 6, if hop == 1 { y - 18 + time / 5 % 2 * 2 } else { y - 7 }, 0, 0, kit.tone(kit.SKIN, 4))
+}

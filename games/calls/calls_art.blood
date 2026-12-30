@@ -1,0 +1,183 @@
+// What a picture of the game consists of, from the back to the front, and the words in it.
+
+namespace calls
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    paint_gallery(g, mut pic)
+    paint_board(g, mut pic)
+    if g.dark > 0 { kit.dim(mut pic, 0, BOARD_TOP, 384, BOARD_LOW - BOARD_TOP, 1) }
+    if g.dying > 20 { kit.dim(mut pic, 0, BOARD_TOP, 384, kit.min((g.dying - 20) * 4, BOARD_LOW - BOARD_TOP), 2) }
+    paint_beam(g, mut pic)
+    paint_clock(g, mut pic)
+    paint_marks(g, mut pic)
+    paint_desk(g, mut pic)
+    let kept: [u8; 34560] = [0; 34560]
+    keep_plates(g, pic, mut kept[..])
+    paint_cords(g, mut pic)
+    if g.hello > 0 { paint_quiet(g, mut pic) }
+    paint_kamala(g, mut pic)
+    if g.hello == 0 { show_plates(g, mut pic, kept[..]) }
+    paint_faces(g, mut pic)
+    // What shines is seen through everything.
+    paint_lamps(g, mut pic)
+    paint_words(g, mut pic)
+    paint_hint(g, mut pic)
+    g.sparks.paint_fine(mut pic)
+    g.points.paint_fine(mut pic)
+    if g.card > 0 { paint_card(g, mut pic) }
+    if g.bell > 0 { paint_bell(g, mut pic) }
+}
+
+/// The whole exchange goes dark and still, but for two plates and the cord between them.
+fn paint_quiet(g: Game, mut pic: [u8]) {
+    kit.dim(mut pic, 0, BOARD_TOP, 384, 247 - BOARD_TOP, kit.min(g.hello / 24, 3))
+    let p: Plan = g.plan
+    for who in [BAKERY, HOME] {
+        let cell: i32 = g.cell_of(who)
+        let at: Spot = p.jack(cell)
+        kit.shine(mut pic, at.x, at.y - 8, kit.min(g.hello, 44), 3)
+        paint_rose(mut pic, at.x - 15, at.y, kit.min(g.hello, 24) + 6)
+        paint_line(g, mut pic, cell)
+    }
+    for i in 0..8 {
+        let c: Cord = g.cords[i]
+        if c.state == TALK && (c.kind == BAKER || c.kind == WOMAN) {
+            let r: Rope = g.ropes[i].clone()
+            paint_rope(mut pic, r, cloth_of(i.to_i32()), 5)
+            paint_plug(mut pic, r.x[0] / 64, r.y[0] / 64, cloth_of(i.to_i32()), false)
+            paint_plug(mut pic, r.x[9] / 64, r.y[9] / 64, cloth_of(i.to_i32()), false)
+        }
+    }
+}
+
+fn words_of(words: i32) -> str {
+    match words {
+        1 => "ENGAGED"
+        2 => "WRONG NUMBER"
+        3 => "NOBODY IN"
+        4 => "NO FREE CORD"
+        5 => "HUNG UP"
+        6 => "NO IDLE CORDS"
+        7 => "PLUG FELL OUT"
+        8 => "CROSSED LINE"
+        9 => "BOTH AT ONCE"
+        10 => "STILL TALKING"
+        11 => "THE INSPECTOR"
+        _ => ""
+    }
+}
+
+/// A few words at the jack that they are about.
+fn paint_words(g: Game, mut pic: [u8]) {
+    if g.words_left == 0 || g.words == NOTHING { return }
+    let words: str = words_of(g.words)
+    let long: i32 = words.len().to_i32() * kit.TINY + 10
+    let at: Spot = g.plan.jack(kit.max(g.words_at, 0))
+    let x: i32 = kit.clamp(at.x, long / 2 + 4, 380 - long / 2)
+    let y: i32 = kit.clamp(at.y - 34, 58, 190)
+    let is_good: bool = g.words == SAY_BOTH
+    kit.panel(mut pic, x - long / 2 - 1, y - 1, long + 2, 18, 'k', 'k')
+    kit.panel(mut pic, x - long / 2, y, long, 16, kit.tone(if is_good { kit.LEAF } else { kit.RED }, 2), kit.tone(if is_good { kit.LEAF } else { kit.RED }, 4))
+    kit.tiny_mid(mut pic, x, y + 3, words, kit.tone(kit.SAND, 7))
+}
+
+/// What is new, in a few words, and what it looks like.
+fn news_of(level: i32) -> str {
+    if level == HOOKS { return "HOOKS: LET A CALLER WAIT" }
+    if level == STORM { return "HALF OF THE LINES ARE DOWN" }
+    if !kit.is_new(level) { return "" }
+    match kit.chapter(level) {
+        1 => "ENGAGED? COME BACK LATER"
+        2 => "RED LAMP: THE HOSPITAL"
+        3 => "WORN JACKS DROP A PLUG"
+        4 => "RAIN IN THE WIRES"
+        5 => "TWO WHO RING EACH OTHER"
+        6 => "FAR AWAY: TWO CORDS"
+        7 => "TWO HOMES ON ONE JACK"
+        8 => "PULL IDLE CORDS IN TIME"
+        9 => "CROSSED LINES: PRESS ONE"
+        10 => "THE LAMPS MAY GO OUT"
+        11 => "TELEGRAMS FOR THREE HOMES"
+        _ => "EVERYBODY RINGS TONIGHT"
+    }
+}
+
+/// Where Kamala works. After the storm she is sent wherever an operator is missing.
+fn place_of(level: i32) -> str {
+    match kit.chapter(level) {
+        5 => "COLABA EXCHANGE"
+        6 => "TRUNK EXCHANGE"
+        7 => "DADAR EXCHANGE"
+        8 => "BYCULLA EXCHANGE"
+        9 => "MATUNGA EXCHANGE"
+        10 => "MAZAGAON EXCHANGE"
+        11 => "GENERAL POST OFFICE"
+        12 => "BANDRA EXCHANGE"
+        _ => "FORT EXCHANGE"
+    }
+}
+
+/// The card on the board. After the storm somebody has crossed out two of its lines.
+fn paint_card(g: Game, mut pic: [u8]) {
+    let t: i32 = CARD - g.card
+    let level: i32 = g.level()
+    let drop: i32 = if t < 14 && g.head.calm == 0 { (14 - t) * (14 - t) } else { 0 }
+    let y: i32 = 66 - drop
+    let news: str = news_of(level)
+    let high: i32 = if news.len() > 0 { 134 } else { 112 }
+    patch(mut pic, 82, y + 5, 228, high, kit.tone(kit.WOOD, 0))
+    patch(mut pic, 78, y, 228, high, kit.tone(kit.SAND, 6))
+    patch(mut pic, 78, y, 228, 1, 'W')
+    patch(mut pic, 78, y, 1, high, kit.tone(kit.SAND, 7))
+    patch(mut pic, 78, y + high - 1, 228, 1, kit.tone(kit.SAND, 3))
+    kit.frame(mut pic, 82, y + 4, 220, high - 8, kit.tone(kit.RED, 3))
+    for i in 0i32..2 { paint_screw(mut pic, 88 + i * 208, y + 10) }
+    let ink: u8 = kit.tone(kit.NIGHT, 1)
+    kit.tiny_mid(mut pic, 192, y + 10, place_of(level), kit.tone(kit.RED, 3))
+    paint_number(mut pic, 192, y + 24, level, kit.tone(kit.RED, 4), kit.tone(kit.SAND, 4))
+    let rules: [str; 3] = ["CONNECT.", "DO NOT LISTEN.", "DO NOT SPEAK."]
+    for i in 0..3 {
+        let row: i32 = y + 60 + i.to_i32() * 16
+        kit.tiny_mid(mut pic, 192, row, rules[i], ink)
+        if level > STORM && i > 0 { kit.rod(mut pic, 130, row + 6, 254, row + 4, 1, 0, kit.tone(kit.RED, 4)) }
+    }
+    if news.len() > 0 {
+        patch(mut pic, 84, y + 109, 216, 19, kit.tone(kit.RED, 3))
+        kit.tiny_mid(mut pic, 192, y + 114, news, kit.tone(kit.SAND, 7))
+    }
+}
+
+const DIGITS: str = "0123456789"
+
+/// A number in the biggest letters.
+fn paint_number(mut pic: [u8], x: i32, y: i32, n: i32, c: u8, shade: u8) {
+    let at: i32 = x + (kit.long(n) - 1) * 12
+    let rest: i32 = n
+    for _ in 0..kit.long(n) {
+        let d: u64 = (rest % 10).to_u64()
+        kit.title_mid(mut pic, at, y, DIGITS[d..d + 1], c, shade)
+        rest /= 10
+        at -= 24
+    }
+}
+
+/// The evening is over: how it went.
+fn paint_bell(g: Game, mut pic: [u8]) {
+    if g.bell < 24 { return }
+    let y: i32 = 88
+    patch(mut pic, 100, y + 5, 188, 76, kit.tone(kit.WOOD, 0))
+    patch(mut pic, 96, y, 188, 76, kit.tone(kit.SAND, 6))
+    kit.frame(mut pic, 100, y + 4, 180, 68, kit.tone(kit.LEAF, 3))
+    kit.text_mid(mut pic, 192, y + 12, "GOOD NIGHT", kit.tone(kit.LEAF, 2))
+    for i in 0..MARKS {
+        let x: i32 = 192 - 44 + i * 44
+        if i < g.marks && g.bell > 40 + i * 18 {
+            kit.disc(mut pic, x, y + 48, 14, kit.tone(kit.LEAF, 3))
+            kit.disc(mut pic, x, y + 48, 12, kit.tone(kit.SAND, 7))
+            kit.rod(mut pic, x - 6, y + 48, x - 1, y + 53, 1, 1, kit.tone(kit.LEAF, 3))
+            kit.rod(mut pic, x - 1, y + 53, x + 7, y + 42, 1, 1, kit.tone(kit.LEAF, 3))
+        } else {
+            kit.ring(mut pic, x, y + 48, 13, kit.tone(kit.SAND, 4))
+        }
+    }
+}

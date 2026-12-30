@@ -1,0 +1,139 @@
+// The last call: a black telephone from 1952, a scrap of paper with six digits, and nobody who hurries her. The arrows
+// move her finger from hole to hole, and the button turns the dial. A wrong hole turns nothing, so nobody can fail.
+
+namespace source
+
+const DIGITS: i32 = 6
+/// Where the dial is in the picture, in steps of the grid, and how far its holes are from its middle.
+const DIAL_X: i32 = 118
+const DIAL_Y: i32 = 88
+const HOLES: i32 = 34
+/// The direction of the hole with the 1, and how far it is to the next one. The dial turns until the finger is at its stop.
+const FIRST_HOLE: i32 = 214
+const NEXT_HOLE: i32 = 21
+const STOP: i32 = 262
+/// Steps until the picture is quiet, until the finger goes on when an arrow stays down, and until somebody answers.
+const SETTLES: i32 = 40
+const GOES_ON: i32 = 13
+const ANSWERS: i32 = 330
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Dial {
+    /// Steps since she took the receiver. 0 in the whole game before.
+    time: i32
+    /// How many digits are dialled, and over which of the ten holes her finger is. Hole 0 is the 1, hole 9 the 0.
+    done: i32
+    finger: i32
+    /// Steps that the dial still turns, and how many it does in all.
+    turn: i32
+    turns: i32
+    /// Steps until the finger goes on, and steps since the last digit.
+    wait: i32
+    rings: i32
+    /// Steps that a wrong hole still shakes.
+    no: i32
+}
+
+/// The digit at a place of the number, from 0 to 5.
+@inline(never)
+fn digit_of(place: i32) -> i32 {
+    let half: i32 = if place < 3 { FIRST_HALF } else { OTHER_HALF }
+    match place % 3 {
+        0 => half / 100
+        1 => half / 10 % 10
+        _ => half % 10
+    }
+}
+
+fn hole_of(digit: i32) -> i32 { (digit + 9) % 10 }
+
+/// The direction in which a hole lies when the dial rests.
+fn hole_way(hole: i32) -> i32 { FIRST_HOLE - hole * NEXT_HOLE }
+
+fn wanted_hole(g: Game) -> i32 { hole_of(digit_of(kit.min(g.dial.done, DIGITS - 1))) }
+
+@inline(never)
+@overflow(wrap)
+fn dial_step(mut g: Game) {
+    g.dial.time += 1
+    g.dial.no = kit.max(g.dial.no - 1, 0)
+    g.dial.wait = kit.max(g.dial.wait - 1, 0)
+    if g.dial.time < SETTLES { return }
+    if g.dial.turn > 0 {
+        g.dial.turn -= 1
+        // It rattles on its way back.
+        if g.dial.turn % 4 == 0 { g.head.say(kit.TICK, if g.dial.turn > g.dial.turns / 2 { 60 } else { 67 }) }
+        if g.dial.turn == 0 {
+            g.dial.done += 1
+            g.head.score += 500
+            g.head.say(kit.NOTE, 64 + g.dial.done * 2)
+        }
+        return
+    }
+    if g.dial.done == DIGITS {
+        ring_step(mut g)
+        return
+    }
+    let is_wanted: bool = g.head.is_pressed(kit.FIRE)
+    if g.head.is_pressed(kit.TOUCH) {
+        // The finger comes down on a hole.
+        for hole in 0i32..10 {
+            let x: i32 = DIAL_X + kit.cos(hole_way(hole)) * HOLES / 256
+            let y: i32 = DIAL_Y + kit.sin(hole_way(hole)) * HOLES / 256
+            if kit.length(g.head.x - x, g.head.y - y) < 11 {
+                g.dial.finger = hole
+                is_wanted = true
+            }
+        }
+    }
+    let by: i32 = kit.clamp(g.head.across() + g.head.along(), -1, 1)
+    if by == 0 { g.dial.wait = 0 }
+    if by != 0 && g.dial.wait == 0 {
+        // To the right is around with the clock, to the lower digits.
+        g.dial.finger = kit.around(g.dial.finger - by, 10)
+        g.dial.wait = GOES_ON
+        g.head.say(kit.TICK, 72)
+    }
+    if !is_wanted { return }
+    if g.dial.finger == wanted_hole(g) {
+        g.dial.turns = 24 + (g.dial.finger + 1) * 7
+        g.dial.turn = g.dial.turns
+        g.head.say(kit.SWISH, 55)
+    } else {
+        g.dial.no = 24
+        g.head.say(kit.KNOCK, 50)
+    }
+}
+
+/// It rings four times, far away, and then somebody lifts it.
+@overflow(wrap)
+priv fn ring_step(mut g: Game) {
+    g.dial.rings += 1
+    let at: i32 = g.dial.rings
+    if at < ANSWERS - 60 && at % 70 > 30 && at % 7 == 0 { g.head.say(kit.NOTE, if at % 14 == 0 { 76 } else { 79 }) }
+    if at == ANSWERS - 30 { g.head.say(kit.GOOD, 64) }
+    if at < ANSWERS { return }
+    g.head.score += 4000
+    g.dial = Dial.default()
+    next_floor(mut g)
+}
+
+/// How far the dial is turned now, in the same steps as a direction.
+@overflow(wrap)
+fn turned(d: Dial) -> i32 {
+    if d.turn == 0 { return 0 }
+    let all: i32 = STOP - hole_way(d.finger)
+    let half: i32 = d.turns * 2 / 5
+    let done: i32 = d.turns - d.turn
+    if done < half { all * done / half } else { all * d.turn / (d.turns - half) }
+}
+
+/// What the robot presses: around to the right hole, and then the button.
+@overflow(wrap)
+fn dial_robot(g: Game) -> u32 {
+    if g.dial.time < SETTLES || g.dial.turn > 0 || g.dial.done == DIGITS { return 0 }
+    let far: i32 = kit.around(wanted_hole(g) - g.dial.finger, 10)
+    if far == 0 { return if g.head.held & kit.FIRE == 0 { kit.FIRE } else { 0 } }
+    if far < 6 { kit.LEFT } else { kit.RIGHT }
+}

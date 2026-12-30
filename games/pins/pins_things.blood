@@ -1,246 +1,292 @@
-// Everything that is pinned to the board.
+// Everything that is pinned to the board. What lies still is painted once for each level, the rest in every step.
 
 namespace pins
 
-/// The colours of the heads of the pins.
-const HEADS: [u8; 5] = b"BYGOM"
+/// Places in the picture have twice as many dots as the grid.
+@overflow(wrap) fn dots_x(at: i32) -> i32 { x_of(at) * 2 }
+@overflow(wrap) fn dots_y(at: i32) -> i32 { y_of(at) * 2 }
+
+/// The hues of the heads of the pins.
+const HEADS: [i32; 5] = [kit.BLUE, kit.GOLD, kit.LEAF, kit.VIOLET, kit.PINK]
 
 /// Where a pin is, in dots. On a rail it goes on smoothly.
-fn pin_x(p: Pin) -> i32 {
-    if p.rail_low == p.rail_high { return x_of(p.at) }
-    x_of(p.at) - across(p.rail_way) * p.slides_to * lag(p)
+@inline(never) @overflow(wrap) fn pin_x(p: Pin) -> i32 {
+    if p.rail_low == p.rail_high { return dots_x(p.at) }
+    dots_x(p.at) - across(p.rail_way) * p.slides_to * lag(p)
 }
 
-fn pin_y(p: Pin) -> i32 {
+@inline(never) @overflow(wrap) fn pin_y(p: Pin) -> i32 {
+    if p.kind == EDGE { return 36 }
     if p.is_loose == 2 && p.fall < 24 {
         // It falls, faster and faster.
-        let from: i32 = y_of(p.home)
-        return from + (y_of(p.at) - from) * p.fall * p.fall / 576
+        let from: i32 = dots_y(p.home)
+        return from + (dots_y(p.at) - from) * p.fall * p.fall / 576
     }
-    if p.rail_low == p.rail_high { return y_of(p.at) }
-    y_of(p.at) - along(p.rail_way) * p.slides_to * lag(p)
+    if p.rail_low == p.rail_high { return dots_y(p.at) }
+    dots_y(p.at) - along(p.rail_way) * p.slides_to * lag(p)
 }
 
 /// How many dots a pin on a rail is still behind its square. It moves in the first steps, and then it rests.
-fn lag(p: Pin) -> i32 {
+@overflow(wrap) fn lag(p: Pin) -> i32 {
     if p.slid == p.rail_low && p.slides_to > 0 { return 0 }
     if p.slid == p.rail_high && p.slides_to < 0 { return 0 }
     if p.slid == 0 && p.touched >= 0 { return 0 }
-    kit.clamp((p.slide_wait - SLIDES + 16) / 2, 0, 8)
+    kit.clamp(p.slide_wait - SLIDES + 16, 0, 16)
 }
 
-/// What lies flat on the board: tape, rails, notes, holes and magnets.
-fn paint_flat(g: Game, mut pic: [u8], look: [u8]) {
-    let is_tight: bool = g.is_tight()
-    for i in 0..g.tape_count { paint_tape(mut pic, look, g.tapes[i.to_u64()]) }
-    if !is_tight {
-        for i in 0..g.stops { paint_rail(mut pic, look, g.pin(i)) }
-        for i in 0..g.plan.scissors { paint_cut(mut pic, g.scissors[i.to_u64()]) }
-        for i in 0..g.plan.magnets { paint_pull(g, mut pic, g.magnets[i.to_u64()]) }
+/// What lies flat on the board and never moves: tape, rails, papers, the ruler, and the middle between two needles.
+@inline(never) @overflow(wrap) fn paint_flat(g: Game, mut pic: [u8], shadow: u8) {
+    for i in 0..g.tape_count { paint_tape(mut pic, g.tapes[i.to_u64()], shadow) }
+    for i in 0..g.stops { paint_rail(mut pic, g.pin(i), shadow) }
+    for i in 0..g.plan.scissors { paint_cut(mut pic, g.scissors[i.to_u64()]) }
+    for i in 0..g.sheet_count { paint_note(mut pic, g.sheets[i.to_u64()], i + g.number() * 3, shadow) }
+    if g.ruler >= 0 { paint_ruler(mut pic, 8 + g.ruler * 16, shadow) }
+    for i in 0..g.plan.magnets {
+        let m: Magnet = g.magnets[i.to_u64()]
+        paint_magnet(mut pic, dots_x(m.at), dots_y(m.at), m.way)
     }
-    if g.hole_a >= 0 {
-        paint_hole(mut pic, look, g.hole_a)
-        paint_hole(mut pic, look, g.hole_b)
-    }
-    for i in 0..g.sheet_count { paint_note(mut pic, look, g.sheets[i.to_u64()], i + g.number()) }
-    if g.ruler >= 0 { paint_ruler(mut pic, look, g.ruler) }
-    for i in 0..g.plan.magnets { paint_magnet(mut pic, look, x_of(g.magnets[i.to_u64()].at), y_of(g.magnets[i.to_u64()].at), g.magnets[i.to_u64()].way) }
     if g.plan.second == 1 {
-        // The middle, which none of the two needles may cross.
-        for y in 0i32..20 { kit.fill(mut pic, 95, TOP + y * 6 + 2, 2, 3, 'w') }
+        // A white string down the middle, which none of the two needles may cross.
+        for y in 0i32..60 {
+            box(mut pic, 159, 42 + y * 4, 1, 1, 3, 3, shadow)
+            box(mut pic, 159, 42 + y * 4, y & 1, 0, 2, 4, if y & 1 == 0 { 'w' } else { kit.tone(kit.SAND, 5) })
+        }
     }
 }
 
 /// Brown tape for parcels, with a shine along it.
-fn paint_tape(mut pic: [u8], look: [u8], s: Sheet) {
-    let x: i32 = LEFT + (s.col & 31) * 8
-    let y: i32 = TOP + (s.row & 15) * 8 + 1
-    let w: i32 = (s.w & 15) * 8
-    let h: i32 = (s.h & 15) * 8 - 2
-    box(mut pic, x, y, 2, 2, w, h, look[3])
-    kit.fill(mut pic, x, y, w, h, 'T')
+@inline(never) @overflow(wrap) fn paint_tape(mut pic: [u8], s: Sheet, shadow: u8) {
+    let x: i32 = 8 + s.col * 16
+    let y: i32 = 40 + s.row * 16 + 2
+    let w: i32 = s.w * 16
+    let h: i32 = s.h * 16 - 4
     let is_flat: bool = s.w > s.h
-    for i in 0..kit.max(w, h) {
-        // The shine is broken by little folds, and the ends are torn like teeth.
-        let c: u8 = if i % 13 < 2 { 't' } else { 'S' }
-        if is_flat { box(mut pic, x, y, i, 3, 1, 3, c) } else { box(mut pic, x, y, 3, i, 3, 1, c) }
-        if i & 1 == 0 && i < kit.min(w, h) {
-            for end in 0i32..2 {
-                if is_flat { box(mut pic, x, y, end * (w - 1), i + end, 1, 1, look[0]) } else { box(mut pic, x, y, i + end, end * (h - 1), 1, 1, look[0]) }
-            }
+    box(mut pic, x, y, 2, 2, w, h, shadow)
+    box(mut pic, x, y, 0, 0, w, h, kit.tone(kit.GOLD, 3))
+    let long: i32 = if is_flat { w } else { h }
+    let wide: i32 = if is_flat { h } else { w }
+    for i in 0..long {
+        let n: i32 = (kit.hash(i / 3 + s.col * 60) % 7).to_i32()
+        let c: u8 = kit.tone(kit.GOLD, if n == 0 { 2 } else { if n < 3 { 5 } else { 4 } })
+        if is_flat { box(mut pic, x, y, i, 5, 1, wide - 14, c) } else { box(mut pic, x, y, 5, i, wide - 14, 1, c) }
+        if i % 9 < 7 { if is_flat { box(mut pic, x, y, i, 8, 1, 2, kit.tone(kit.GOLD, 6)) } else { box(mut pic, x, y, 8, i, 2, 1, kit.tone(kit.GOLD, 6)) } }
+    }
+    // The ends are torn like teeth.
+    for i in 0..wide / 4 {
+        for end in 0i32..2 {
+            let far: i32 = if end == 0 { -2 } else { long }
+            if is_flat { box(mut pic, x, y, far, i * 4, 2, 2, kit.tone(kit.GOLD, 3)) } else { box(mut pic, x, y, i * 4, far, 2, 2, kit.tone(kit.GOLD, 3)) }
         }
     }
 }
 
 /// The brass rail of a sliding pin.
-fn paint_rail(mut pic: [u8], look: [u8], p: Pin) {
+@inline(never) @overflow(wrap) fn paint_rail(mut pic: [u8], p: Pin, shadow: u8) {
     if p.rail_low == p.rail_high { return }
-    let x: i32 = x_of(p.home) + across(p.rail_way) * p.rail_low * 8
-    let y: i32 = y_of(p.home) + along(p.rail_way) * p.rail_low * 8
-    let long: i32 = (p.rail_high - p.rail_low) * 8
-    let w: i32 = if p.rail_way == 0 { long } else { 0 }
-    let h: i32 = if p.rail_way == 0 { 0 } else { long }
-    kit.fill(mut pic, x, y, w + 4, h + 4, look[3])
-    box(mut pic, x, y, -2, -2, w + 4, h + 4, 't')
-    box(mut pic, x, y, -1, -1, w + 2, h + 2, 'y')
+    let x: i32 = dots_x(p.home) + across(p.rail_way) * p.rail_low * 16
+    let y: i32 = dots_y(p.home) + along(p.rail_way) * p.rail_low * 16
+    let long: i32 = (p.rail_high - p.rail_low) * 16
+    let to_x: i32 = x + across(p.rail_way) * long
+    let to_y: i32 = y + along(p.rail_way) * long
+    kit.rod(mut pic, x + 3, y + 4, to_x + 3, to_y + 4, 4, 4, shadow)
+    kit.rod(mut pic, x, y, to_x, to_y, 5, 5, 'k')
+    kit.rod(mut pic, x, y, to_x, to_y, 4, 4, kit.tone(kit.GOLD, 3))
+    kit.rod(mut pic, x - 1, y - 1, to_x - 1, to_y - 1, 1, 1, kit.tone(kit.GOLD, 7))
+    kit.rod(mut pic, x + 1, y + 1, to_x + 1, to_y + 1, 1, 1, kit.tone(kit.GOLD, 1))
     for end in 0i32..2 {
-        box(mut pic, x, y, w * end - 3, h * end - 3, 6, 6, 't')
-        box(mut pic, x, y, w * end - 2, h * end - 2, 4, 4, 'y')
-        box(mut pic, x, y, w * end - 1, h * end - 1, 2, 2, 't')
+        let ex: i32 = if end == 0 { x } else { to_x }
+        let ey: i32 = if end == 0 { y } else { to_y }
+        kit.disc(mut pic, ex, ey, 7, 'k')
+        kit.ball(mut pic, ex, ey, 6, kit.GOLD, 4)
+        kit.line(mut pic, ex - 3, ey + 2, ex + 3, ey - 2, kit.tone(kit.GOLD, 1))
     }
 }
 
 /// The dashes that say: cut here.
-fn paint_cut(mut pic: [u8], s: Scissor) {
-    for i in 0..s.long * 2 - 1 {
-        let x: i32 = x_of(s.from) + across(s.way) * i * 4
-        let y: i32 = y_of(s.from) + along(s.way) * i * 4
-        if i & 1 == 0 { kit.fill(mut pic, x - 1 - across(s.way), y - 1 - along(s.way), 2 + across(s.way) * 2, 2 + along(s.way) * 2, 'k') }
+@inline(never) @overflow(wrap) fn paint_cut(mut pic: [u8], s: Scissor) {
+    let x: i32 = dots_x(s.from)
+    let y: i32 = dots_y(s.from)
+    for i in 0..(s.long - 1) * 2 + 1 {
+        box(mut pic, x + across(s.way) * i * 8, y + along(s.way) * i * 8, if s.way == 0 { -3 } else { -1 }, if s.way == 0 { -1 } else { -3 }, if s.way == 0 { 5 } else { 2 }, if s.way == 0 { 2 } else { 5 }, 'k')
     }
 }
 
-fn paint_hole(mut pic: [u8], look: [u8], at: i32) {
-    let x: i32 = x_of(at)
-    let y: i32 = y_of(at)
-    kit.disc(mut pic, x, y, 7, look[2])
-    kit.disc(mut pic, x + 1, y + 1, 6, look[3])
-    kit.disc(mut pic, x, y, 5, 'k')
-    // Splinters.
-    kit.dot(mut pic, x - 5, y - 2, look[0])
-    box(mut pic, x, y, 3, -4, 2, 2, look[0])
-    kit.dot(mut pic, x - 3, y + 4, look[0])
-    box(mut pic, x, y, -2, 3, 4, 1, 'x')
+/// A ruler from the school bag of somebody on the third floor.
+@inline(never) @overflow(wrap) fn paint_ruler(mut pic: [u8], x: i32, shadow: u8) {
+    box(mut pic, x, 40, 16, 3, 4, 237, shadow)
+    box(mut pic, x, 40, 0, 0, 16, 240, 'k')
+    box(mut pic, x, 40, 1, 0, 14, 240, kit.tone(kit.GOLD, 5))
+    box(mut pic, x, 40, 1, 0, 2, 240, kit.tone(kit.GOLD, 7))
+    box(mut pic, x, 40, 13, 0, 2, 240, kit.tone(kit.GOLD, 3))
+    for i in 0i32..48 { box(mut pic, x, 40, 1, i * 5 + 2, if i % 5 == 0 { 8 } else { 4 }, 1, kit.tone(kit.GOLD, 0)) }
+    for i in 0i32..9 { kit.tiny_count(mut pic, x + 10, 40 + i * 25 + 6, i + 1, 0, kit.tone(kit.GOLD, 0)) }
 }
 
-fn paint_ruler(mut pic: [u8], look: [u8], col: i32) {
-    let x: i32 = LEFT + col * 8
-    box(mut pic, x, TOP, 8, 2, 2, 118, look[3])
-    kit.fill(mut pic, x, TOP, 8, 120, 'y')
-    kit.fill(mut pic, x, TOP, 1, 120, 'a')
-    kit.fill(mut pic, x + 7, TOP, 1, 120, 'H')
-    for i in 0i32..30 { box(mut pic, x, TOP, 1, i * 4 + 1, if i % 5 == 0 { 5 } else { 2 }, 1, 'u') }
-    for i in 0i32..6 { kit.small_number(mut pic, x + 4, TOP + i * 20 + 3, i + 1, 'u') }
+/// What people have pinned to the board: notices, bills, tickets, photographs.
+@inline(never) @overflow(wrap) fn paint_note(mut pic: [u8], s: Sheet, which: i32, shadow: u8) {
+    let x: i32 = 8 + s.col * 16 + 1
+    let y: i32 = 40 + s.row * 16 + 1
+    let w: i32 = s.w * 16 - 3
+    let h: i32 = s.h * 16 - 3
+    paper(mut pic, x, y, w, h, which, shadow)
 }
 
-/// The colours of the notes: paper, ink.
-const PAPERS: [[u8; 2]; 6] = [b"wd", b"lx", b"Yt", b"cb", b"wg", b"qm"]
-
-/// A sheet of paper with something of the case on it.
-fn paint_note(mut pic: [u8], look: [u8], s: Sheet, which: i32) {
-    let x: i32 = LEFT + (s.col & 31) * 8 + 1
-    let y: i32 = TOP + (s.row & 15) * 8 + 1
-    let w: i32 = (s.w & 7) * 8 - 2
-    let h: i32 = (s.h & 7) * 8 - 2
-    let kind: i32 = kit.around(which, 6)
-    let paper: [u8; 2] = PAPERS[kind.to_u64()]
-    let ink: u8 = paper[1]
-    box(mut pic, x, y, 2, 2, w, h, look[3])
-    kit.fill(mut pic, x, y, w, h, paper[0])
+@inline(never) @overflow(wrap) fn paper(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, which: i32, shadow: u8) {
+    let kind: i32 = kit.around(which, 8)
+    let ground: u8 = [kit.tone(kit.SAND, 7), kit.tone(kit.SAND, 6), kit.tone(kit.GOLD, 6), kit.tone(kit.SEA, 6), 'w', kit.tone(kit.PINK, 6), 'l', kit.tone(kit.SAND, 7)][kind.to_u64()]
+    let ink: u8 = kit.tone(kit.NIGHT, 2)
+    box(mut pic, x, y, 3, 4, w, h, shadow)
+    box(mut pic, x, y, 0, 0, w, h, 'k')
+    box(mut pic, x, y, 1, 1, w - 2, h - 2, ground)
+    let mid: i32 = x + w / 2
     match kind {
+        0 => {
+            // No water today: a tap, and not a drop under it.
+            box(mut pic, x, y, 2, 2, w - 4, 10, kit.tone(kit.BLUE, 3))
+            kit.tiny_mid(mut pic, mid, y + 3, "DRY", 'w')
+            box(mut pic, mid, y, -8, 16, 13, 4, kit.tone(kit.STONE, 3))
+            box(mut pic, mid, y, 1, 16, 4, 9, kit.tone(kit.STONE, 3))
+            box(mut pic, mid, y, -5, 13, 3, 3, kit.tone(kit.RED, 4))
+        }
         1 => {
-            // A cutting from a newspaper.
-            box(mut pic, x, y, 2, 3, w - 5, 2, ink)
-            box(mut pic, x, y, 2, 7, w / 2 - 2, h - 9, 'g')
-            for i in 0..(h - 7) / 2 { box(mut pic, x, y, w / 2 + 1, 7 + i * 2, w / 2 - 3, 1, 'd') }
+            // Have you seen this duck?
+            kit.tiny_mid(mut pic, mid, y + 3, "LOST", kit.tone(kit.RED, 3))
+            small_thing(mut pic, mid - 1, y + h / 2 + 4, 31, 1)
         }
         2 => {
-            // A yellow note with a big question.
-            kit.fill(mut pic, x, y, w, 2, 'y')
-            kit.write_mid(mut pic, x + w / 2 + 1, y + h / 2 - 3, if which & 8 == 0 { "?" } else { "!" }, ink)
+            // A yellow slip with a big question.
+            box(mut pic, x, y, 1, 1, w - 2, 5, kit.tone(kit.GOLD, 5))
+            kit.text_mid(mut pic, x + w / 2 + 1, y + h / 2 - 6, if which & 8 == 0 { "?" } else { "!" }, kit.tone(kit.GOLD, 1))
         }
         3 => {
-            // A map with a way on it.
-            box(mut pic, x, y, 2, h / 2, w - 4, 2, 's')
-            box(mut pic, x, y, w / 3, 2, 2, h - 4, 'w')
-            box(mut pic, x, y, 2, 3, w / 3 - 3, 3, 'h')
-            for i in 0..w / 4 - 1 { box(mut pic, x, y, 3 + i * 4, 3 + i % 3 * 2 + i, 2, 1, 'R') }
+            // The plan of a floor, with a way through it.
+            kit.frame(mut pic, x + 4, y + 4, w - 8, h - 8, 'w')
+            box(mut pic, x, y, w / 2, 4, 2, h / 2 - 4, 'w')
+            box(mut pic, x, y, 4, h / 2 + 2, w / 3, 2, 'w')
+            box(mut pic, x, y, w * 2 / 3, h / 2 + 2, w / 3 - 4, 2, 'w')
+            for i in 0..w / 6 - 1 { box(mut pic, x, y, 5 + i * 6, h - 8 - (if i > 2 { kit.min((i - 2) * 6, h - 18) } else { 0 }), 3, 2, kit.tone(kit.RED, 4)) }
         }
         4 => {
-            // A black and white photograph: hills, and somebody who was there.
-            box(mut pic, x, y, 1, 1, w - 2, h - 4, 'e')
-            kit.disc(mut pic, x + w / 3, y + h - 6, 4, 'g')
-            box(mut pic, x, y, 1, h - 5, w - 2, 2, 'd')
-            kit.disc(mut pic, x + w * 2 / 3, y + h / 2 - 2, 2, 'x')
-            box(mut pic, x, y, w * 2 / 3 - 3, h / 2 + 1, 7, h / 2 - 4, 'x')
-            kit.fill(mut pic, x, y + h - 3, w, 3, 'w')
+            // A photograph: somebody in the evening, on the roof.
+            kit.sky(mut pic, x + 3, y + 3, w - 6, h - 9, kit.GOLD, 80, 48)
+            for i in 0..w / 7 { box(mut pic, x, y, 3 + i * 6, h - 15 - (kit.hash(i + which) % 7).to_i32(), 6, 9 + (kit.hash(i + which) % 7).to_i32(), kit.tone(kit.VIOLET, 2 + (i & 1))) }
+            kit.disc(mut pic, x + w * 2 / 3, y + h / 2 - 4, 4, kit.tone(kit.WOOD, 1))
+            kit.egg(mut pic, x + w * 2 / 3, y + h - 8, 7, 6, kit.SEA, 3)
+            box(mut pic, x, y, 1, h - 6, w - 2, 5, 'w')
+        }
+        5 => {
+            // The bill of the milkman, day after day.
+            for i in 0..(h - 8) / 5 {
+                box(mut pic, x, y, 4, 4 + i * 5, w / 2 - 4, 1, kit.tone(kit.PINK, 2))
+                box(mut pic, x, y, w - 13, 4 + i * 5, 4 + (kit.hash(which + i) % 6).to_i32(), 2, ink)
+            }
+            box(mut pic, x, y, w - 14, h - 6, 11, 1, kit.tone(kit.RED, 3))
+            box(mut pic, x, y, w - 14, h - 4, 11, 1, kit.tone(kit.RED, 3))
+        }
+        6 => {
+            // A picture by a child: a house under a big sun.
+            kit.disc(mut pic, x + w - 9, y + 8, 4, kit.tone(kit.GOLD, 5))
+            kit.line(mut pic, x + 5, y + h - 14, x + 13, y + h - 22, kit.tone(kit.RED, 4))
+            kit.line(mut pic, x + 13, y + h - 22, x + 21, y + h - 14, kit.tone(kit.RED, 4))
+            kit.frame(mut pic, x + 7, y + h - 14, 13, 10, kit.tone(kit.BLUE, 4))
+            box(mut pic, x, y, 12, h - 10, 3, 6, kit.tone(kit.VIOLET, 4))
+            for i in 0..w / 4 - 1 { kit.line(mut pic, x + 3 + i * 4, y + h - 3, x + 4 + i * 4, y + h - 6, kit.tone(kit.LEAF, 4)) }
         }
         _ => {
-            // Scribbled lines, with one word underlined.
-            for i in 0..(h - 4) / 3 {
-                let long: i32 = w - 5 - (kit.hash(which * 7 + i) % 6).to_i32()
-                box(mut pic, x, y, 2, 4 + i * 3, long, 1, ink)
-                kit.dot(mut pic, x + 4 + i * 2 % 5, y + 4 + i * 3, paper[0])
+            if which & 8 == 0 {
+                // Tuition.
+                kit.tiny_mid(mut pic, mid, y + 4, "A+B", kit.tone(kit.BLUE, 2))
+                written(mut pic, x + 4, y + 16, w - 8, (h - 16) / 5, which, kit.tone(kit.BLUE, 2))
+            } else {
+                // The collection for Ganesh: a modak, and what each flat gives.
+                kit.egg(mut pic, mid, y + 12, 7, 5, kit.SAND, 6)
+                kit.shape_of(mut pic, [mid - 6, y + 10, mid, y + 2, mid + 6, y + 10], kit.tone(kit.SAND, 6))
+                kit.line(mut pic, mid, y + 3, mid - 3, y + 14, kit.tone(kit.WOOD, 5))
+                kit.line(mut pic, mid, y + 3, mid + 3, y + 14, kit.tone(kit.WOOD, 5))
+                kit.tiny_mid(mut pic, mid, y + h - 10, "101", kit.tone(kit.RED, 3))
             }
-            box(mut pic, x, y, 3, h - 3, w / 2, 1, 'R')
         }
     }
-    // One corner is torn or folded.
-    box(mut pic, x, y, w - 3, h - 1, 3, 1, look[3])
-    box(mut pic, x, y, w - 1, h - 3, 1, 3, look[3])
-    box(mut pic, x, y, w - 3, h - 3, 2, 2, 'e')
-    // It hangs on a strip of tape.
-    box(mut pic, x, y, w / 2 - 4, -2, 9, 4, 'a')
-    box(mut pic, x, y, w / 2 - 4, -2, 9, 1, 'z')
+    // A corner curls up, and a strip of tape or a tack holds it.
+    kit.shape_of(mut pic, [x + w - 8, y + h, x + w, y + h, x + w, y + h - 8], shadow)
+    kit.shape_of(mut pic, [x + w - 8, y + h - 1, x + w - 1, y + h - 8, x + w - 7, y + h - 7], kit.tone(kit.SAND, 5))
+    if which & 1 == 0 {
+        box(mut pic, x, y, w / 2 - 7, -3, 15, 7, kit.tone(kit.SAND, 5))
+        box(mut pic, x, y, w / 2 - 7, -3, 15, 1, kit.tone(kit.SAND, 7))
+    } else {
+        kit.disc(mut pic, x + w / 2 + 1, y + 3, 3, shadow)
+        kit.ball(mut pic, x + w / 2, y + 2, 3, kit.STONE, 5)
+    }
 }
 
-const HORSESHOE: str = """
-    .eee..eee.
-    .eee..eee.
-    .RRR..RRR.
-    .RqR..RqR.
-    .RqR..RrR.
-    .RRR..RrR.
-    .RRRRRRrR.
-    ..RRRRrr..
-    ...mmmm...
-    """
-
-fn paint_magnet(mut pic: [u8], look: [u8], x: i32, y: i32, way: i32) {
-    turn(mut pic, x + 2, y + 2, HORSESHOE, way + 1, look[3])
-    // An edge first, so that it stands out from every board.
-    for off in 0i32..4 { turn(mut pic, x + across(off), y + along(off), HORSESHOE, way + 1, 'k') }
-    turned(mut pic, x, y, HORSESHOE, way + 1)
+/// Lines of somebody's writing that nobody can read.
+@inline(never) @overflow(wrap) fn written(mut pic: [u8], x: i32, y: i32, w: i32, lines: i32, seed: i32, c: u8) {
+    for i in 0..lines {
+        let long: i32 = w - (kit.hash(seed * 7 + i) % 9).to_i32()
+        let at: i32 = 0
+        while at < long - 2 {
+            let word: i32 = 3 + (kit.hash(seed * 5 + i * 20 + at) % 6).to_i32()
+            box(mut pic, x, y, at, i * 4, kit.min(word, long - at), 1, c)
+            box(mut pic, x, y, at + 1, i * 4 - 1, 1, 1, c)
+            at += word + 2
+        }
+    }
 }
 
-/// Curved lines that run towards the magnet.
-fn paint_pull(g: Game, mut pic: [u8], m: Magnet) {
-    let run: i32 = if g.head.calm == 1 { 0 } else { g.time() / 6 % 8 }
+/// A horseshoe with two silver ends that point where it pulls from.
+@inline(never) @overflow(wrap) fn paint_magnet(mut pic: [u8], x: i32, y: i32, way: i32) {
+    let ax: i32 = across(way)
+    let ay: i32 = along(way)
+    for pass in 0i32..3 {
+        let off: i32 = if pass == 0 { 3 } else { 0 }
+        let r: i32 = if pass == 2 { 3 } else { 4 }
+        for side in 0i32..2 {
+            let s: i32 = if side == 0 { -6 } else { 6 }
+            let x0: i32 = x - ax * 3 - ay * s + off
+            let y0: i32 = y - ay * 3 - ax * s + off
+            let x1: i32 = x + ax * 9 - ay * s + off
+            let y1: i32 = y + ay * 9 - ax * s + off
+            let xb: i32 = x - ax * 8 - ay * s / 2 + off
+            let yb: i32 = y - ay * 8 - ax * s / 2 + off
+            if pass < 2 {
+                kit.rod(mut pic, x0, y0, x1, y1, r, r, 'k')
+                kit.rod(mut pic, x0, y0, xb, yb, r, r, 'k')
+                kit.rod(mut pic, xb, yb, x - ax * 8 + off, y - ay * 8 + off, r, r, 'k')
+            } else {
+                kit.limb(mut pic, xb, yb, x - ax * 8, y - ay * 8, r, r, kit.PINK, 3)
+                kit.limb(mut pic, x0, y0, xb, yb, r, r, kit.PINK, 3)
+                kit.limb(mut pic, x0, y0, x1, y1, r, r, kit.PINK, 3)
+                kit.limb(mut pic, x1 - ax * 3, y1 - ay * 3, x1, y1, r, r, kit.STONE, 6)
+            }
+        }
+    }
+}
+
+/// Bows that run towards the magnet.
+@inline(never) @overflow(wrap) fn paint_pull(g: Game, mut pic: [u8], m: Magnet) {
+    let run: i32 = if g.head.calm == 1 { 0 } else { g.time() / 3 % 16 }
     for k in 1i32..REACH + 1 {
-        let far: i32 = k * 8 + 4 - run
-        if far > 6 && far < REACH * 8 + 6 {
-            let x: i32 = x_of(m.at) + across(m.way) * far
-            let y: i32 = y_of(m.at) + along(m.way) * far
-            for i in -3i32..4 {
-                let bow: i32 = i * i / 5
-                kit.fill(mut pic, x - across(m.way) * bow + along(m.way) * i, y - along(m.way) * bow + across(m.way) * i, 1, 1, 'R')
-                kit.fill(mut pic, x - across(m.way) * (bow - 1) + along(m.way) * i, y - along(m.way) * (bow - 1) + across(m.way) * i, 1, 1, 'w')
+        let far: i32 = k * 16 + 8 - run
+        if far > 14 && far < REACH * 16 + 10 {
+            let x: i32 = dots_x(m.at) + across(m.way) * far
+            let y: i32 = dots_y(m.at) + along(m.way) * far
+            for i in -6i32..7 {
+                let bow: i32 = i * i / 9
+                let px: i32 = x - across(m.way) * bow + along(m.way) * i
+                let py: i32 = y - along(m.way) * bow + across(m.way) * i
+                box(mut pic, px, py, 0, 0, 2, 2, kit.tone(kit.PINK, 5))
             }
         }
     }
 }
-
-const SPOOL_ART: str = """
-    .ttttttttt.
-    tSSSSSSSSTt
-    ttTTTTTTTtt
-    ..tBBBBBt..
-    ..tcBBBBt..
-    ..tBcBBBt..
-    ..tBBcBBt..
-    ..tBBBcBt..
-    ..tBBBBBt..
-    .ttttttttt.
-    tSSSSSSSSTt
-    ttTTTTTTTtt
-    .ttttttttt.
-    """
 
 /// All pins: first their papers, and later their heads. For two needles the other half has the same ones.
-fn paint_pins(g: Game, mut pic: [u8], look: [u8], is_paper: bool) {
+@inline(never) @overflow(wrap) fn paint_pins(g: Game, mut pic: [u8], shadow: u8, is_paper: bool) {
+    let is_tight: bool = g.is_tight()
     for i in 0..g.all_pins {
         let p: Pin = g.pin(i)
         for _ in 0..g.plan.second + 1 {
-            if is_paper { paint_tag(g, mut pic, look, p, i) } else { if !g.is_tight() || p.kind == PIN { paint_head(g, mut pic, look, p, i) } }
+            if is_paper { if !is_tight { paint_tag(g, mut pic, p, i, shadow) } } else { if !is_tight || p.kind == PIN { paint_head(g, mut pic, p, i, shadow) } }
             p.at = mirror(p.at)
             p.home = mirror(p.home)
             p.is_blue = 1
@@ -249,46 +295,38 @@ fn paint_pins(g: Game, mut pic: [u8], look: [u8], is_paper: bool) {
 }
 
 /// The paper with the number of a pin. It hangs below the head, and the thread may lie over it.
-fn paint_tag(g: Game, mut pic: [u8], look: [u8], p: Pin, i: i32) {
+@inline(never) @overflow(wrap) fn paint_tag(g: Game, mut pic: [u8], p: Pin, i: i32, shadow: u8) {
     if p.kind == SPOOL { return }
-    if g.is_tight() { return }
     let is_next: bool = i == g.next && g.phase != CARD
     let is_done: bool = i < g.next
     let x: i32 = pin_x(p)
     // Near the lower edge it hangs above the pin.
     let is_low: bool = p.at / COLS > ROWS - 4
-    let y: i32 = pin_y(p) + (if !is_low { 3 } else { if is_next { -17 } else { -13 } })
-    let w: i32 = if p.label > 9 { 15 } else { 9 }
-    let left: i32 = x - w / 2
+    let w: i32 = if p.label > 9 { 30 } else { 18 }
+    let h: i32 = 20
     if is_next {
-        // The next one is bigger, and yellow.
-        w += 4
-        left -= 2
-        let hop: i32 = if g.head.calm == 1 { 0 } else { kit.abs(kit.sin(g.time() * 3)) / 100 }
-        box(mut pic, left, y, 2, 2, w, 15, look[3])
-        kit.fill(mut pic, left, y - hop, w, 15, 'k')
-        box(mut pic, left, y, 1, 1 - hop, w - 2, 13, 'Y')
-        number_on(mut pic, x, y + 5 - hop, p, 'k')
-        number_on(mut pic, x + 1, y + 5 - hop, p, 'k')
-        return
+        w += 6
+        h += 5
     }
-    box(mut pic, left, y, 2, 2, w, 11, look[3])
-    kit.fill(mut pic, left, y, w, 11, if is_done { 'e' } else { 'w' })
-    if p.is_blue == 1 && p.kind == PIN { kit.frame(mut pic, left, y, w, 11, 'B') }
-    number_on(mut pic, x + 1, y + 3, p, if is_done { 'g' } else { 'k' })
-}
-
-fn number_on(mut pic: [u8], x: i32, y: i32, p: Pin, c: u8) {
-    if p.kind != DECOY {
-        kit.number_mid(mut pic, x, y, p.label, c)
-        return
+    let y: i32 = pin_y(p) + (if is_low { -6 - h } else { 6 })
+    if is_next && g.phase == RUN {
+        // A ring that grows says: here.
+        let r: i32 = if g.head.calm == 1 { 13 } else { 11 + g.time() / 6 % 7 }
+        kit.ring(mut pic, x, pin_y(p), r, 'W')
+        kit.ring(mut pic, x, pin_y(p), r + 1, 'k')
     }
-    // In mirror writing: painted aside, and turned around.
-    let bits: [u8; 5] = MIRROR_DIGITS[kit.clamp(p.label - 3, 0, 4).to_u64()]
-    for col in 0i32..5 {
-        for row in 0i32..7 {
-            if bits[col.to_u64()].to_u32() & (1 << row.to_u32()) != 0 { kit.dot(mut pic, x - 2 + col, y + row, c) }
-        }
+    let left: i32 = x - w / 2
+    let hop: i32 = if is_next && g.head.calm == 0 { kit.abs(kit.sin(g.time() * 3)) / 60 } else { 0 }
+    box(mut pic, left, y, 3, 3, w, h, shadow)
+    box(mut pic, left, y - hop, 0, 0, w, h, 'k')
+    let paper: u8 = if is_next { 'Y' } else { if is_done { kit.tone(kit.SAND, 4) } else { 'w' } }
+    box(mut pic, left, y - hop, 1, 1, w - 2, h - 2, paper)
+    if p.is_blue == 1 && p.kind == PIN && !is_next { kit.frame(mut pic, left + 1, y + 1, w - 2, h - 2, 'B') }
+    let ink: u8 = if is_done { kit.tone(kit.SAND, 1) } else { 'k' }
+    let top: i32 = y - hop + (if is_low { 2 } else { h - 16 })
+    if p.kind == DECOY { mirrored(mut pic, x - 5, top, p.label, ink) } else {
+        kit.count(mut pic, x, top, p.label, 0, ink)
+        if is_next { kit.count(mut pic, x + 1, top, p.label, 0, ink) }
     }
 }
 
@@ -297,111 +335,124 @@ const MIRROR_DIGITS: [[u8; 5]; 5] = [
     [54, 73, 73, 73, 65], [16, 127, 18, 20, 24], [57, 69, 69, 69, 39], [48, 73, 73, 74, 60], [3, 5, 25, 97, 1],
 ]
 
+@inline(never) @overflow(wrap) fn mirrored(mut pic: [u8], x: i32, y: i32, digit: i32, c: u8) {
+    let bits: [u8; 5] = MIRROR_DIGITS[kit.clamp(digit - 3, 0, 4).to_u64()]
+    for col in 0i32..5 {
+        for row in 0i32..7 {
+            if bits[col.to_u64()].to_u32() & (1 << row.to_u32()) != 0 { box(mut pic, x, y, col * 2, row * 2, 2, 2, c) }
+        }
+    }
+}
+
 /// The shining head of a pin.
-fn paint_head(g: Game, mut pic: [u8], look: [u8], p: Pin, i: i32) {
+@inline(never) @overflow(wrap) fn paint_head(g: Game, mut pic: [u8], p: Pin, i: i32, shadow: u8) {
     let is_tight: bool = g.is_tight()
-    let x: i32 = if is_tight { x_of(p.home) } else { pin_x(p) }
-    let y: i32 = if is_tight { y_of(p.home) } else { pin_y(p) }
+    let x: i32 = if is_tight { dots_x(p.home) } else { pin_x(p) }
+    let y: i32 = if is_tight { dots_y(p.home) } else { pin_y(p) }
     let time: i32 = g.time()
+    let is_next: bool = i == g.next && g.phase == RUN
     if p.kind == SPOOL {
-        kit.shape(mut pic, x - 3, y - 4, SPOOL_ART, 1, look[3])
-        kit.draw(mut pic, x - 5, y - 6, SPOOL_ART)
-        if i == g.next && g.phase == RUN { kit.ring(mut pic, x, y, 9 + (time / 16 & 1), 'Y') }
+        paint_spool(mut pic, x, y)
+        if is_next { kit.ring(mut pic, x, y, 18 + (time / 12 & 3), 'Y') }
         return
     }
-    let c: u8 = if g.plan.spools == 1 { if p.is_blue == 1 { 'B' } else { 'R' } } else { HEADS[(kit.around(i * 3 + g.number(), 5)).to_u64()] }
+    let hue: i32 = if g.plan.spools == 1 && p.is_blue == 1 { kit.BLUE } else { HEADS[(kit.around(i * 3 + g.number(), 5)).to_u64()] }
     // A loose one trembles before it falls.
-    if p.is_loose == 1 && i == g.next && p.hold < 70 && g.phase == RUN && g.is_going == 1 { x += (time / 3 & 1) * 2 - 1 }
-    if i == g.next && g.phase == RUN {
-        let r: i32 = if g.head.calm == 1 { 7 } else { 6 + time / 10 % 4 }
-        kit.ring(mut pic, x, y, r, 'W')
-    }
-    kit.disc(mut pic, x + 2, y + 2, 4, look[3])
-    if i < g.next {
+    if p.is_loose == 1 && is_next && p.hold < 70 && g.is_going == 1 { x += (time / 3 & 1) * 2 - 1 }
+    if i < g.next && !is_tight {
         // Thread is wound around it.
-        kit.disc(mut pic, x, y, 5, 'm')
-        kit.ring(mut pic, x, y, 5, if p.is_blue == 1 { 'B' } else { 'R' })
+        let is_blue: bool = p.is_blue == 1
+        kit.disc(mut pic, x, y, 10, if is_blue { 'n' } else { 'm' })
+        kit.ring(mut pic, x, y, 9, if is_blue { 'B' } else { 'R' })
+        kit.ring(mut pic, x, y, 7, if is_blue { 'B' } else { 'R' })
     }
-    ball(mut pic, x, y, c, p.is_blue == 1)
-    if p.is_loose == 1 && i >= g.next && g.phase != TIGHT { kit.write(mut pic, x + 6, y - 5, "!", 'k') }
+    push_pin(mut pic, x, y, hue, p.is_blue == 1, shadow)
+    if p.kind == EDGE { kit.ring(mut pic, x, y, 8, kit.tone(kit.GOLD, 6)) }
+    if p.is_loose == 1 && i >= g.next && !is_tight { kit.text_edged(mut pic, x + 11, y - 13, "!", 'Y', 'k') }
 }
 
-fn ball(mut pic: [u8], x: i32, y: i32, c: u8, is_square: bool) {
+@inline(never) @overflow(wrap) fn push_pin(mut pic: [u8], x: i32, y: i32, hue: i32, is_square: bool, shadow: u8) {
+    kit.disc(mut pic, x + 3, y + 4, 6, shadow)
     if is_square {
         // The pins of the second thread have square heads.
-        kit.panel(mut pic, x - 4, y - 4, 9, 9, c, 'k')
-        box(mut pic, x, y, -3, 2, 7, 2, kit.darker(c))
+        box(mut pic, x, y, -8, -8, 16, 16, 'k')
+        box(mut pic, x, y, -7, -7, 14, 14, kit.tone(hue, 2))
+        box(mut pic, x, y, -7, -7, 12, 12, kit.tone(hue, 4))
+        box(mut pic, x, y, -5, -5, 8, 8, kit.tone(hue, 5))
     } else {
-        kit.disc(mut pic, x, y, 4, 'k')
-        kit.disc(mut pic, x, y, 3, kit.darker(c))
-        kit.disc(mut pic, x - 1, y - 1, 2, c)
-        box(mut pic, x, y, -1, -1, 4, 2, c)
-        box(mut pic, x, y, -1, -1, 2, 4, c)
+        kit.disc(mut pic, x, y, 7, 'k')
+        kit.ball(mut pic, x, y, 6, hue, 4)
+        kit.disc(mut pic, x - 1, y - 1, 3, kit.tone(hue, 5))
     }
-    box(mut pic, x, y, -2, -2, 2, 2, 'W')
+    box(mut pic, x, y, -4, -4, 3, 2, 'W')
 }
 
-/// Scissors that walk on their points. Two pictures.
-const SNIPPERS: [str; 2] = [
-    """
-    ..RRR...RRR..
-    .RRkRR.RRkRR.
-    .RkkkR.RkkkR.
-    .RRkRR.RRkRR.
-    ..RRRR.RRRR..
-    ....RRkRR....
-    .....WkW.....
-    .....WWe.....
-    ....WWkee....
-    ....WW.ee....
-    ...WW...ee...
-    ...Wk...ke...
-    ..Wk.....ke..
-    """,
-    """
-    ...RRR.RRR...
-    ..RRkRRRkRR..
-    ..RkkkRkkkR..
-    ..RRkRRRkRR..
-    ...RRR.RRR...
-    ....RRkRR....
-    .....WkW.....
-    .....WWe.....
-    .....Wee.....
-    .....Wee.....
-    .....Wee.....
-    .....Wee.....
-    .....kkk.....
-    """,
-]
-
-fn paint_scissors(g: Game, mut pic: [u8], look: [u8], s: Scissor) {
-    let x: i32 = x_of(s.from) + across(s.way) * ((s.at & 4095) / 32)
-    let y: i32 = y_of(s.from) + along(s.way) * ((s.at & 4095) / 32)
-    let art: str = SNIPPERS[(g.time() / 9 & 1).to_u64()]
-    kit.shape(mut pic, x - 4, y - 5, art, 1, look[3])
-    kit.outlined(mut pic, x - 6, y - 7, art, 1, 'k')
+/// The spool between the red thread and the blue one.
+@inline(never) @overflow(wrap) fn paint_spool(mut pic: [u8], x: i32, y: i32) {
+    kit.shadow(mut pic, x + 4, y + 10, 13, 5)
+    for end in 0i32..2 {
+        let top: i32 = if end == 0 { y - 13 } else { y + 8 }
+        box(mut pic, x, top, -12, -1, 24, 8, 'k')
+        box(mut pic, x, top, -11, 0, 22, 6, kit.tone(kit.SAND, 4))
+        box(mut pic, x, top, -11, 0, 22, 2, kit.tone(kit.SAND, 6))
+        box(mut pic, x, top, -11, 5, 22, 1, kit.tone(kit.SAND, 2))
+    }
+    box(mut pic, x, y, -9, -6, 18, 14, 'k')
+    for i in 0i32..14 {
+        for k in 0i32..16 { box(mut pic, x, y, -8 + k, -6 + i, 1, 1, kit.tone(kit.BLUE, (if (i + k / 5) % 3 == 0 { 2 } else { 4 }) + (if k > 2 && k < 7 { 1 } else { 0 }) - (if k > 12 { 1 } else { 0 }))) }
+    }
 }
 
-const BUTTON_ART: str = """
-    ...kkkkk...
-    ..kCCCCCk..
-    .kCWWCCCCk.
-    kCWCCCCCCIk
-    kCWCkCkCCIk
-    kCCCCCCCCIk
-    kCCCkCkCCIk
-    kCCCCCCCCIk
-    .kCCCCCCIk.
-    ..kIIIIIk..
-    ...kkkkk...
-    """
+/// Scissors that walk along the dashes and snap.
+@inline(never) @overflow(wrap) fn paint_scissors(g: Game, mut pic: [u8], s: Scissor, shadow: u8) {
+    let x: i32 = dots_x(s.from) + across(s.way) * s.at / 16
+    let y: i32 = dots_y(s.from) + along(s.way) * s.at / 16
+    let open: i32 = if g.head.calm == 1 { 12 } else { 4 + kit.abs((g.time() * 2) % 32 - 16) }
+    let ahead: i32 = (if s.way == 0 { 0 } else { 64 }) + (if s.to > 0 { 0 } else { 128 })
+    snip(mut pic, x, y, ahead, open, shadow)
+}
+
+/// One pair of scissors that points to `ahead`, `open` as wide as an angle.
+@inline(never) @overflow(wrap) fn snip(mut pic: [u8], x: i32, y: i32, ahead: i32, open: i32, shadow: u8) {
+    for pass in 0i32..3 {
+        for side in 0i32..2 {
+            let to: i32 = if side == 0 { open } else { -open }
+            let off: i32 = if pass == 0 { 3 } else { 0 }
+            let tip: i32 = ahead + to
+            let ring_way: i32 = ahead + 128 + to + (if side == 0 { 8 } else { -8 })
+            let px: i32 = x + off
+            let py: i32 = y + off
+            let tx: i32 = px + kit.cos(tip) * 15 / 256
+            let ty: i32 = py + kit.sin(tip) * 15 / 256
+            let hx: i32 = px + kit.cos(ring_way) * 11 / 256
+            let hy: i32 = py + kit.sin(ring_way) * 11 / 256
+            if pass < 2 {
+                let c: u8 = if pass == 0 { shadow } else { 'k' }
+                kit.rod(mut pic, px, py, tx, ty, 4, 2, c)
+                kit.disc(mut pic, hx, hy, 6, c)
+                kit.rod(mut pic, px, py, hx, hy, 3, 3, c)
+            } else {
+                kit.rod(mut pic, px, py, tx, ty, 2, 1, kit.tone(kit.STONE, 5 + side))
+                kit.line(mut pic, px, py, tx, ty, 'W')
+                kit.rod(mut pic, px, py, hx, hy, 2, 2, kit.tone(kit.LEAF, 4))
+                kit.disc(mut pic, hx, hy, 5, kit.tone(kit.LEAF, 4 + side))
+                kit.disc(mut pic, hx, hy, 2, 'k')
+            }
+        }
+    }
+    kit.disc(mut pic, x, y, 1, 'k')
+}
 
 /// The lost button, which rolls by once in every level.
-fn paint_button(g: Game, mut pic: [u8], look: [u8]) {
+@inline(never) @overflow(wrap) fn paint_button(g: Game, mut pic: [u8], shadow: u8) {
     if g.button_way == 0 || g.button_wait > 0 || g.phase != RUN { return }
-    let x: i32 = (((g.button_x >> 4) + 64) & 511) - 64
-    let y: i32 = (g.button_y >> 4) & 255
-    kit.disc(mut pic, x + 2, y + 3, 5, look[3])
-    turned(mut pic, x, y, BUTTON_ART, x / 12)
+    let x: i32 = g.button_x / 8
+    let y: i32 = g.button_y / 8
+    let turned: i32 = x * 3
+    kit.disc(mut pic, x + 4, y + 5, 9, shadow)
+    kit.disc(mut pic, x, y, 11, 'k')
+    kit.ball(mut pic, x, y, 10, kit.SEA, 5)
+    kit.ring(mut pic, x, y, 7, kit.tone(kit.SEA, 3))
+    for i in 0i32..4 { box(mut pic, x + kit.cos(turned + i * 64) * 3 / 256, y + kit.sin(turned + i * 64) * 3 / 256, -1, -1, 2, 2, 'k') }
+    box(mut pic, x, y, -5, -7, 4, 2, 'W')
 }

@@ -1,0 +1,554 @@
+// The picture of the whole field, seen from high above the batter, while the ball is away.
+
+namespace overs
+
+const HIGH_BACK: i32 = 19000
+const HIGH_UP: i32 = 9466
+const HIGH_WIDE: i32 = 394
+const HIGH_LINE: i32 = -53
+
+/// Where a place is in this picture. The figures are painted three times as big as they are.
+@inline(never)
+pub fn spot_far(x: i32, h: i32, z: i32) -> Point {
+    let deep: i32 = kit.max(z + HIGH_BACK, 4000)
+    Point { x: 192 + x * HIGH_WIDE / deep, y: HIGH_LINE + (HIGH_UP - h) * HIGH_WIDE / deep }
+}
+
+/// How big a figure is there: 30 dots at the near rope, 17 at the far one.
+fn tall_far(z: i32) -> i32 { 17 + kit.clamp(spot_far(0, 0, z).y - 66, 0, 196) * 13 / 196 }
+
+// ----------------------------------------------------------------------------------------------------------------- The ground
+
+@inline(never) @overflow(wrap)
+fn ground_far(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    skyline(g, mut pic, time)
+    box(mut pic, 0, 62, kit.DOTS_WIDE, kit.DOTS_HIGH - 62, kit.tone(kit.SAND, 4))
+    for i in 0i32..90 {
+        let n: i32 = kit.hash(i + 900).to_i32()
+        box(mut pic, n % 384, 66 + (n >> 7) % 220, 3 + (n & 3), 1, kit.tone(kit.SAND, if n & 8 == 0 { 3 } else { 5 }))
+    }
+    // The grass, row by row, inside of the rope, mowed in two tones.
+    for y in 66i32..263 {
+        let deep: i32 = HIGH_UP * HIGH_WIDE / (y - HIGH_LINE)
+        let z: i32 = deep - HIGH_BACK - MIDDLE
+        if kit.abs(z) >= ROPE { continue }
+        let half: i32 = kit.root(ROPE * ROPE - z * z) * HIGH_WIDE / deep
+        let mown: i32 = ((z + 20000) / 1900) & 1
+        box(mut pic, 192 - half, y, half * 2, 1, kit.tone(kit.LEAF, 4 + mown))
+        // The low sun lies warm on the far end.
+        if g.light < 130 && y < 84 {
+            let step: i32 = 5 + (y - 66) / 3
+            let x: i32 = 192 - half + (y * 3) % step
+            while x < 192 + half {
+                kit.dot(mut pic, x, y, kit.tone(kit.LEAF, 7))
+                x += step
+            }
+        }
+        // The rope and its shadow.
+        let next: i32 = kit.max(2, 420 / (half + 8))
+        box(mut pic, 192 - half - next, y, next + 2, 1, kit.tone(kit.STONE, 7))
+        box(mut pic, 192 + half - 2, y, next + 2, 1, kit.tone(kit.STONE, 7))
+        box(mut pic, 192 - half + 2, y, 3, 1, kit.tone(kit.LEAF, 2))
+    }
+    for i in 0i32..10 {
+        // Bare earth.
+        let n: i32 = kit.hash(i + 240).to_i32()
+        let at: Point = spot_far((n % 160 - 80) * 85, 0, MIDDLE + ((n >> 8) % 140 - 70) * 85)
+        patch(mut pic, at.x, at.y, 6 + (n >> 4 & 15), 1 + (at.y - 60) / 60, kit.tone(kit.SAND, 4))
+    }
+    for i in 0i32..90 {
+        let n: i32 = kit.hash(i + 1500).to_i32()
+        let at: Point = spot_far((n % 180 - 90) * 74, 0, MIDDLE + ((n >> 8) % 180 - 90) * 74)
+        let c: u8 = kit.tone(kit.LEAF, if n & 64 == 0 { 3 } else { 6 })
+        box(mut pic, at.x, at.y - 1, 1, 2, c)
+        box(mut pic, at.x + 2, at.y - 2, 1, 3, c)
+    }
+    // The chimney of the mill lays its shadow over the ground.
+    if g.light < 130 {
+        for y in 66i32..190 {
+            let x: i32 = 270 + (y - 66) / 2
+            let half: i32 = if y > 176 { 11 - (y - 176) / 2 } else { 4 + (y - 66) / 16 }
+            for col in x - half..x + half {
+                let at: u64 = (y * kit.DOTS_WIDE + col).to_u64()
+                pic[at] = kit.shaded(pic[at], if (col + y) & 1 == 0 && kit.abs(col - x) < half - 1 { -2 } else { -1 })
+            }
+        }
+    }
+    // The square in the middle is worn, and the pitch in it is lighter.
+    let a: Point = spot_far(0, 0, PITCH + 500)
+    let b: Point = spot_far(0, 0, -600)
+    patch(mut pic, 192, (a.y + b.y) / 2, 34, (b.y - a.y) / 2 + 3, kit.tone(kit.SAND, 4))
+    for y in a.y + 2..b.y - 1 {
+        let half: i32 = 7 + (y - a.y) / 9
+        box(mut pic, 192 - half - 1, y, half * 2 + 3, 1, kit.tone(kit.SAND, 3))
+        box(mut pic, 192 - half, y, half * 2 + 1, 1, kit.tone(kit.SAND, 6))
+    }
+    let c: Point = spot_far(0, 0, MEET)
+    let d: Point = spot_far(0, 0, PITCH - MEET)
+    box(mut pic, 180, c.y, 25, 1, 'W')
+    box(mut pic, 184, d.y, 17, 1, 'W')
+    around_far(g, mut pic, time)
+}
+
+/// The evening behind the ground: the printed sun, the mill, the houses, the wall.
+@inline(never) @overflow(wrap)
+fn skyline(g: Game, mut pic: [u8], time: i32) {
+    let c: [u8; 4] = sky_of(g.light)
+    rays(mut pic, 206, 56, 58, c)
+    let sun_y: i32 = 34 + g.light / 4
+    if sun_y < 66 {
+        kit.disc(mut pic, 206, sun_y, 18, c[2])
+        kit.disc(mut pic, 206, sun_y, 15, c[3])
+    }
+    chimney(mut pic, 268, 4, 46)
+    mill(mut pic, 250, 36, 134)
+    chawl(mut pic, 112, 16, 58, 2, kit.GOLD, g.light, time)
+    chawl(mut pic, 2, 24, 108, 2, kit.PINK, g.light, time)
+    birds(mut pic, time)
+}
+
+/// Who and what is around the rope.
+@inline(never) @overflow(wrap)
+fn around_far(g: Game, mut pic: [u8], time: i32) {
+    let glad: bool = g.sign_t > 10 && (g.sign == FOUR || g.sign == SIX || g.sign == GO_ON)
+    let mood: i32 = if glad { kit.CHEERING_ON } else { kit.QUIET }
+    // Along the wall, and then around the sides.
+    kit.onlookers(mut pic, 0, 62, 384, 19, 5, time, mood)
+    box(mut pic, 0, 57, 384, 8, kit.tone(kit.SAND, 4))
+    box(mut pic, 0, 57, 384, 1, 'k')
+    box(mut pic, 0, 58, 384, 1, kit.tone(kit.SAND, 6))
+    box(mut pic, 0, 64, 384, 1, kit.tone(kit.SAND, 2))
+    for i in 0i32..4 {
+        let y: i32 = 82 + i * i * 5 + i * 8
+        let wide: i32 = 62 - i * 17
+        if wide > 8 {
+            kit.onlookers(mut pic, 2, y, wide, 19 + i * 3, 11 + i.to_u32(), time, mood)
+            kit.onlookers(mut pic, 382 - wide, y, wide, 19 + i * 3, 31 + i.to_u32(), time, mood)
+        }
+    }
+    tea_stall(mut pic, 322, 90, g.light, time)
+    // A bicycle, the bags of both lanes, and those who sit on this side, big and dark against the field.
+    bicycle(mut pic, 12, 238)
+    for i in 0i32..3 {
+        kit.egg(mut pic, 44 + i * 11, 250 - (i & 1) * 4, 8, 6, [kit.BLUE, kit.RED, kit.WOOD][i.to_u64()], 3)
+        kit.line(mut pic, 40 + i * 11, 246, 48 + i * 11, 245 - (i & 1) * 4, 'k')
+    }
+    // Heads and shoulders, cut off by the edge: two clumps, not a row.
+    for i in 0i32..6 {
+        let at_x: i32 = [22i32, 55, 100, 284, 334, 364][i.to_u64()]
+        let at_y: i32 = [262i32, 270, 275, 276, 263, 268][i.to_u64()]
+        let hop: i32 = if glad { kit.abs(kit.sin(time * 6 + i * 53)) / 60 } else { 0 }
+        kit.back_of_head(mut pic, at_x, at_y - hop, 9 + (i * 5) % 4, lane_look(i + 1), time + i * 40)
+    }
+}
+
+/// Where the tea of the losers comes from.
+@overflow(wrap)
+fn tea_stall(mut pic: [u8], x: i32, y: i32, late: i32, time: i32) {
+    kit.shadow(mut pic, x + 28, y + 2, 34, 4)
+    box(mut pic, x, y - 34, 2, 36, kit.tone(kit.WOOD, 2))
+    box(mut pic, x + 50, y - 34, 2, 36, kit.tone(kit.WOOD, 2))
+    // Striped cloth above.
+    for i in 0i32..9 {
+        let c: u8 = if i & 1 == 0 { kit.tone(kit.RED, 4) } else { kit.tone(kit.SAND, 7) }
+        kit.shape_of(mut pic, [x - 2 + i * 6, y - 42, x + 4 + i * 6, y - 42, x + 5 + i * 6, y - 32, x - 1 + i * 6, y - 32], c)
+    }
+    box(mut pic, x - 2, y - 43, 56, 1, 'k')
+    box(mut pic, x - 1, y - 31, 56, 1, 'k')
+    box(mut pic, x + 2, y - 30, 48, 16, kit.tone(kit.WOOD, 1))
+    // The man of the stall, his kettle and the glasses.
+    kit.ball(mut pic, x + 16, y - 23, 4, kit.SKIN, 4)
+    box(mut pic, x + 12, y - 28, 9, 3, kit.tone(kit.NIGHT, 1))
+    box(mut pic, x + 11, y - 18, 11, 6, kit.tone(kit.STONE, 6))
+    box(mut pic, x - 1, y - 14, 54, 15, 'k')
+    box(mut pic, x, y - 13, 52, 13, kit.tone(kit.SEA, 3))
+    box(mut pic, x, y - 13, 52, 2, kit.tone(kit.SEA, 5))
+    kit.tiny(mut pic, x + 14, y - 11, "TEA", kit.tone(kit.SAND, 7))
+    kit.egg(mut pic, x + 35, y - 18, 5, 4, kit.STONE, 5)
+    for i in 0i32..3 { box(mut pic, x + 42 + i * 3, y - 17, 2, 4, kit.tone(kit.GOLD, 4)) }
+    for i in 0i32..3 {
+        let up: i32 = (time / 3 + i * 12) % 30
+        kit.dot(mut pic, x + 35 + kit.sin(time * 2 + i * 50) / 110, y - 24 - up / 2, kit.tone(kit.STONE, 7))
+    }
+    if late > 100 { kit.disc(mut pic, x + 26, y - 27, 2, 'Y') }
+}
+
+@overflow(wrap)
+fn bicycle(mut pic: [u8], x: i32, y: i32) {
+    kit.ring(mut pic, x + 5, y + 8, 6, 'k')
+    kit.ring(mut pic, x + 23, y + 8, 6, 'k')
+    kit.line(mut pic, x + 5, y + 8, x + 11, y - 1, kit.tone(kit.LEAF, 2))
+    kit.line(mut pic, x + 11, y - 1, x + 20, y - 1, kit.tone(kit.LEAF, 2))
+    kit.line(mut pic, x + 11, y, x + 14, y + 8, kit.tone(kit.LEAF, 2))
+    kit.line(mut pic, x + 14, y + 8, x + 20, y, kit.tone(kit.LEAF, 2))
+    kit.line(mut pic, x + 20, y - 4, x + 23, y + 8, kit.tone(kit.LEAF, 2))
+    box(mut pic, x + 8, y - 4, 6, 2, 'k')
+    box(mut pic, x + 17, y - 5, 6, 1, 'k')
+}
+
+// ----------------------------------------------------------------------------------------------------------------- Small figures
+
+/// A thick line of small squares: a leg, an arm.
+@inline(never) @overflow(wrap)
+fn stroke(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, c: u8, edge: bool) {
+    let long: i32 = kit.max(kit.max(kit.abs(x1 - x0), kit.abs(y1 - y0)), 1)
+    for i in 0..long + 1 {
+        let x: i32 = x0 + (x1 - x0) * i / long
+        let y: i32 = y0 + (y1 - y0) * i / long
+        if edge { box(mut pic, x - 1, y - 1, 4, 4, 'k') } else { box(mut pic, x, y, 2, 2, c) }
+    }
+}
+
+/// How a small figure looks: the shade of its skin, its hair, and whether it wears a lungi, a cap or a plait.
+fn kind_of(i: i32) -> i32 { [5i32, 0, 1, 0, 2, 0, 3, 1, 0, 4, 2][(i % 11).to_u64()] }
+
+// A pose is a list of joints as for those who look at us, but seen from the side: x is forward.
+// Hip, neck, head, elbow and hand of the far arm and of the near one, knee and foot of both legs.
+const P_READY: [i32; 22] = [-6, 34, 8, 58, 14, 72, 8, 42, 24, 33, 20, 46, 34, 40, 8, 22, -10, 1, 16, 20, 12, 1]
+const P_UP: [i32; 22] = [0, 44, 0, 72, 1, 86, -10, 58, -10, 42, 11, 58, 13, 42, -5, 22, -8, 1, 6, 22, 9, 1]
+const P_RUN_A: [i32; 22] = [0, 44, 12, 70, 18, 83, -6, 62, -18, 52, 26, 56, 36, 70, 20, 28, 34, 6, -12, 24, -32, 18]
+const P_RUN_B: [i32; 22] = [0, 47, 12, 73, 18, 86, 8, 56, 12, 44, 14, 58, 26, 52, 8, 24, 4, 1, 4, 30, -18, 32]
+const P_AIR: [i32; 22] = [-12, 20, 18, 32, 32, 40, 36, 34, 56, 36, 32, 46, 52, 48, -30, 14, -48, 6, -28, 24, -46, 26]
+const P_FLAT: [i32; 22] = [-12, 9, 18, 11, 34, 17, 36, 7, 56, 7, 36, 17, 54, 20, -30, 7, -50, 5, -28, 15, -46, 17]
+const P_PICK: [i32; 22] = [-12, 34, 14, 44, 26, 54, 20, 26, 28, 7, 8, 28, 20, 5, 6, 22, -14, 1, 12, 20, 8, 1]
+const P_WIND: [i32; 22] = [-2, 44, -8, 72, -5, 86, 10, 70, 30, 74, -24, 78, -24, 98, 10, 22, 22, 1, -12, 22, -20, 1]
+const P_FLING: [i32; 22] = [2, 43, 17, 66, 25, 79, 0, 54, -12, 44, 36, 68, 52, 52, 18, 22, 24, 1, -10, 24, -26, 8]
+const P_CATCH: [i32; 22] = [0, 44, 0, 72, -1, 85, 9, 82, 8, 104, 14, 80, 18, 101, -8, 22, -14, 1, 8, 22, 13, 1]
+const P_CHEER: [i32; 22] = [0, 46, 0, 76, 0, 89, -18, 86, -24, 108, 18, 86, 24, 108, -7, 24, -12, 3, 7, 24, 12, 3]
+const P_SKY: [i32; 22] = [0, 44, -2, 72, -6, 86, -18, 80, -6, 90, 16, 80, 4, 90, -5, 22, -10, 1, 6, 22, 11, 1]
+const P_SEEK: [i32; 22] = [-12, 40, 12, 56, 26, 66, 26, 56, 34, 70, 10, 38, 8, 20, 4, 22, -14, 1, 12, 20, 10, 1]
+
+/// The legs and the arms change places: the other half of a stride.
+@inline(never) @overflow(wrap)
+fn other_step(a: [i32; 22]) -> [i32; 22] {
+    let c: [i32; 22] = a
+    for i in 0..4 {
+        c[6 + i] = a[10 + i]
+        c[10 + i] = a[6 + i]
+        c[14 + i] = a[18 + i]
+        c[18 + i] = a[14 + i]
+    }
+    c
+}
+
+/// Somebody `high` dots high, with the feet at (`x`, `y`). `phase` moves the legs, `side` is where he looks.
+@inline(never) @overflow(wrap)
+fn small_one(mut pic: [u8], x: i32, y: i32, high: i32, band: i32, kind: i32, does: i32, t: i32, phase: i32, side: i32, runs: bool) {
+    let p: [i32; 22] = P_READY
+    let jump: i32 = 0
+    if runs {
+        let quarter: i32 = (phase >> 6) & 3
+        p = if quarter & 1 == 0 { P_RUN_A } else { P_RUN_B }
+        if quarter >= 2 { p = other_step(p) }
+    } else {
+        match does {
+            1 => {
+                p = if t < 8 { P_AIR } else { P_FLAT }
+                jump = kit.max(8 - t, 0) / 2
+            }
+            2 => p = blend_front(P_READY, P_PICK, kit.min(t * 40, 256))
+            3 => p = if t < 7 { P_WIND } else { blend_front(P_WIND, P_FLING, kit.min((t - 7) * 64, 256)) }
+            4 => p = P_CATCH
+            5 => {
+                p = P_CHEER
+                jump = kit.max(kit.sin(t * 9 + phase), 0) * high / 1400
+            }
+            6 => p = P_SKY
+            7 => p = P_SEEK
+            8 => p = blend_front(P_CHEER, P_READY, 60)
+            9 => p = P_UP
+            _ => {
+                // Ready, and never quite still.
+                if (t / 24 + x) & 3 == 0 { jump = 1 }
+            }
+        }
+    }
+    let at: [i32; 22] = [0; 22]
+    for i in 0..11 {
+        at[i * 2] = x + side * p[i * 2] * high / 100
+        at[i * 2 + 1] = y - 1 - jump - p[i * 2 + 1] * high / 100
+    }
+    let skin: i32 = if kind == 1 || kind == 4 { 3 } else { 4 }
+    let shirt: u8 = kit.tone(kit.STONE, 7)
+    let low: u8 = if kind == 2 { kit.tone(kit.BLUE, 5) } else { if kind == 3 { kit.tone(kit.SKIN, skin) } else { kit.tone(kit.STONE, 6) } }
+    let lim: i32 = if high >= 22 { 1 } else { 0 }
+    let body: i32 = high / 11
+    let r: i32 = kit.max(high * 12 / 100, 2)
+    for pass in 0i32..2 {
+        let e: i32 = 1 - pass
+        let is_edge: bool = pass == 0
+        // The far leg and arm, the body, then the near ones.
+        limb_of(mut pic, at[0], at[1], at[14], at[15], lim + e, lim + e, kit.STONE, 4, is_edge)
+        limb_of(mut pic, at[14], at[15], at[16], at[17], lim + e, e, kit.STONE, 4, is_edge)
+        limb_of(mut pic, at[2], at[3] + 1, at[6], at[7], lim + e, e, kit.SKIN, skin - 1, is_edge)
+        limb_of(mut pic, at[6], at[7], at[8], at[9], e, e, kit.SKIN, skin - 1, is_edge)
+        rod(mut pic, at[0], at[1], at[2], at[3] + 1, body + e - 1, body + e, if is_edge { 'k' } else { shirt })
+        if !is_edge {
+            rod(mut pic, at[0] + 1, at[1], at[2] + 1, at[3] + 2, 0, body / 2, kit.tone(kit.STONE, 5))
+            box(mut pic, at[0] - body, at[1] - 1, body * 2 + 1, 2, kit.tone(band, 4))
+        }
+        rod(mut pic, at[0], at[1], at[18], at[19], lim + e, lim + e, if is_edge { 'k' } else { low })
+        rod(mut pic, at[18], at[19], at[20], at[21], lim + e, e, if is_edge { 'k' } else { low })
+        if kind == 2 && !is_edge { rod(mut pic, at[0], at[1], (at[14] + at[18]) / 2, (at[15] + at[19]) / 2, body, body, low) }
+        if !is_edge {
+            box(mut pic, at[16] - 1, at[17] - 1, 3 + side, 2, kit.tone(kit.WOOD, 2))
+            box(mut pic, at[20] - 1, at[21] - 1, 3 + side, 2, kit.tone(kit.WOOD, 3))
+        }
+        let hx: i32 = at[4]
+        let hy: i32 = at[5]
+        if kind == 5 { rod(mut pic, hx - side * r, hy, hx - side * r * 2, hy + r * 2, e, e, if is_edge { 'k' } else { kit.tone(kit.NIGHT, 1) }) }
+        if is_edge {
+            kit.disc(mut pic, hx, hy, r + 1, 'k')
+        } else {
+            kit.disc(mut pic, hx, hy, r, kit.tone(kit.NIGHT, 1))
+            box(mut pic, hx - r / 2 + side, hy, r + 1, r, kit.tone(kit.SKIN, skin))
+            box(mut pic, hx - r, hy - r / 2 - 1, r * 2 + 1, 1, if kind == 4 { kit.tone(kit.STONE, 7) } else { kit.tone(band, 4) })
+            kit.dot(mut pic, hx + side * (r / 2 + 1), hy + 1, 'k')
+        }
+        limb_of(mut pic, at[2], at[3] + 1, at[10], at[11], lim + e, e, kit.SKIN, skin, is_edge)
+        limb_of(mut pic, at[10], at[11], at[12], at[13], e, e, kit.SKIN, skin, is_edge)
+        if !is_edge { rod(mut pic, at[2], at[3] + 1, (at[2] + at[10]) / 2, (at[3] + 1 + at[11]) / 2, lim, lim, shirt) }
+    }
+    // The low sun edges the side that is turned to it.
+    rod(mut pic, at[0] - body - 1, at[1] - 1, at[2] - body - 1, at[3] + 1, 0, 0, kit.tone(kit.GOLD, 6))
+    box(mut pic, at[4] - r, at[5] - r, r, 1, kit.tone(kit.GOLD, 6))
+}
+
+/// A shadow under a small figure, long and to the right when the sun is low.
+@inline(never) @overflow(wrap)
+fn small_shadow(mut pic: [u8], x: i32, y: i32, late: i32) {
+    let long: i32 = if late > 150 { 6 } else { 14 + late / 8 }
+    for i in 0..long {
+        for col in x + i - 3..x + i + 3 {
+            let row: i32 = y + i * 2 / 5
+            for down in 0i32..2 {
+                if col >= 0 && col < kit.DOTS_WIDE && row + down < kit.DOTS_HIGH && row >= 0 {
+                    let at: u64 = ((row + down) * kit.DOTS_WIDE + col).to_u64()
+                    if down == 0 || (col + row) & 1 == 0 { pic[at] = kit.shaded(pic[at], -2) }
+                }
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+fn paint_fielder(g: Game, mut pic: [u8], i: i32) {
+    let f: Fielder = g.team[i.to_u64()]
+    let at: Point = spot_far(f.x, 0, f.z)
+    let runs: bool = f.fast > 0 && f.wait == 0
+    small_shadow(mut pic, at.x, at.y, g.light)
+    // Whoever stands turns to the ball.
+    let side: i32 = if !runs && f.does == STAND { if g.ball.at_x() < f.x { -1 } else { 1 } } else { if f.side < 0 { -1 } else { 1 } }
+    // One stride is about three metres, so that no foot slides.
+    small_one(mut pic, at.x, at.y, tall_far(f.z), kit.BLUE, kind_of(i), f.does, f.does_t, if runs { f.ran / 3 } else { i * 40 }, side, runs)
+    if f.does == SKY && !runs { whistle(mut pic, at.x + 6, at.y - 32, f.does_t) }
+}
+
+/// Two notes that somebody whistles who has not seen anything.
+@overflow(wrap)
+fn whistle(mut pic: [u8], x: i32, y: i32, t: i32) {
+    for i in 0i32..2 {
+        let up: i32 = (t + i * 22) % 44
+        let nx: i32 = x + up / 4 + kit.sin(up * 8) / 80
+        let ny: i32 = y - up / 2
+        box(mut pic, nx - 1, ny - 1, 5, 4, 'k')
+        box(mut pic, nx, ny, 3, 2, 'W')
+        box(mut pic, nx + 3, ny - 6, 1, 8, 'W')
+        box(mut pic, nx + 4, ny - 6, 2, 2, 'W')
+    }
+}
+
+/// Stumps in the big picture.
+@overflow(wrap)
+fn small_stumps(mut pic: [u8], z: i32, gone: i32) {
+    let at: Point = spot_far(0, 0, z)
+    for i in -1i32..2 {
+        let lean: i32 = if gone > 0 { i * kit.min(gone / 2, 4) } else { 0 }
+        stroke(mut pic, at.x + i * 3, at.y - 1, at.x + i * 3 + lean, at.y - 9, 'k', true)
+    }
+    for i in -1i32..2 {
+        let lean: i32 = if gone > 0 { i * kit.min(gone / 2, 4) } else { 0 }
+        stroke(mut pic, at.x + i * 3, at.y - 1, at.x + i * 3 + lean, at.y - 9, kit.tone(kit.GOLD, 6), false)
+    }
+    if gone > 0 && gone < 44 {
+        for i in 0i32..2 {
+            let side: i32 = i * 2 - 1
+            box(mut pic, at.x + side * gone, at.y - 12 - gone + gone * gone / 22, 4, 2, 'Y')
+        }
+    }
+}
+
+/// The two who run between the ends.
+@overflow(wrap)
+fn paint_runners(g: Game, mut pic: [u8], is_near: bool) {
+    // `run_end` says how many runs they have behind them: at 1 they have changed sides.
+    let part: i32 = if g.run_end == 0 { g.run_pos } else { RUN_LONG - g.run_pos }
+    let runs: bool = g.run_on == 1 && g.run_wait == 0
+    let z: i32 = if is_near { MEET + part - 60 } else { PITCH - MEET - part + 60 }
+    let x: i32 = if is_near { -620 } else { 620 }
+    let up: bool = (g.run_end == 0) == is_near
+    let at: Point = spot_far(x, 0, z)
+    small_shadow(mut pic, at.x, at.y, g.light)
+    let side: i32 = if up == (g.run_back == 0) { 1 } else { -1 }
+    small_one(mut pic, at.x, at.y, tall_far(z), kit.RED, if is_near { 0 } else { 4 }, if runs { 0 } else { 9 }, 0, g.run_pos / 2, side, runs)
+    // The bat, stretched out for the crease.
+    let long: i32 = if runs && g.run_pos > RUN_LONG * 4 / 5 { 11 } else { 8 }
+    stroke(mut pic, at.x + side * 5, at.y - 12, at.x + side * (5 + long / 2), at.y - 12 + long, 'k', true)
+    stroke(mut pic, at.x + side * 5, at.y - 12, at.x + side * (5 + long / 2), at.y - 12 + long, kit.tone(kit.GOLD, 6), false)
+}
+
+/// Where one of the mill lane is while everybody looks for the ball.
+fn seeker(i: i32, time: i32) -> Point {
+    let n: i32 = kit.hash(i * 7 + 19).to_i32()
+    let x: i32 = (n % 150 - 75) * 90 + kit.sin(time / 3 + i * 30) * 4
+    let z: i32 = MIDDLE + ((n >> 7) % 120 - 60) * 90 + kit.cos(time / 4 + i * 50) * 3
+    spot_far(x, 0, z)
+}
+
+/// Imran and Farida in the middle of the pitch. One of them has the ball behind the back.
+@overflow(wrap)
+fn captains(mut pic: [u8], time: i32) {
+    let at: Point = spot_far(0, 0, MIDDLE - 200)
+    let nod: i32 = if (time / 40) & 3 == 0 { APPEAL } else { STAND }
+    small_shadow(mut pic, at.x - 10, at.y, 0)
+    small_shadow(mut pic, at.x + 10, at.y, 0)
+    small_one(mut pic, at.x - 11, at.y, 28, kit.RED, 0, if nod == STAND { 9 } else { SKY }, time, 0, 1, false)
+    small_one(mut pic, at.x + 11, at.y, 27, kit.BLUE, 5, 9, time, 0, -1, false)
+    kit.disc(mut pic, at.x - 17, at.y - 11, 2, 'k')
+    kit.disc(mut pic, at.x - 17, at.y - 11, 1, 'R')
+}
+
+/// Lanterns in the hands of those who look for the ball.
+@overflow(wrap)
+fn lanterns(g: Game, mut pic: [u8], time: i32) {
+    for i in 0i32..14 {
+        let at: Point = if i < 7 { seeker(i, time) } else { spot_far(g.team[(i - 5).to_u64()].x, 0, g.team[(i - 5).to_u64()].z) }
+        if i & 1 == 1 { continue }
+        kit.shine(mut pic, at.x + 6, at.y - 4, 15, 1)
+        box(mut pic, at.x + 5, at.y - 7, 4, 5, 'k')
+        box(mut pic, at.x + 6, at.y - 6, 2, 3, if (time / 5 + i) & 7 == 0 { 'O' } else { 'Y' })
+    }
+}
+
+/// The ball in the big picture, with its shadow on the ground.
+@inline(never) @overflow(wrap)
+fn ball_far(g: Game, mut pic: [u8]) {
+    let x: i32 = g.ball.at_x()
+    let z: i32 = g.ball.at_z()
+    let h: i32 = g.ball.at_h()
+    let low: Point = spot_far(x, 0, z)
+    let at: Point = spot_far(x, h, z)
+    box(mut pic, low.x - 3, low.y - 1, 7, 2, 'k')
+    box(mut pic, low.x - 2, low.y - 2, 5, 4, 'k')
+    if h > 700 {
+        // A thin line says over which place it is.
+        for y in at.y..low.y { if y & 3 == 0 { kit.dot(mut pic, at.x, y, 'k') } }
+    }
+    // Where it has just been.
+    if g.held < 0 {
+        for i in 1i32..5 {
+            let was: Point = spot_far(x - g.ball.vx * i * 4 / FINE, kit.max(h - g.ball.vh * i * 4 / FINE, 0), z - g.ball.vz * i * 4 / FINE)
+            box(mut pic, was.x - 1, was.y - 4, if i < 3 { 2 } else { 1 }, if i < 3 { 2 } else { 1 }, 'W')
+        }
+    }
+    let r: i32 = 3 + kit.min(h / 2200, 2)
+    kit.disc(mut pic, at.x, at.y - 3, r + 1, 'k')
+    kit.disc(mut pic, at.x, at.y - 3, r, 'R')
+    box(mut pic, at.x - 2, at.y - 5, 2, 2, 'W')
+}
+
+/// The dog, 20 dots long.
+@overflow(wrap)
+fn paint_dog(g: Game, mut pic: [u8]) {
+    let at: Point = spot_far(g.dog.x, 0, g.dog.z)
+    let s: i32 = g.dog.side
+    let swing: i32 = kit.sin(g.dog.t * 22) * 5 / 256
+    let hop: i32 = kit.abs(kit.sin(g.dog.t * 11)) * 3 / 256
+    let y: i32 = at.y - hop
+    small_shadow(mut pic, at.x, at.y, g.light)
+    let c: u8 = kit.tone(kit.WOOD, 5)
+    for pass in 0i32..2 {
+        let e: bool = pass == 0
+        stroke(mut pic, at.x - s * 6, y - 5, at.x - s * 6 - swing, at.y - 1, kit.tone(kit.WOOD, 4), e)
+        stroke(mut pic, at.x + s * 5, y - 5, at.x + s * 5 + swing, at.y - 1, kit.tone(kit.WOOD, 4), e)
+        stroke(mut pic, at.x - s * 6, y - 8, at.x + s * 5, y - 8, c, e)
+        stroke(mut pic, at.x - s * 6, y - 6, at.x + s * 5, y - 6, c, e)
+        stroke(mut pic, at.x - s * 7, y - 9, at.x - s * 10, y - 13, c, e)
+        stroke(mut pic, at.x + s * 7, y - 11, at.x + s * 11, y - 10, c, e)
+        stroke(mut pic, at.x + s * 6, y - 13, at.x + s * 6, y - 11, kit.tone(kit.WOOD, 3), e)
+    }
+    kit.dot(mut pic, at.x + s * 9, y - 11, 'k')
+}
+
+/// A kite of the maidan: red and yellow paper on a long string.
+@inline(never) @overflow(wrap)
+fn paint_kite(mut pic: [u8], x: i32, y: i32, time: i32, r: i32) {
+    let lean: i32 = kit.sin(time * 2) / 90
+    kit.shape_of(mut pic, [x + lean, y - r - 1, x + r, y, x - lean, y + r + 1, x - r, y], 'k')
+    kit.shape_of(mut pic, [x + lean, y - r + 1, x + r - 2, y, x - lean, y + r - 1, x - r + 2, y], 'R')
+    kit.shape_of(mut pic, [x + lean, y - r + 1, x + r - 2, y, x, y], 'Y')
+    kit.shape_of(mut pic, [x - lean, y + r - 1, x - r + 2, y, x, y], 'Y')
+    for i in 0i32..4 { box(mut pic, x - lean + kit.sin(time * 5 + i * 40) / 100, y + r + 2 + i * 3, 2, 2, if i & 1 == 0 { 'R' } else { 'Y' }) }
+}
+
+/// Everything that moves over the field, the far things first.
+@overflow(wrap)
+fn paint_far(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    ground_far(g, mut pic)
+    let done: i32 = 0
+    // By their feet: whoever stands nearer is painted later.
+    let order: [i32; 15] = [0; 15]
+    let rows: [i32; 15] = [0; 15]
+    for i in 0i32..15 {
+        order[i.to_u64()] = i
+        rows[i.to_u64()] = match i {
+            11 => if g.run_end == 0 { MEET + g.run_pos } else { MEET + RUN_LONG - g.run_pos }
+            12 => if g.run_end == 0 { PITCH - MEET - g.run_pos } else { MEET + g.run_pos }
+            13 => 0
+            14 => PITCH
+            _ => g.team[i.to_u64()].z
+        }
+    }
+    for i in 1..15 {
+        let k: u64 = i
+        while k > 0 && rows[order[k - 1].to_u64()] < rows[order[k].to_u64()] {
+            let other: i32 = order[k]
+            order[k] = order[k - 1]
+            order[k - 1] = other
+            k -= 1
+        }
+    }
+    done += 1
+    for i in order {
+        match i {
+            11 => if g.mode == SEARCH { captains(mut pic, time) } else { paint_runners(g, mut pic, true) }
+            12 => if g.mode != SEARCH { paint_runners(g, mut pic, false) }
+            13 => small_stumps(mut pic, 0, if g.broken_end == 0 { g.broken_t } else { 0 })
+            14 => small_stumps(mut pic, PITCH, if g.broken_end == 1 { g.broken_t } else { 0 })
+            _ => paint_fielder(g, mut pic, i)
+        }
+    }
+    if g.mode == SEARCH {
+        // The other lane looks for it too, and not very hard.
+        for i in 0i32..7 {
+            let at: Point = seeker(i, time)
+            small_one(mut pic, at.x, at.y, 22 + at.y / 60, kit.RED, kind_of(i + 6), SEEK, time, time * 3 + i * 40, if (time / 80 + i) & 1 == 0 { 1 } else { -1 }, false)
+        }
+    }
+    // The umpire looks on from the side.
+    let u: Point = spot_far(-2300, 0, PITCH + 300)
+    small_shadow(mut pic, u.x, u.y, g.light)
+    small_one(mut pic, u.x, u.y, 23, kit.STONE, 6, if g.call_t > 0 && (g.call == SIX || g.call == CAUGHT) { 4 } else { 9 }, 0, 0, 1, false)
+    if g.dog.is_on() { paint_dog(g, mut pic) }
+    if g.mode != SEARCH { ball_far(g, mut pic) }
+    if g.kite_t > 0 && g.events & KITE != 0 {
+        let fall: i32 = if g.kite_hit > 0 { (g.t - g.kite_hit) * 16 } else { 0 }
+        if fall < KITE_H {
+            let at: Point = spot_far(kite_x(g.kite_t), KITE_H - fall, 11600)
+            kit.line(mut pic, at.x, at.y + 6, 300, 46, kit.tone(kit.STONE, 6))
+            paint_kite(mut pic, at.x, at.y, time, 9)
+        }
+    }
+}

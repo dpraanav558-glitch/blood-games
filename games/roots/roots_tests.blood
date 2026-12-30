@@ -1,98 +1,119 @@
-// Tests of Root to Root: whether every grove can be swung through, whatever the seed.
+// Tests of Root to Root: whether every leg can be swung through whatever the seed, and whether the turtle keeps its word.
 
 namespace roots
 
-/// Everything that makes a grove hard, in one number. Which of the new things it has is not in it: they take turns.
-priv fn weight(p: Plan) -> i32 {
-    p.metres + p.gap * 3 + p.spread * 2 - p.reach * 3 + p.odd + p.trouble - p.room * 2 + p.sway * 2 - p.wear
-        + p.gust * 4 - p.still + p.slip + p.dark
+/// Lets all the roots of a leg grow at once.
+priv fn full(mut g: Game, seed: u32, stage: u32) {
+    new_game(mut g, seed, stage * 256)
+    for _ in 0..900 { if g.count < g.want { grow(mut g) } }
 }
 
-test "every grove is harder than the one before" {
-    for level in 1i32..100 { assert weight(plan(level + 1)) > weight(plan(level)) }
-    assert weight(plan(101)) == weight(plan(100))
-}
-
-test "every eighth grove has something new, and nothing else" {
-    for what in THIN..BACK + 1 {
-        assert plan(what * 8 + 1).things == 1 << what.to_u32()
-        assert !plan(what * 8).has(what)
+/// The robot plays until a leg is over, or so many steps.
+priv fn swing_through(mut g: Game, most: i32) {
+    let leg: i32 = g.leg
+    let steps: i32 = 0
+    while g.leg == leg && g.head.over == 0 && steps < most {
+        let press: u32 = careful(g)
+        one_step(mut g, press, 0, 0)
+        steps += 1
     }
-    // The last one mixes most of them.
-    let many: i32 = 0
-    for what in THIN..BACK + 1 { if plan(kit.LEVELS).has(what) { many += 1 } }
-    assert many > 5
 }
 
-test "what is new can be met in its first grove" (seed: u64) {
-    let g: Game = Game.default()
-    for what in [THIN, HIVES, BRANCHES, SPRINGY, OWLS, BOATS, WHEELS] {
-        let found: i32 = 0
-        // By chance there may be none in one grove, but not in four of them.
-        for i in 0u32..4 {
-            g_new(mut g, seed.to_u32().wrapping_add(i * 977), (what * 8 + 1).to_u32() * 256)
-            for r in g.roots { if r.kind == what { found += 1 } }
-            for one in g.gaps { if one.kind == what { found += 1 } }
+test "every stage is as hard as the one before or harder" {
+    for stage in 1i32..100 {
+        let a: Plan = plan(stage, 1)
+        let b: Plan = plan(stage + 1, 1)
+        assert b.window <= a.window && b.wear <= a.wear && b.trouble >= a.trouble && b.room <= a.room && b.odd >= a.odd
+    }
+    assert plan(100, 1).window < plan(1, 1).window / 2
+}
+
+test "every leg brings something new, and nothing comes before its time" {
+    for leg in 0i32..60 {
+        let p: Plan = plan(50, leg)
+        for what in HIVES..FLICKER + 1 {
+            if what >= leg { assert !p.has(what) }
+            if what == leg - 1 && what != RAIN { assert p.has(what) }
         }
-        assert found > 0
+        assert !(p.has(RAIN) && p.has(TAILS))
+        // Only on the way home the river rises.
+        assert (p.rise > 0) == is_home(leg)
+        assert roots_of(leg) > 12 && roots_of(leg) < MOST_ROOTS
     }
 }
 
-test "the next root is always near enough, and the tree is where the roots end" (seed: u64) {
+test "the next root is near enough, and there is time to let go" (seed: u64) {
     let g: Game = Game.default()
-    for level in 1i32..101 {
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
-        assert g.count > 12 && g.count <= MOST_ROOTS
+    for stage in [1u32, 6, 15, 30, 60, 100] {
+        full(mut g, seed.to_u32(), stage)
+        assert g.count == g.want
         for i in 1i32..g.count {
-            let far: i32 = g.roots[i.to_u64()].x - g.roots[(i - 1).to_u64()].x
-            assert far > 15 && far < 95
-            // Two roots that go around on their own never come one after the other.
-            assert !is_moving(g.roots[i.to_u64()].kind) || !is_moving(g.roots[(i - 1).to_u64()].kind)
+            let r: Root = g.roots[(i - 1).to_u64()]
+            let far: i32 = g.roots[i.to_u64()].x - r.x
+            assert far > 30 && far < 125
+            assert r.window >= 6
+            // Two tails that sway never come one after the other.
+            assert g.roots[i.to_u64()].kind != TAILS || r.kind != TAILS
         }
-        assert g.goal == g.roots[(g.count - 1).to_u64()].x + LAST_GAP
         assert g.gaps[0].kind == 0 && g.roots[0].kind == 0
+        assert g.goal > g.roots[(g.count - 1).to_u64()].x
     }
 }
 
 test "somebody who does nothing stays dry" (seed: u64) {
     let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for _ in 0..900 { g_step(mut g, 0, 0, 0) }
+    new_game(mut g, seed.to_u32(), 0)
+    for _ in 0..900 { one_step(mut g, 0, 0, 0) }
     assert g.hearts == HEARTS && g.head.over == 0 && g.head.score == 0 && g.head.mark == 0
 }
 
-test "somebody who only holds on never falls" (seed: u64) {
+test "on the first way out somebody who only holds on never falls" (seed: u64) {
     let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for _ in 0..1800 { g_step(mut g, kit.FIRE, 0, 0) }
+    new_game(mut g, seed.to_u32(), 0)
+    for _ in 0..1800 { one_step(mut g, kit.FIRE, 0, 0) }
     assert g.hearts == HEARTS && g.falls == 0 && g.body.held >= 0
 }
 
-test "a splash costs one heart, and the turtle brings him back" (seed: u64) {
+test "the turtle lends its back once in a crossing, and then a splash costs a heart" (seed: u64) {
     let g: Game = Game.default()
-    // Not in the first seconds, in which it costs nothing.
-    g_new(mut g, seed.to_u32(), 0)
-    g.head.time = DRY
-    for _ in 0..80 { g_step(mut g, 0, 0, 0) }
-    for _ in 0..20 { g_step(mut g, kit.FIRE, 0, 0) }
+    new_game(mut g, seed.to_u32(), 6 * 256)
+    assert g.leg == 1
+    for _ in 0..20 { one_step(mut g, kit.FIRE, 0, 0) }
     let steps: i32 = 0
-    while g.phase != WET && steps < 300 {
-        g_step(mut g, 0, 0, 0)
+    while g.saves == 1 && steps < 300 {
+        one_step(mut g, 0, 0, 0)
+        steps += 1
+    }
+    assert g.saves == 0 && g.hearts == HEARTS && g.body.vy < 0
+    while g.phase != WET && steps < 600 {
+        one_step(mut g, 0, 0, 0)
         steps += 1
     }
     assert g.phase == WET && g.hearts == HEARTS - 1
-    for _ in 0i32..CARRIED + 1 { g_step(mut g, 0, 0, 0) }
+    for _ in 0i32..CARRIED + 1 { one_step(mut g, 0, 0, 0) }
     assert g.phase == SWINGING && g.sits == 1 && g.body.held >= 0
 }
 
-test "the robot reaches the first fig tree" (seed: u64) {
+test "the robot ties the figs to his tail, and turns around with them" (seed: u64) {
     let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    let steps: i32 = 0
-    while g.level() == 1 && steps < 5400 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press, 0, 0)
-        steps += 1
-    }
-    assert g.level() == 2 && g.head.mark > 90
+    new_game(mut g, seed.to_u32(), 0)
+    swing_through(mut g, 3600)
+    assert g.leg == 1 && g.way == -1 && g.figs == figs_of(0) && g.head.mark == 0
+    // What stood at the left edge of the picture on the way out is at the same place now.
+    assert stage(g).edge < 9000
+}
+
+test "the last gap is too wide without the turtle, and every fig arrives" (seed: u64) {
+    let g: Game = Game.default()
+    new_game(mut g, seed.to_u32(), 0)
+    swing_through(mut g, 3600)
+    let figs: i32 = g.figs
+    swing_through(mut g, 4800)
+    assert g.leg == 2 && g.figs == 0 && g.head.mark.to_i32() <= figs && g.head.mark > 2
+}
+
+test "a helping hand gives one heart more and more time" {
+    let g: Game = Game.default()
+    new_game(mut g, 7, 2)
+    assert g.hearts == HEARTS + 1
 }

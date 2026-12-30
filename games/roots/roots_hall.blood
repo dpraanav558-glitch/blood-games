@@ -1,0 +1,217 @@
+// The banyan as a great hall of leather, in layers before the lamp: curtains of roots, vaults of boughs, shafts of light,
+// a shrine with its lamp, mist and lotus on the river, fish, and in the evening fireflies.
+
+namespace roots
+
+/// Where the light comes through more strongly: `times` shades brighter, every `step`th dot.
+@inline(never)
+@overflow(wrap)
+fn lift(mut pic: [u8], x: i32, y: i32, w: i32, times: i32, step: i32) {
+    if y < 0 || y >= kit.DOTS_HIGH { return }
+    let col: i32 = kit.max(x, 0)
+    if step > 1 { col += (col + y) & 1 }
+    let end: i32 = kit.min(x + w, kit.DOTS_WIDE)
+    while col < end {
+        let at: u64 = (y * kit.DOTS_WIDE + col).to_u64()
+        let c: i32 = pic[at].to_i32()
+        if c >= 128 { pic[at] = (c - (c & 7) + kit.min((c & 7) + times, 7)).to_u8() }
+        col += step
+    }
+}
+
+/// The weave of the cloth, and the folds where it was tied to its frame.
+@overflow(wrap)
+fn weave(mut pic: [u8], bottom: i32) {
+    let y: i32 = TOP
+    while y < kit.min(bottom, kit.DOTS_HIGH) {
+        let x: i32 = (y * 3) % 7
+        while x < kit.DOTS_WIDE {
+            veil(mut pic, x, y, 1, 1)
+            x += 7
+        }
+        lift(mut pic, 58 + kit.sin(y * 2) / 40 - y / 9, y, 2, 1, 1)
+        veil(mut pic, 61 + kit.sin(y * 2) / 40 - y / 9, y, 1, 1)
+        lift(mut pic, 318 + kit.sin(y * 3 / 2 + 90) / 36 + y / 11, y, 2, 1, 1)
+        veil(mut pic, 321 + kit.sin(y * 3 / 2 + 90) / 36 + y / 11, y, 1, 1)
+        y += 3
+    }
+}
+
+/// A curtain of roots that hang in the air. The farther, the thinner and paler.
+@overflow(wrap)
+fn curtain(mut pic: [u8], edge: i32, time: i32, gap: i32, thick: i32, times: i32, long: i32) {
+    let first: i32 = (edge + 8000) / gap
+    for i in first - 1..first + kit.DOTS_WIDE / gap + 2 {
+        let seed: i32 = (kit.hash(i * 13 + gap) % 997).to_i32()
+        // They hang in bunches, with room between the bunches.
+        if (i / 4 + seed / 300) % 3 == 0 { continue }
+        let x: i32 = i * gap - 8000 - edge + seed % (gap - 2)
+        let end: i32 = TOP + 24 + seed % long
+        let sway: i32 = kit.sin(time + i * 41)
+        for y in TOP..end {
+            let at: i32 = x + kit.sin(y * 2 + seed) / 90 + sway * (y - TOP) / 9000
+            let w: i32 = if y > end - 12 { 1 } else { thick }
+            veil(mut pic, at, y, w, times)
+            if thick > 2 && (y + seed) % 11 == 0 { lift(mut pic, at + 1, y, 1, 3, 1) }
+        }
+        // The fine hairs at the end.
+        for k in 0i32..7 {
+            veil(mut pic, x + kit.sin(end * 2 + seed) / 90 - 1 - k / 2, end + k, 1, times)
+            veil(mut pic, x + kit.sin(end * 2 + seed) / 90 + 1 + k / 2, end + k, 1, times)
+        }
+    }
+}
+
+/// Boughs that meet high up between the trunks, like the arches of a hall.
+@overflow(wrap)
+fn vaults(mut pic: [u8], edge: i32, times: i32) {
+    let first: i32 = (edge + 8000) / 190
+    for i in first - 1..first + 4 {
+        let x: i32 = i * 190 - 8000 - edge
+        for d in 0i32..191 {
+            let off: i32 = kit.abs(d - 95)
+            // A pointed arch: thick at the pillar, thin at its point.
+            let y: i32 = TOP + 14 + off * off * off / 9500
+            let w: i32 = 6 + off / 9
+            for k in 0i32..w {
+                if k == w / 2 && d % 9 < 3 { lift(mut pic, x + d, y + k, 1, 2, 1) } else { veil(mut pic, x + d, y + k, 1, times) }
+            }
+            // A leaf of the vault under every few dots.
+            if d % 17 == 8 { for k in 0i32..9 { veil(mut pic, x + d - LEAF[k.to_u64()] / 2, y + w + k, LEAF[k.to_u64()] + 1, times) } }
+        }
+    }
+}
+
+/// Light that falls through the leaves in slanting shafts.
+fn shafts(mut pic: [u8], edge: i32, time: i32, bottom: i32, strong: i32) {
+    for i in 0i32..4 {
+        let x: i32 = kit.around(i * 137 - edge / 4, 548) - 120 + kit.sin(time / 2 + i * 70) / 30
+        let w: i32 = 14 + i * 7 % 19
+        for y in TOP..kit.min(bottom, kit.DOTS_HIGH) {
+            let at: i32 = x + (y - TOP) * 3 / 8
+            let wide: i32 = w + (y - TOP) / 12
+            lift(mut pic, at, y, wide, strong, 2)
+            lift(mut pic, at + wide / 3, y, wide / 3, 1, 1)
+        }
+    }
+}
+
+/// A small shrine on a rock, with its roof of steps and the lamp that somebody lights every evening.
+fn shrine(mut pic: [u8], x: i32, y: i32, time: i32, is_evening: bool) {
+    veil_ball(mut pic, x, y + 14, 34, 18, y + 40, 3)
+    for row in 0i32..28 { 
+        veil(mut pic, x - 15, y - row, 5, 3)
+        veil(mut pic, x + 11, y - row, 5, 3)
+    }
+    for row in 0i32..5 { veil(mut pic, x - 21 + row, y - 28 - row, 43 - row * 2, 4) }
+    for k in 0i32..4 { for row in 0i32..5 { veil(mut pic, x - 15 + k * 4 + row / 2, y - 33 - k * 5 - row, 31 - k * 8 - row, 3) } }
+    for row in 0i32..6 { veil(mut pic, x - 1, y - 53 - row, 3, 4) }
+    // The flame in the door, and its glow.
+    let lick: i32 = kit.sin(time * 9) / 140
+    if is_evening { kit.shine(mut pic, x, y - 9, 24 + lick, 2) }
+    kit.fill(mut pic, x - 5, y - 4, 11, 3, kit.tone(kit.WOOD, 2))
+    kit.rod(mut pic, x, y - 6, x + lick, y - 13, 3, 0, kit.tone(kit.GOLD, 6))
+    kit.fill(mut pic, x, y - 7, 1, 3, 'W')
+}
+
+/// A round boat far out, only a shape against the light.
+fn far_boat(mut pic: [u8], x: i32, y: i32, time: i32) {
+    for row in 0i32..8 { veil(mut pic, x - 18 + row * row / 6, y + row, 37 - row * row / 3, 4) }
+    for row in 0i32..16 { veil(mut pic, x - 2 + row / 5, y - row, 4, 4) }
+    veil_ball(mut pic, x + 1, y - 18, 4, 4, y, 4)
+    kit.line(mut pic, x - 2, y - 11, x - 17 + kit.sin(time * 2) / 80, y + 3, 'k')
+}
+
+/// Mist that lies on the water and drifts.
+fn mist(mut pic: [u8], edge: i32, time: i32, river: i32) {
+    for i in 0i32..5 {
+        let x: i32 = kit.around(i * 131 - edge / 3 + time / (5 + i % 3), 640) - 130
+        let y: i32 = river - 10 - i * 13 % 27
+        for row in -4i32..5 {
+            let half: i32 = (25 - row * row) * (2 + i % 3)
+            lift(mut pic, x - half + row * 7, y + row, half * 2, 2, 2)
+        }
+    }
+}
+
+/// The lamp lies on the river in broken strokes.
+fn glitter(mut pic: [u8], river: i32, time: i32, c: u8) {
+    let y: i32 = river + 1
+    let k: i32 = 0
+    while y < kit.DOTS_HIGH {
+        let spread: i32 = 16 + k * 5
+        for n in 0i32..2 {
+            let x: i32 = LAMP_X + kit.sin(time * 3 + k * 83 + n * 128) * spread / 256 + n * 9
+            let long: i32 = 3 + (kit.sin(time * 5 + k * 40 + n * 90) + 256) / 50
+            kit.fill(mut pic, x - long / 2, y, long, 1, c)
+        }
+        y += 5
+        k += 1
+    }
+}
+
+/// Lotus on the water: a broad leaf with a split, and on every other one a flower, pale and closed.
+fn lotus(mut pic: [u8], edge: i32, time: i32, y: i32) {
+    let first: i32 = (edge + 8000) / 116
+    for i in first - 1..first + 5 {
+        let seed: i32 = (kit.hash(i * 11 + 5) % 97).to_i32()
+        let x: i32 = i * 116 - 8000 - edge + seed % 50
+        let at: i32 = y + seed % 7 + kit.sin(time * 2 + i * 50) / 110
+        oval(mut pic, x, at, 17, 6, 'k')
+        oval(mut pic, x, at, 15, 4, kit.tone(kit.LEAF, 4))
+        kit.line(mut pic, x, at, x + 14, at + 2, kit.tone(kit.LEAF, 2))
+        kit.line(mut pic, x, at, x - 11, at - 3, kit.tone(kit.LEAF, 6))
+        kit.line(mut pic, x, at, x - 8, at + 3, kit.tone(kit.LEAF, 6))
+        if i & 1 == 0 {
+            for k in -2i32..3 { kit.rod(mut pic, x + 3, at - 1, x + 3 + k * 5, at - 12 + kit.abs(k) * 3, 4, 0, 'k') }
+            for k in -2i32..3 { kit.rod(mut pic, x + 3, at - 1, x + 3 + k * 5, at - 11 + kit.abs(k) * 3, 2, 0, kit.tone(kit.PINK, 7 - kit.abs(k))) }
+        }
+    }
+}
+
+/// Now and then a fish jumps.
+fn fish(mut pic: [u8], edge: i32, time: i32, river: i32) {
+    for i in 0i32..2 {
+        let t: i32 = (time + i * 171) % 310
+        if t >= 44 { continue }
+        let x: i32 = kit.around(i * 223 + (time + i * 171) / 310 * 97 - edge / 2, 340) + 20 + t
+        let y: i32 = river + 24 - t * (44 - t) / 12
+        let dy: i32 = (t - 22) / 3
+        kit.rod(mut pic, x - 8, y - dy, x + 6, y + dy, 1, 5, 'k')
+        kit.rod(mut pic, x - 8, y - dy, x + 6, y + dy, 0, 3, kit.tone(kit.GOLD, 5))
+        kit.rod(mut pic, x - 8, y - dy, x - 14, y - dy - 5, 2, 0, 'k')
+        kit.rod(mut pic, x - 8, y - dy, x - 14, y - dy + 5, 2, 0, 'k')
+        kit.fill(mut pic, x + 5, y + dy - 1, 2, 2, 'W')
+    }
+}
+
+/// Fireflies over the water in the evening. They glow up slowly and go out again.
+fn fireflies(mut pic: [u8], edge: i32, time: i32, river: i32) {
+    for i in 0i32..16 {
+        let x: i32 = kit.around(i * 97 - edge / 2 + kit.sin(time + i * 37) / 9, 400) - 8
+        let y: i32 = river - 12 - i * 43 % 120 + kit.sin(time * 2 + i * 73) / 20
+        let glow: i32 = kit.sin(time * 4 + i * 59)
+        if glow < -60 { continue }
+        if glow > 120 {
+            kit.shine(mut pic, x, y, 7, 2)
+            kit.fill(mut pic, x - 1, y - 1, 3, 3, kit.tone(kit.LEAF, 7))
+        } else { kit.fill(mut pic, x, y, 2, 2, kit.tone(kit.GOLD, 6)) }
+    }
+}
+
+/// Everything behind the play, on the cloth.
+fn hall_behind(mut pic: [u8], edge: i32, time: i32, river: i32, is_evening: bool, is_wet: bool) {
+    curtain(mut pic, edge / 7, time, 17, 1, 1, 110)
+    far_land(mut pic, edge / 5, river + 14)
+    far_boat(mut pic, kit.around(300 - edge / 5 - time / 9, 900) - 60, river - 10, time)
+    vaults(mut pic, edge / 3, 2)
+    curtain(mut pic, edge * 2 / 5, time, 29, 3, 2, 80)
+    if !is_wet { shafts(mut pic, edge, time, river, 1) }
+}
+
+/// The candle of the shrines stands on the middle layer, where the land has room for it.
+fn shrines(mut pic: [u8], edge: i32, time: i32, river: i32, is_evening: bool) {
+    let half: i32 = edge / 2
+    let first: i32 = (half + 8000) / 370
+    for i in first - 1..first + 3 { shrine(mut pic, i * 370 - 8000 - half + 250, river - 14, time, is_evening) }
+}

@@ -1,0 +1,170 @@
+// Tests of One Tiger: whether every day can be won, whether the place makes sense, and whether waiting is always safe.
+
+namespace tiger
+
+priv fn new_game(seed: u64, level: i32) -> Game {
+    let g: Game = Game.default()
+    begin(mut g, seed.to_u32(), level.to_u32() * 256)
+    g
+}
+
+/// What the page does sixty times in a second.
+priv fn one_step(mut g: Game, buttons: u32, x: i32, y: i32) { step(mut g, buttons, x, y) }
+
+priv fn robot_plays(mut g: Game, most: i32) {
+    let level: i32 = g.level()
+    let steps: i32 = 0
+    while g.level() == level && g.head.over == 0 && steps < most {
+        let press: u32 = wish(g)
+        one_step(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+}
+
+test "every day can be won with its film, and does not get kinder in its numbers" {
+    for level in 1i32..101 {
+        let a: Plan = plan(level)
+        let b: Plan = plan(level + 1)
+        assert a.need <= a.film * 3 && a.need >= 3 && a.need < 13
+        assert b.need >= a.need && b.warn <= a.warn && b.look >= a.look && b.busy <= a.busy
+        assert a.light > 50 * 60 && a.warn > 18 && a.keen > 0
+        assert level < PATIENT || a.patience > 0
+    }
+    assert plan(120).need == plan(100).need
+}
+
+test "what is new is there" {
+    for what in 1i32..13 {
+        let p: Plan = plan(what * 8 + 1)
+        assert match what {
+            1 => p.album == 1
+            2 => p.langurs == 1
+            3 => p.air == kit.IN_MIST
+            4 => p.air == kit.AT_NIGHT
+            5 => p.cubs == 1
+            6 => p.jeep == 1
+            7 => p.rain == 1
+            8 => p.porcupine == 1
+            9 => p.burnt == 1
+            10 => p.deer == 1
+            11 => p.turning == 1
+            _ => p.leaves == 1
+        }
+    }
+}
+
+test "the place: grass to begin in, spots on the ground, nothing on top of anything" (seed: u64) {
+    for level in [1i32, 7, 30, 50, 73, 100] {
+        let g: Game = new_game(seed, level)
+        assert g.many_spots == g.plan.spots && g.many_clumps == g.many_spots + 5
+        assert clump_at(g, g.x >> 8, g.y >> 8) >= 0
+        for i in 0..g.many_spots.to_u64() {
+            assert g.spots[i].x > 20 && g.spots[i].x < WORLD - 20 && g.spots[i].y > FAR && g.spots[i].y < NEAR
+        }
+        for i in 0..g.many_things.to_u64() {
+            for k in 0..g.many_spots.to_u64() {
+                assert kit.abs(g.things[i].x - g.spots[k].x) >= 26 || kit.abs(g.things[i].y - g.spots[k].y) >= 16
+            }
+        }
+    }
+}
+
+test "whoever sits still in the grass is not seen, as long as the wind is good" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    for _ in 0..3000 {
+        one_step(mut g, 0, 0, 0)
+        assert g.chances == g.plan.chances
+    }
+}
+
+test "whoever runs about in the open is met" (seed: u64) {
+    let g: Game = new_game(seed, 12)
+    for i in 0i32..9000 { one_step(mut g, if i / 200 % 2 == 0 { kit.LEFT } else { kit.RIGHT }, 0, 0) }
+    assert g.chances < g.plan.chances
+}
+
+test "a short press takes no picture, and an arrow lowers the camera" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    for _ in 0..40 { one_step(mut g, 0, 0, 0) }
+    for _ in 0..5 { one_step(mut g, kit.FIRE, 0, 0) }
+    one_step(mut g, 0, 0, 0)
+    assert g.film == g.film_all
+    for _ in 0..50 { one_step(mut g, kit.FIRE, 0, 0) }
+    assert g.aim == 50
+    one_step(mut g, kit.FIRE | kit.LEFT, 0, 0)
+    one_step(mut g, 0, 0, 0)
+    assert g.film == g.film_all && g.aim == 0
+    for _ in 0..50 { one_step(mut g, kit.FIRE, 0, 0) }
+    one_step(mut g, 0, 0, 0)
+    assert g.film == g.film_all - 1 && g.shot.time > 0
+}
+
+test "the second picture of the same moment is worth less" {
+    let g: Game = new_game(5, 1)
+    assert stripes_now(g, 90) == 3 && stripes_now(g, 50) == 2 && stripes_now(g, 20) == 1 && stripes_now(g, 3) == 0
+    g.again = 1
+    assert stripes_now(g, 90) == 1 && stripes_now(g, 50) == 0
+}
+
+test "from day 29 on only patience is worth something" (seed: u64) {
+    let g: Game = new_game(seed, PATIENT)
+    g.cat.x = g.x + 40 * 256
+    g.cat.y = g.y
+    g.cat.mode = BUSY
+    g.still = 10
+    assert stripes_of(quality(g, g.plan.focus)) == 0
+    g.still = g.plan.patience
+    assert stripes_of(quality(g, g.plan.focus)) > 0
+}
+
+test "the register gets shorter, down to the only one" {
+    let before: i32 = 12
+    for level in 9i32..KNOWS {
+        assert in_register(level) < before
+        before = in_register(level)
+    }
+    assert before == 1 && in_register(1) == 12 && in_register(41) == 3
+}
+
+test "another tiger has other stripes" {
+    for seed in 20i32..220 {
+        let moved: i32 = 0
+        for i in 0i32..20 { moved += kit.abs(stripe(seed, i, 0) - stripe(HER, i, 0)) + kit.abs(stripe(seed, i, 3) - stripe(HER, i, 3)) }
+        assert moved > 250
+        // And nobody else has the eye.
+        assert kit.abs(stripe(seed, 8, 5)) < 20 && kit.abs(stripe(seed, 9, 5)) < 20
+    }
+}
+
+test "a wrong answer sends her out again with one more frame" (seed: u64) {
+    let g: Game = new_game(seed, 10)
+    g.got = g.plan.need
+    g.film = 0
+    open_album(mut g)
+    g.album.is_other = 0
+    for _ in 0..60 { one_step(mut g, 0, 0, 0) }
+    one_step(mut g, kit.RIGHT, 0, 0)
+    one_step(mut g, 0, 0, 0)
+    one_step(mut g, kit.FIRE, 0, 0)
+    for _ in 0..120 { one_step(mut g, 0, 0, 0) }
+    assert g.part == PLAY && g.film == 1 && g.got == g.plan.need - 1 && g.level() == 10
+}
+
+test "the robot wins the first day" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    robot_plays(mut g, 6000)
+    assert g.level() == 2 && g.head.score > 100
+}
+
+test "nothing can be lost in the last watch, and it ends for whoever waits" (seed: u64) {
+    let g: Game = new_game(seed, STORY_END)
+    g.goes(VIGIL)
+    for i in 0i32..2400 {
+        one_step(mut g, kit.hash(i / 9 + seed.to_i32()) & 63, 0, 0)
+        assert g.head.over == 0
+    }
+    if g.level() == STORY_END {
+        robot_plays(mut g, 3000)
+        assert g.level() == STORY_END + 1
+    }
+}

@@ -1,0 +1,102 @@
+// What makes a climb hard, all of it in one place, and what comes in which part of a mountain.
+//
+// A mountain has seven parts: the meadow, the waterfall, the old fort, the pass, the rain, the cloud and the bare rock. The
+// stage counts the parts of all mountains, from 1. In the first mountain nearly every part brings something new.
+
+namespace ledges
+
+const PARTS: i32 = 7
+/// How high one part is, and a mountain, in steps of the grid. Four of them are a metre.
+const STAGE: i32 = 900
+const PEAK: i32 = 6300
+const METRE: i32 = 4
+
+// What may be on the way, in the order in which it comes.
+const CRUMBLES: i32 = 1
+const PLANKS: i32 = 2
+const BEES: i32 = 3
+const WIND: i32 = 4
+const CRABS: i32 = 5
+const STONES: i32 = 6
+const MUDS: i32 = 7
+const BAMBOOS: i32 = 8
+const EAGLES: i32 = 9
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    /// How wide a ledge is, how far the next one is above it, and how far to the side at most.
+    wide: i32
+    gap: i32
+    side: i32
+    /// How fast the cloud rises, and how far below the picture's foot it stays at most.
+    cloud: i32
+    room: i32
+    /// How many of a hundred ledges are something else than rock.
+    odd: i32
+    /// The height between two bees or crabs, and how fast they are.
+    every: i32
+    speed: i32
+    /// Steps between two stones or eagles.
+    pause: i32
+    wind: i32
+    /// One bit for each thing that this part has.
+    mix: u32
+}
+
+fn Plan.has(p: Plan, what: i32) -> bool { p.mix & (1 << what.to_u32()) != 0 }
+
+/// A number that goes from `first` in the stage `from` to `last` in the stage `to`.
+@inline(never)
+fn way(stage: i32, from: i32, to: i32, first: i32, last: i32) -> i32 {
+    first + (last - first) * (kit.clamp(stage, from, to) - from) / (to - from)
+}
+
+fn plan(stage: i32) -> Plan {
+    let n: i32 = kit.clamp(stage, 1, kit.LEVELS)
+    Plan {
+        wide: way(n, 1, 7, 50, 38) - way(n, 9, 40, 0, 7) - way(n, 40, 100, 0, 6)
+        gap: way(n, 1, 7, 28, 37) + way(n, 9, 40, 0, 3) + way(n, 40, 100, 0, 3)
+        side: way(n, 1, 7, 46, 66) + way(n, 9, 40, 0, 12) + way(n, 40, 100, 0, 8)
+        cloud: way(n, 1, 4, 18, 36) + way(n, 4, 7, 0, 30) + way(n, 9, 50, 0, 24) + way(n, 50, 100, 0, 36)
+        room: way(n, 1, 7, 34, 20) - way(n, 9, 40, 0, 8) - way(n, 40, 100, 0, 4)
+        odd: if n < 2 { 0 } else { way(n, 2, 7, 24, 46) + way(n, 9, 40, 0, 12) + way(n, 40, 100, 0, 10) }
+        every: way(n, 4, 7, 370, 262) - way(n, 9, 50, 0, 122) - way(n, 30, 100, 0, 20)
+        speed: way(n, 3, 7, 80, 115) + way(n, 7, 60, 0, 70)
+        pause: way(n, 7, 30, 330, 190) - way(n, 30, 100, 0, 50)
+        wind: way(n, 5, 8, 60, 110) + way(n, 7, 60, 0, 60)
+        mix: mix_of(stage, kit.min(way(n, 1, 7, 0, 3) + way(n, 7, 60, 0, 4), 6))
+    }
+}
+
+/// The newest thing, and some of the older ones: other ones in every part.
+fn mix_of(stage: i32, count: i32) -> u32 {
+    if stage < 2 || count < 1 { return if stage == 2 { 1 << CRUMBLES.to_u32() } else { 0 } }
+    let known: i32 = kit.min(stage - 1, EAGLES)
+    let mix: u32 = 0
+    let left: i32 = count
+    if stage - 1 == known {
+        mix = 1 << known.to_u32()
+        left -= 1
+    }
+    let first: i32 = kit.hash(stage * 7 + 3).to_i32()
+    // The way of the fives meets every number but when there are five of them.
+    let step: i32 = if known % 5 == 0 { 3 } else { 5 }
+    for i in 0..known {
+        let bit: u32 = 1 << ((first + i * step) % known + 1).to_u32()
+        if left > 0 && mix & bit == 0 && !(is_foe((first + i * step) % known + 1) && foes_in(mix) > 1) {
+            mix |= bit
+            left -= 1
+        }
+    }
+    mix
+}
+
+fn is_foe(what: i32) -> bool { what == BEES || what == CRABS || what == STONES || what == EAGLES }
+
+/// No more than two kinds of trouble at once.
+fn foes_in(mix: u32) -> i32 {
+    let many: i32 = 0
+    for what in 1i32..10 { if is_foe(what) && mix & (1 << what.to_u32()) != 0 { many += 1 } }
+    many
+}

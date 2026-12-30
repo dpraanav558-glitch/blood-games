@@ -1,135 +1,85 @@
-// What each of the hundred pages is like. Everything that makes a page hard is decided here, and nowhere else.
+// How hard the lesson is. It gets harder with every STAGE steps, a hundred times, and with every eighth stage the page is
+// turned and something new comes. Nothing in the picture counts these stages.
 
 namespace primes
 
-// The new things, in the order in which they come: on the pages 9, 17, 25 and so on.
-const RED_PEN: i32 = 1
-const HIDDEN: i32 = 2
-const SQUARES: i32 = 3
-const ERASER: i32 = 4
-const COMPASS: i32 = 5
-const TWINS: i32 = 6
-const BLOT: i32 = 7
-const MINUS: i32 = 8
-const CORNERS: i32 = 9
-const TIMES: i32 = 10
-const RULER: i32 = 11
-const TIMED: i32 = 12
+/// Steps of one stage: four seconds.
+const STAGE: i32 = 240
 
-/// How much harder each of them makes a page.
-const COSTS: [i32; 13] = [0, 12, 15, 18, 12, 18, 22, 20, 25, 12, 20, 20, 25]
+// The new things, in the order in which the pages bring them.
+const RED_PEN: i32 = 1
+const SQUARES: i32 = 2
+/// From here on the pen underlines the number that is best to hit.
+const POINTS: i32 = 3
+/// 97, which does not break.
+const GREAT: i32 = 4
+const COMPASS: i32 = 5
+const ERASER: i32 = 6
+const TWINS: i32 = 7
+const BLOT: i32 = 8
+const MINUS: i32 = 9
+const RULER: i32 = 10
+const TIMED: i32 = 11
 
 @derive(Copy, Default)
 @repr(C)
 struct Plan {
-    /// One bit for each of the new things that this page has.
-    things: u32
-    /// How many primes are hidden in all its numbers together, and how big a number may be.
+    /// How many primes may be hidden in all the numbers that float at the same time, and how big a number may be.
     work: i32
     top: i32
-    /// How fast the numbers float, in 1/256 of a dot, and how many percent faster the pieces of a broken one are.
+    /// Steps between two numbers that come loose.
+    gap: i32
+    /// How fast the numbers float, in 1/256 of a step of the grid, and how many percent faster the pieces are.
     speed: i32
     boost: i32
     /// How hard the numbers turn towards the plane.
     temper: i32
-    /// Steps between two lines of the red pen.
+    /// How many of a hundred numbers have something special.
+    odd: i32
+    /// Steps between two visits of the red pen.
     pen_gap: i32
-    /// How fast a blot grows, in 1/256 of a dot, and the ruler turns, in 1/256 of a 256th of a turn.
+    /// How fast a blot grows, how fast the ruler turns, how hard ink pulls a minus number, and how long a fuse burns.
     blot_grow: i32
     ruler_turn: i32
-    /// How hard a minus number pulls towards the ink.
     pull: i32
-    /// Steps that two rings have to touch, and that a fuse burns.
-    touch: i32
     fuse: i32
 }
 
-fn Plan.has(p: Plan, what: i32) -> bool { p.things & (1 << what.to_u32()) != 0 }
-
-/// How hard a page is altogether, apart from the numbers themselves getting bigger.
-fn budget(level: i32) -> i32 {
-    let done: i32 = kit.clamp(level, 1, kit.LEVELS) - 1
-    done * 7 / 2 + kit.min(done, EARLY_PAGES) * 15
-}
-
-/// The first pages get harder quickly, so that nobody has to wait for the fun.
-const EARLY_PAGES: i32 = 10
-
-/// Every page spends its budget first on the new things, then on more numbers, and the rest on speed. So a page with few
-/// new things is a quick one.
-fn plan(level: i32) -> Plan {
-    let p: Plan = Plan.default()
-    p.things = things_of(level)
-    let spare: i32 = budget(level)
-    for what in 1i32..13 { if p.has(what) { spare -= COSTS[what.to_u64()] } }
-    p.work = 7 + spare / WORK_SHARE
-    let rest: i32 = spare - (p.work - 7) * WORK_COST
-    p.boost = kit.ramp(level, 10, 60)
-    p.temper = kit.min(level - 1, EARLY_PAGES) + kit.ramp(level, 0, 12)
-    p.speed = 70 + rest
-    p.top = kit.clamp(10 + level * 3 / 2, 12, 96)
-    p.pen_gap = kit.ramp(level, 460, 240)
-    p.blot_grow = kit.ramp(level, 3, 9)
-    p.ruler_turn = kit.ramp(level, 60, 170)
-    p.pull = kit.ramp(level, 1, 7)
-    p.touch = kit.ramp(level, 160, 80)
-    p.fuse = kit.ramp(level, 1500, 700)
-    p
-}
-
-const WORK_SHARE: i32 = 16
-const WORK_COST: i32 = 6
-
-/// Which things a page mixes: the newest one always, alone on its first page, then up to three older ones, and from the
-/// hundredth page on four.
-fn things_of(level: i32) -> u32 {
-    let newest: i32 = kit.chapter(level)
-    if newest == 0 { return 0 }
-    let list: u32 = 1 << newest.to_u32()
-    if kit.is_new(level) { return list }
-    let left: i32 = if level >= kit.LEVELS { 4 } else { kit.min(1 + level / 25, 3) }
-    // Begins with another one on every page, so that none of them comes too often.
-    let first: i32 = (kit.hash(level) % 12).to_i32()
-    for i in 0i32..12 {
-        let what: i32 = (first + i) % 12 + 1
-        if left > 0 && what < newest && kit.has(level, what, if level >= kit.LEVELS { 100 } else { 60 }) {
-            list |= 1 << what.to_u32()
-            left -= 1
-        }
-    }
-    list
-}
-
-fn name_of(what: i32) -> str {
-    match what {
-        RED_PEN => "THE RED PEN"
-        HIDDEN => "HIDDEN NUMBERS"
-        SQUARES => "SQUARES"
-        ERASER => "THE ERASER"
-        COMPASS => "THE COMPASS"
-        TWINS => "TWINS"
-        BLOT => "AN INK BLOT"
-        MINUS => "MINUS NUMBERS"
-        CORNERS => "FOLDED CORNERS"
-        TIMES => "TIMES"
-        RULER => "THE RULER"
-        _ => "BURNING NUMBERS"
+fn plan(stage: i32) -> Plan {
+    let s: i32 = kit.clamp(stage, 1, kit.LEVELS)
+    // Quick at first, until everybody is awake, and then slowly for the rest of the lesson.
+    let first: i32 = kit.min(s, 30)
+    let then: i32 = s - first
+    Plan {
+        work: 6 + first / 5 + then / 24
+        top: kit.clamp(12 + s * 2, 12, 96)
+        gap: 300 - first * 4 - then / 3
+        speed: 60 + first * 3 / 2 + then / 6
+        boost: 10 + first / 2 + then / 4
+        temper: first / 4 + then / 24
+        odd: 20 + first / 2 + then / 5
+        pen_gap: 300 - s
+        blot_grow: 3 + s / 16
+        ruler_turn: 60 + s
+        pull: 1 + s / 20
+        fuse: 1500 - s * 7
     }
 }
 
-fn hint_of(what: i32) -> str {
-    match what {
-        RED_PEN => "ITS LINES BOUNCE EVERYTHING"
-        HIDDEN => "HIT ONE TO SEE WHAT IT IS"
-        SQUARES => "TWO RINGS, TWO HITS"
-        ERASER => "IT WIPES OUT YOUR DOTS"
-        COMPASS => "NUMBERS GO IN CIRCLES"
-        TWINS => "HIT ONE, AND BOTH BREAK"
-        BLOT => "FLICK IT SMALL AGAIN"
-        MINUS => "THEY COME TO YOUR INK"
-        CORNERS => "IN AT ONE, OUT OF THE OTHER"
-        TIMES => "SPLIT THEM WHEN THEY MEET"
-        RULER => "IT SWEEPS THE PAGE"
-        _ => "BREAK THEM BEFORE THE BANG"
+/// The page of the notebook: 0 at first, and one more with every eighth stage.
+fn page_of(stage: i32) -> i32 { (stage - 1) / 8 }
+
+/// Whether this kind of number, or this habit of the pen, is known on a page.
+fn knows(page: i32, what: i32) -> bool { page >= what }
+
+/// What lies on the page and moves: the eraser, the blot or the ruler, never two of them.
+fn lies_there(page: i32) -> i32 {
+    if page == ERASER || page == BLOT || page == RULER { return page }
+    if page < BLOT + 1 { return 0 }
+    match kit.hash(page * 7 + 3) % 5 {
+        0 => ERASER
+        1 => BLOT
+        2 => if page > RULER { RULER } else { ERASER }
+        _ => 0
     }
 }
