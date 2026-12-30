@@ -1,0 +1,121 @@
+// How hard a letter is, and what is new in it.
+
+namespace letters
+
+// The new things, one on every eighth letter. The first three stand in the table of the letters themselves.
+const TWO_TRUE: i32 = 1
+const ANSWERS: i32 = 2
+const CHANGES: i32 = 3
+/// The carbon is worn: on the copy one can read nothing any more, and has to know the words by heart.
+const WORN: i32 = 4
+/// A bus goes by, and its horn covers the line.
+const NOISE: i32 = 5
+/// Only a candle gives light, and it swings.
+const DARK: i32 = 6
+/// The client draws in the air, and says nothing.
+const SIGNS: i32 = 7
+/// Two clients at once.
+const PAIR: i32 = 8
+/// One letter of the machine is broken.
+const STUCK: i32 = 9
+/// Rain on the sheet: the line runs away.
+const RAINS: i32 = 10
+/// The mail van waits: one ribbon for the whole letter.
+const MAIL: i32 = 11
+/// The bars fall back, and one has to remember where the words were.
+const HIDES: i32 = 12
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    /// How many steps the ribbon runs longer than a careful reader needs, and how fast that reader is: steps before the
+    /// first word, and steps for ten letters.
+    slack: i32
+    base: i32
+    pace: i32
+    /// How many blots spoil the sheet.
+    blots: i32
+    /// How many of a hundred wrong words look or sound like the right one.
+    close: i32
+    /// Lines of a letter after level 40.
+    lines: i32
+    /// A bit for each of the new things.
+    what: u32
+    /// How many words a letter asks for with its copy: a short letter has a longer copy. How many words the copy can have at
+    /// most, and how many steps of the ribbon there are for each.
+    asked: i32
+    copied: i32
+    recall: i32
+    /// 1 when nothing but the words themselves can be read on the copy.
+    is_worn: i32
+}
+
+fn Plan.has(p: Plan, what: i32) -> bool { p.what & (1 << what.to_u32()) != 0 }
+
+fn plan(level: i32) -> Plan {
+    let p: Plan = Plan.default()
+    p.slack = slack_of(level)
+    p.base = kit.ramp(level, 66, 52)
+    p.pace = kit.ramp(level, 32, 27)
+    // The first letter is there to find out how it goes: its six wrong words alone cannot spoil it. From the first answers
+    // on people buy better paper.
+    p.blots = if level == 1 { 7 } else { if level < 17 { 3 } else { 2 } }
+    p.close = kit.clamp(level * 5 - 15, 0, 100)
+    p.lines = if level <= 40 { 5 } else { 5 + (kit.min(level, kit.LEVELS) - 41) / 30 }
+    // The copy begins with letter 4.
+    p.asked = if level < 17 { 7 + (level - 4) * 8 / 12 } else { later_words(level) }
+    p.copied = if level < 4 { 0 } else { if level < 17 { 3 + (level - 4) / 2 } else { 12 } }
+    p.recall = if level < 21 { 260 - level * 5 } else { kit.ramp(level, 170, 100) }
+    p.is_worn = if level > 32 { 1 } else { 0 }
+    if level > 32 && level < 41 { p.what = 1 << WORN.to_u32() }
+    if level > 40 {
+        let chapter: i32 = kit.chapter(level)
+        // The newest one comes in every second letter, and one of the older ones in some of the others.
+        let what: i32 = 0
+        if kit.is_new(level) || level == 42 || (level & 1 == 1 && level < 200) {
+            what = chapter
+        } else {
+            if kit.hash(level * 7) % 100 < 70 { what = NOISE + (kit.hash(level * 11 + 3) % kit.max(chapter - 4, 1).to_u32()).to_i32() }
+        }
+        if what > 0 && !is_told(level) { p.what = 1 << what.to_u32() }
+    }
+    p
+}
+
+/// How many words a letter from 17 on asks for, in all. The crowd of tools/crowd.mjs has tried these numbers.
+fn later_words(level: i32) -> i32 {
+    if level < 25 { return 10 }
+    if level < 36 { return 11 }
+    if level < 56 { return 12 }
+    if level < 76 { return 13 }
+    if level < 86 { 14 } else { 15 }
+}
+
+/// The levels after 40 with a letter of their own.
+fn is_told(level: i32) -> bool { level == 41 || level == 43 || level == 44 || level == 46 || level == 48 }
+
+/// How much time is left for thinking. It falls quickly at first, and then ever more slowly.
+fn slack_of(level: i32) -> i32 {
+    let l: i32 = kit.clamp(level, 1, kit.LEVELS)
+    if l < 9 { return 640 - (l - 1) * 48 }
+    if l < 15 { return 280 - (l - 9) * 30 }
+    if l < 41 { return 96 - (l - 15) * 2 }
+    45 - (l - 41) / 8
+}
+
+/// How many steps a careful reader needs for the line that is asked now, with its three words. The ribbon is made for this
+/// reader, and the robot is one: so long lines get more time than short ones, and so does everything that hides a line.
+fn reading(g: Game) -> i32 {
+    // What one knows by heart goes quickly.
+    if g.is_copy == 1 { return 38 }
+    let one: Line = g.line()
+    let p: Plan = g.plan
+    let letters: i32 = gap_of(one.text) + tail_of(one.text) + long_of(one.left) + long_of(one.up) + long_of(one.right)
+    let steps: i32 = p.base + letters * p.pace / 10
+    if one.kind == CHOICE { steps += 80 }
+    if p.has(NOISE) { steps += 50 }
+    if p.has(DARK) { steps += 60 }
+    if p.has(SIGNS) { steps += 30 }
+    if p.has(STUCK) { steps += 25 }
+    steps
+}

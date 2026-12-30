@@ -1,0 +1,172 @@
+// Tests of One-Man Show: whether every scene can be won, and whether everybody who only repeats something really does.
+
+namespace show
+
+test "every scene can be won by the book" {
+    let g: Game = Game.default()
+    for level in 1i32..=160 {
+        g_new(mut g, 7, level.to_u32() * 256)
+        assert g.book.is_good == 1 && g.long <= LONGEST
+        assert prove(mut g)
+        // It never takes more runs than there are bulbs. On the closing night only her part is missing.
+        assert g.book.runs < g.bulbs_all || level == LAST
+    }
+}
+
+test "from the third scene on nobody wins by just going to the marks" {
+    let g: Game = Game.default()
+    for level in 3i32..=100 {
+        g_new(mut g, 7, level.to_u32() * 256)
+        // Everybody goes to his mark at once, and her light is no hurdle for this test when it goes out in time.
+        for p in 0..PARTS {
+            g.played[p] = 1
+            g.kept[p] = 0
+            g.book.many[p] = if g.set.cast[p] != 0 { 1 } else { 0 }
+            g.book.stays[p * STAYS] = Stay { from: 0, until: NEVER, x: g.set.mark_x[p], up: g.set.mark_up[p], act: STANDS, what: 0 }
+        }
+        places(mut g)
+        for _ in 0..g.long {
+            things_step(mut g)
+            for p in 0..PARTS {
+                if g.set.cast[p] != 0 {
+                    let press: u32 = by_book(g, p)
+                    actor_step(mut g, p, press)
+                }
+            }
+            g.t += 1
+        }
+        let is_won: bool = g.spoilt == 0
+        for p in 0..PARTS { if g.set.cast[p] != 0 && !is_on_mark(g, p) { is_won = false } }
+        for c in g.set.cues { if c.part > 0 { is_won = false } }
+        // In the scene with her first light one only has to wait.
+        assert !is_won || level == 9
+    }
+}
+
+test "the light stays empty until scene 29, and then she is there" {
+    let g: Game = Game.default()
+    for level in 1i32..=40 {
+        g_new(mut g, 7, level.to_u32() * 256)
+        assert (g.set.cast[HER] != 0) == (level > 28)
+        if level < 9 { assert !has_gap(g) }
+        if has_gap(g) {
+            // He goes past her on the list, and shakes his head.
+            for _ in 0..OPENING + 2 { g_step(mut g, 0, 0, 0) }
+            g_step(mut g, kit.UP, 0, 0)
+            assert g.refused > 0 && g.now != HER.to_i32()
+        }
+    }
+}
+
+test "somebody who has been played does the same again" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, 7, 6 * 256)
+    for _ in 0..OPENING + 2 { g_step(mut g, 0, 0, 0) }
+    // Somebody presses whatever he likes for ten seconds.
+    let dice: u64 = (seed & 0xFFFF) * 40503 + 1
+    let went: [i32; 100] = [0; 100]
+    let press: u32 = kit.RIGHT
+    g_step(mut g, press, 0, 0)
+    for i in 0..300 {
+        dice = (dice * 1103515245 + 12345) & 0x7FFFFFFF
+        if i % 9 == 0 { press = (dice >> 8).to_u32() & 31 }
+        g_step(mut g, press, 0, 0)
+        if i % 3 == 0 { went[i / 3] = g.actors[0].x * 1000 + g.actors[0].y }
+    }
+    let steps: i32 = g.t
+    g_step(mut g, kit.ALT, 0, 0)
+    for _ in 0..REWIND + 2 { g_step(mut g, 0, 0, 0) }
+    assert g.phase == READY && g.actors[0].x == LEFT_END
+    // Now the king is played, and he stands still. The servant walks as before.
+    g_step(mut g, kit.DOWN, 0, 0)
+    g_step(mut g, 0, 0, 0)
+    assert g.now == 1
+    g_step(mut g, kit.ALT, 0, 0)
+    for i in 0..300 {
+        g_step(mut g, 0, 0, 0)
+        if i % 3 == 0 && g.phase == RUNS && g.t <= steps { assert went[i / 3] == g.actors[0].x * 1000 + g.actors[0].y }
+    }
+}
+
+test "a song costs no time, and holds everybody else" {
+    let g: Game = Game.default()
+    g_new(mut g, 7, 33 * 256)
+    g.now = HER.to_i32()
+    g.played[HER] = 1
+    g.played[0] = 1
+    start_run(mut g)
+    for _ in 0..30 { run_step(mut g, kit.RIGHT) }
+    let t: i32 = g.t
+    let x: i32 = g.actors[HER].x
+    run_step(mut g, kit.FIRE)
+    assert g.song == SONG && g.songs == 0
+    let still: i32 = g.actors[0].x
+    for _ in 0..SONG { run_step(mut g, kit.RIGHT) }
+    assert g.song == 0 && g.t == t + 1 && g.actors[0].x == still && g.actors[HER].x > x + 80
+}
+
+test "every scene leaves less room than the one eight before" {
+    for level in 9i32..=100 {
+        let a: Plan = plan(level - 8)
+        let b: Plan = plan(level)
+        // What the crowd asked for is no part of it.
+        let more: i32 = (kindness(level) - kindness(level - 8)) * 5
+        assert b.pace < a.pace && b.ease - more <= a.ease && (b.spare <= a.spare || level == LAST + 8)
+    }
+}
+
+test "a player who does nothing loses nothing" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    let bulbs: i32 = g.bulbs
+    for _ in 0..1500 { g_step(mut g, 0, 0, 0) }
+    assert g.bulbs == bulbs && g.head.over == 0 && g.head.score == 0
+}
+
+test "the robot plays the scenes where something is new, and the closing night" {
+    let g: Game = Game.default()
+    for i in 0i32..14 {
+        let level: i32 = if i == 13 { LAST } else { i * 8 + 1 }
+        g_new(mut g, 7, level.to_u32() * 256)
+        // On the closing night nobody is told where to stand.
+        if level == LAST { assert !shows_marks(g) && g.now == HER.to_i32() }
+        let t: i32 = 0
+        while g.level() == level && g.head.over == 0 && t < 12000 {
+            let press: u32 = g_robot(g)
+            g_step(mut g, press & 255, 0, 0)
+            t += 1
+        }
+        assert g.level() == level + 1 && g.head.score > 50
+    }
+}
+
+test "the bulbs go out when nobody finds his mark" {
+    let g: Game = Game.default()
+    g_new(mut g, 7, 2 * 256)
+    let t: i32 = 0
+    while g.head.over == 0 && t < 40000 {
+        g_step(mut g, if g.phase == READY && t & 1 == 0 { kit.RIGHT } else { 0 }, 0, 0)
+        t += 1
+    }
+    assert g.head.over == 1 && g.head.score == 0 && t > 60 * 60
+}
+
+test "the maker makes scenes that can be won" {
+    let g: Game = Game.default()
+    for level in [41i32, 57, 76, 100] {
+        g_new(mut g, 7, level.to_u32() * 256)
+        let found: bool = false
+        for i in 0i32..8000 {
+            if !found {
+                g.draft = i
+                empty(mut g.set)
+                if make(mut g, wish_of(level)) {
+                    reset(mut g.set)
+                    write_book(mut g)
+                    found = prove(mut g)
+                }
+            }
+        }
+        assert found
+    }
+}

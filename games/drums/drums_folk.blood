@@ -1,0 +1,460 @@
+// The people with the drums, seen from the front, as they come towards the one who looks. Everything is measured for
+// somebody 96 dots high, with the feet at (0, 0), and then made as high as wanted.
+//
+// Each figure is painted twice: first a dark edge around everything, then the figure itself.
+
+namespace drums
+
+// Who somebody is.
+pub const BABAN: i32 = 0
+pub const GAURI: i32 = 1
+/// Nandu is ten, and his drum is too big for him.
+pub const NANDU: i32 = 2
+/// Everybody of the group behind them, from here on.
+pub const GROUP: i32 = 3
+
+// What somebody carries.
+pub const NO_DRUM: i32 = 0
+pub const DHOL: i32 = 1
+pub const TASHA: i32 = 2
+
+// What a face says.
+pub const EASY: i32 = 0
+pub const SMILES: i32 = 1
+pub const WORRIED: i32 = 2
+/// The eyes are closed: somebody who only listens.
+pub const LISTENS: i32 = 3
+pub const SINGS: i32 = 4
+
+/// How somebody stands at a moment.
+@derive(Copy, Default)
+@repr(C)
+pub struct Stand {
+    pub drum: i32
+    /// How high the two hands are, from 0 on the drum to 256 far above it.
+    pub left: i32
+    pub right: i32
+    /// The steps: a whole turn of 256 is one step of each foot.
+    pub walk: i32
+    pub mood: i32
+    /// Where the eyes go: -2 to 2.
+    pub look: i32
+    /// How far the body leans to a side.
+    pub sway: i32
+}
+
+/// The clothes and the head of somebody.
+@derive(Copy, Default)
+@repr(C)
+pub struct Who {
+    skin: i32
+    top_hue: i32
+    top_shade: i32
+    low_hue: i32
+    low_shade: i32
+    scarf_hue: i32
+    scarf_shade: i32
+    /// Half of the shoulders.
+    broad: i32
+    /// 0 is a turban, 1 long hair with a plait, 2 a boy's hair, 3 a cap, 4 a knot of hair.
+    head: i32
+    head_hue: i32
+    head_shade: i32
+    hair: u8
+    beard: i32
+}
+
+pub fn who_is(i: i32) -> Who {
+    let night: u8 = kit.tone(kit.NIGHT, 0)
+    match i {
+        0 => Who {
+            skin: 3, top_hue: kit.SAND, top_shade: 6, low_hue: kit.SAND, low_shade: 5, scarf_hue: kit.RED, scarf_shade: 4
+            broad: 16, head: 0, head_hue: kit.GOLD, head_shade: 4, hair: kit.tone(kit.STONE, 7), beard: 1
+        }
+        1 => Who {
+            skin: 4, top_hue: kit.SEA, top_shade: 4, low_hue: kit.GOLD, low_shade: 5, scarf_hue: kit.GOLD, scarf_shade: 5
+            broad: 12, head: 1, head_hue: kit.NIGHT, head_shade: 1, hair: night, beard: 0
+        }
+        2 => Who {
+            skin: 4, top_hue: kit.RED, top_shade: 4, low_hue: kit.BLUE, low_shade: 2, scarf_hue: kit.SAND, scarf_shade: 6
+            broad: 11, head: 2, head_hue: kit.NIGHT, head_shade: 1, hair: night, beard: 0
+        }
+        _ => {
+            let n: i32 = i - GROUP
+            Who {
+                skin: 3 + n % 3, top_hue: kit.SAND, top_shade: 5, low_hue: kit.SAND, low_shade: 4
+                scarf_hue: if n % 2 == 0 { kit.GOLD } else { kit.PINK }, scarf_shade: 4
+                broad: if n % 3 == 1 { 12 } else { 14 }, head: if n % 3 == 1 { 4 } else { if n % 4 == 3 { 3 } else { 0 } }
+                head_hue: [kit.RED, kit.NIGHT, kit.PINK, kit.SAND][(n % 4).to_u64()], head_shade: if n % 4 == 1 { 1 } else { 4 }
+                hair: night, beard: if n % 3 == 1 { 0 } else { n % 2 }
+            }
+        }
+    }
+}
+
+/// Where a figure stands and how high it is. `edge` is 1 while its dark edge is painted.
+@derive(Copy, Default)
+@repr(C)
+struct Body {
+    x: i32
+    y: i32
+    high: i32
+    edge: i32
+}
+
+fn Body.px(b: Body, x: i32) -> i32 { b.x + (x * b.high * 2 / 96 + 1) / 2 }
+
+fn Body.py(b: Body, y: i32) -> i32 { b.y + y * b.high / 96 }
+
+fn Body.size(b: Body, r: i32) -> i32 { kit.max((r * b.high * 2 / 96 + 1) / 2, 1) }
+
+/// A round bar between two places of a figure, in tenths of a dot for its radius.
+@overflow(wrap)
+@inline(never) fn Body.bar(b: Body, mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, hue: i32, shade: i32) {
+    let from_x: i32 = b.px(x0)
+    let from_y: i32 = b.py(y0)
+    let to_x: i32 = b.px(x1)
+    let to_y: i32 = b.py(y1)
+    let first: i32 = r0 * b.high / 960
+    let last: i32 = r1 * b.high / 960
+    if b.edge == 1 { rod(mut pic, from_x, from_y, to_x, to_y, first + 1, last + 1, EDGE) } else { limb(mut pic, from_x, from_y, to_x, to_y, first, last, hue, shade) }
+}
+
+@overflow(wrap)
+@inline(never) fn Body.blob(b: Body, mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, hue: i32, shade: i32) {
+    let wide: i32 = b.size(rx)
+    let high: i32 = b.size(ry)
+    if b.edge == 1 { flat_egg(mut pic, b.px(x), b.py(y), wide + 1, high + 1, EDGE) } else { egg(mut pic, b.px(x), b.py(y), wide, high, hue, shade) }
+}
+
+/// Cloth with four corners, each with its x and y.
+@overflow(wrap)
+@inline(never) fn Body.cloth(b: Body, mut pic: [u8], at: [i32; 8], c: u8) {
+    let real: [i32; 8] = [0; 8]
+    for i in 0u64..4 {
+        real[i * 2] = b.px(at[i * 2])
+        real[i * 2 + 1] = b.py(at[i * 2 + 1])
+    }
+    if b.edge == 1 {
+        for i in 0u64..4 {
+            let j: u64 = (i + 1) & 3
+            rod(mut pic, real[i * 2], real[i * 2 + 1], real[j * 2], real[j * 2 + 1], 1, 1, EDGE)
+        }
+    } else {
+        cloth(mut pic, real, c)
+    }
+}
+
+/// Somebody from the front, `high` dots high with the feet at (`x`, `y`).
+@overflow(wrap)
+@inline(never) pub fn drummer(mut pic: [u8], x: i32, y: i32, high: i32, who: Who, s: Stand) {
+    for pass in 0i32..2 {
+        let b: Body = Body { x, y, high, edge: 1 - pass }
+        legs(b, mut pic, who, s)
+        body(b, mut pic, who, s)
+        if s.drum == TASHA { tasha(b, mut pic, s) }
+        if s.drum == DHOL { dhol(b, mut pic, s) }
+        head(b, mut pic, who, s)
+        arm(b, mut pic, who, s, -1)
+        arm(b, mut pic, who, s, 1)
+    }
+}
+
+/// How high the body is lifted by the steps.
+fn bob(s: Stand) -> i32 { kit.abs(kit.sin(s.walk)) * 3 / 256 }
+
+@overflow(wrap)
+fn legs(b: Body, mut pic: [u8], who: Who, s: Stand) {
+    let up: i32 = bob(s)
+    for side in 0i32..2 {
+        let way: i32 = side * 2 - 1
+        let wave: i32 = kit.sin(s.walk + side * 128)
+        let lift: i32 = kit.max(wave, 0) * 7 / 256
+        let near: i32 = kit.max(-wave, 0) * 2 / 256
+        b.bar(mut pic, way * 6, -40 - up, way * 8, -21 - lift, 62, 48, who.low_hue, who.low_shade)
+        b.bar(mut pic, way * 8, -21 - lift, way * 8, -5 - lift + near, 46, 34, who.low_hue, who.low_shade)
+        // A foot in a sandal.
+        b.blob(mut pic, way * 9, -2 - lift + near, 5, 3, kit.SKIN, who.skin)
+        if b.edge == 0 { fill(mut pic, b.px(way * 9) - b.size(4), b.py(-1 - lift + near), b.size(4) * 2 + 1, 2, kit.tone(kit.WOOD, 1)) }
+    }
+}
+
+@overflow(wrap)
+fn body(b: Body, mut pic: [u8], who: Who, s: Stand) {
+    let up: i32 = bob(s)
+    let w: i32 = who.broad
+    let lean: i32 = s.sway
+    let plain: u8 = kit.tone(who.top_hue, who.top_shade)
+    let dark: u8 = kit.tone(who.top_hue, who.top_shade - 1)
+    // The long shirt below the waist swings with the steps.
+    let swing: i32 = kit.sin(s.walk) * 2 / 256
+    b.cloth(mut pic, [-w + 2, -48 - up, w - 2, -48 - up, w + 3 + swing, -18, -w - 3 + swing, -18], plain)
+    if b.edge == 0 {
+        b.cloth(mut pic, [w / 3, -48 - up, w - 2, -48 - up, w + 3 + swing, -18, w / 2 + swing, -18], dark)
+        for i in 0i32..3 { line(mut pic, b.px(i * 7 - 9), b.py(-34), b.px(i * 8 - 10 + swing), b.py(-19), kit.tone(who.top_hue, who.top_shade - 1 - i % 2)) }
+        line(mut pic, b.px(-w - 2 + swing), b.py(-19), b.px(w + 2 + swing), b.py(-19), kit.tone(who.scarf_hue, who.scarf_shade))
+    }
+    // The upper body, with round shoulders.
+    b.cloth(mut pic, [-w + lean, -71 - up, w + lean, -71 - up, w - 2, -44 - up, -w + 2, -44 - up], plain)
+    b.bar(mut pic, -w + 3 + lean, -70 - up, w - 3 + lean, -70 - up, 40, 40, who.top_hue, who.top_shade)
+    if b.edge == 0 { b.cloth(mut pic, [w / 2 + lean, -72 - up, w + lean, -70 - up, w - 2, -44 - up, w / 2, -44 - up], dark) }
+    b.bar(mut pic, lean, -72 - up, lean, -78 - up, 40, 40, kit.SKIN, who.skin - 1)
+    // A scarf that hangs down on both sides of the neck, or lies across.
+    if who.head == 1 {
+        b.bar(mut pic, w - 2 + lean, -72 - up, -w + 4, -46 - up, 26, 34, who.scarf_hue, who.scarf_shade)
+    } else {
+        b.bar(mut pic, -5 + lean, -76 - up, -8 + lean, -54 - up, 26, 30, who.scarf_hue, who.scarf_shade)
+        b.bar(mut pic, 5 + lean, -76 - up, 8 + lean, -54 - up, 26, 30, who.scarf_hue, who.scarf_shade)
+    }
+}
+
+/// The big drum lies across the belly: a barrel with ropes, and a skin at each end.
+@overflow(wrap)
+fn dhol(b: Body, mut pic: [u8], s: Stand) {
+    let y: i32 = b.py(-41 - bob(s)) + (if kit.min(s.left, s.right) < 12 { 2 } else { 0 })
+    let x: i32 = b.px(0)
+    let long: i32 = b.size(24)
+    let thick: i32 = b.size(14)
+    let edge: i32 = b.edge
+    // Its strap goes over both shoulders.
+    if edge == 0 {
+        rod(mut pic, b.px(-13), b.py(-72 - bob(s)), x - long + 3, y - thick + 3, 1, 1, kit.tone(kit.WOOD, 2))
+        rod(mut pic, b.px(13), b.py(-72 - bob(s)), x + long - 3, y - thick + 3, 1, 1, kit.tone(kit.WOOD, 1))
+    }
+    for dx in -long - edge..long + 1 + edge {
+        let half: i32 = thick - dx * dx * thick / (long * long * 5) + edge
+        if edge == 1 {
+            fill(mut pic, x + dx, y - half, 1, half * 2 + 1, EDGE)
+        } else {
+            for dy in -half..half + 1 {
+                // The light comes from above, so the barrel is light there and dark below.
+                let light: i32 = 60 - (dy + half) * 72 / (half * 2 + 1)
+                dot(mut pic, x + dx, y + dy, kit.mixed(kit.RED, light, x + dx, y + dy))
+            }
+        }
+    }
+    b.skin_end(mut pic, x - long, y, thick)
+    b.skin_end(mut pic, x + long, y, thick)
+    if edge == 1 { return }
+    // The ropes, and the painted bands.
+    let gap: i32 = kit.max(long / 3, 3)
+    for i in -3i32..3 {
+        line(mut pic, x + i * gap + 1, y - thick + 3, x + i * gap + gap / 2, y + thick - 3, kit.tone(kit.SAND, 6))
+        line(mut pic, x + i * gap + gap / 2, y + thick - 3, x + i * gap + gap, y - thick + 3, kit.tone(kit.SAND, 5))
+    }
+    for side in 0i32..2 {
+        let bx: i32 = x + (side * 2 - 1) * (long - 3)
+        for dy in -thick + 3..thick - 2 { fill(mut pic, bx - 1, y + dy, 3, 1, kit.mixed(kit.GOLD, 100 - (dy + thick) * 60 / (thick * 2), bx, y + dy)) }
+    }
+}
+
+@overflow(wrap)
+fn Body.skin_end(b: Body, mut pic: [u8], x: i32, y: i32, thick: i32) {
+    let wide: i32 = b.size(3)
+    if b.edge == 1 { flat_egg(mut pic, x, y, wide + 1, thick - 1, EDGE) } else {
+        egg(mut pic, x, y, wide, thick - 2, kit.SAND, 6)
+        flat_egg(mut pic, x, y, kit.max(wide - 2, 1), kit.max(thick / 3, 1), kit.tone(kit.WOOD, 2))
+    }
+}
+
+/// The small drum is a copper bowl, and its skin looks up.
+@overflow(wrap)
+fn tasha(b: Body, mut pic: [u8], s: Stand) {
+    let up: i32 = bob(s)
+    let x: i32 = b.px(0)
+    let y: i32 = b.py(-47 - up)
+    let wide: i32 = b.size(17)
+    let deep: i32 = b.size(17)
+    let edge: i32 = b.edge
+    if edge == 0 {
+        rod(mut pic, b.px(-9), b.py(-73 - up), x - wide + 2, y, 1, 1, kit.tone(kit.WOOD, 2))
+        rod(mut pic, b.px(9), b.py(-73 - up), x + wide - 2, y, 1, 1, kit.tone(kit.WOOD, 1))
+    }
+    for dy in 0..deep + edge {
+        let half: i32 = wide * kit.root((deep * deep - dy * dy) * 64) / (deep * 8) + edge
+        if edge == 1 { fill(mut pic, x - half, y + dy, half * 2 + 1, 1, EDGE) } else {
+            for dx in -half..half + 1 {
+                let light: i32 = 74 - (dx + half) * 56 / (half * 2 + 1) - dy * 20 / deep
+                dot(mut pic, x + dx, y + dy, kit.mixed(kit.GOLD, light, x + dx, y + dy))
+            }
+        }
+    }
+    if edge == 1 {
+        flat_egg(mut pic, x, y, wide + 1, b.size(4) + 1, EDGE)
+        return
+    }
+    // Cords hold the skin.
+    for i in -2i32..3 { line(mut pic, x + i * wide * 2 / 5, y + 2, x + i * wide / 4, y + deep - 3, kit.tone(kit.WOOD, 2)) }
+    flat_egg(mut pic, x, y, wide, b.size(4), kit.tone(kit.WOOD, 2))
+    flat_egg(mut pic, x, y - 1, wide - 1, b.size(4) - 1, kit.tone(kit.SAND, 7))
+    fill(mut pic, x, y + 1, wide - 4, 1, kit.tone(kit.SAND, 5))
+}
+
+/// An arm with a stick in its hand.
+@overflow(wrap)
+fn arm(b: Body, mut pic: [u8], who: Who, s: Stand, way: i32) {
+    let up: i32 = bob(s)
+    let lift: i32 = if way < 0 { s.left } else { s.right }
+    let from_x: i32 = way * (who.broad - 1) + s.sway
+    let from_y: i32 = -70 - up
+    // Where elbow and hand are when the stick is on the drum, and when it is far above it.
+    let low: [i32; 4] = match s.drum {
+        1 => [33, -59, 37, -52]
+        2 => [21, -58, 12, -53]
+        _ => [20, -55, 17, -38]
+    }
+    let top: [i32; 4] = match s.drum {
+        1 => [34, -70, 38, -97]
+        2 => [26, -64, 23, -86]
+        _ => [25, -66, 19, -86]
+    }
+    let at: [i32; 4] = [0; 4]
+    for i in 0u64..4 { at[i] = low[i] + (top[i] - low[i]) * lift / 256 }
+    let elbow_x: i32 = way * at[0]
+    let elbow_y: i32 = at[1] - up
+    let hand_x: i32 = way * at[2]
+    let hand_y: i32 = at[3] - up
+    if s.drum != NO_DRUM {
+        // The stick of the big drum is thick and bent, and those of the small one are two thin canes.
+        // Down, it reaches to the skin; up, it points back over the shoulder.
+        let low_x: i32 = if s.drum == DHOL { -12 } else { -11 }
+        let low_y: i32 = if s.drum == DHOL { 9 } else { 5 }
+        let tip_x: i32 = hand_x + way * (low_x + ((if s.drum == DHOL { 8 } else { -4 }) - low_x) * lift / 256)
+        let tip_y: i32 = hand_y + low_y + (-20 - low_y) * lift / 256
+        let thick: i32 = if s.drum == DHOL { 16 } else { 8 }
+        b.bar(mut pic, hand_x, hand_y, tip_x, tip_y, thick, thick, kit.SAND, 6)
+    }
+    b.bar(mut pic, elbow_x, elbow_y, hand_x, hand_y, 30, 24, kit.SKIN, if way < 0 { who.skin + 1 } else { who.skin })
+    b.bar(mut pic, from_x, from_y, elbow_x, elbow_y, 40, 36, who.top_hue, if way < 0 { who.top_shade } else { who.top_shade - 1 })
+    b.blob(mut pic, hand_x, hand_y, 3, 3, kit.SKIN, who.skin + 1)
+    // The stick is on the skin: the skin answers.
+    if s.drum != NO_DRUM && lift < 12 && b.edge == 0 {
+        let px: i32 = b.px(if s.drum == DHOL { way * 25 } else { hand_x - way * 11 })
+        let py: i32 = b.py(if s.drum == DHOL { -43 - up } else { -48 - up })
+        let far: i32 = b.size(9)
+        flat_egg(mut pic, px, py, b.size(3), b.size(if s.drum == DHOL { 7 } else { 2 }), 'W')
+        for k in 0i32..7 {
+            let a: i32 = if s.drum == DHOL { (if way < 0 { 128 } else { 0 }) + (k - 3) * 22 } else { 192 + (k - 3) * 24 }
+            rod(mut pic, px + kit.cos(a) * far / 384, py + kit.sin(a) * far / 384, px + kit.cos(a) * far / 192, py + kit.sin(a) * far / 192, 0, 0, if k % 2 == 0 { 'W' } else { kit.tone(kit.GOLD, 7) })
+        }
+    }
+}
+
+@overflow(wrap)
+fn head(b: Body, mut pic: [u8], who: Who, s: Stand) {
+    let up: i32 = bob(s)
+    let x: i32 = s.sway * 3 / 2
+    let y: i32 = -85 - up + (if s.mood == LISTENS { 1 } else { 0 })
+    let skin: i32 = who.skin
+    let hair: u8 = who.hair
+    // What lies behind the face.
+    if who.head == 1 {
+        b.blob(mut pic, x, y - 1, 11, 12, who.head_hue, who.head_shade)
+        // The plait hangs over her shoulder and swings.
+        let swing: i32 = kit.sin(s.walk + 40) * 3 / 256
+        for i in 0i32..5 { b.blob(mut pic, x - 10 + swing * i / 4, y + 9 + i * 6, 4 - i / 3, 4, who.head_hue, who.head_shade + 1) }
+        b.blob(mut pic, x - 10 + swing, y + 38, 3, 3, kit.RED, 5)
+    }
+    if who.head == 2 { b.blob(mut pic, x, y - 3, 11, 10, who.head_hue, who.head_shade) }
+    if who.head == 4 {
+        b.blob(mut pic, x, y - 13, 5, 4, who.head_hue, who.head_shade)
+        b.blob(mut pic, x, y - 2, 10, 11, who.head_hue, who.head_shade)
+    }
+    b.blob(mut pic, x - 9, y + 1, 2, 3, kit.SKIN, skin)
+    b.blob(mut pic, x + 9, y + 1, 2, 3, kit.SKIN, skin - 1)
+    b.blob(mut pic, x, y, 9, 10, kit.SKIN, skin)
+    if b.edge == 0 { face(b, mut pic, who, s, x, y) }
+    match who.head {
+        0 => {
+            // A turban of many turns, with a fan on top and one end that hangs down.
+            b.bar(mut pic, x + 10, y - 7, x + 13, y + 12, 24, 30, who.head_hue, who.head_shade - 1)
+            b.cloth(mut pic, [x - 2, y - 13, x + 4, y - 13, x + 8, y - 24, x - 5, y - 23], kit.tone(who.head_hue, who.head_shade + 1))
+            b.blob(mut pic, x, y - 9, 12, 6, who.head_hue, who.head_shade)
+            if b.edge == 0 {
+                for i in 0i32..4 { line(mut pic, b.px(x - 11 + i * 5), b.py(y - 6), b.px(x - 5 + i * 5), b.py(y - 13), kit.tone(who.head_hue, who.head_shade - 1)) }
+                for i in 0i32..3 { line(mut pic, b.px(x - 1 + i), b.py(y - 14), b.px(x - 3 + i * 4), b.py(y - 22), kit.tone(who.head_hue, who.head_shade - 1)) }
+                disc(mut pic, b.px(x), b.py(y - 9), b.size(1), kit.tone(kit.GOLD, 7))
+            }
+        }
+        1 => {
+            if b.edge == 0 {
+                // A parting in the middle, and jasmine at the side.
+                b.cloth(mut pic, [x - 1, y - 11, x, y - 6, x - 9, y - 1, x - 9, y - 7], hair)
+                b.cloth(mut pic, [x, y - 11, x, y - 6, x + 9, y - 1, x + 9, y - 7], hair)
+                line(mut pic, b.px(x - 7), b.py(y - 7), b.px(x - 3), b.py(y - 10), kit.tone(kit.NIGHT, 3))
+                for i in 0i32..4 { disc(mut pic, b.px(x + 10 - i / 3), b.py(y - 7 + i * 3), b.size(1), kit.tone(kit.SAND, 7)) }
+            }
+        }
+        2 => {
+            if b.edge == 0 {
+                b.cloth(mut pic, [x - 9, y - 9, x + 7, y - 11, x + 9, y - 4, x - 9, y - 4], hair)
+                for i in 0i32..4 { line(mut pic, b.px(x - 7 + i * 4), b.py(y - 5), b.px(x - 8 + i * 4), b.py(y - 2), hair) }
+            }
+        }
+        3 => {
+            b.cloth(mut pic, [x - 9, y - 13, x + 9, y - 13, x + 10, y - 5, x - 10, y - 5], kit.tone(kit.SAND, 6))
+        }
+        _ => {
+            if b.edge == 0 {
+                b.cloth(mut pic, [x - 1, y - 11, x, y - 7, x - 9, y - 1, x - 9, y - 7], hair)
+                b.cloth(mut pic, [x, y - 11, x, y - 7, x + 9, y - 1, x + 9, y - 7], hair)
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+fn face(b: Body, mut pic: [u8], who: Who, s: Stand, x: i32, y: i32) {
+    let skin: i32 = who.skin
+    let shade: u8 = kit.tone(kit.SKIN, skin - 2)
+    let is_big: bool = b.high >= 78
+    let one: i32 = if is_big { 2 } else { 1 }
+    let is_old: bool = who.beard == 1 && who.hair >= 200
+    for side in 0i32..2 {
+        let way: i32 = side * 2 - 1
+        let ex: i32 = b.px(x + way * 4 + s.look)
+        let ey: i32 = b.py(y + 1)
+        if s.mood == LISTENS || (s.mood == SINGS && is_old) {
+            fill(mut pic, ex - one, ey, one * 2, 1, EDGE)
+            if is_big { fill(mut pic, ex - one + (if way < 0 { -1 } else { one * 2 }), ey - 1, 1, 1, EDGE) }
+        } else {
+            if is_big { fill(mut pic, ex - 2, ey - 1, 4, 3, kit.tone(kit.SAND, 7)) }
+            fill(mut pic, ex - one / 2 + kit.sign(s.look), ey - 1, one, one + 1, EDGE)
+        }
+        // The brows go up inside when somebody worries.
+        let inner: i32 = if s.mood == WORRIED { -2 } else { 0 }
+        if b.high >= 60 { line(mut pic, ex - way * 2, ey - 4 + inner, ex + way * 2, ey - 4 - (if s.mood == SMILES { 0 } else { inner / 2 }), who.hair) }
+    }
+    if b.high < 50 { return }
+    fill(mut pic, b.px(x + s.look / 2) - one / 2, b.py(y + 3), one, 2, shade)
+    if is_big { dot(mut pic, b.px(x + s.look / 2) - 1, b.py(y + 2), kit.tone(kit.SKIN, skin + 1)) }
+    let mouth: i32 = b.py(y + 7)
+    let mx: i32 = b.px(x + s.look / 2)
+    match s.mood {
+        1 | 4 => {
+            fill(mut pic, mx - one * 2, mouth - 1, one * 4, one + 1, kit.tone(kit.RED, 1))
+            fill(mut pic, mx - one * 2 + 1, mouth - 1, one * 4 - 2, 1, kit.tone(kit.SAND, 7))
+        }
+        2 => fill(mut pic, mx - one, mouth, one * 2, 1, kit.tone(kit.RED, 2))
+        _ => {
+            fill(mut pic, mx - one, mouth, one * 2, 1, kit.tone(kit.RED, 2))
+            if is_big { dot(mut pic, mx + one, mouth - 1, kit.tone(kit.RED, 2)) }
+        }
+    }
+    if who.beard == 1 {
+        rod(mut pic, mx - 1, mouth - 2 - one / 2, mx - b.size(5), mouth - 1, one / 2, one / 2, who.hair)
+        rod(mut pic, mx + 1, mouth - 2 - one / 2, mx + b.size(5), mouth - 1, one / 2, one / 2, who.hair)
+    }
+    if is_old && is_big {
+        // Fifty years of sun.
+        dot(mut pic, b.px(x - 7), b.py(y + 3), shade)
+        dot(mut pic, b.px(x + 7), b.py(y + 3), shade)
+        line(mut pic, b.px(x - 6), b.py(y + 5), b.px(x - 5), b.py(y + 7), shade)
+        line(mut pic, b.px(x + 6), b.py(y + 5), b.px(x + 5), b.py(y + 7), shade)
+    }
+    if who.head == 1 || who.head == 4 {
+        fill(mut pic, b.px(x) - one / 2, b.py(y - 3), one, one, kit.tone(kit.RED, 4))
+        fill(mut pic, b.px(x - 9) - 1, b.py(y + 4), 2, 3, kit.tone(kit.GOLD, 6))
+        fill(mut pic, b.px(x + 9), b.py(y + 4), 2, 3, kit.tone(kit.GOLD, 5))
+    }
+}

@@ -1,0 +1,336 @@
+// The other cars, built from a few flat pieces so that one sees their roofs and sides as they come nearer.
+
+namespace taxi
+
+/// A thing with four sides on the road: its near end and its far end in the picture. Inside it `u` goes across from the
+/// middle and `up` from the ground, both in 1/256 of a lane, and `d` along from 0 at the near end to 256.
+@derive(Copy, Default)
+struct Model {
+    x0: i32
+    y0: i32
+    lane0: i32
+    x1: i32
+    y1: i32
+    lane1: i32
+    /// Which side one sees: 1 for the right one.
+    side: i32
+}
+
+@overflow(wrap)
+fn model_of(near: Spot, far: Spot, across: i32, cam: i32) -> Model {
+    Model {
+        x0: near.x + (near.lane * across >> 8), y0: near.y * 256, lane0: near.lane
+        x1: far.x + (far.lane * across >> 8), y1: far.y * 256, lane1: far.lane
+        side: if across < cam { 1 } else { -1 }
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+fn Model.x(m: Model, u: i32, d: i32) -> i32 {
+    (m.x0 + (m.x1 - m.x0) * d / 256 + ((m.lane0 + (m.lane1 - m.lane0) * d / 256) * u >> 8)) >> 8
+}
+
+@inline(never)
+@overflow(wrap)
+fn Model.y(m: Model, up: i32, d: i32) -> i32 {
+    (m.y0 + (m.y1 - m.y0) * d / 256 - ((m.lane0 + (m.lane1 - m.lane0) * d / 256) * up >> 8)) >> 8
+}
+
+/// Paints a list of pieces. Each begins with how many numbers it has and with the place of its colour in `colours`. With 4
+/// numbers it is a box on the near end: from `u` to `u`, and from `up` to `up`. With 12 it has four corners, each with its
+/// `u`, `up` and `d`. When the colour is counted from 100 on, it lies on the side that one sees, and `u` is turned to it.
+@inline(never)
+@overflow(wrap)
+fn Model.all(m: Model, mut pic: [u8], list: [i16], colours: [u8]) {
+    let at: u64 = 0
+    while at < list.len() {
+        let many: u64 = list[at].to_u64()
+        let colour: i32 = list[at + 1].to_i32()
+        let turn: i32 = if colour >= 100 { m.side } else { 1 }
+        let c: u8 = colours[(colour % 100).to_u64()]
+        at += 2
+        if many == 4 {
+            m.face(mut pic, list[at].to_i32(), list[at + 1].to_i32(), list[at + 2].to_i32(), list[at + 3].to_i32(), c)
+        } else {
+            let corners: [i32; 8] = [0; 8]
+            for i in 0..4 {
+                let u: i32 = list[at + i * 3].to_i32() * turn
+                let d: i32 = list[at + i * 3 + 2].to_i32()
+                corners[i * 2] = m.x(u, d)
+                corners[i * 2 + 1] = m.y(list[at + i * 3 + 1].to_i32(), d)
+            }
+            kit.shape_of(mut pic, corners, c)
+        }
+        at += many
+    }
+}
+
+/// A box on its near end: from `u0` to `u1` and from `low` to `high`.
+@inline(never)
+@overflow(wrap)
+fn Model.face(m: Model, mut pic: [u8], u0: i32, u1: i32, low: i32, high: i32, c: u8) {
+    let x: i32 = m.x(u0, 0)
+    let y: i32 = m.y(high, 0)
+    box(mut pic, x, y, kit.max(m.x(u1, 0) - x, 1), kit.max(m.y(low, 0) - y, 1), c)
+}
+
+@overflow(wrap)
+fn paint_cars(g: Game, mut pic: [u8], road: Way_ahead, i: u64, time: i32) {
+    for c in g.cars {
+        let far: i32 = c.z - g.z + AHEAD
+        if c.kind != 0 && far >= road.far[i - 1] && far < road.far[i] { paint_car(g, mut pic, c, road, i, far, time) }
+    }
+}
+
+fn long_of(kind: i32) -> i32 {
+    match kind {
+        SCOOTER => 700
+        TRUCK => 2000
+        COACH => 2800
+        _ => 1250
+    }
+}
+
+@overflow(wrap)
+fn paint_car(g: Game, mut pic: [u8], c: Car, road: Way_ahead, i: u64, far: i32, time: i32) {
+    let near: Spot = road.at(i, far)
+    let w: i32 = near.wide(172)
+    if w < 7 {
+        paint_far_car(mut pic, near, c, w)
+        return
+    }
+    let m: Model = model_of(near, road.find(far + long_of(c.kind)), c.x, g.across() / 2)
+    let half: i32 = if c.kind == SCOOTER { 34 } else { if c.kind == COACH || c.kind == TRUCK { 104 } else { 88 } }
+    // Its shadow.
+    let end: i32 = if c.kind == SCOOTER { 90 } else { 256 }
+    let ground: [i32; 8] = [m.x(-half - 6, -14), m.y(0, -14), m.x(half + 6, -14), m.y(0, -14), m.x(half + 6, end), m.y(0, end), m.x(-half - 6, end), m.y(0, end)]
+    kit.shape_of(mut pic, ground, kit.tone(kit.NIGHT, 0))
+    match c.kind {
+        SCOOTER => paint_scooter(mut pic, m, c, near, time)
+        TRUCK => paint_truck(mut pic, m, c)
+        COACH => paint_coach(mut pic, m, c, time)
+        _ => paint_saloon(mut pic, m, c, time)
+    }
+    // Its lamps shine on the road.
+    if w > 14 && g.hour != 4 && c.v >= 0 && c.kind != SCOOTER {
+        for k in 0i32..few(3) {
+            box(mut pic, m.x(-half + 6, 0) + (k & 1), near.y + 2 + k * 2, near.wide(34), 1, kit.tone(kit.RED, 2))
+            box(mut pic, m.x(half - 40, 0) + (k & 1), near.y + 2 + k * 2, near.wide(34), 1, kit.tone(kit.RED, 2))
+        }
+    }
+    let is_stopping: bool = c.kind == COACH && c.t > 0 && c.t < 170
+    let is_turning: bool = c.kind == OTHER_TAXI && c.t > 0 && c.t < 80
+    if is_turning { warn(mut pic, m.x(0, 0), m.y(190, 0), if c.to < c.x || (c.to == c.x && c.x > -100) { -1 } else { 1 }, time) }
+    if is_stopping { warn(mut pic, m.x(0, 0), m.y(330, 0), 0, time) }
+}
+
+/// Far away: a dark box with two lamps.
+@overflow(wrap)
+fn paint_far_car(mut pic: [u8], s: Spot, c: Car, w: i32) {
+    let x: i32 = s.at(c.x)
+    let wide: i32 = if c.kind == SCOOTER { kit.max(w / 2, 1) } else { kit.max(w, 2) }
+    let high: i32 = if c.kind == TRUCK || c.kind == COACH { wide * 5 / 4 } else { wide * 3 / 4 + 1 }
+    let coat: u8 = if c.kind == OTHER_TAXI { kit.tone(kit.GOLD, 5) } else { kit.tone(coat_of(c), 3) }
+    box(mut pic, x - wide / 2, s.y - high, wide, high, kit.tone(kit.NIGHT, 0))
+    box(mut pic, x - wide / 2, s.y - high, wide, kit.max(high / 3, 1), coat)
+    let lamp: u8 = if c.v < 0 { 'W' } else { 'R' }
+    let y: i32 = s.y - kit.max(high / 3, 1) - 1
+    dot(mut pic, x - wide / 2, y, lamp)
+    if c.kind != SCOOTER { dot(mut pic, x - wide / 2 + wide - 1, y, lamp) }
+}
+
+fn coat_of(c: Car) -> i32 { [kit.RED, kit.SEA, kit.SAND, kit.BLUE, kit.PINK][c.paint.to_u64()] }
+
+// The colours of a small car: 0 black, 1 its paint, 2 darker, 3 lighter, 4 the lightest, 5 the roof, 6 its shine, 7 the
+// post of the back window, 8 glass, 9 darker glass, 10 a streak of light on it.
+const SALOON: [i16; 184] = [
+    4, 0, -78, -44, 0, 34, 4, 0, 44, 78, 0, 34,
+    12, 102, 88, 22, 0, 88, 80, 0, 88, 76, 256, 88, 26, 256,
+    12, 100, 88, 0, 170, 88, 40, 170, 88, 40, 225, 88, 0, 225,
+    12, 1, -84, 78, 200, 84, 78, 200, 80, 74, 256, -80, 74, 256,
+    12, 105, 80, 80, 44, 62, 146, 88, 62, 146, 176, 80, 80, 224,
+    12, 108, 79, 88, 64, 65, 136, 94, 65, 136, 168, 79, 88, 206,
+    12, 5, -66, 150, 86, 66, 150, 86, 62, 150, 180, -62, 150, 180,
+    12, 6, -60, 152, 92, -20, 152, 92, -24, 152, 172, -56, 152, 172,
+    12, 7, -82, 80, 44, 82, 80, 44, 66, 150, 86, -66, 150, 86,
+    12, 9, -70, 86, 48, 70, 86, 48, 57, 140, 80, -57, 140, 80,
+    12, 10, -40, 92, 50, -26, 92, 50, -6, 136, 78, -18, 136, 78,
+    12, 3, -86, 74, 0, 86, 74, 0, 82, 82, 46, -82, 82, 46,
+    4, 1, -88, 88, 22, 76, 4, 2, -88, 88, 22, 36, 4, 3, -88, -80, 26, 72,
+]
+/// More of it: 0 the brightest paint, 1 and 2 chrome, 3 the number plate, 4 to 6 the red of the back lamps.
+const SALOON_BACK: [i16; 60] = [
+    4, 0, -84, 84, 70, 76, 4, 1, -92, 92, 18, 30, 4, 2, -92, 92, 26, 30, 4, 3, -26, 26, 34, 52,
+    4, 4, -84, -56, 38, 66, 4, 5, -81, -59, 42, 63, 4, 6, -78, -69, 52, 61,
+    4, 4, 56, 84, 38, 66, 4, 5, 59, 81, 42, 63, 4, 6, 62, 71, 52, 61,
+]
+/// The same from the front: 4 is the dark of the grille.
+const SALOON_FRONT: [i16; 54] = [
+    4, 0, -84, 84, 70, 76, 4, 1, -92, 92, 18, 30, 4, 2, -92, 92, 26, 30, 4, 4, -46, 46, 38, 62,
+    4, 1, -42, -36, 40, 60, 4, 1, -20, -14, 40, 60, 4, 1, 2, 8, 40, 60, 4, 1, 24, 30, 40, 60, 4, 3, -26, 26, 14, 28,
+]
+
+/// A round small car of the seventies, or a taxi in black and yellow.
+@overflow(wrap)
+fn paint_saloon(mut pic: [u8], m: Model, c: Car, time: i32) {
+    let is_taxi: bool = c.kind == OTHER_TAXI
+    let is_ours: bool = c.v >= 0
+    let hue: i32 = if is_taxi { kit.NIGHT } else { coat_of(c) }
+    let mid: i32 = if is_taxi { 1 } else { if hue == kit.SAND { 5 } else { 4 } }
+    let body: u8 = kit.tone(hue, mid)
+    let light: u8 = kit.tone(hue, mid + (if is_taxi { 3 } else { 1 }))
+    let roof: u8 = if is_taxi { kit.tone(kit.GOLD, 5) } else { light }
+    let colours: [u8; 11] = [
+        'k', body, kit.tone(hue, mid - 1), light, kit.tone(hue, mid + 2), roof, if is_taxi { kit.tone(kit.GOLD, 7) } else { kit.tone(hue, mid + 2) }
+        if is_taxi { roof } else { body }, kit.tone(kit.NIGHT, 2), kit.tone(kit.NIGHT, 1), kit.tone(kit.NIGHT, 5),
+    ]
+    m.all(mut pic, SALOON, colours)
+    // Heads behind the glass.
+    let r: i32 = (m.lane0 * 15) >> 16
+    if r > 1 { for k in 0..2 - (c.paint & 1) { disc(mut pic, m.x(30 - k * 60, 56), m.y(104 - k * 2, 56), r, kit.tone(kit.NIGHT, 0)) } }
+    let more: [u8; 7] = [
+        kit.tone(hue, mid + 2), kit.tone(kit.STONE, 5), kit.tone(kit.STONE, 7), if is_taxi { kit.tone(kit.GOLD, 6) } else { kit.tone(kit.SAND, 7) }
+        if is_ours { kit.tone(kit.RED, 2) } else { kit.tone(kit.NIGHT, 0) }, kit.tone(kit.RED, 4), kit.tone(kit.RED, 6),
+    ]
+    if is_ours { m.all(mut pic, SALOON_BACK, more) } else {
+        m.all(mut pic, SALOON_FRONT, more)
+        head_lamps(mut pic, m, 67, 52)
+    }
+    if is_taxi {
+        // The sign on the roof, and the lamp on the side where it wants to go.
+        box(mut pic, m.x(-26, 130), m.y(178, 130), m.x(26, 130) - m.x(-26, 130), m.y(154, 130) - m.y(178, 130), kit.tone(kit.SAND, 6))
+        if c.t > 0 && c.t < 80 && time / 7 & 1 == 0 {
+            let u: i32 = if c.to < c.x || (c.to == c.x && c.x > -100) { -92 } else { 52 }
+            m.face(mut pic, u, u + 40, 36, 74, 'O')
+            m.face(mut pic, u + 8, u + 32, 44, 66, 'Y')
+        }
+    }
+}
+
+/// Two white lamps with a shine around them.
+@overflow(wrap)
+@inline(never)
+fn head_lamps(mut pic: [u8], m: Model, u: i32, up: i32) {
+    let big: i32 = kit.max((m.lane0 * 17) >> 16, 1)
+    for side in 0i32..few(2) {
+        let x: i32 = m.x(side * u * 2 - u, 0)
+        let y: i32 = m.y(up, 0)
+        if big > 1 { kit.glow(mut pic, x, y, big * 3) }
+        disc(mut pic, x, y, big, kit.tone(kit.GOLD, 6))
+        disc(mut pic, x, y, big - 1, 'W')
+    }
+}
+
+/// A lorry: 0 black, 1 dark paint, 2 the inside, 3 the floor, 4 paint, 5 light paint, 6 gold, 7 a red lamp, 8 a red word.
+const TRUCK_BODY: [i16; 102] = [
+    4, 0, -92, -44, 0, 50, 4, 0, 44, 92, 0, 50,
+    12, 101, 104, 44, 0, 104, 250, 0, 104, 250, 256, 104, 44, 256,
+    12, 2, -104, 250, 0, 104, 250, 0, 104, 250, 256, -104, 250, 256,
+    12, 3, -96, 250, 14, 96, 250, 14, 96, 250, 240, -96, 250, 240,
+    4, 4, -104, 104, 44, 252, 4, 5, -104, -98, 44, 252,
+    4, 6, -92, 92, 56, 240, 4, 1, -86, 86, 62, 234,
+    4, 6, -80, 80, 80, 148, 4, 7, -100, -70, 50, 72, 4, 7, 70, 100, 50, 72,
+    4, 6, -28, 28, 46, 64,
+]
+const TRUCK_FRONT: [i16; 36] = [
+    4, 2, -92, 92, 56, 240, 4, 3, -92, 92, 130, 220, 4, 1, -84, -30, 136, 214,
+    4, 6, -104, 104, 222, 250, 4, 7, -84, 84, 210, 222, 4, 0, -60, 60, 64, 112,
+]
+const TRUCK_WORDS: [i16; 12] = [4, 8, -64, 64, 122, 134, 4, 8, -48, 48, 98, 110]
+
+/// Its planks are painted, and it carries the words that all of them carry.
+@overflow(wrap)
+fn paint_truck(mut pic: [u8], m: Model, c: Car) {
+    let hue: i32 = [kit.RED, kit.LEAF, kit.BLUE, kit.GOLD, kit.SEA][c.paint.to_u64()]
+    let colours: [u8; 9] = ['k', kit.tone(hue, 2), kit.tone(kit.WOOD, 2), kit.tone(kit.WOOD, 1), kit.tone(hue, 3), kit.tone(hue, 5), kit.tone(kit.GOLD, 5), 'R', kit.tone(kit.RED, 3)]
+    m.all(mut pic, TRUCK_BODY, colours)
+    if c.v < 0 {
+        let front: [u8; 8] = ['k', kit.tone(kit.NIGHT, 4), kit.tone(hue, 3), kit.tone(kit.NIGHT, 2), 'k', 'k', kit.tone(kit.GOLD, 5), kit.tone(kit.RED, 5)]
+        m.all(mut pic, TRUCK_FRONT, front)
+        head_lamps(mut pic, m, 78, 76)
+        return
+    }
+    // Two peacock eyes and the words.
+    let r: i32 = (m.lane0 * 30) >> 16
+    for side in 0i32..few(2) {
+        let x: i32 = m.x(side * 96 - 48, 0)
+        for k in 0i32..few(3) { disc(mut pic, x, m.y(190, 0), r * (4 - k) / 4, [kit.tone(kit.GOLD, 6), kit.tone(kit.SEA, 4), kit.tone(kit.BLUE, 2)][k.to_u64()]) }
+    }
+    if m.x(86, 0) - m.x(-86, 0) > 44 {
+        kit.small_mid(mut pic, m.x(0, 0) + 1, m.y(142, 0), "HORN OK", kit.tone(kit.RED, 3))
+        kit.small_mid(mut pic, m.x(0, 0) + 1, m.y(142, 0) + 7, "PLEASE", kit.tone(kit.RED, 3))
+    } else { m.all(mut pic, TRUCK_WORDS, colours) }
+}
+
+/// A coach: 0 black, 1 dark paint, 2 light in it, 3 its white roof, 4 a sheet over the luggage, 5 paint, 6 light paint,
+/// 7 the lit window, 8 gold, 9 the bumper, 10 the big lamps, 11 the small ones.
+const COACH_BODY: [i16; 134] = [
+    4, 0, -92, -44, 0, 40, 4, 0, 44, 92, 0, 40,
+    12, 101, 104, 30, 0, 104, 300, 0, 104, 300, 256, 104, 30, 256,
+    12, 102, 104, 160, 8, 104, 256, 8, 104, 256, 250, 104, 160, 250,
+    12, 3, -104, 304, 0, 104, 304, 0, 104, 304, 256, -104, 304, 256,
+    12, 4, -70, 320, 60, 70, 320, 60, 70, 320, 200, -70, 320, 200,
+    4, 5, -104, 104, 30, 306, 4, 6, -104, -97, 30, 300, 4, 3, -104, 104, 296, 306,
+    4, 0, -84, 84, 170, 268, 4, 7, -78, 78, 176, 262, 4, 1, -78, 78, 176, 206,
+    4, 8, -104, 104, 120, 136, 4, 8, -30, 30, 54, 76, 4, 9, -108, 108, 28, 42,
+    4, 10, -100, -66, 50, 100, 4, 10, 66, 100, 50, 100,
+]
+
+/// It is on its way to a wedding or to another city. Its lamps burn before it stops.
+@overflow(wrap)
+fn paint_coach(mut pic: [u8], m: Model, c: Car, time: i32) {
+    let hue: i32 = if c.paint & 1 == 0 { kit.VIOLET } else { kit.SEA }
+    let is_on: bool = c.t > 0 && c.t < 170 && time / 8 & 1 == 0
+    let colours: [u8; 11] = [
+        'k', kit.tone(hue, 2), kit.tone(kit.GOLD, 4), kit.tone(kit.SAND, 6), kit.tone(kit.LEAF, 2), kit.tone(hue, 3), kit.tone(hue, 5), kit.tone(kit.GOLD, 3)
+        kit.tone(kit.GOLD, 5), kit.tone(kit.STONE, 4), if is_on { 'R' } else { kit.tone(kit.RED, 2) },
+    ]
+    m.all(mut pic, COACH_BODY, colours)
+    for k in 0i32..few(3) { disc(mut pic, m.x(-48 + k * 48, 0), m.y(212, 0), (m.lane0 * 15) >> 16, kit.tone(kit.NIGHT, 0)) }
+}
+
+/// Two on a scooter, or one.
+@overflow(wrap)
+fn paint_scooter(mut pic: [u8], m: Model, c: Car, s: Spot, time: i32) {
+    let hue: i32 = coat_of(c)
+    let is_ours: bool = c.v >= 0
+    let x: i32 = m.x(0, 0)
+    let one: i32 = s.wide(100)
+    let sway: i32 = kit.sin(time * 3 + c.paint * 50) * one / 5000
+    // The wheel, the round body, and the lamp.
+    m.face(mut pic, -9, 9, 0, 50, 'k')
+    egg(mut pic, x, m.y(58, 0), kit.max(s.wide(28), 1), kit.max(s.wide(26), 1), if hue == kit.SAND { kit.SEA } else { kit.SAND }, 5)
+    m.face(mut pic, -11, 11, 44, 58, kit.tone(kit.GOLD, 6))
+    m.face(mut pic, -8, 8, 62, 74, if is_ours { 'R' } else { 'W' })
+    // Knees, the back, arms, and a helmet.
+    rod(mut pic, x - s.wide(28), m.y(70, 0), x - s.wide(30), m.y(34, 0), s.wide(9), s.wide(7), kit.tone(kit.NIGHT, 1))
+    rod(mut pic, x + s.wide(28), m.y(70, 0), x + s.wide(30), m.y(34, 0), s.wide(9), s.wide(7), kit.tone(kit.NIGHT, 1))
+    let y: i32 = m.y(130, 0)
+    if one > 12 { rod(mut pic, x + sway, y, x, m.y(82, 0), s.wide(27) + 1, s.wide(25) + 1, 'k') }
+    limb(mut pic, x + sway, y, x, m.y(82, 0), kit.max(s.wide(27), 1), kit.max(s.wide(25), 1), hue, 4)
+    limb(mut pic, x - s.wide(24) + sway, y, x - s.wide(38), m.y(98, 0), s.wide(9), s.wide(7), hue, 3)
+    limb(mut pic, x + s.wide(24) + sway, y, x + s.wide(38), m.y(98, 0), s.wide(9), s.wide(7), hue, 3)
+    let r: i32 = kit.max(s.wide(21), 1)
+    if one > 12 { disc(mut pic, x + sway, m.y(174, 0), r + 1, 'k') }
+    ball(mut pic, x + sway, m.y(174, 0), r, if c.paint & 1 == 0 { kit.RED } else { kit.SAND }, 5)
+    if !is_ours {
+        box(mut pic, x + sway - r * 2 / 3, m.y(174, 0), r * 4 / 3, kit.max(r / 2, 1), kit.tone(kit.SKIN, 4))
+        if r > 3 { kit.glow(mut pic, x, m.y(68, 0), r * 2) }
+    }
+}
+
+/// A small sign above a car. It is as big far away as it is near, so that one sees in time what the car will do.
+@inline(never)
+@overflow(wrap)
+fn warn(mut pic: [u8], x: i32, y: i32, side: i32, time: i32) {
+    let c: u8 = if time / 8 & 1 == 0 { 'O' } else { 'Y' }
+    panel(mut pic, x - 11, y - 20, 22, 18, 'k', c)
+    if side == 0 {
+        box(mut pic, x - 2, y - 17, 4, 7, 'R')
+        box(mut pic, x - 2, y - 8, 4, 3, 'R')
+        return
+    }
+    for k in 0i32..few(6) { box(mut pic, x + side * (6 - k) - (if side > 0 { 0 } else { 1 }), y - 11 - k, 1, k * 2 + 1, c) }
+    box(mut pic, if side > 0 { x - 6 } else { x }, y - 12, 7, 3, c)
+}

@@ -1,0 +1,504 @@
+// The room around the board: the gallery with its windows above it, the clock, the desk with the plugs, and Kamala.
+
+namespace calls
+
+/// Kamala: a sari the colour of the sea at Worli, and jasmine in her hair.
+pub fn kamala() -> kit.Look { kit.looks(4, kit.BUN, kit.SARI, kit.SEA, 3, kit.GOLD, 5, kit.BINDI | kit.EARRINGS | kit.FLOWERS) }
+
+/// The supervisor: white cotton, keys, and glasses that see everything.
+pub fn boss() -> kit.Look { kit.looks(5, kit.BUN, kit.SARI, kit.STONE, 6, kit.RED, 2, kit.GLASSES | kit.OLD) }
+
+// ----------------------------------------------------------------------------------------------------------- The gallery
+
+const FLOOR: i32 = 50
+
+/// What one sees through the windows: the evening gets darker while it goes on, and later exchanges have other hours.
+@overflow(wrap)
+fn paint_sky(g: Game, mut pic: [u8]) {
+    let chapter: i32 = kit.chapter(g.level())
+    let far: i32 = kit.clamp(g.clock * 100 / kit.max(g.plan.long, 1), 0, 100)
+    let t: i32 = g.head.time.to_i32()
+    let is_flash: bool = g.lightning > 30 && g.head.calm == 0
+    match chapter {
+        0 => {
+            kit.sky(mut pic, 0, 0, 384, 26, kit.VIOLET, 50 - far / 4, 80 - far / 3)
+            kit.sky(mut pic, 0, 26, 384, 24, kit.RED, 90 - far * 6 / 10, 104 - far / 2)
+        }
+        4 => {
+            kit.sky(mut pic, 0, 0, 384, 50, kit.NIGHT, if is_flash { 90 } else { 22 }, if is_flash { 112 } else { 44 })
+        }
+        5 => {
+            kit.sky(mut pic, 0, 0, 384, 26, kit.BLUE, 78, 100)
+            kit.sky(mut pic, 0, 26, 384, 24, kit.GOLD, 100, 118)
+        }
+        8 => {
+            // A morning in winter, with the sun in the mist.
+            kit.sky(mut pic, 0, 0, 384, 50, kit.SAND, 80, 112)
+            kit.ball(mut pic, 100, 24, 9, kit.RED, 6)
+        }
+        9 => kit.sky(mut pic, 0, 0, 384, 50, kit.BLUE, 80, 112)
+        11 => {
+            kit.sky(mut pic, 0, 0, 384, 26, kit.VIOLET, 66, 100)
+            kit.sky(mut pic, 0, 26, 384, 24, kit.PINK, 90, 112)
+        }
+        _ => kit.sky(mut pic, 0, 0, 384, 50, kit.NIGHT, 14, 50)
+    }
+    let is_night: bool = chapter != 5 && chapter != 8 && chapter != 9 && chapter != 11
+    if is_night && chapter != 4 {
+        for i in 0i32..34 {
+            let n: i32 = kit.hash(i * 77 + 5).to_i32()
+            if chapter > 0 || far > 50 { kit.dot(mut pic, n % 384, (n >> 5) % 26, if (t / 24 + i) % 7 == 0 { 'W' } else { kit.tone(kit.NIGHT, 6) }) }
+        }
+    }
+    // Roofs of the town, with lit windows at night.
+    for i in 0i32..26 {
+        let n: i32 = kit.hash(i * 13 + 400 + chapter * 3).to_i32()
+        let x: i32 = i * 15 - 4
+        let high: i32 = 8 + n % 15
+        let ground: u8 = if is_night { kit.tone(kit.NIGHT, 1 + (n >> 4 & 1)) } else { kit.tone(kit.STONE, 4 + (n >> 4 & 1)) }
+        patch(mut pic, x, 48 - high, 16, high + 2, ground)
+        if n & 64 != 0 { patch(mut pic, x + 5, 48 - high - 3, 5, 3, ground) }
+        if n & 128 != 0 { patch(mut pic, x + 7, 48 - high - 9, 1, 9, ground) }
+        if is_night {
+            for k in 0i32..4 {
+                let m: i32 = kit.hash(i * 31 + k * 7).to_i32()
+                if m & 3 != 0 { patch(mut pic, x + 2 + m % 11, 50 - high + (m >> 5) % kit.max(high - 4, 1), 2, 2, kit.tone(kit.GOLD, 4 + (m >> 9 & 1))) }
+            }
+        }
+    }
+    if chapter == 12 && g.head.calm == 0 { paint_rockets(mut pic, t) }
+}
+
+/// The night of the lights: rockets over the roofs.
+fn paint_rockets(mut pic: [u8], t: i32) {
+    for i in 0i32..3 {
+        let age: i32 = (t + i * 47) % 140
+        let n: i32 = kit.hash((t + i * 47) / 140 * 5 + i).to_i32()
+        let x: i32 = 30 + n % 320
+        let y: i32 = 10 + (n >> 6) % 14
+        if age < 40 { patch(mut pic, x, 48 - (48 - y) * age / 40, 1, 4, kit.tone(kit.GOLD, 7)) } else {
+            if age < 80 {
+                for k in 0i32..12 {
+                    let r: i32 = (age - 40) / 2 + (k & 1) * 3
+                    patch(mut pic, x + kit.cos(k * 21) * r / 256, y + kit.sin(k * 21) * r / 256 + (age - 40) / 9, 2, 1, kit.tone([kit.PINK, kit.GOLD, kit.LEAF][i.to_u64()], 7 - (age - 40) / 10))
+                }
+            }
+        }
+    }
+}
+
+const WINDOWS: i32 = 6
+
+/// A fan that turns on a pier, a shutter half shut, and a window that somebody has opened for air.
+@overflow(wrap)
+fn paint_window_life(mut pic: [u8], t: i32, calm: bool) {
+    // The shutter.
+    patch(mut pic, 331, 6, 17, 40, kit.tone(kit.WOOD, 3))
+    for i in 0i32..8 { patch(mut pic, 333, 9 + i * 5, 13, 2, kit.tone(kit.WOOD, 1)) }
+    patch(mut pic, 331, 6, 1, 40, kit.tone(kit.WOOD, 5))
+    // The open pane, swung into the room.
+    kit.shape_of(mut pic, [268, 4, 277, 9, 277, 36, 268, 34], kit.tone(kit.WOOD, 3))
+    kit.shape_of(mut pic, [270, 8, 275, 11, 275, 32, 270, 31], kit.tone(kit.NIGHT, 5))
+    // The fan.
+    let x: i32 = 128
+    let y: i32 = 17
+    let a: i32 = if calm { 20 } else { t * 17 }
+    patch(mut pic, x - 1, 0, 2, y, kit.tone(kit.NIGHT, 0))
+    kit.disc(mut pic, x, y, 11, kit.tone(kit.NIGHT, 1))
+    for i in 0i32..3 {
+        let w: i32 = a + i * 85
+        kit.limb(mut pic, x, y, x + kit.cos(w) * 8 / 256, y + kit.sin(w) * 8 / 256, 1, 3, kit.STONE, 4)
+    }
+    kit.ring(mut pic, x, y, 11, kit.tone(kit.GOLD, 4))
+    kit.ball(mut pic, x, y, 3, kit.GOLD, 5)
+}
+
+fn paint_pigeon(mut pic: [u8], x: i32, y: i32, t: i32) {
+    let peck: i32 = if t % 190 < 22 { 3 } else { 0 }
+    kit.egg(mut pic, x, y - 4, 7, 4, kit.STONE, 4)
+    kit.line(mut pic, x + 4, y - 3, x + 11, y - 1, kit.tone(kit.STONE, 2))
+    kit.ball(mut pic, x - 6, y - 9 + peck, 3, kit.STONE, 5)
+    kit.dot(mut pic, x - 7, y - 10 + peck, 'k')
+    kit.dot(mut pic, x - 10, y - 8 + peck, kit.tone(kit.GOLD, 6))
+    kit.line(mut pic, x - 5, y - 6 + peck / 2, x - 3, y - 4, kit.tone(kit.LEAF, 4))
+}
+
+@overflow(wrap)
+fn paint_gallery(g: Game, mut pic: [u8]) {
+    let t: i32 = g.head.time.to_i32()
+    let chapter: i32 = kit.chapter(g.level())
+    let wall: i32 = [kit.SAND, kit.SAND, kit.SEA, kit.LEAF, kit.NIGHT, kit.SAND, kit.SEA, kit.PINK, kit.LEAF, kit.GOLD, kit.NIGHT, kit.VIOLET, kit.SAND][chapter.to_u64()]
+    paint_sky(g, mut pic)
+    if chapter == 4 {
+        // Rain behind the glass.
+        for i in 0i32..60 {
+            let n: i32 = kit.hash(i * 19).to_i32()
+            let y: i32 = (n + t * 5) % 62 - 8
+            let x: i32 = (n >> 3) % 390 - y / 4
+            kit.line(mut pic, x, y, x - 2, y + 7, kit.tone(kit.NIGHT, 5))
+        }
+    }
+    // The wall between tall windows with round tops.
+    let light: u8 = kit.tone(wall, 5)
+    let shade: u8 = kit.tone(wall, 4)
+    for i in 0..WINDOWS + 1 {
+        let x: i32 = i * 64 - 11
+        patch(mut pic, x, 0, 22, FLOOR, light)
+        patch(mut pic, x + 14, 0, 8, FLOOR, shade)
+        patch(mut pic, x, 30, 22, FLOOR - 30, kit.tone(wall, 3))
+        patch(mut pic, x, 29, 22, 1, kit.tone(wall, 2))
+    }
+    for i in 0..WINDOWS {
+        let mid: i32 = i * 64 + 32
+        for row in 0i32..12 {
+            let half: i32 = kit.root((21 * 21 - (12 - row) * (12 - row) * 3) * 4) / 2
+            patch(mut pic, mid - 21, row, 21 - half, 1, light)
+            patch(mut pic, mid + half, row, 21 - half, 1, shade)
+        }
+        // The frame, and what the light of the hall leaves on the glass.
+        let bar: u8 = kit.tone(kit.WOOD, 2)
+        patch(mut pic, mid - 1, 2, 2, FLOOR - 2, bar)
+        patch(mut pic, mid - 21, 14, 42, 2, bar)
+        patch(mut pic, mid - 21, 31, 42, 2, bar)
+        patch(mut pic, mid - 22, 12, 1, FLOOR - 12, kit.tone(kit.WOOD, 1))
+        patch(mut pic, mid + 21, 12, 1, FLOOR - 12, kit.tone(kit.WOOD, 4))
+        kit.line(mut pic, mid - 17, 27, mid - 9, 18, kit.tone(kit.SAND, 6))
+        kit.line(mut pic, mid - 14, 28, mid - 6, 19, kit.tone(kit.SAND, 5))
+    }
+    paint_window_life(mut pic, t, g.head.calm == 1)
+    // Lamps with green shades that hang from the ceiling.
+    for i in 0i32..4 {
+        let x: i32 = 64 + i * 85
+        patch(mut pic, x, 0, 1, 7, 'k')
+        kit.shape_of(mut pic, [x - 4, 6, x + 4, 6, x + 11, 13, x - 11, 13], kit.tone(kit.LEAF, 2))
+        kit.line(mut pic, x - 4, 7, x - 10, 12, kit.tone(kit.LEAF, 5))
+        if g.dark == 0 {
+            patch(mut pic, x - 9, 13, 19, 2, kit.tone(kit.GOLD, 7))
+            patch(mut pic, x - 5, 15, 11, 1, kit.tone(kit.GOLD, 6))
+        }
+    }
+    // The supervisor goes up and down behind the railing, in front of the lamps.
+    paint_boss(g, mut pic)
+    if g.beam >= 0 { paint_inspector(g, mut pic) }
+    // Two of the others at their boards up there, seen from behind.
+    for i in 0i32..2 {
+        let x: i32 = [100i32, 306][i.to_u64()]
+        kit.back_of_head(mut pic, x, 29, 9, kit.looks(3 + i, kit.BUN, kit.SARI, [kit.GOLD, kit.PINK][i.to_u64()], 3, kit.LEAF, 3, kit.FLOWERS), t + i * 90)
+        for k in 0i32..9 { patch(mut pic, x + kit.cos(128 + k * 16) * 9 / 256 - 1, 28 + kit.sin(128 + k * 16) * 11 / 256, 2, 2, kit.tone(kit.STONE, 6)) }
+        for side in 0i32..2 { kit.egg(mut pic, x - 8 + side * 16, 30, 2, 4, kit.NIGHT, 0) }
+    }
+    // The railing.
+    for i in 0i32..33 {
+        let x: i32 = i * 12 + 4
+        patch(mut pic, x, 38, 2, 14, kit.tone(kit.NIGHT, 1))
+        patch(mut pic, x - 1, 43, 4, 3, kit.tone(kit.NIGHT, 2))
+    }
+    patch(mut pic, 0, 35, 384, 1, kit.tone(kit.WOOD, 6))
+    patch(mut pic, 0, 36, 384, 2, kit.tone(kit.WOOD, 4))
+    patch(mut pic, 0, 38, 384, 1, kit.tone(kit.WOOD, 1))
+    paint_cat(mut pic, t)
+    paint_pigeon(mut pic, 352, 35, t)
+    // The top of the board, with a profile.
+    paint_ledge(mut pic, 0, 48, 384, 5, 2)
+    paint_ledge(mut pic, 0, 53, 384, 4, 0)
+}
+
+const CAT: [str; 2] = [
+    """
+    ..............k.k.
+    k.............kkk.
+    k............kkYkk
+    .kk.kkkkkkkkkkkkkk
+    ..kkkkkkkkkkkkkkk.
+    ...kkkkkkkkkkk....
+    ..kk..kk..kk.kk...
+    .kk....kk.k...kk..
+    """,
+    """
+    ..............k.k.
+    ..k...........kkk.
+    .k...........kkYkk
+    .kk.kkkkkkkkkkkkkk
+    ..kkkkkkkkkkkkkkk.
+    ...kkkkkkkkkkk....
+    ....kkk....kkk....
+    ....kkk....kk.k...
+    """,
+]
+
+/// The cat of the exchange has her own round, along the railing. She stops once and looks at the lamps.
+fn paint_cat(mut pic: [u8], t: i32) {
+    let way: i32 = t % 3400 - 1500
+    if way < 0 || way > 1500 { return }
+    let x: i32 = if way < 360 { way / 3 } else { if way < 700 { 120 } else { 120 + (way - 700) / 3 } }
+    let is_walking: bool = way < 360 || way >= 700
+    kit.draw(mut pic, x - 18, 27, if is_walking && t % 24 < 12 { CAT[0] } else { CAT[1] })
+}
+
+@overflow(wrap)
+fn paint_boss(g: Game, mut pic: [u8]) {
+    let t: i32 = g.head.time.to_i32()
+    let is_walking: bool = g.boss_x != g.boss_to && g.dying == 0
+    let way: i32 = if g.boss_to < g.boss_x { -1 } else { if g.boss_to > g.boss_x { 1 } else { if g.boss_x > 192 { -1 } else { 1 } } }
+    let pose: kit.Pose = if is_walking { kit.walking(g.boss_x * 9, 22) } else { kit.standing(t) }
+    // She folds her hands behind her back, and bends forward when she looks down.
+    if !is_walking {
+        pose.near_arm = -14
+        pose.near_hand = -30
+    }
+    if g.boss_looks > 0 && !is_walking {
+        pose.lean = 13
+        pose.nod = -30
+        pose.near_arm = 20
+        pose.near_hand = 34
+    }
+    // The clock must not hide her: she is painted beside it.
+    let at: i32 = if g.boss_x < 192 { kit.min(g.boss_x, 152) } else { kit.max(g.boss_x, 232) }
+    // From down here one sees neither her glasses nor her elbows.
+    let look: kit.Look = boss()
+    look.signs = kit.OLD
+    look.wear = kit.SALWAR
+    let b: kit.Bones = kit.person(mut pic, at, 58, 56, look, pose, way)
+    // The keys.
+    kit.ring(mut pic, b.hip_x + way * 4, b.hip_y + 3 + (if is_walking { (g.boss_x >> 1) & 1 } else { 0 }), 2, kit.tone(kit.GOLD, 6))
+}
+
+/// The inspector with his lantern: a cone of light falls over the board.
+fn paint_inspector(g: Game, mut pic: [u8]) {
+    let x: i32 = g.beam_x()
+    let look: kit.Look = kit.looks(4, kit.SHORT_HAIR, kit.UNIFORM, kit.SAND, 4, kit.SAND, 2, kit.MOUSTACHE | kit.CAP)
+    let pose: kit.Pose = kit.walking(g.beam * 9, 22)
+    pose.near_arm = 50
+    pose.near_hand = 70
+    let b: kit.Bones = kit.person(mut pic, x - 14, 56, 48, look, pose, 1)
+    patch(mut pic, b.near_hand_x - 2, b.near_hand_y, 6, 7, kit.tone(kit.GOLD, 7))
+}
+
+@overflow(wrap)
+fn paint_beam(g: Game, mut pic: [u8]) {
+    if g.beam < 0 { return }
+    let x: i32 = g.beam_x()
+    for row in BOARD_TOP..BOARD_LOW {
+        let half: i32 = 8 + (row - 40) / 7
+        for col in kit.max(x - half, 0)..kit.min(x + half, 384) {
+            let at: u64 = (row * 384 + col).to_u64()
+            // Two shades in the middle, and one towards the edge.
+            pic[at] = kit.lighter(pic[at])
+            if kit.abs(col - x) < half * 2 / 3 || (row + col) & 1 == 0 { pic[at] = kit.lighter(pic[at]) }
+        }
+    }
+}
+
+/// The clock. An evening goes from the hour to the red mark at forty minutes past.
+@overflow(wrap)
+fn paint_clock(g: Game, mut pic: [u8]) {
+    let x: i32 = 192
+    let y: i32 = 29
+    kit.disc(mut pic, x + 1, y + 3, 26, kit.tone(kit.WOOD, 0))
+    kit.ball(mut pic, x, y, 26, kit.WOOD, 3)
+    kit.disc(mut pic, x, y, 22, kit.tone(kit.GOLD, 3))
+    kit.disc(mut pic, x, y, 21, kit.tone(kit.SAND, 7))
+    kit.ring(mut pic, x, y, 21, kit.tone(kit.SAND, 4))
+    let far: i32 = if g.bell > 0 { 40 * 60 } else { g.clock * 40 / kit.max(g.plan.long / 60, 1) }
+    // How much of the evening is over.
+    for i in 0i32..41 {
+        let a: i32 = i * 256 / 60 - 64
+        let is_over: bool = i * 60 <= far
+        let r: i32 = 18
+        let c: u8 = if i == 40 { kit.tone(kit.RED, 4) } else { if is_over { kit.tone(kit.RED, 5) } else { kit.tone(kit.SAND, 5) } }
+        patch(mut pic, x + kit.cos(a) * r / 256 - 1, y + kit.sin(a) * r / 256 - 1, 2, 2, c)
+    }
+    for i in 0i32..12 {
+        let a: i32 = i * 256 / 12
+        let r: i32 = 14
+        patch(mut pic, x + kit.cos(a) * r / 256 - 1, y + kit.sin(a) * r / 256 - 1, 2, 2, 'n')
+    }
+    let hour: i32 = 8 * 256 / 12 - 64 + far * 21 / 3600
+    kit.rod(mut pic, x, y, x + kit.cos(hour) * 9 / 256, y + kit.sin(hour) * 9 / 256, 1, 1, 'k')
+    let minute: i32 = far * 256 / 3600 - 64
+    kit.rod(mut pic, x, y, x + kit.cos(minute) * 16 / 256, y + kit.sin(minute) * 16 / 256, 1, 0, 'k')
+    kit.disc(mut pic, x, y, 2, kit.tone(kit.RED, 4))
+}
+
+/// Complaints: three clean slips of paper, and a red cross on each one that is used up.
+fn paint_marks(g: Game, mut pic: [u8]) {
+    let most: i32 = MARKS + g.head.help.to_i32()
+    for i in 0..most {
+        let x: i32 = 7 + i * 19
+        let is_lost: bool = i >= g.marks
+        patch(mut pic, x + 1, 6, 16, 19, 'k')
+        patch(mut pic, x, 5, 15, 18, kit.tone(kit.SAND, if is_lost { 5 } else { 7 }))
+        patch(mut pic, x, 5, 15, 3, kit.tone(kit.RED, if is_lost { 2 } else { 4 }))
+        if is_lost {
+            kit.rod(mut pic, x + 3, 11, x + 11, 20, 1, 1, kit.tone(kit.RED, 4))
+            kit.rod(mut pic, x + 11, 11, x + 3, 20, 1, 1, kit.tone(kit.RED, 4))
+        } else {
+            for k in 0i32..3 { patch(mut pic, x + 3, 11 + k * 4, 9 - k * 2, 1, kit.tone(kit.SAND, 3)) }
+        }
+    }
+}
+
+// --------------------------------------------------------------------------------------------------------------- The desk
+
+@overflow(wrap)
+fn paint_desk(g: Game, mut pic: [u8]) {
+    paint_ledge(mut pic, 0, BOARD_LOW, 384, 6, 2)
+    paint_wood(mut pic, 0, BOARD_LOW + 6, 384, 26, 4)
+    patch(mut pic, 0, BOARD_LOW + 6, 384, 2, kit.tone(kit.WOOD, 2))
+    paint_ledge(mut pic, 0, 240, 384, 7, 2)
+    patch(mut pic, 0, 240, 384, 1, kit.tone(kit.GOLD, 5))
+    kit.sky(mut pic, 0, 247, 384, 41, kit.WOOD, 30, 6)
+    paint_shelf(mut pic)
+    for i in 0i32..g.plan.cords {
+        let at: Spot = g.plan.stand(i)
+        let hue: i32 = cloth_of(i)
+        // The hole in the desk, and the plug that stands in it when nobody needs it.
+        kit.egg(mut pic, at.x, at.y + 6, 8, 4, kit.GOLD, 2)
+        kit.egg(mut pic, at.x, at.y + 6, 6, 3, kit.WOOD, 0)
+        if g.level() >= HOOKS {
+            patch(mut pic, at.x - 5, BOARD_LOW + 3, 11, 2, kit.tone(kit.GOLD, 5))
+            patch(mut pic, at.x + 4, BOARD_LOW + 3, 2, 6, kit.tone(kit.GOLD, 4))
+            patch(mut pic, at.x - 5, BOARD_LOW + 3, 2, 6, kit.tone(kit.GOLD, 6))
+        }
+        if g.cords[i.to_u64()].state == REST {
+            kit.rod(mut pic, at.x, at.y + 5, at.x, at.y - 4, 5, 4, 'k')
+            kit.rod(mut pic, at.x, at.y - 4, at.x, at.y - 13, 3, 2, 'k')
+            kit.limb(mut pic, at.x, at.y - 4, at.x, at.y - 12, 2, 1, kit.GOLD, 5)
+            kit.limb(mut pic, at.x, at.y + 5, at.x, at.y - 4, 4, 3, hue, 4)
+            patch(mut pic, at.x - 3, at.y + 1, 7, 1, kit.tone(kit.SAND, 6))
+        }
+    }
+}
+
+/// The keys, the weights under the desk, the book of calls, her tiffin and a glass of tea.
+@overflow(wrap)
+fn paint_shelf(mut pic: [u8]) {
+    // A row of keys with brass toggles.
+    patch(mut pic, 70, 232, 244, 8, kit.tone(kit.NIGHT, 1))
+    patch(mut pic, 70, 232, 244, 1, kit.tone(kit.WOOD, 0))
+    for i in 0i32..19 {
+        let x: i32 = 76 + i * 13
+        let is_up: bool = kit.hash(i * 7 + 2) & 3 != 0
+        let tip: i32 = if is_up { 232 } else { 237 }
+        patch(mut pic, x - 3, 234, 7, 4, kit.tone(kit.GOLD, 3))
+        patch(mut pic, x - 3, 234, 7, 1, kit.tone(kit.GOLD, 5))
+        kit.rod(mut pic, x, 236, x + 1, tip, 1, 1, kit.tone(kit.GOLD, 4))
+        kit.disc(mut pic, x + 1, tip, 2, if i % 5 == 0 { kit.tone(kit.RED, 4) } else { 'k' })
+        kit.dot(mut pic, x, tip - 1, kit.tone(kit.SAND, 6))
+    }
+    // The weights that pull the cords back.
+    for i in 0i32..3 {
+        let x: i32 = [122i32, 176, 297][i.to_u64()]
+        patch(mut pic, x, 247, 1, 10 + i * 3, kit.tone(kit.STONE, 3))
+        kit.limb(mut pic, x, 258 + i * 3, x, 266 + i * 3, 4, 4, kit.GOLD, 3)
+    }
+    // The book, open, with a pencil.
+    kit.shape_of(mut pic, [106, 262, 162, 258, 170, 284, 110, 288], kit.tone(kit.RED, 2))
+    kit.shape_of(mut pic, [109, 262, 134, 260, 138, 282, 113, 285], kit.tone(kit.SAND, 6))
+    kit.shape_of(mut pic, [135, 260, 160, 259, 167, 281, 139, 282], kit.tone(kit.SAND, 5))
+    for i in 0i32..5 {
+        kit.line(mut pic, 113, 266 + i * 4, 131 - i % 3 * 3, 265 + i * 4, kit.tone(kit.NIGHT, 4))
+        kit.line(mut pic, 140, 265 + i * 4, 156 - i % 2 * 5, 264 + i * 4, kit.tone(kit.NIGHT, 4))
+    }
+    kit.rod(mut pic, 150, 276, 176, 262, 1, 1, kit.tone(kit.GOLD, 6))
+    // Tea, and the tiffin from home, cut off by the edge.
+    kit.tea_glass(mut pic, 292, 283, 20, 0)
+    kit.tiffin(mut pic, 92, 296, 34, 3, kit.RED, 0)
+}
+
+// ---------------------------------------------------------------------------------------------------------------- Kamala
+
+/// Kamala from behind, and the arm that reaches for a jack.
+@overflow(wrap)
+fn paint_kamala(g: Game, mut pic: [u8]) {
+    let t: i32 = g.head.time.to_i32()
+    let hx: i32 = g.hand_x / 16
+    let hy: i32 = g.hand_y / 16
+    // She leans to where she reaches, and her head turns there.
+    let lean: i32 = (hx - 226) / 9
+    let up: i32 = kit.max(200 - hy, 0) / 16
+    let x: i32 = 226 + lean
+    // When the two hear each other she sits up.
+    let y: i32 = 250 - up - kit.min(g.hello / 4, 16)
+    let turn: i32 = kit.clamp((hx - x) / 26, -5, 5)
+    let look: kit.Look = kit.looks(4, kit.BUN, kit.SARI, kit.PINK, 3, kit.SEA, 3, kit.EARRINGS | kit.FLOWERS)
+    kit.back_of_head(mut pic, x + turn, y, 24, look, t)
+    // The headphones. When the two hear each other, she takes them off.
+    let off: i32 = kit.clamp((g.hello - 190) / 2, 0, 27)
+    let cx: i32 = x + turn
+    for i in 0i32..24 {
+        let a: i32 = 128 + i * 128 / 23
+        let px: i32 = cx + kit.cos(a) * 21 / 256 - 1
+        let py: i32 = y - 3 + off + kit.sin(a) * (25 - off / 3) / 256 - 1
+        patch(mut pic, px - 1, py - 1, 5, 5, 'k')
+        patch(mut pic, px, py, 3, 3, kit.tone(kit.STONE, if i < 9 { 6 } else { 4 }))
+        if i > 4 && i < 10 { kit.dot(mut pic, px + 1, py, 'W') }
+    }
+    for side in 0i32..2 {
+        let way: i32 = side * 2 - 1
+        let ex: i32 = cx + way * 20
+        let ey: i32 = y + off
+        kit.egg(mut pic, ex, ey, 7, 10, kit.NIGHT, 0)
+        kit.egg(mut pic, ex, ey, 5, 8, kit.WOOD, 3 - side)
+        kit.dot(mut pic, ex - 2, ey - 4, kit.tone(kit.GOLD, 6))
+        if g.hello > 0 {
+            // Both hands at her ears.
+            let lift: i32 = kit.clamp((g.hello - 130) / 2, 0, 30) - (if g.hello > 290 { kit.min((g.hello - 290) / 2, 30) } else { 0 })
+            let hand_y: i32 = ey + 40 - lift
+            kit.limb(mut pic, x + way * 40, y + 40, ex + way * 18, hand_y + 20, 9, 6, kit.SKIN, 4)
+            kit.hand(mut pic, ex + way * 8, hand_y, 8, 192 - way * 18, kit.OPEN, look, -way)
+        }
+    }
+    // The cord of the headphones curls down to the desk.
+    if g.hello == 0 {
+        for i in 0i32..22 {
+            let px: i32 = cx - 22 - i / 2 + kit.sin(i * 58) * 3 / 256
+            kit.disc(mut pic, px, y + 8 + i * 2, 1, kit.tone(kit.NIGHT, 0))
+        }
+        paint_arm(g, mut pic, x, y, hx, hy)
+    }
+}
+
+/// The arm that reaches, with one elbow that swings out to the side, and the hand that pinches the plug. A plug is pushed
+/// in with a small swing back before it.
+@overflow(wrap)
+fn paint_arm(g: Game, mut pic: [u8], x: i32, y: i32, hx: i32, hy: i32) {
+    let push: i32 = if g.push > 6 { 5 } else { if g.push > 0 { -2 } else { 0 } }
+    let sx: i32 = x + 30
+    let sy: i32 = y + 34
+    let dx: i32 = hx + 8 - sx
+    let dy: i32 = hy + 26 - sy
+    let far: i32 = kit.max(kit.length(dx, dy), 1)
+    let bow: i32 = kit.clamp(58 - far / 4, 16, 42)
+    let ex: i32 = kit.min(sx + dx * 11 / 20 - dy * bow / far, 374)
+    let ey: i32 = sy + dy * 11 / 20 + dx * bow / far
+    let toward: i32 = kit.direction(hx + 8 - ex, hy + 26 - ey)
+    let angle: i32 = if toward < 64 { 222 } else { kit.clamp(toward, 164, 222) }
+    let ux: i32 = kit.cos(angle)
+    let uy: i32 = kit.sin(angle)
+    // Where the hand has to be so that thumb and finger meet on the plug.
+    let r: i32 = 10
+    let px: i32 = hx - (52 * ux + 13 * uy) * r / 8192
+    let py: i32 = hy + 8 + push - (52 * uy - 13 * ux) * r / 8192
+    let bx: i32 = px - ux * r * 7 / 2 / 256
+    let by: i32 = py - uy * r * 7 / 2 / 256
+    if g.hand >= 0 {
+        let hue: i32 = cloth_of(g.hand)
+        kit.rod(mut pic, hx, hy + push, hx, hy + 16 + push, 5, 5, 'k')
+        kit.limb(mut pic, hx, hy + 4 + push, hx, hy + 16 + push, 4, 4, hue, 4)
+        kit.ball(mut pic, hx, hy + push, 3, kit.GOLD, 5)
+    }
+    kit.rod(mut pic, sx, sy, ex, ey, 12, 8, 'k')
+    kit.disc(mut pic, ex, ey, 8, 'k')
+    kit.rod(mut pic, ex, ey, bx, by, 8, 7, 'k')
+    kit.limb(mut pic, sx, sy, ex, ey, 11, 7, kit.SKIN, 4)
+    kit.disc(mut pic, ex, ey, 7, kit.tone(kit.SKIN, 4))
+    kit.limb(mut pic, ex, ey, bx, by, 7, 6, kit.SKIN, 4)
+    // The sleeve of the blouse, to the middle of the upper arm, with a gold border.
+    let mx: i32 = (sx * 9 + ex * 11) / 20
+    let my: i32 = (sy * 9 + ey * 11) / 20
+    kit.rod(mut pic, sx, sy, mx + (ex - sx) / 14, my + (ey - sy) / 14, 13, 10, 'k')
+    kit.limb(mut pic, mx, my, mx + (ex - sx) / 16, my + (ey - sy) / 16, 9, 9, kit.GOLD, 5)
+    kit.limb(mut pic, sx, sy, mx, my, 12, 9, kit.PINK, 3)
+    kit.hand(mut pic, px, py, r, angle, kit.PINCH, kit.looks(4, kit.BUN, kit.VEST, kit.PINK, 3, kit.LEAF, 4, 0), 1)
+}

@@ -1,0 +1,110 @@
+// Tests of Last Procession: whether every bar can be played with two hands, and whether the walk goes where it should.
+
+namespace drums
+
+test "no drum has two beats right after each other, and rolls end before the next beat" (seed: u64) {
+    let h: kit.Head = kit.Head.default()
+    h.start(seed.to_u32(), 0)
+    for phrase in 0i32..100 {
+        let four: [Bar; 4] = write_phrase(mut h, phrase)
+        for i in 0u64..4 {
+            let b: Bar = four[i]
+            assert b.steps == 16 || b.steps == 12
+            let is_late: bool = phrase * 4 + i.to_i32() >= HAND_OVER * 4 + 2
+            let last_low: i32 = -9
+            let last_high: i32 = -9
+            for k in 0..b.steps {
+                let sign: u8 = b.signs[k.to_u64()]
+                let is_turn_low: bool = sign == 'c' && is_late
+                let is_turn_high: bool = sign == 'c' && !is_late
+                if sign == 'd' || sign == 'B' || sign == 'r' || sign == 'b' || is_turn_low {
+                    assert k - last_low > 1
+                    last_low = k
+                }
+                if sign == 't' || sign == 'B' || sign == 'R' || sign == 'p' || is_turn_high {
+                    assert k - last_high > 1
+                    last_high = k
+                }
+            }
+        }
+    }
+}
+
+test "the evening goes from the lane to the sea, and then the next year begins" {
+    let last: i32 = 0
+    for phrase in 0i32..19 {
+        assert place_of(phrase) == last || place_of(phrase) == last + 1
+        last = place_of(phrase)
+        assert year_of(phrase) == 0
+    }
+    assert last == SEA && place_of(19) == LANE && year_of(19) == 1 && year_of(33) == 2
+    assert place_of(HAND_OVER) == SEA && place_of(HAND_OVER + 1) == SEA
+}
+
+test "it gets harder and never easier" {
+    for stage in 1i32..100 {
+        let a: Plan = plan(stage)
+        let b: Plan = plan(stage + 1)
+        assert b.bpm >= a.bpm && b.near <= a.near && b.exact <= a.exact && b.need >= a.need && b.tier >= a.tier
+        assert a.exact < a.near && a.near >= 4 && a.bpm <= 150
+    }
+}
+
+test "the robot hits every beat of the evening, keeps the feet, and gives her the sticks" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 256)
+    while g.bar < FIRST_YEAR * 4 && g.time() < 12000 {
+        let wish: u32 = g_robot(g)
+        g_step(mut g, wish & 255, 0, 0)
+    }
+    assert g.head.over == 0 && g.lives == LIVES
+    assert g.kept_most == FEET_ALL && g.bonus == FEET_ALL * FEET_ALL * 10
+    assert g.swapped == 1 && g.given == 2
+    assert g.longest > 200
+}
+
+test "whoever does nothing hears the end, but not in the first ten seconds" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 256)
+    for _ in 0..600 { g_step(mut g, 0, 0, 0) }
+    assert g.lives == LIVES
+    for _ in 0..3600 { g_step(mut g, 0, 0, 0) }
+    assert g.head.over == 1 && g.head.score == 0
+}
+
+test "whoever only drums as fast as possible does not get far" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 256)
+    let steps: i32 = 0
+    while g.head.over == 0 && steps < 20000 {
+        g_step(mut g, if steps / 4 % 2 == 0 { kit.LEFT | kit.RIGHT } else { 0 }, 0, 0)
+        steps += 1
+    }
+    assert steps < 9000
+}
+
+test "one finger is enough" (seed: u64) {
+    // The same beats, but tapped on the two halves of the picture.
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 256)
+    for _ in 0..1700 {
+        let wish: u32 = g_robot(g)
+        let is_left: bool = wish & kit.LEFT != 0
+        g_step(mut g, if wish == 0 { kit.NEAR } else { kit.NEAR | kit.TOUCH }, if is_left { 40 } else { 150 }, 100)
+    }
+    assert g.lives == LIVES && g.head.mark > 6
+}
+
+test "the music asks and answers on the same clock as the beats" {
+    // The page asks for a note ten steps ahead. Whatever the clock says, the note is one of the bar that comes then.
+    let g: Game = Game.default()
+    g_new(mut g, 5, 256)
+    for i in 0u32..3000 {
+        let wish: u32 = g_robot(g)
+        g_step(mut g, wish & 255, 0, 0)
+        assert g.head.tempo > 60 && g.head.tempo < 160
+        let s: Spot = spot(g, g.now + AHEAD * g.bpm)
+        assert s.step >= 0 && s.step < s.steps && kit.abs(s.off) <= BAR / s.steps / 2
+        let _ = g_music(g, i)
+    }
+}
