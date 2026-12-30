@@ -74,9 +74,10 @@ export class Scores {
     return answer.json();
   }
 
-  /** The best of today and of all time in every game, or null. */
+  /** What the hall wants to know: the best of today and of all time in every game, the order of the games, and since when
+      the new ones are here: `{ games, order, since }`. Null when there is no server. */
   async all() {
-    return this.#ask().then(({ games }) => games ?? null, () => null);
+    return this.#ask().then((all) => (all.games ? all : null), () => null);
   }
 
   /** The lists of a game: `{ today, ever }`, or null. */

@@ -1,19 +1,30 @@
 // Between a finished game and a page: the file, the frames, the keys, the thumb pads, the sounds, the music, and the card
-// with the instructions, the name of the player and the high scores. The page of blood-games uses it (home.js).
+// with the instructions, the story, the name of the player and the high scores. The page of blood-games uses it (home.js).
 //
 //   const table = openGame(place, { game, url, colours, letters, kept, sounds, scores, onKeep, onLeave });
 //   table.pause();
 //   table.close();
 
+import { counts, wishOf } from "./common.js";
 import { NAME_LONG } from "./names.js";
 import { Log } from "./scores.js";
 
-const WIDE = 192;
-const HIGH = 144;
+/** The picture. */
+const WIDE = 384;
+const HIGH = 288;
+/** The grid of the rules, and of the pointer. */
+const GRID_WIDE = 192;
+const GRID_HIGH = 144;
 /** Seconds of one step of a game. */
 const STEP = 1 / 60;
 /** After a game the keys do nothing for so many milliseconds: a key that was meant for the game must not start a new one. */
 const BREATH = 700;
+/** In a scene of the story the first steps hear no press, for the same reason. */
+const SCENE_BREATH = 20;
+/** After so many lost games without a new best the page offers a little help. */
+const MANY_LOST = 3;
+/** Somebody who has played for so many steps has stayed. */
+const MINUTE = 60 * 60;
 
 /** The buttons as the games know them, see kit/head.blood. */
 const LEFT = 1;
@@ -74,9 +85,10 @@ export class Machine {
     this.picture = game.blood_alloc(WIDE * HIGH, 16) >>> 0;
   }
 
-  /** Begins a game. The same start with the same keys always gives the same game. Returns what the start was. */
-  start(seed, isCalm, level = 1) {
-    const from = { seed: seed >>> 0, wish: (isCalm ? 1 : 0) + level * 256 };
+  /** Begins a game. The same start with the same keys always gives the same game. `wish` is explained in common.js.
+      Returns what the start was. */
+  start(seed, wish) {
+    const from = { seed: seed >>> 0, wish };
     new Uint8Array(this.game.memory.buffer, this.state, this.size).fill(0);
     this.game.g_new(this.state, from.seed, from.wish);
     return from;
@@ -106,11 +118,26 @@ export class Machine {
 
   paint() {
     this.game.g_paint(this.state, this.picture, WIDE * HIGH);
+    return this.#dots();
+  }
+
+  /** Whether the file has pictures for its story. The older ones have none. */
+  get hasScenes() {
+    return typeof this.game.g_scene === "function";
+  }
+
+  /** Paints a moment of the story, from 1 to 5, `time` steps after it began. The game that is played does not change. */
+  scene(number, time, isCalm) {
+    this.game.g_scene(number, time, isCalm ? 1 : 0, this.picture, WIDE * HIGH);
+    return this.#dots();
+  }
+
+  #dots() {
     return new Uint8Array(this.game.memory.buffer, this.picture, WIDE * HIGH);
   }
 }
 
-/** The glass that shows the picture of a game. */
+/** The glass that shows the picture of a game. A letter in the picture is a colour, and so are the codes from 128 on. */
 class Glass {
   constructor(canvas, colours) {
     this.canvas = canvas;
@@ -139,9 +166,14 @@ class Glass {
     const whole = Math.floor(most * fine) / fine;
     const size = whole > most * 0.93 ? whole : most;
     if (!(size > 0)) return;
-    this.zoom(clamp(Math.ceil(size * fine - 0.01), 1, 8));
+    this.zoom(clamp(Math.ceil(size * fine - 0.01), 1, 4));
     this.canvas.style.width = `${WIDE * size}px`;
     this.canvas.style.height = `${HIGH * size}px`;
+  }
+
+  /** For a canvas whose size comes from the style sheet. */
+  fill() {
+    this.zoom(clamp(Math.ceil((this.canvas.clientWidth * (globalThis.devicePixelRatio || 1)) / WIDE - 0.01), 1, 4));
   }
 
   zoom(times) {
@@ -198,9 +230,9 @@ function run(step, paint) {
  * Shows a game that plays by itself, as the machines in an arcade do while nobody stands in front of them. It begins at
  * the moment of its cover, and the games after it begin somewhere on the way. `isStill` shows only the cover.
  */
-function playByItself(machine, glass, cover, isStill, onFault = () => {}) {
+function playByItself(machine, glass, { cover, mode }, isStill, onFault = () => {}) {
   const begin = (seed, steps, level = 1) => {
-    machine.start(seed, isStill, level);
+    machine.start(seed, wishOf({ level, isCalm: isStill }));
     for (let i = 0; i < steps && !machine.head().isOver; i++) machine.stepByRobot();
   };
   begin(...cover);
@@ -213,7 +245,7 @@ function playByItself(machine, glass, cover, isStill, onFault = () => {}) {
         machine.stepByRobot();
       } else if (--rest === 0) {
         rest = 90;
-        begin(Math.random() * 2 ** 32, 0, 1 + Math.floor(Math.random() * 50));
+        begin(Math.random() * 2 ** 32, 0, mode === "run" ? 1 : 1 + Math.floor(Math.random() * 50));
       }
     } catch (fault) {
       onFault(fault);
@@ -223,6 +255,51 @@ function playByItself(machine, glass, cover, isStill, onFault = () => {}) {
   return run(step, () => glass.show(machine.paint()));
 }
 
+/**
+ * Paints a moment of the story 60 times a second. `onStep` hears the time of every step. When the file has a fault there,
+ * the picture stands still and `onFault` hears about it: a game can go on without its story.
+ */
+function playScene(machine, glass, number, isCalm, { onStep = () => {}, onFault = console.error } = {}) {
+  let time = 0;
+  let isBroken = false;
+  const paint = () => {
+    try {
+      if (!isBroken) glass.show(machine.scene(number, time, isCalm));
+    } catch (fault) {
+      isBroken = true;
+      onFault(fault);
+    }
+  };
+  paint();
+  return run(() => {
+    time += 1;
+    onStep(time);
+    return !isBroken;
+  }, paint);
+}
+
+/**
+ * Shows a moment of the story of a game on `canvas`, for the story book. With `isStill` it is only one picture. Returns a
+ * function that ends it.
+ */
+export function showScene(canvas, { url, colours, number, isStill = false, onFault = console.error }) {
+  let stop = () => {};
+  let isGone = false;
+  Machine.load(url).then((machine) => {
+    if (isGone) return;
+    if (!machine.hasScenes) throw new Error(`${url} has no scenes`);
+    const glass = new Glass(canvas, colours);
+    glass.fill();
+    if (isStill) glass.show(machine.scene(number, 90, true));
+    else stop = playScene(machine, glass, number, wantsCalm(), { onFault });
+    canvas.classList.add("is-awake");
+  }).catch(onFault);
+  return () => {
+    isGone = true;
+    stop();
+  };
+}
+
 /** Wakes up the cover of a game: it plays by itself on `canvas`. Returns a function that ends it. */
 export function showDemo(canvas, { game, url, colours }) {
   let stop = () => {};
@@ -230,8 +307,8 @@ export function showDemo(canvas, { game, url, colours }) {
   Machine.load(url).then((machine) => {
     if (isGone) return;
     const glass = new Glass(canvas, colours);
-    glass.zoom(clamp(Math.ceil((canvas.clientWidth * (globalThis.devicePixelRatio || 1)) / WIDE), 1, 6));
-    stop = playByItself(machine, glass, game.cover, false);
+    glass.fill();
+    stop = playByItself(machine, glass, game, false);
     canvas.classList.add("is-awake");
   }).catch(() => {
     // The cover stays as it is. Whoever opens the game reads what is wrong.
@@ -352,11 +429,20 @@ export class Sounds {
 /** How strong each overtone is in a wave that is up for a part of the time and down for the rest, as in old sound chips. */
 const pulse = (part) => Array.from({ length: 24 }, (_, i) => (2 / ((i + 1) * Math.PI)) * Math.sin((i + 1) * Math.PI * part));
 
+/** Only the overtones from one number to another, all equally strong. */
+const high = (from, to) => Array.from({ length: to }, (_, i) => (i + 1 < from ? 0 : 0.12));
+
 /**
  * The instruments that a game can ask for in its about.json. `tones` are the strengths of the ground tone and its overtones.
- * A note is loudest after `rise` seconds, then falls to the part `hold` of it within `fall` seconds. `sway` lets it tremble.
+ * A note is loudest after `rise` seconds, then falls to the part `hold` of it within `fall` seconds. `sway` lets it tremble,
+ * so many times in a second and so far as `depth` says.
+ *
+ * The Indian ones need more: `twin` is a second string or reed, so many hundredths of a half tone away. `slide` is where a
+ * note comes from, in half tones, and how long that takes. With `glide` it comes from the last note, if that still sounds.
+ * `buzz` are high overtones that open after the stroke, as over the flat bridge of a sitar. `breath` is the air in a flute.
+ * `tick` is the hammer on the string. `ring` is how slowly a note goes when the next one comes.
  */
-const INSTRUMENTS = {
+export const INSTRUMENTS = {
   square: { tones: pulse(0.5), loud: 0.085, rise: 0.004, fall: 0.18, hold: 0.55 },
   pulse: { tones: pulse(0.25), loud: 0.1, rise: 0.004, fall: 0.2, hold: 0.5 },
   thin: { tones: pulse(0.125), loud: 0.14, rise: 0.004, fall: 0.16, hold: 0.45 },
@@ -368,6 +454,25 @@ const INSTRUMENTS = {
   flute: { tones: [1, 0.22, 0.06, 0.02], loud: 0.14, rise: 0.045, fall: 0.3, hold: 0.8, sway: 5 },
   organ: { tones: [0.7, 0.5, 0.22, 0.26, 0, 0.1, 0, 0.12], loud: 0.08, rise: 0.012, fall: 0.1, hold: 0.9 },
   string: { tones: [0.8, 0.42, 0.3, 0.18, 0.12, 0.08, 0.05], loud: 0.09, rise: 0.06, fall: 0.3, hold: 0.8, sway: 5.5 },
+  sitar: {
+    tones: [0.8, 0.62, 0.5, 0.42, 0.3, 0.26, 0.2, 0.16, 0.12, 0.08], loud: 0.095, rise: 0.002, fall: 0.75, hold: 0.03, ring: 0.03,
+    slide: [-0.8, 0.055], buzz: { tones: high(7, 22), loud: 0.5, rise: 0.07, fall: 0.5 },
+  },
+  santoor: { tones: [1, 0.42, 0.1, 0.34, 0.04, 0.16, 0, 0.12, 0, 0.05], loud: 0.08, rise: 0.002, fall: 0.8, hold: 0.01, ring: 0.09, twin: 6, tick: 0.3 },
+  harmonium: { tones: [0.6, 0.62, 0.42, 0.4, 0.24, 0.22, 0.14, 0.12, 0.07, 0.05], loud: 0.046, rise: 0.045, fall: 0.2, hold: 0.92, ring: 0.02, twin: 5 },
+  shehnai: {
+    tones: [0.3, 0.42, 0.68, 0.74, 0.55, 0.42, 0.3, 0.22, 0.15, 0.1, 0.06], loud: 0.05, rise: 0.03, fall: 0.25, hold: 0.85, ring: 0.02,
+    sway: 5.6, depth: 0.009, glide: 0.05,
+  },
+  sarangi: {
+    tones: [0.6, 0.55, 0.5, 0.32, 0.4, 0.26, 0.22, 0.13, 0.12, 0.08, 0.05], loud: 0.051, rise: 0.07, fall: 0.3, hold: 0.85, ring: 0.035,
+    sway: 5.8, depth: 0.007, glide: 0.085, twin: 3,
+  },
+  bansuri: { tones: [1, 0.3, 0.11, 0.03], loud: 0.13, rise: 0.055, fall: 0.3, hold: 0.85, ring: 0.03, sway: 4.6, depth: 0.007, glide: 0.06, breath: 0.35 },
+  tanpura: {
+    tones: [0.6, 0.62, 0.55, 0.45, 0.4, 0.34, 0.28, 0.22, 0.18, 0.14, 0.1], loud: 0.045, rise: 0.012, fall: 2.6, hold: 0.25, ring: 0.3, twin: 3,
+    buzz: { tones: high(8, 26), loud: 0.6, rise: 0.25, fall: 1.8 },
+  },
 };
 /** The tune leads, and the two others stay behind it. */
 const PARTS = [["lead", 1], ["second", 0.5], ["bass", 0.85]];
@@ -378,7 +483,7 @@ const [NOTHING, SILENCE] = [0, 1];
 /** Plays what a game says with `g_music`, one sixteenth after the other. */
 export class Music {
   #waves = new Map();
-  /** What sounds in each voice now. */
+  /** What sounds in each voice now: its note, and how to end it. */
   #ringing = [null, null, null];
   #beat = 0;
   #next = 0;
@@ -428,45 +533,82 @@ export class Music {
 
   #voice(voice, name, share, note, at) {
     if (note === NOTHING) return;
-    this.#ringing[voice]?.(at);
+    const last = this.#ringing[voice];
+    last?.end(at);
     this.#ringing[voice] = null;
     const instrument = INSTRUMENTS[name];
     if (note === SILENCE || !instrument) return;
     const { context } = this.sounds;
-    const { rise, fall, hold, sway } = instrument;
+    const { tones, rise, fall, hold, ring = 0.012, twin, slide, glide, sway, depth = 0.006, buzz, breath, tick } = instrument;
     const loud = instrument.loud * share;
-    const wave = new OscillatorNode(context, { frequency: pitch(note), periodicWave: this.#wave(name) });
+    const tone = pitch(note);
+    const [from, long] = glide && last && Math.abs(last.note - note) < 8 ? [pitch(last.note), glide] : slide ? [pitch(note + slide[0]), slide[1]] : [tone, 0];
+
     const gain = new GainNode(context, { gain: 0 });
-    gain.gain.setValueAtTime(0, at);
-    gain.gain.linearRampToValueAtTime(loud, at + rise);
-    gain.gain.setTargetAtTime(loud * hold, at + rise, fall / 3);
-    wave.connect(gain).connect(this.out);
+    this.#shape(gain.gain, loud, rise, fall, hold, at);
+    gain.connect(this.out);
+    const sources = [];
+    const sound = (key, overtones, detune, into) => {
+      const wave = new OscillatorNode(context, { frequency: from, detune, periodicWave: this.#wave(key, overtones) });
+      if (long) {
+        wave.frequency.setValueAtTime(from, at);
+        wave.frequency.exponentialRampToValueAtTime(tone, at + long);
+      }
+      wave.connect(into);
+      sources.push(wave);
+      return wave;
+    };
+    const waves = twin ? [sound(name, tones, -twin, gain), sound(name, tones, twin, gain)] : [sound(name, tones, 0, gain)];
+    if (buzz) {
+      const open = new GainNode(context, { gain: 0 });
+      this.#shape(open.gain, buzz.loud, buzz.rise, buzz.fall, 0.05, at);
+      open.connect(gain);
+      waves.push(sound(`${name} buzz`, buzz.tones, 0, open));
+    }
+    if (breath) {
+      const air = new AudioBufferSourceNode(context, { buffer: this.sounds.noise, loop: true });
+      const much = new GainNode(context, { gain: breath });
+      air.connect(new BiquadFilterNode(context, { type: "bandpass", frequency: tone * 2, Q: 1.5 })).connect(much).connect(gain);
+      sources.push(air);
+    }
+    if (tick) this.#noise("bandpass", 3200, 0.02, loud * tick, at);
     if (sway) {
       const slow = new OscillatorNode(context, { frequency: sway });
       const much = new GainNode(context, { gain: 0 });
       much.gain.setValueAtTime(0, at + 0.15);
-      much.gain.linearRampToValueAtTime(pitch(note) * 0.006, at + 0.45);
-      slow.connect(much).connect(wave.frequency);
-      slow.start(at);
-      wave.addEventListener("ended", () => slow.stop());
+      much.gain.linearRampToValueAtTime(tone * depth, at + 0.45);
+      slow.connect(much);
+      for (const wave of waves) much.connect(wave.frequency);
+      sources.push(slow);
     }
-    wave.start(at);
-    // Nothing rings for ever, not even when a game forgets it.
-    wave.stop(at + 8);
-    this.#ringing[voice] = (end) => {
-      gain.gain.cancelScheduledValues(end);
-      gain.gain.setTargetAtTime(0, end, 0.012);
-      wave.stop(end + 0.08);
+    for (const source of sources) {
+      source.start(at);
+      // Nothing rings for ever, not even when a game forgets it.
+      source.stop(at + 8);
+    }
+    this.#ringing[voice] = {
+      note,
+      end(time) {
+        gain.gain.cancelScheduledValues(time);
+        gain.gain.setTargetAtTime(0, time, ring);
+        for (const source of sources) source.stop(time + ring * 6 + 0.01);
+      },
     };
   }
 
-  #wave(name) {
-    if (!this.#waves.has(name)) {
-      const { tones } = INSTRUMENTS[name];
+  /** Loudest after `rise` seconds, and then down to the part `hold` of that. */
+  #shape(gain, loud, rise, fall, hold, at) {
+    gain.setValueAtTime(0, at);
+    gain.linearRampToValueAtTime(loud, at + rise);
+    gain.setTargetAtTime(loud * hold, at + rise, fall / 3);
+  }
+
+  #wave(key, tones) {
+    if (!this.#waves.has(key)) {
       const wave = new PeriodicWave(this.sounds.context, { imag: [0, ...tones], real: new Array(tones.length + 1).fill(0), disableNormalization: true });
-      this.#waves.set(name, wave);
+      this.#waves.set(key, wave);
     }
-    return this.#waves.get(name);
+    return this.#waves.get(key);
   }
 
   #drum(kind, at) {
@@ -479,9 +621,30 @@ export class Music {
       case 4: return this.#thump(230, 95, 0.16, 0.26, at);
       case 5: return [0, 0.012, 0.024].forEach((late) => this.#noise("bandpass", 1300, late ? 0.08 : 0.02, 0.13, at + late));
       case 6: return this.#thump(430, 310, 0.06, 0.17, at);
+      // The tabla: "na" rings high, "ge" bends up from below, and "tin" is round.
+      case 7:
+        this.#noise("bandpass", 3600, 0.016, 0.16, at);
+        this.#thump(596, 588, 0.26, 0.11, at);
+        return this.#thump(890, 882, 0.2, 0.07, at);
+      case 8:
+        this.#noise("lowpass", 420, 0.03, 0.16, at);
+        return this.#thump(78, 128, 0.34, 0.3, at);
+      case 9:
+        this.#thump(298, 294, 0.22, 0.1, at);
+        return this.#thump(594, 588, 0.3, 0.075, at);
+      // The dhol, with a thick and a thin stick.
+      case 10:
+        this.#noise("bandpass", 300, 0.05, 0.22, at);
+        return this.#thump(118, 58, 0.24, 0.35, at);
+      case 11:
+        this.#noise("bandpass", 2500, 0.05, 0.2, at);
+        return this.#thump(560, 390, 0.06, 0.13, at);
+      // The manjira: tones that do not fit together, as in all metal.
+      case 12: return [[3140, 0.45, 0.024], [4710, 0.36, 0.02], [6230, 0.22, 0.014]].forEach(([tone, long, loud]) => this.#thump(tone, tone * 0.999, long, loud, at));
     }
   }
 
+  /** A short tone that goes from one pitch to another while it dies away. */
   #thump(from, to, long, loud, at) {
     const { context } = this.sounds;
     const wave = new OscillatorNode(context, { frequency: from });
@@ -630,9 +793,14 @@ class Buttons {
 /**
  * Puts a game into `place`, an element with a size of its own.
  *
- * `game` is an entry of built/games.json, `url` its file. `kept` is what the visitor has reached in it, and whether its
- * music is on: `{ best, level, hasMusic }`. `onKeep(kept)` saves that when it has changed. `onLeave` goes back to the list.
- * `isFront` says whether the keys are for the game. `scores` knows the name and the high scores, see scores.js.
+ * `game` is an entry of built/games.json, `url` its file. `kept` is what the visitor has reached in it: the best score, the
+ * furthest level, how many moments of the story were seen, how many games were lost in a row, and whether the music is on.
+ * `onKeep(kept)` saves that when it has changed. `onLeave` goes back to the list. `isFront` says whether the keys are for the
+ * game. `scores` knows the name and the high scores, see scores.js. `storyUrl` is where the story can be read again.
+ * `onBegin` hears of every game that begins, and `onStay` when somebody has played for a minute.
+ *
+ * There are two kinds of games. A "run" has no levels: it always begins at the beginning, and its story goes on with the best
+ * score. A game with "levels" can begin at any level that was reached, and its story goes on with the levels.
  */
 export function openGame(place, options) {
   return new Table(place, options);
@@ -641,24 +809,32 @@ export function openGame(place, options) {
 class Table {
   #state = "loading";
   #buttons = new Buttons();
-  #at = { x: WIDE / 2, y: HIGH / 2 };
+  #at = { x: GRID_WIDE / 2, y: GRID_HIGH / 2 };
   #score = 0;
   #quietUntil = 0;
+  /** The moment of the story that is shown: its number, how long it has been there, and what comes after it. */
+  #scene = null;
+  /** The steps that were played here, in all games together. */
+  #steps = 0;
   #stop = () => {};
   #end = new AbortController();
 
   constructor(place, { game, url, colours, letters, kept = {}, sounds = new Sounds(), scores = null, isCalm = wantsCalm(),
-    isFront = () => true, onKeep = () => {}, onLeave = () => {}, onSound = () => {} }) {
-    Object.assign(this, { game, url, letters, sounds, scores, isCalm, isFront, onKeep, onLeave, onSound });
-    this.kept = { best: 0, level: 1, hasMusic: true, ...kept };
+    storyUrl = "", isFront = () => true, onKeep = () => {}, onLeave = () => {}, onSound = () => {}, onBegin = () => {}, onStay = () => {} }) {
+    Object.assign(this, { game, url, letters, sounds, scores, isCalm, storyUrl, isFront, onKeep, onLeave, onSound, onBegin, onStay });
+    this.kept = { best: 0, level: 1, seen: 0, lost: 0, hasMusic: true, ...kept };
+    this.isRun = game.mode === "run";
+    this.levelWord = (game.level || "level").toLowerCase();
     /** The level that the next game begins with. */
-    this.from = this.kept.level;
+    this.from = this.isRun ? 1 : this.kept.level;
     this.music = new Music(sounds, game.music);
     this.canvas = make("canvas", { class: "arcade-picture", tabindex: "-1", role: "img",
       "aria-label": `${game.title}, a game that is played by eye. ${game.line}` });
     this.glass = new Glass(this.canvas, colours);
     this.stage = make("div", { class: "arcade-stage" }, this.canvas);
     this.card = make("div", { class: "arcade-card" });
+    // While a moment of the story is shown, a press anywhere goes on.
+    for (const part of [this.stage, this.card]) part.addEventListener("click", () => this.#endScene());
     this.pads = make("div", { class: "arcade-pads", "aria-hidden": "true" }, ...this.#makePads());
     this.scoreWords = pixelWords("0", letters);
     this.bestWords = pixelWords(points(this.kept.best), letters);
@@ -693,6 +869,11 @@ class Table {
     return this.#state === "playing";
   }
 
+  /** Whether the key Escape means something here. Else it leaves the game. */
+  get wantsEscape() {
+    return this.isPlaying || this.#state === "scene";
+  }
+
   /** Stops the clock, when a game goes on. */
   pause() {
     if (!this.isPlaying) return;
@@ -701,7 +882,7 @@ class Table {
       heading("h3", "arcade-word", "Paused", this.letters),
       this.#mainButton("Go on", () => this.#goOn()),
       this.#levelSlider(),
-      make("button", { type: "button", class: "arcade-small", onclick: () => this.start() }, "Start again"));
+      make("button", { type: "button", class: "arcade-small", onclick: () => this.start({ hasHelp: this.hasHelp }) }, "Start again"));
   }
 
   toggle() {
@@ -745,14 +926,18 @@ class Table {
     this.root.remove();
   }
 
-  /** A new game, from the level that was chosen. */
-  start() {
+  /** A new game, from the level that was chosen. With help the player has more lives and more time, and the score does not count. */
+  start({ hasHelp = false } = {}) {
     this.sounds.wake();
     this.music.rewind();
-    this.begun = this.machine.start(Math.random() * 2 ** 32, this.isCalm, this.from);
+    this.hasHelp = hasHelp;
+    this.begun = this.machine.start(Math.random() * 2 ** 32, wishOf({ level: this.from, isCalm: this.isCalm, hasHelp }));
     this.log = new Log();
+    this.furthest = this.kept.level;
     this.#showScore(0);
-    this.#play();
+    this.onBegin();
+    // The first moment of the story comes before the very first game.
+    this.#tell(this.isRun ? 0 : this.from, () => this.#goOn());
   }
 
   async #load() {
@@ -774,14 +959,15 @@ class Table {
       make("p", { class: "arcade-kind" }, game.kind),
       make("p", { class: "arcade-story" }, game.story),
       make("p", {}, game.how.join(" ")),
-      this.#help(),
+      this.#howToPress(),
+      this.#storyLink(),
       this.#board(),
       make("div", { class: "arcade-go" }, this.#nameField(), this.#levelSlider(), this.#mainButton("Play", () => this.start())));
     this.scores?.of(game.name).then((lists) => this.#showLists(lists));
     // Somebody new is asked for a name first. On a phone that would open the keyboard over the game.
     if (this.scores && !this.scores.name && this.root.dataset.hands === "mouse" && this.isFront()) this.card.querySelector(".arcade-name-field input")?.focus({ preventScroll: true });
     this.#stop();
-    this.#stop = playByItself(this.machine, this.glass, game.cover, this.isCalm,
+    this.#stop = playByItself(this.machine, this.glass, game, this.isCalm,
       (fault) => this.#showFault("The game stopped by itself. That should not happen.", fault));
   }
 
@@ -794,8 +980,15 @@ class Table {
       this.#mainButton("Try again", () => this.#load()));
   }
 
-  #help() {
+  #howToPress() {
     return make("p", { class: "arcade-help" }, this.root.dataset.hands === "touch" ? this.game.touch : `${this.game.keys}. P to pause, M for the music.`);
+  }
+
+  /** How much of the story was told already, and the way to see it again. */
+  #storyLink() {
+    const { moments } = this;
+    if (!moments.length || !this.kept.seen || !this.storyUrl) return null;
+    return make("a", { class: "arcade-link", href: this.storyUrl }, `The story so far: ${this.kept.seen} of ${moments.length} moments`);
   }
 
   /** The name for the lists. Without one a game is played just the same, and nothing is sent. */
@@ -855,6 +1048,7 @@ class Table {
     const at = (list) => (list ?? []).findIndex(({ name, score }) => name === own.name && score === own.score) + 1;
     const [today, ever] = [at(now.today), at(now.ever)];
     if (now.fault) says.textContent = now.fault;
+    else if (now.run === "practice") says.textContent = "This was practice, so it is not on the list.";
     else if (now.run === "low") says.textContent = "Not enough for the list this time.";
     else if (now.run !== "good") says.textContent = "This score could not be checked, so it is not on the list.";
     else if (!today && !ever) says.textContent = "Your score was right, but it is not on the list now.";
@@ -863,24 +1057,82 @@ class Table {
     this.#showLists(now, own);
   }
 
-  /** Where the next game begins. Nobody has to play the first levels again. */
+  /** Where the next game begins. Nobody has to play the first levels again, but only a whole game counts for the lists. */
   #levelSlider() {
     const { level } = this.kept;
-    if (level < 2) return null;
-    const word = (this.game.level || "level").toLowerCase();
-    const shown = make("output", {}, String(this.from));
-    const slider = make("input", { type: "range", min: 1, max: level, value: this.from, oninput: () => {
+    if (this.isRun || level < 2) return null;
+    const word = this.levelWord;
+    const shown = make("output", {});
+    const hint = make("span", { class: "arcade-hint" });
+    const slider = make("input", { type: "range", min: 1, max: level, value: this.from, oninput: () => tell() });
+    const tell = () => {
       this.from = Number(slider.value);
       shown.textContent = slider.value;
       slider.setAttribute("aria-valuetext", `${word} ${slider.value}`);
-    } });
-    return make("label", { class: "arcade-level" }, make("span", {}, `Start on ${word} `, shown), slider);
+      hint.textContent = this.from > 1 ? `Practice. A game from ${word} 1 counts for the lists.` : "This game counts for the lists.";
+    };
+    tell();
+    return make("label", { class: "arcade-level" }, make("span", {}, `Start on ${word} `, shown), slider, hint);
   }
+
+  // ------------------------------------------------------------------------------------------------------- The story
+
+  /** The moments of the story, or none when the file has no pictures for them. */
+  get moments() {
+    return (this.machine?.hasScenes && this.game.moments) || [];
+  }
+
+  /** The number of the next moment when it is time for it, else 0. `reached` is a score or a level, see `openGame`. */
+  #due(reached) {
+    const next = this.moments[this.kept.seen];
+    return next && reached >= next.at ? this.kept.seen + 1 : 0;
+  }
+
+  /** Shows all moments that are due, one after the other, and then goes on with `then`. */
+  #tell(reached, then) {
+    const number = this.#due(reached);
+    if (number) this.#showScene(number, () => this.#tell(reached, then));
+    else then();
+  }
+
+  /** Shows one moment of the story: a picture that moves, and its words. The clock of the game stands still. */
+  #showScene(number, then) {
+    const { moments } = this;
+    const { title, lines } = moments[number - 1];
+    this.#scene = { number, then, time: 0 };
+    this.#buttons.clear();
+    this.#setState("scene");
+    this.#showCard(
+      make("div", { class: "arcade-scene" },
+        make("p", { class: "arcade-marks", "aria-hidden": "true" }, ...moments.map((_, i) => make("i", { class: i < number ? "is-seen" : "" }))),
+        make("h3", {}, title),
+        ...lines.map((line) => make("p", {}, line))),
+      make("button", { type: "button", class: "arcade-main" }, "Go on"));
+    this.#stop();
+    // After the end of a game its last sound comes first.
+    const quiet = this.machine.head().isOver ? 90 : 0;
+    this.#stop = playScene(this.machine, this.glass, number, this.isCalm, { onStep: (time) => {
+      this.#scene.time = time;
+      if (time > quiet && this.kept.hasMusic) this.music.play(this.machine);
+    } });
+  }
+
+  /** The press that goes on after a moment of the story. */
+  #endScene() {
+    if (this.#state !== "scene" || this.#scene.time < SCENE_BREATH || performance.now() < this.#quietUntil) return;
+    const { number, then } = this.#scene;
+    this.#stop();
+    this.#stop = () => {};
+    this.#scene = null;
+    this.#keep({ seen: number });
+    then();
+  }
+
+  // -------------------------------------------------------------------------------------------------------- The game
 
   #play() {
     this.#buttons.clear();
     this.#setState("playing");
-    this.card.querySelector(".arcade-go, .arcade-main")?.remove();
     this.canvas.focus({ preventScroll: true });
     this.#stop();
     this.#stop = run(() => this.#step(), () => {
@@ -891,7 +1143,7 @@ class Table {
 
   #goOn() {
     this.sounds.wake();
-    this.#showCard(make("p", {}, this.game.how.join(" ")), this.#help());
+    this.#showCard(make("p", {}, this.game.how.join(" ")), this.#howToPress());
     this.#play();
   }
 
@@ -909,14 +1161,22 @@ class Table {
     }
     if (head.sound) this.sounds.play(head.sound);
     if (head.score !== this.#score) this.#showScore(head.score);
-    if (head.level > this.kept.level) this.#keep({ level: head.level });
-    if (!head.isOver) return true;
-    this.#showOver(head);
-    return false;
+    if (!this.isRun && head.level > this.kept.level) this.#keep({ level: head.level });
+    if (++this.#steps === MINUTE) this.onStay();
+    if (head.isOver) {
+      this.#finish(head);
+      return false;
+    }
+    // The step before is written down already, so the record of the keys stays right however long the scene takes.
+    if (!this.isRun && this.#due(head.level)) {
+      this.#tell(head.level, () => this.#goOn());
+      return false;
+    }
+    return true;
   }
 
   #paint() {
-    if (this.#state === "fault") return;
+    if (this.#state === "fault" || this.#state === "scene") return;
     try {
       this.glass.show(this.machine.paint());
     } catch (fault) {
@@ -924,39 +1184,75 @@ class Table {
     }
   }
 
-  #showOver({ score, mark, level }) {
+  /** The end of a game: what stays of it, perhaps a moment of the story, and then the card. */
+  #finish(end) {
     this.#halt("over");
     this.sounds.play(11 << 8);
-    const isRecord = score > this.kept.best;
-    if (isRecord) this.#keep({ best: score });
+    const isWhole = counts(this.begun.wish);
+    const isRecord = isWhole && end.score > this.kept.best;
+    const isFurther = this.kept.level > this.furthest;
+    if (isRecord) this.#keep({ best: end.score });
+    if (isRecord || isFurther) this.#keep({ lost: 0 });
+    else if (!this.hasHelp) this.#keep({ lost: this.kept.lost + 1 });
     writePixels(this.bestWords, points(this.kept.best), this.letters);
     // The next game goes on where this one ended.
-    this.from = Math.min(level, this.kept.level);
+    if (!this.isRun) this.from = Math.min(end.level, this.kept.level);
     this.#quietUntil = performance.now() + BREATH;
+    // One moment after each run, although a very good one may have reached several.
+    const number = this.isRun ? this.#due(this.kept.best) : 0;
+    const card = () => this.#showOver(end, isWhole, isRecord);
+    if (number) this.#showScene(number, card);
+    else card();
+  }
+
+  #showOver({ score, mark }, isWhole, isRecord) {
+    this.#setState("over");
+    this.music.hush();
+    this.#paint();
+    this.#quietUntil = performance.now() + BREATH;
+    const begun = this.begun.wish >>> 8;
+    const says = isRecord ? "That is your new best score."
+      : isWhole ? `Your best score is ${points(this.kept.best)}.`
+      : this.hasHelp ? "You had a little help, so this score is not kept."
+      : `You began on ${this.levelWord} ${begun}, so this was practice.`;
+    const isSent = isWhole && this.scores && score > 0;
     this.#showCard(
       heading("h3", "arcade-word", "Game over", this.letters),
       heading("p", "arcade-result", points(score), this.letters),
-      this.scores && make("p", { class: "arcade-fate", role: "status" }),
+      isSent && make("p", { class: "arcade-fate", role: "status" }),
       make("p", {}, this.game.end[Math.min(mark, 2)].replace("{mark}", points(mark))),
-      make("p", { class: "arcade-kind" }, isRecord ? "That is your new best score." : `Your best score is ${points(this.kept.best)}.`),
+      make("p", { class: "arcade-kind" }, says),
       this.#board(),
-      make("div", { class: "arcade-go" }, this.scores?.name ? null : this.#nameField(), this.#levelSlider(), this.#mainButton("Play again", () => this.start())));
-    if (!this.scores || !score) return;
+      make("div", { class: "arcade-go" },
+        isSent && !this.scores.name && this.#nameField(),
+        this.#levelSlider(),
+        this.#mainButton("Play again", () => this.start()),
+        this.kept.lost >= MANY_LOST && this.#helpButton()));
+    if (!this.scores) return;
     const run = { ...this.begun, score, log: this.log };
-    if (this.scores.name) {
+    if (isSent && this.scores.name) {
       this.#sendScore(run);
       return;
     }
-    // Who did not give a name before can still do it now.
-    const button = make("button", { type: "button", class: "arcade-small arcade-put", onclick: () => {
-      if (!this.scores.name) return void this.card.querySelector(".arcade-name-field input").focus();
-      if (!this.#hasFineName()) return;
-      this.card.querySelector(".arcade-name-field").remove();
-      button.remove();
-      this.#sendScore(run);
-    } }, "Put this score on the list");
-    this.card.querySelector(".arcade-name-field").after(button);
+    if (isSent) {
+      // Who did not give a name before can still do it now.
+      const button = make("button", { type: "button", class: "arcade-small arcade-put", onclick: () => {
+        if (!this.scores.name) return void this.card.querySelector(".arcade-name-field input").focus();
+        if (!this.#hasFineName()) return;
+        this.card.querySelector(".arcade-name-field").remove();
+        button.remove();
+        this.#sendScore(run);
+      } }, "Put this score on the list");
+      this.card.querySelector(".arcade-name-field").after(button);
+    }
     this.scores.of(this.game.name).then((lists) => this.#showLists(lists));
+  }
+
+  /** After many lost games: one more life and a little more time, for the next game only. */
+  #helpButton() {
+    return make("div", { class: "arcade-hand" },
+      make("button", { type: "button", class: "arcade-small", onclick: () => performance.now() >= this.#quietUntil && this.start({ hasHelp: true }) }, "A little help"),
+      make("span", { class: "arcade-hint" }, "One more life and a little more time. The score does not count then."));
   }
 
   #showScore(score) {
@@ -981,6 +1277,8 @@ class Table {
   }
 
   #showCard(...parts) {
+    // A voice reads the words of the story by itself. The other cards are read by whoever looks for them.
+    this.card.setAttribute("aria-live", this.#state === "scene" ? "polite" : "off");
     this.card.replaceChildren(...parts.filter(Boolean));
     this.card.scrollTop = 0;
     const main = this.card.querySelector(".arcade-main");
@@ -1010,8 +1308,8 @@ class Table {
     const { canvas } = this;
     const point = (event, isDown) => {
       const box = canvas.getBoundingClientRect();
-      this.#at.x = clamp(Math.floor(((event.clientX - box.left) / box.width) * WIDE), 0, WIDE - 1);
-      this.#at.y = clamp(Math.floor(((event.clientY - box.top) / box.height) * HIGH), 0, HIGH - 1);
+      this.#at.x = clamp(Math.floor(((event.clientX - box.left) / box.width) * GRID_WIDE), 0, GRID_WIDE - 1);
+      this.#at.y = clamp(Math.floor(((event.clientY - box.top) / box.height) * GRID_HIGH), 0, GRID_HIGH - 1);
       // A mouse is there without a press, and a finger is not.
       const isNear = isDown || event.pointerType === "mouse";
       this.#buttons.hold("picture", (isNear ? NEAR : 0) | (isDown ? TOUCH : 0));
@@ -1064,6 +1362,13 @@ class Table {
         return;
       }
       event.preventDefault();
+      return;
+    }
+    if (this.#state === "scene" && (bits & FIRE || code === "Escape")) {
+      // The buttons on top stay what they are.
+      if (code !== "Escape" && event.target instanceof Element && event.target.closest("button:not(.arcade-main), a")) return;
+      event.preventDefault();
+      if (!event.repeat) this.#endScene();
       return;
     }
     if (code === "KeyP" && !event.repeat) this.toggle();
