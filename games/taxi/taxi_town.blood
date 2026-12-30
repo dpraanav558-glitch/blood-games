@@ -13,12 +13,18 @@ const NAMES: [str; 10] = ["MOON", "HOTEL", "TEA", "ASHA", "KULFI", "RADIO", "CAF
 
 /// Houses and palms on the left, the wall, lamps and people on the right: whatever stands in one slice of the road.
 @overflow(wrap)
+@inline(never)
 fn paint_sides(g: Game, mut pic: [u8], road: Way_ahead, i: u64, time: i32) {
     let eye: i32 = g.base + g.z - AHEAD
     let from: i32 = eye + road.far[i - 1]
     let to: i32 = eye + road.far[i]
-    let is_day: bool = g.hour == 4
+    let gap3: i32 = 3 * M
+    let r: i32 = (to - 1) / gap3
+    if r * gap3 >= from && to < 70 * M + eye { paint_rock(g, mut pic, road.at(i, r * gap3 - eye), r, time) }
     paint_wall(g, mut pic, road, i)
+    let step: i32 = 5 * M
+    let p: i32 = (to - 1) / step
+    let is_walk: bool = p * step >= from && to - eye < 90 * M
     let n: i32 = (to - 1) / PLOT
     if n * PLOT >= from {
         let far: i32 = n * PLOT - eye
@@ -35,8 +41,9 @@ fn paint_sides(g: Game, mut pic: [u8], road: Way_ahead, i: u64, time: i32) {
     let m: i32 = (to - 1) / LAMPS
     if m * LAMPS >= from {
         if m & 1 == 1 { paint_lamp(g, mut pic, road.at(i, m * LAMPS - eye), -1, m, time) }
-        if m % 3 == 1 { paint_palm(mut pic, road.at(i, m * LAMPS - eye), SEA_WALL - 80, 640 + m % 5 * 40, time + m * 40, is_day) }
+        if m % 3 == 1 { paint_palm(mut pic, road.at(i, m * LAMPS - eye), SEA_WALL - 80, 640 + m % 5 * 40, time + m * 40, g.day(m)) }
     }
+    if is_walk { paint_walk(g, mut pic, road.at(i, p * step - eye), p, time) }
     let gap: i32 = 7 * M
     let who: i32 = (to - 1) / gap
     if who * gap >= from && g.last == 0 && kit.hash(who).to_i32() % 3 > 0 { paint_sitter(mut pic, road.at(i, who * gap - eye), who, time) }
@@ -64,7 +71,7 @@ struct House {
 /// What one sees of a house: the front along the road, which has the light, and the side wall in the shade.
 @overflow(wrap)
 fn paint_house(g: Game, mut pic: [u8], road: Way_ahead, i: u64, far: i32, n: i32, kind: i32, time: i32) {
-    let is_day: bool = g.hour == 4
+    let is_day: bool = g.day(n)
     let more: i32 = if is_day { 2 } else { 0 }
     let hue: i32 = [kit.SAND, kit.PINK, kit.SEA, kit.GOLD, kit.SKIN, kit.LEAF][(kind / 7 % 6).to_u64()]
     let band: i32 = [kit.RED, kit.SEA, kit.PINK, kit.BLUE, kit.GOLD, kit.VIOLET][(kind / 50 % 6).to_u64()]
@@ -92,28 +99,7 @@ fn paint_house(g: Game, mut pic: [u8], road: Way_ahead, i: u64, far: i32, n: i32
     }
     // The side wall towards us.
     let wide: i32 = near.wide(1100)
-    if x0 > 0 && wide > 0 {
-        let top: i32 = near.up(h.high + 40)
-        box(mut pic, x0 - wide, top, wide, near.y - top, h.dark)
-        box(mut pic, x0 - wide, top, wide, kit.max(near.wide(24), 1), h.shade)
-        if near.lane > 2200 {
-            for f in 0..h.floors {
-                let y: i32 = near.up(GROUND + f * STOREY + 150)
-                let high: i32 = kit.max(near.wide(80), 1)
-                for w in 0i32..3 {
-                    let x: i32 = x0 - near.wide(170 + w * 260)
-                    let is_lit: bool = !is_day && kit.hash(n * 9 + f * 5 + w).to_i32() % 5 < 2
-                    box(mut pic, x - 1, y - 1, near.wide(90) + 2, high + 2, h.shade)
-                    box(mut pic, x, y, near.wide(90), high, if is_lit { kit.tone(kit.GOLD, 5) } else { h.glass })
-                    if is_lit && high > 5 { box(mut pic, x, y, near.wide(90), high / 4, kit.tone(kit.GOLD, 3)) }
-                }
-                box(mut pic, x0 - wide, near.up(GROUND + f * STOREY), wide, 1, h.shade)
-            }
-            // A pipe.
-            box(mut pic, x0 - near.wide(60), top, kit.max(near.wide(14), 1), near.y - top, kit.tone(kit.STONE, 2))
-        }
-        box(mut pic, x0 - 1, top, 1, near.y - top, h.trim)
-    }
+    if x0 > 0 && wide > 2 { paint_flank(mut pic, h, near, x0 - wide, x0, time) }
     if kind % 5 < 3 { paint_neon(mut pic, near, NAMES[(kind / 3 % 10).to_u64()], kind, time, is_day) }
 }
 
@@ -228,25 +214,25 @@ fn twice_letter(mut pic: [u8], x: i32, y: i32, sign: u8, big: i32, c: u8) {
         return
     }
     let place: i32 = if sign >= 'A' { (sign - 'A').to_i32() + 10 } else { (sign - '0').to_i32() }
-    for col in 0i32..5 {
+    for col in 0i32..few(5) {
         let bits: u32 = kit.BIG_LETTERS[(place * 5 + col).to_u64()].to_u32()
-        for row in 0i32..7 { if bits & (1 << row.to_u32()) != 0 { box(mut pic, x + col * big, y + row * big, big, big, c) } }
+        for row in 0i32..few(7) { if bits & (1 << row.to_u32()) != 0 { box(mut pic, x + col * big, y + row * big, big, big, c) } }
     }
 }
 
 /// A plot without a house: a railing, bushes and palms, and the lamps of a playing field behind it.
 @overflow(wrap)
 fn paint_garden(g: Game, mut pic: [u8], s: Spot, kind: i32, time: i32) {
-    let is_day: bool = g.hour == 4
+    let is_day: bool = g.day(kind)
     let leaf: i32 = if is_day { 4 } else { 1 }
     let x: i32 = s.at(FRONTS + 20)
-    for k in 0i32..5 {
+    for k in 0i32..few(5) {
         let r: i32 = s.wide(110 + kit.hash(kind + k).to_i32() % 3 * 24)
         if r > 0 {
             let bx: i32 = x - s.wide(70 + k * 170)
-            kit.disc(mut pic, bx, s.y - r, r, kit.tone(kit.LEAF, leaf))
-            kit.disc(mut pic, bx - r / 4, s.y - r - r / 4, r * 5 / 8, kit.tone(kit.LEAF, leaf + 1))
-            if r > 8 { for j in 0i32..6 { box(mut pic, bx - r / 2 + kit.hash(k * 9 + j).to_i32() % r, s.y - r * 3 / 2 + kit.hash(k + j * 7).to_i32() % r, 3, 2, kit.tone(kit.LEAF, leaf + 2)) } }
+            disc(mut pic, bx, s.y - r, r, kit.tone(kit.LEAF, leaf))
+            disc(mut pic, bx - r / 4, s.y - r - r / 4, r * 5 / 8, kit.tone(kit.LEAF, leaf + 1))
+            if r > 8 { for j in 0i32..few(6) { box(mut pic, bx - r / 2 + kit.hash(k * 9 + j).to_i32() % r, s.y - r * 3 / 2 + kit.hash(k + j * 7).to_i32() % r, 3, 2, kit.tone(kit.LEAF, leaf + 2)) } }
         }
     }
     paint_palm(mut pic, s, FRONTS - 160, 900, time + kind, is_day)
@@ -280,11 +266,11 @@ fn paint_palm(mut pic: [u8], s: Spot, across: i32, size: i32, time: i32, is_day:
     }
     let long: i32 = high * 42 / 100
     let sway: i32 = kit.sin(time) / 60
-    for i in 0i32..9 {
+    for i in 0i32..few(9) {
         let angle: i32 = 128 + i * 16 + sway
         leaf_of(mut pic, top_x, top_y, long * (if i == 0 || i == 8 { 80 } else { 100 }) / 100, angle, is_day)
     }
-    if high > 60 { for i in 0i32..3 { kit.disc(mut pic, top_x - 3 + i * 3, top_y + 3 + (i & 1), 2, kit.tone(kit.WOOD, 2)) } }
+    if high > 60 { for i in 0i32..few(3) { disc(mut pic, top_x - 3 + i * 3, top_y + 3 + (i & 1), 2, kit.tone(kit.WOOD, 2)) } }
 }
 
 /// One leaf of a palm: a rib that bends down, with fingers on both sides.
@@ -303,7 +289,7 @@ fn leaf_of(mut pic: [u8], x: i32, y: i32, long: i32, angle: i32, is_day: bool) {
         let drop: i32 = (steps - i + 3) * long / (steps * 5) + 1
         // Its fingers hang down, longer near the trunk.
         box(mut pic, kit.min(px, old_x), kit.min(py, old_y), kit.abs(px - old_x) + 1, drop, if i & 1 == 0 { dark } else { light })
-        kit.line(mut pic, old_x, old_y, px, py, light)
+        line(mut pic, old_x, old_y, px, py, light)
         old_x = px
         old_y = py
     }
@@ -311,6 +297,7 @@ fn leaf_of(mut pic: [u8], x: i32, y: i32, long: i32, angle: i32, is_day: bool) {
 
 /// A lamp of the necklace: at the sea its arm goes out to the left over the road, at the houses to the right.
 @overflow(wrap)
+@inline(never)
 fn paint_lamp(g: Game, mut pic: [u8], s: Spot, side: i32, k: i32, time: i32) {
     let post: i32 = if side > 0 { KERB + 60 } else { -KERB - 60 }
     let x: i32 = s.at(post)
@@ -325,7 +312,7 @@ fn paint_lamp(g: Game, mut pic: [u8], s: Spot, side: i32, k: i32, time: i32) {
     let head_x: i32 = s.at(post - side * 190)
     let head_y: i32 = s.up(high + 30)
     // The arm rises to the head in a bow.
-    for i in 0i32..7 {
+    for i in 0i32..few(7) {
         let px: i32 = x + (head_x - x) * i / 6
         let py: i32 = top - (top - head_y) * kit.sin(i * 64 / 6) / 256
         box(mut pic, kit.min(px, x + (head_x - x) * kit.max(i - 1, 0) / 6), py, kit.abs(head_x - x) / 6 + 1, kit.max(thin * 2 / 3, 1), steel)
@@ -336,10 +323,12 @@ fn paint_lamp(g: Game, mut pic: [u8], s: Spot, side: i32, k: i32, time: i32) {
         box(mut pic, head_x - wide / 2, head_y, wide, kit.max(wide / 7, 1), kit.tone(kit.SAND, 6))
         return
     }
-    // On the last ride only those burn brightly that he has passed asleep.
-    let r: i32 = kit.clamp(s.wide(if g.fog > 100 { 190 } else { 120 }), 1, 30)
+    // On the last ride they light one after the other as he comes near.
+    if g.fog > 100 && s.lane < 2300 { return }
+    if s.lane > 1800 { reflect(mut pic, head_x, s.y + 2, kit.min(s.wide(330), 90), kit.clamp(s.wide(44), 1, 9), kit.tone(kit.GOLD, 5), time) }
+    let r: i32 = kit.clamp(s.wide(if g.fog > 100 { 230 } else { 120 }), 1, 40)
     if r > 2 { kit.glow(mut pic, head_x, head_y + wide / 8, r) }
-    kit.disc(mut pic, head_x, head_y + wide / 8, kit.max(wide / 4, 0), kit.tone(kit.GOLD, 6))
+    disc(mut pic, head_x, head_y + wide / 8, kit.max(wide / 4, 0), kit.tone(kit.GOLD, 6))
     box(mut pic, head_x - wide / 3, head_y, kit.max(wide * 2 / 3, 1), kit.max(wide / 5, 1), kit.tone(kit.GOLD, 7))
     if wide > 5 { box(mut pic, head_x - wide / 5, head_y, wide * 2 / 5, kit.max(wide / 8, 1), 'W') }
 }
@@ -354,9 +343,9 @@ fn paint_wall(g: Game, mut pic: [u8], road: Way_ahead, i: u64) {
     let x0: i32 = far.at(SEA_WALL)
     let x1: i32 = kit.max(near.at(SEA_WALL), x0 + 1)
     if x0 > 383 { return }
-    let is_day: bool = g.hour == 4
-    let more: i32 = if is_day { 2 } else { 0 }
     let place: i32 = g.base + g.z - AHEAD + road.far[i]
+    let is_day: bool = g.day(place / (8 * M))
+    let more: i32 = if is_day { 2 } else { 0 }
     let is_lit: bool = kit.abs(kit.around(place + LAMPS / 2, LAMPS) - LAMPS / 2) < 7 * M
     let face: u8 = kit.tone(kit.SAND, (if is_lit { 3 } else { 1 }) + more)
     let edge: u8 = kit.tone(kit.SAND, (if is_lit { 6 } else { 4 }) + more / 2)
@@ -371,7 +360,7 @@ fn paint_wall(g: Game, mut pic: [u8], road: Way_ahead, i: u64) {
         // The other edge of its top lies on a line to the same far point.
         let back: i32 = HORIZON + (front - HORIZON) * (SEA_WALL - cam) / (SEA_WALL + 80 - cam)
         // The stones that break the waves look over it.
-        let rock: i32 = kit.hash(place / (2 * M)).to_i32() % 40 * (foot - HORIZON) / 700
+        let rock: i32 = kit.hash(place / (2 * M)).to_i32() % 30 * (foot - HORIZON) / 900
         column(mut pic, x, back - rock, back, kit.tone(kit.NIGHT, if is_day { 3 } else { 1 }))
         column(mut pic, x, back, front, top)
         column(mut pic, x, front, front + 1 + high / 9, edge)
@@ -395,7 +384,7 @@ fn paint_sitter(mut pic: [u8], s: Spot, k: i32, time: i32) {
             box(mut pic, x, y - body, kit.max(high / 5, 1), body, kit.tone(hue, 4))
             box(mut pic, x, y - body - kit.max(high / 6, 1), kit.max(high / 6, 1), kit.max(high / 6, 1), kit.tone(kit.NIGHT, 0))
         } else {
-            let look: kit.Look = kit.looks(3 + place % 3, [kit.SHORT_HAIR, kit.LONG_HAIR, kit.BUN, kit.PLAIT][((place / 3 + i) % 4).to_u64()], if (place + i) & 1 == 0 { kit.SHIRT } else { kit.SALWAR }, hue, 4, kit.NIGHT, 3, 0)
+            let look: kit.Look = mk_look(3 + place % 3, [kit.SHORT_HAIR, kit.LONG_HAIR, kit.BUN, kit.PLAIT][((place / 3 + i) % 4).to_u64()], if (place + i) & 1 == 0 { kit.SHIRT } else { kit.SALWAR }, hue, 4, kit.NIGHT, 3, 0)
             let pose: kit.Pose = kit.sitting()
             pose.lean = kit.sin(time + place) / 100 - 3
             // The hips are on the wall, and the feet hang over the stones.

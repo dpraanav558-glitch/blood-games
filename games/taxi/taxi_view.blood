@@ -49,6 +49,7 @@ fn Spot.at(s: Spot, across: i32) -> i32 { (s.x + (s.lane * across >> 8)) >> 8 }
 
 /// The row of something that is `up` above the ground.
 @overflow(wrap)
+@inline(never)
 fn Spot.up(s: Spot, up: i32) -> i32 { s.y - ((s.lane * up) >> 16) }
 
 /// A box that stands there, all in the sizes of the road: from `across` on, `up` above the ground. It has at least one dot.
@@ -61,6 +62,7 @@ fn Spot.box(s: Spot, mut pic: [u8], across: i32, up: i32, w: i32, h: i32, c: u8)
 }
 
 @inline(never)
+@overflow(wrap)
 fn box(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) { kit.fill(mut pic, x, y, w, h, c) }
 
 /// A piece of one column, from the row `from` to the one before `to`.
@@ -109,6 +111,7 @@ fn Way_ahead.at(road: Way_ahead, i: u64, far: i32) -> Spot {
 
 /// A place at any distance.
 @overflow(wrap)
+@inline(never)
 fn Way_ahead.find(road: Way_ahead, far: i32) -> Spot {
     let there: i32 = kit.clamp(far, road.far[0], road.far[89])
     let i: u64 = 1
@@ -132,7 +135,12 @@ fn Way_ahead.find(road: Way_ahead, far: i32) -> Spot {
         paint_things(g, mut pic, road, i, time)
         paint_cars(g, mut pic, road, i, time)
         if road.far[i - 1] <= AHEAD && road.far[i] > AHEAD { paint_cab(g, mut pic, road.at(i, AHEAD), time) }
-        if g.fog > 0 { paint_fog(g, mut pic, road, i, time) }
+        if g.fog > 0 {
+            let gap: i32 = if g.last != 0 { 10 * M } else { 24 * M }
+            let drift: i32 = g.base + g.z + time * 5
+            let k: i32 = (road.far[i] - 1 + drift) / gap
+            if k * gap - drift >= road.far[i - 1] && road.far[i] > 12 * M && road.far[i] < 90 * M && g.fog > 40 { fog_wall(mut pic, road.at(i, road.far[i]), k, time) }
+        }
     }
     if g.plan.has(RAIN) { paint_rain(mut pic, time, g.head.calm == 1) }
     paint_stop_sign(g, mut pic, road, time)
@@ -154,6 +162,7 @@ struct Hues {
     kerb: [u8; 4]
 }
 
+@inline(never)
 fn hues_of(hour: i32) -> Hues {
     let v = kit.VIOLET
     let s = kit.STONE
@@ -199,6 +208,7 @@ fn hues_of(hour: i32) -> Hues {
 
 /// The ground, row by row.
 @overflow(wrap)
+@inline(never)
 fn paint_ground(g: Game, mut pic: [u8], road: Way_ahead, c: Hues, time: i32) {
     let i: u64 = 89
     let car: i32 = g.across()
@@ -207,30 +217,34 @@ fn paint_ground(g: Game, mut pic: [u8], road: Way_ahead, c: Hues, time: i32) {
         while i > 1 && road.far[i - 1] > far { i -= 1 }
         let s: Spot = road.at(i, kit.clamp(far, road.far[i - 1], road.far[i]))
         s.y = row
+        // A new hour comes over the ground in dots.
+        let now: Hues = c
+        if g.hour_part < 256 && row - HORIZON + row * 5 % 8 > g.hour_part * 200 / 256 { now = hues_of(g.old_hour) }
         let z: i32 = g.z - AHEAD + far
         let place: i32 = g.base + z
         // Far away the pieces are longer, or they would flicker.
         let tone: u64 = (place / (if far > 90 * M { 32 * M } else { 8 * M }) & 1).to_u64()
         // Paving stones are smaller.
         let stone: u64 = (place / (if far > 50 * M { 16 * M } else { 3 * M }) & 1).to_u64()
-        paint_row(mut pic, s, c, tone, stone, 0, 0, 384)
+        paint_row(mut pic, s, now, tone, stone, 0, 0, 384)
+        paint_tiles(mut pic, s, place, kit.darker(now.path[stone]))
         if far < 150 * M {
             // The light of the lamps: those at the sea, and those at the houses between them.
             let near_sea: i32 = kit.abs(kit.around(place + LAMPS / 2, LAMPS) - LAMPS / 2) / 16
             if near_sea < 128 {
                 let half: i32 = 330 * kit.root(16384 - near_sea * near_sea) / 128
-                paint_row(mut pic, s, c, tone, stone, 2, s.at(270 - half), s.at(270 + half))
+                pool(mut pic, s, now, tone, stone, s.at(270 - half), s.at(270 + half))
             }
             let near_town: i32 = kit.abs(kit.around(place, LAMPS * 2) - LAMPS) / 16
             if near_town < 128 {
                 let half: i32 = 280 * kit.root(16384 - near_town * near_town) / 128
-                paint_row(mut pic, s, c, tone, stone, 2, s.at(-420 - half), s.at(-420 + half))
+                pool(mut pic, s, now, tone, stone, s.at(-420 - half), s.at(-420 + half))
             }
         }
         if far > 2500 && far < 44 * M && g.hour != 4 {
             // What the headlights show.
             let half: i32 = kit.min(110 + (far - 2500) / 44, (44 * M - far) / 7)
-            paint_row(mut pic, s, c, tone, stone, 2, s.at(car - half), s.at(car + half))
+            pool(mut pic, s, now, tone, stone, s.at(car - half), s.at(car + half))
         }
         paint_on_road(g, mut pic, s, z, time)
     }
@@ -245,8 +259,9 @@ fn paint_row(mut pic: [u8], s: Spot, c: Hues, tone: u64, stone: u64, lit: u64, l
     span(mut pic, s, -4000, -KERB, c.path[stone + lit], left, right)
     span(mut pic, s, KERB, SEA_WALL + 6, c.walk[stone + lit], left, right)
     span(mut pic, s, -KERB + 4, KERB - 4, c.road[tone + lit], left, right)
-    span(mut pic, s, -KERB - 26, -KERB + 6, c.kerb[tone + lit], left, right)
-    span(mut pic, s, KERB - 6, KERB + 26, c.kerb[tone + lit], left, right)
+    span(mut pic, s, -KERB - 34, -KERB + 6, c.kerb[stone + lit], left, right)
+    span(mut pic, s, -KERB - 34, -KERB - 27, kit.tone(kit.STONE, 5), left, right)
+    span(mut pic, s, KERB - 6, KERB + 26, c.kerb[stone + lit], left, right)
     if tone == 1 { span(mut pic, s, -LANE / 2 - 7, -LANE / 2 + 7, c.line[lit / 2], left, right) }
     // Nobody should cross this one without a reason.
     span(mut pic, s, LANE / 2 - 14, LANE / 2 - 5, if lit == 0 { kit.tone(kit.GOLD, 4) } else { kit.tone(kit.GOLD, 6) }, left, right)
@@ -266,7 +281,7 @@ fn span(mut pic: [u8], s: Spot, from: i32, to: i32, c: u8, left: i32, right: i32
 /// The strip where one stops, and the water of a wave.
 @overflow(wrap)
 fn paint_on_road(g: Game, mut pic: [u8], s: Spot, z: i32, time: i32) {
-    for i in 0i32..STRIPS {
+    for i in 0i32..few(STRIPS) {
         let stop: i32 = g.strip(i)
         if stop == 0 || kit.abs(z - stop) >= STRIP || g.mode == BOARD || g.mode == PAY || g.mode == DEPOT || g.mode == HOME { continue }
         let is_edge: bool = kit.abs(z - stop) > STRIP - M
@@ -317,46 +332,6 @@ fn reach_of(t: i32) -> i32 {
     kit.min(-112 + (t - LIES) * 16, SEA_WALL)
 }
 
-/// Banks of fog over the road and the water, in long flat stripes. The lamps shine through it.
-@overflow(wrap)
-fn paint_fog(g: Game, mut pic: [u8], road: Way_ahead, i: u64, time: i32) {
-    let eye: i32 = g.base + g.z - AHEAD
-    let gap: i32 = 7 * M
-    // The banks come slowly nearer.
-    let drift: i32 = time * 9
-    let k: i32 = (eye + road.far[i] - 1 + drift) / gap
-    let far: i32 = k * gap - eye - drift
-    if far < road.far[i - 1] || far < 13 * M { return }
-    let s: Spot = road.at(i, far)
-    let many: i32 = 1 + g.fog * 3 / 256
-    for j in 0..many {
-        let place: i32 = kit.hash(k * 5 + j).to_i32()
-        let wide: i32 = s.wide(900 + place % 900)
-        let x: i32 = s.at(place % 2600 - 1700 + kit.sin(time + place) / 3)
-        let y: i32 = s.y - s.wide(10 + j * 90 + place % 50)
-        let high: i32 = kit.max(s.wide(26), 1)
-        veil(mut pic, x, y - high, wide, high, if j & 1 == 0 { 1 } else { 2 })
-    }
-}
-
-/// A strip of fog that lets half of the picture through. `kind` is another weave of its dots.
-@overflow(wrap)
-fn veil(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, kind: i32) {
-    let c: u8 = if kind == 1 { kit.tone(kit.STONE, 6) } else { kit.tone(kit.VIOLET, 6) }
-    for row in kit.max(y, 0)..kit.min(y + h, 288) {
-        // Its ends are round.
-        let off: i32 = kit.abs((row - y) * 2 - h)
-        let in_by: i32 = off * off * 2 / kit.max(h, 1)
-        let from: i32 = kit.max(x + in_by, 0)
-        let to: i32 = kit.min(x + w - in_by, 384)
-        let at: i32 = row * 384 + from + (from + row & 1)
-        while at < row * 384 + to {
-            pic[at.to_u64()] = c
-            at += 2
-        }
-    }
-}
-
 @overflow(wrap)
 fn paint_rain(mut pic: [u8], time: i32, is_calm: bool) {
     let fast: i32 = if is_calm { 2 } else { 9 }
@@ -366,6 +341,6 @@ fn paint_rain(mut pic: [u8], time: i32, is_calm: bool) {
         let fall: i32 = kit.hash(i * 5 + 77).to_i32() + time * (fast + near * 2)
         let y: i32 = fall % 320 - 20
         let x: i32 = kit.around(kit.hash(i * 3 + fall / 320).to_i32() - y / 3, 400)
-        for k in 0..long { if near > 0 || k & 1 == 0 { kit.dot(mut pic, x - k / 4, y + k, kit.tone(kit.NIGHT, 5 + near)) } }
+        for k in 0..long { if near > 0 || k & 1 == 0 { dot(mut pic, x - k / 4, y + k, kit.tone(kit.NIGHT, 5 + near)) } }
     }
 }
