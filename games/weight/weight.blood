@@ -1,0 +1,519 @@
+// Fair Weight: a spice shop in Masjid Bunder, and a beam scale that has told lies for thirty years.
+//
+// A customer wants so many grams of a spice. The brass weights lie on the left pan, and the spice runs onto the right one
+// for as long as one holds the button, faster and faster. What is in the air still falls. When the beam is level and
+// still, the packet goes over the counter.
+//
+// At the beginning exact is right. Then the notebook opens: names, and the grams that each of them is owed. From then on
+// the right weight for these people is the order and their pinch on top of it, put on with the little weights. The slip
+// with the number lies there only at their first visit. Later one has to know the face, or look into the notebook while
+// everybody waits. The game ends when three customers have left angry.
+//
+// Weights are in 1/64 of a gram. Places are steps of the grid of 192 by 144. The rules are here. weight_plan.blood says
+// how hard it is, weight_guests.blood who comes and what they are owed, weight_scale.blood how spice falls and a beam tips.
+
+namespace weight
+
+/// One gram.
+const GRAM: i32 = 64
+/// What a little weight weighs, in grams, and how many of them there are.
+const LITTLE: i32 = 10
+const LITTLES: i32 = 8
+/// How many customers may leave angry.
+const PATIENT: i32 = 3
+/// Room in the shop.
+const ROOM: i32 = 4
+
+// What is going on.
+/// The next customer comes to the counter.
+const COMING: i32 = 0
+const WEIGHING: i32 = 1
+/// The paper is folded, and the packet goes over the counter.
+const PACKING: i32 = 2
+/// The notebook opens on a new page.
+const PAGE: i32 = 3
+/// Zubeida brings something back.
+const BACK: i32 = 4
+/// The shutter comes down.
+const CLOSING: i32 = 5
+
+/// How many steps these take.
+const COMES: i32 = 16
+const PACKS: i32 = 34
+/// An exact packet is folded in no time.
+const PACKS_EXACT: i32 = 18
+const OPENS: i32 = 420
+const TURNS: i32 = 250
+const BRINGS: i32 = 330
+const CLOSES: i32 = 80
+/// After this many steps a press goes on.
+const SKIPS: i32 = 80
+/// How long the beam has to be still before the packet is made.
+const STILL: i32 = 20
+/// How many steps Tara takes to the shelf and back, and when the weight stands there.
+const SHELVES: i32 = 260
+const SHELVED: i32 = 150
+
+// What the scale said about the last packet, for the word in the picture.
+const NO_WORD: i32 = 0
+const EXACT: i32 = 1
+const GOOD: i32 = 2
+/// Less than what was ordered: it comes back over the counter.
+const SHORT: i32 = 3
+const TOO_MUCH: i32 = 4
+/// The order was right, but the pinch was forgotten.
+const FORGOTTEN: i32 = 5
+const PAID: i32 = 6
+/// Paid for the last time: the name is crossed out.
+const CROSSED: i32 = 7
+const ANGRY: i32 = 8
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+    /// Steps that count for the difficulty. It stands still while the notebook opens.
+    clock: i32
+    phase: i32
+    /// Steps since the phase began.
+    now: i32
+    /// Everybody in the shop. The first one stands at the counter.
+    guests: [Guest; 4] = [no_guest(); 4]
+    many: i32
+    /// Steps until the next one comes in.
+    next: i32
+    /// How many have come in so far, and who came last.
+    came: i32
+    last: i32
+    /// The one who is on the way out, and how long already.
+    leaver: Guest
+    leaving: i32
+    lost: i32
+    served: i32
+    chain: i32
+    best_chain: i32
+
+    /// The scale: spice on the right pan, and the big weights on the left one in grams, and the number of little ones.
+    spice: i32
+    big: i32
+    little: i32
+    /// The spice on its way down: what left the scoop in each of the last 32 steps, and the sum of what is still falling.
+    air: [i32; 32] = [0; 32]
+    falling: i32
+    flow: i32
+    /// Steps that it has been running for, without a stop, and in the whole order.
+    pouring: i32
+    poured: i32
+    /// How often one began to pour, and how many pinches came off.
+    pours: i32
+    pinches: i32
+    pinch: i32
+    /// 1 when the last packet was exact.
+    is_neat: i32
+    /// How far the right end of the beam hangs down, in 1/256 of a step, and how fast it moves.
+    tip: i32
+    spin: i32
+    still: i32
+    /// 1 after a packet came back, until something changes on the pan of the weights.
+    refused: i32
+    /// Cardamom that waits in the scoop until there is a whole pod of it.
+    pod: i32
+    /// Damp spice sticks: how many steps until it does, and how long it still sticks.
+    sticks_in: i32
+    stuck: i32
+    /// After how many steps of pouring somebody sneezes, and how long ago it began.
+    sneeze_in: i32
+    sneeze: i32
+    /// The draught: steps until the next one, and how long it has been blowing.
+    gust_in: i32
+    gust: i32
+
+    /// The notebook.
+    book: [Entry; 6] = [no_entry(); 6]
+    names: i32
+    /// Which page it is. 0 before it was opened for the first time.
+    page: i32
+    /// Pencil strokes in the closed notebook: whoever got the light half-kilo.
+    strokes: i32
+    stroke: i32
+    owed_to: [i32; 3] = [0; 3]
+    /// How far the notebook is open because somebody looks into it, from 0 to 12.
+    look: i32
+    /// How long the slip with the grams still lies there.
+    slip: i32
+    /// How many customers until Zubeida comes back. -1 when she has nothing to bring, -2 when she has been here.
+    brings: i32
+    /// How long ago Tara got up with the light weight. 0 when she has not.
+    shelf: i32
+    paid: i32
+
+    /// How far the hand with the scoop is up, from 0 to 12.
+    hand: i32
+    word: i32
+    word_left: i32
+    shaking: i32
+    /// How long the last customer who left angry is still felt.
+    anger: i32
+}
+
+fn Game.stage(g: Game) -> i32 { g.head.level.to_i32() }
+
+/// What lies on the left pan, in 1/64 of a gram.
+fn Game.brass(g: Game) -> i32 { (g.big + g.little * LITTLE) * GRAM }
+
+/// How many may leave angry in this game.
+fn Game.most(g: Game) -> i32 { PATIENT + g.head.help.to_i32() }
+
+fn tell(mut g: Game, word: i32) {
+    g.word = word
+    g.word_left = if word == PAID || word == CROSSED { 80 } else { 55 }
+}
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) { start(mut g, seed, wish) }
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { step(mut g, buttons, x, y) }
+
+fn start(mut g: Game, seed: u32, wish: u32) {
+    // Everything back to nothing, and then what is not nothing.
+    g.head.start(seed, wish)
+    g.sparks.start(14)
+    g.points.start()
+    let level: i32 = kit.clamp(g.head.level.to_i32(), 1, kit.LEVELS)
+    g.head.level = level.to_u32()
+    g.plan = plan(level)
+    g.clock = (level - 1) * STAGE
+    g.phase = COMING
+    g.now = 0
+    for one in mut g.guests { one = no_guest() }
+    g.many = 0
+    g.next = 0
+    g.came = 0
+    g.last = -1
+    g.leaver = no_guest()
+    g.leaving = 0
+    g.lost = 0
+    g.served = 0
+    g.chain = 0
+    g.best_chain = 0
+    g.tip = 0
+    g.spin = 0
+    g.gust_in = 500
+    g.gust = 0
+    for one in mut g.book { one = no_entry() }
+    g.names = 0
+    g.page = 0
+    g.strokes = 0
+    g.stroke = 0
+    for one in mut g.owed_to { one = -1 }
+    g.look = 0
+    g.brings = -1
+    g.shelf = 0
+    g.is_neat = 0
+    g.paid = 0
+    g.hand = 0
+    g.word = NO_WORD
+    g.word_left = 0
+    g.shaking = 0
+    g.anger = 0
+    clean_pans(mut g)
+    enter(mut g)
+    begin_order(mut g)
+}
+
+fn step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    if g.head.over == 1 { return }
+    g.sparks.step()
+    g.points.step()
+    g.now += 1
+    g.word_left = kit.max(g.word_left - 1, 0)
+    g.shaking = kit.max(g.shaking - 1, 0)
+    g.anger = kit.max(g.anger - 1, 0)
+    g.stroke = kit.max(g.stroke - 1, 0)
+    g.hand = if g.pouring > 0 { kit.min(g.hand + 3, 12) } else { kit.max(g.hand - 1, 0) }
+    if g.leaving > 0 { g.leaving = if g.leaving > 70 { 0 } else { g.leaving + 1 } }
+    match g.phase {
+        COMING => {
+            queue_step(mut g)
+            scale_step(mut g, false)
+            if g.many > 0 && g.now >= COMES {
+                g.phase = WEIGHING
+                g.now = 0
+            }
+        }
+        WEIGHING => {
+            queue_step(mut g)
+            if g.phase == WEIGHING { weigh(mut g) }
+        }
+        PACKING => {
+            queue_step(mut g)
+            scale_step(mut g, false)
+            if g.now >= (if g.is_neat == 1 { PACKS_EXACT } else { PACKS }) { after_packing(mut g) }
+        }
+        PAGE => {
+            scale_step(mut g, false)
+            let all: i32 = if g.page == 1 { OPENS } else { TURNS }
+            // Every name comes with a stroke of the pencil.
+            if g.now >= 60 && g.now % 40 == 20 && g.now / 40 <= g.names { g.head.say(kit.TICK, 60) }
+            if g.now >= all || (g.now > SKIPS && wants_on(g)) { next_order(mut g) }
+        }
+        BACK => {
+            scale_step(mut g, false)
+            if g.now == 90 { forgive(mut g) }
+            if g.now >= BRINGS || (g.now > SKIPS + 40 && wants_on(g)) { next_order(mut g) }
+        }
+        _ => {
+            scale_step(mut g, false)
+            if g.now >= CLOSES { g.head.over = 1 }
+        }
+    }
+    if g.shelf > 0 && g.shelf <= SHELVES {
+        g.shelf += 1
+        if g.shelf == SHELVED { on_the_shelf(mut g) }
+    }
+    g.head.tempo = if g.many > 0 && g.guests[0].wait * 4 < g.guests[0].full { 118 } else { 100 }
+}
+
+/// A press that goes on from a moment of the story.
+fn wants_on(g: Game) -> bool { g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH) }
+
+/// The clock, the patience of everybody, and whoever comes in.
+fn queue_step(mut g: Game) {
+    g.clock += 1
+    let level: i32 = kit.min(1 + g.clock / STAGE, kit.LEVELS)
+    if level != g.stage() {
+        g.head.level = level.to_u32()
+        g.plan = plan(level)
+    }
+    for i in 0..g.many {
+        let at: u64 = i.to_u64()
+        if g.guests[at].since < 1000 { g.guests[at].since += 1 }
+        g.guests[at].place = kit.toward(g.guests[at].place, i * 256, 14)
+        // At the counter time runs, and further back it runs slower. Nobody gets impatient while a packet is folded.
+        let costs: i32 = if i > 0 { WAITS } else { if g.phase == WEIGHING { 100 } else { 0 } }
+        g.guests[at].wait -= costs
+    }
+    for i in 0..g.many {
+        if g.guests[i.to_u64()].wait <= 0 {
+            walk_out(mut g, i)
+            break
+        }
+    }
+    g.next -= 1
+    if g.next <= 0 && g.many < ROOM && g.phase != CLOSING { enter(mut g) }
+}
+
+/// Somebody has had enough.
+fn walk_out(mut g: Game, i: i32) {
+    g.leaver = g.guests[i.to_u64()]
+    g.leaver.mood = ANGRY
+    g.leaving = 1
+    g.lost += 1
+    g.chain = 0
+    g.anger = 60
+    g.shaking = 10
+    tell(mut g, ANGRY)
+    g.head.say(kit.BAD, 50)
+    drop_guest(mut g, i)
+    // The others see it and pull themselves together, so that one mistake does not become three.
+    for one in mut g.guests { if one.who >= 0 { one.wait = kit.min(one.wait + one.full / 3, one.full) } }
+    if g.lost >= g.most() {
+        g.phase = CLOSING
+        g.now = 0
+        return
+    }
+    if i == 0 { next_order(mut g) }
+}
+
+/// The hand of the one who plays, and then the scale.
+fn weigh(mut g: Game) {
+    let touch: i32 = touched(g)
+    let is_new: bool = g.head.is_pressed(kit.TOUCH)
+    // Looking into the notebook. Both hands are full then.
+    let looks: bool = g.page > 0 && (g.head.is_held(kit.UP) || touch == ON_BOOK)
+    if looks && g.look == 0 { g.head.say(kit.SWISH, 60) }
+    g.look = if looks { kit.min(g.look + 1, 12) } else { kit.max(g.look - 2, 0) }
+    g.slip = kit.max(g.slip - 1, 0)
+
+    let more: bool = g.head.is_pressed(kit.RIGHT) || (is_new && touch == ON_LITTLE)
+    let less: bool = g.head.is_pressed(kit.LEFT) || (is_new && touch == ON_WEIGHTS)
+    if more && g.little < LITTLES {
+        g.little += 1
+        g.refused = 0
+        g.head.say(kit.BOUNCE, 72 + g.little * 2)
+    }
+    if less && g.little > 0 {
+        g.little -= 1
+        g.refused = 0
+        g.head.say(kit.BOUNCE, 70 + g.little * 2)
+    }
+
+    let takes: bool = g.head.is_held(kit.DOWN) || g.head.is_held(kit.ALT) || touch == ON_PINCH
+    if g.pinch == 0 && takes && !looks && g.spice > 0 && g.flow == 0 { g.pinch = 1 }
+    if g.pinch > 0 {
+        g.pinch += 1
+        if g.pinch == PINCHES / 2 {
+            g.spice = kit.max(g.spice - PINCH, 0)
+            g.pinches += 1
+            g.head.say(kit.TICK, 60)
+        }
+        if g.pinch > PINCHES { g.pinch = 0 }
+    }
+
+    let pours: bool = (g.head.is_held(kit.FIRE) || touch == ON_SPICE) && !looks && g.pinch == 0
+    scale_step(mut g, pours)
+    if is_settled(g) { g.still += 1 } else { g.still = 0 }
+    if g.still >= STILL && g.refused == 0 { hand_over(mut g) }
+}
+
+// Where a finger can go on the picture.
+const NOWHERE: i32 = 0
+const ON_SPICE: i32 = 1
+const ON_WEIGHTS: i32 = 2
+const ON_LITTLE: i32 = 3
+const ON_PINCH: i32 = 4
+const ON_BOOK: i32 = 5
+
+/// What a finger is on. Almost everywhere it pours.
+fn touched(g: Game) -> i32 {
+    if !g.head.is_held(kit.TOUCH) { return NOWHERE }
+    let x: i32 = g.head.x
+    let y: i32 = g.head.y
+    if y >= 94 && y < 120 {
+        if x >= 152 { return ON_BOOK }
+        if x >= 56 && x < 94 { return ON_LITTLE }
+        if x >= 118 && x < 150 { return ON_PINCH }
+    }
+    if x >= 56 && x < 92 && y >= 46 && y < 94 { return ON_WEIGHTS }
+    ON_SPICE
+}
+
+/// The beam is level. What is that worth, and does the customer take it?
+fn hand_over(mut g: Game) {
+    let guest: Guest = g.guests[0]
+    let given: i32 = g.big + g.little * LITTLE
+    let ordered: i32 = guest.grams
+    let owed: i32 = if g.page > 0 { owed_now(g, guest) } else { 0 }
+    if given < ordered {
+        // Nobody takes less than what they asked for.
+        g.refused = 1
+        g.guests[0].wait = kit.max(guest.wait - guest.full / 6, 200)
+        g.chain = 0
+        tell(mut g, SHORT)
+        g.head.say(kit.BAD, 55)
+        return
+    }
+    let off: i32 = kit.abs(g.spice - g.brass())
+    let is_exact: bool = off <= GRAM * 5 / 4
+    let is_right: bool = given == ordered + owed
+    g.is_neat = if is_exact && is_right { 1 } else { 0 }
+    let points: i32 = if is_exact { 100 } else { 60 }
+    // All in one go, without a second try.
+    if is_exact && g.pours == 1 && g.pinches == 0 { points += 50 }
+    points += 40 * guest.wait / kit.max(guest.full, 1)
+    g.guests[0].mood = GOOD
+    if is_right {
+        g.chain += 1
+        g.best_chain = kit.max(g.best_chain, g.chain)
+        points += 10 * kit.min(g.chain - 1, 20)
+        if owed > 0 {
+            points += pay(mut g, guest.who)
+        } else {
+            tell(mut g, if is_exact { EXACT } else { GOOD })
+            g.head.say(kit.PICK, 64 + kit.min(g.chain, 12))
+        }
+    } else {
+        g.chain = 0
+        if given < ordered + owed {
+            // They take it and say nothing. They never do.
+            points = points / 2
+            tell(mut g, FORGOTTEN)
+            g.guests[0].mood = FORGOTTEN
+            g.head.say(kit.KNOCK, 50)
+        } else {
+            points = 20
+            tell(mut g, TOO_MUCH)
+            g.head.say(kit.KNOCK, 60)
+        }
+    }
+    // The light half-kilo: he makes a stroke in the notebook, and nobody says why.
+    if g.page == 0 && g.big == 500 && g.strokes < 3 {
+        g.owed_to[g.strokes.to_u64()] = guest.who
+        g.strokes += 1
+        g.stroke = 70
+    }
+    g.head.score += points.to_u32()
+    g.points.show(38, 40, points, if owed > 0 && is_right { 'Y' } else { 'W' })
+    g.sparks.burst(mut g.head, 139, 66, if is_right { 10 } else { 4 }, 220, spice_colour(guest.spice))
+    g.served += 1
+    g.phase = PACKING
+    g.now = 0
+    g.look = 0
+}
+
+/// The packet is over the counter. What comes now?
+fn after_packing(mut g: Game) {
+    // A second spice for the same customer.
+    if g.guests[0].grams2 > 0 {
+        g.guests[0].spice = g.guests[0].spice2
+        g.guests[0].grams = g.guests[0].grams2
+        g.guests[0].grams2 = 0
+        g.guests[0].mood = 0
+        begin_order(mut g)
+        g.phase = WEIGHING
+        g.now = 0
+        return
+    }
+    g.leaver = g.guests[0]
+    g.leaving = 1
+    drop_guest(mut g, 0)
+    if g.page == 0 && g.stage() >= TURN && g.served >= 3 {
+        new_page(mut g)
+        return
+    }
+    if g.page > 0 && is_page_done(g) {
+        new_page(mut g)
+        return
+    }
+    if g.brings > 0 { g.brings -= 1 }
+    if g.brings == 0 {
+        g.brings = -2
+        g.phase = BACK
+        g.now = 0
+        clean_pans(mut g)
+        return
+    }
+    next_order(mut g)
+}
+
+/// The next one in the queue comes to the counter.
+fn next_order(mut g: Game) {
+    if g.many == 0 { enter(mut g) }
+    // After the first page Tara gets up, with the light weight in her hand.
+    if g.page > 1 && g.shelf == 0 { g.shelf = 1 }
+    g.phase = COMING
+    g.now = 0
+    begin_order(mut g)
+}
+
+/// She always knew. The queue laughs with her, and one who left angry is forgiven.
+fn forgive(mut g: Game) {
+    g.head.score += 1000
+    g.points.show(38, 40, 1000, 'Y')
+    g.head.say(kit.FANFARE, 72)
+    g.sparks.burst(mut g.head, 60, 70, 20, 260, 'y')
+    if g.lost > 0 { g.lost -= 1 }
+    for one in mut g.guests { if one.who >= 0 { one.wait = one.full } }
+}
+
+/// The light weight stands where everybody can see it.
+fn on_the_shelf(mut g: Game) {
+    g.head.score += 500
+    g.head.say(kit.GOOD, 67)
+    for one in mut g.guests { if one.who >= 0 { one.wait = kit.min(one.wait + one.full / 4, one.full) } }
+}

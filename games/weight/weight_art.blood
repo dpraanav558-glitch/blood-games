@@ -1,0 +1,368 @@
+// The picture of the game: the lane, the shop, who is in it, and the scale in the middle of everything.
+
+namespace weight
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    let calm: bool = g.head.calm == 1
+    let now: i32 = hour(g.clock)
+    let wind: i32 = g.gust
+    let guest: Guest = g.guests[0]
+    let wanted: i32 = if g.many > 0 { guest.spice } else { -1 }
+    lane(mut pic, time, now, g.plan.is_damp, wind)
+    wall(mut pic, now)
+    fan(mut pic, 262, 6, time, calm)
+    shelf(mut pic, g.shelf >= SHELVED, time)
+    calendar(mut pic, time, wind)
+    tara_works(mut pic, g, time)
+    queue(mut pic, g, time)
+    kaka_sits(mut pic, g, time)
+    counter(mut pic, wanted, now)
+    on_the_counter(mut pic, g, time)
+    scale(mut pic, g, time)
+    kaka_works(mut pic, g, time)
+    sacks(mut pic, wanted, now)
+    packing(mut pic, g)
+    if g.phase == PAGE {
+        page_opens(mut pic, g)
+    } else {
+        if g.look > 0 { open_book(mut pic, g, 228, 30 + (12 - g.look) * (12 - g.look) * 2, g.names, if g.many > 0 { guest.who } else { -1 }) }
+        if g.phase == BACK { brings_back(mut pic, g) } else { slip(mut pic, g, time) }
+    }
+    signs(mut pic, g, time)
+    g.sparks.paint_fine(mut pic)
+    g.points.paint_fine(mut pic)
+    if g.shaking > 0 && !calm { kit.shake(mut pic, kit.sin(g.shaking * 40) * 3 / 256, kit.cos(g.shaking * 56) * 2 / 256) }
+}
+
+/// Where somebody in the queue stands.
+fn queue_x(place: i32) -> i32 { 62 - place * 42 / 256 }
+
+fn mood_of(guest: Guest, is_first: bool) -> i32 {
+    if guest.mood == GOOD { return GLAD }
+    if guest.mood == FORGOTTEN { return PENSIVE }
+    let left: i32 = guest.wait / kit.max(guest.full / 100, 1)
+    if left < 22 { FURIOUS } else { if left < 50 { RESTLESS } else { if is_first && guest.since < 90 { GLAD } else { AT_EASE } } }
+}
+
+/// The people in front of the counter, from the last one to the first.
+fn queue(mut pic: [u8], g: Game, time: i32) {
+    if g.leaving > 0 && g.leaver.who >= 0 {
+        // Turned around, and on the way out into the lane.
+        let x: i32 = 56 - g.leaving * 3
+        let hop: i32 = kit.abs(kit.sin(g.leaving * 10)) * 3 / 256
+        let is_cross: bool = g.leaver.mood == ANGRY
+        if !is_cross { packet(mut pic, x - 34, 178 - hop, 20) }
+        bust(mut pic, pen(x, 114 - hop, 24, -1), g.leaver.who, if is_cross { FURIOUS } else { GLAD }, 1, 40)
+        if is_cross && g.leaving < 50 { steam(mut pic, x, 76 - hop, g.leaving) }
+    }
+    let shift: i32 = if g.phase == BACK { 256 } else { 0 }
+    for k in 0..g.many {
+        let i: i32 = g.many - 1 - k
+        let guest: Guest = g.guests[i.to_u64()]
+        let x: i32 = queue_x(guest.place + shift)
+        let is_walking: bool = guest.place != i * 256
+        let hop: i32 = if is_walking { kit.abs(kit.sin(time * 9)) * 3 / 256 } else { 0 }
+        let mood: i32 = if g.phase == BACK && g.now > 90 { LAUGHING } else { mood_of(guest, i == 0) }
+        // Whoever has had enough taps on the counter.
+        let taps: i32 = if mood == FURIOUS && time % 40 < 8 { 1 } else { 0 }
+        let look: i32 = if i == 0 && guest.calm < HURRIED && time % 200 > 150 { -1 } else { 1 }
+        let small: i32 = if guest.who == 7 { 12 } else { 0 }
+        bust(mut pic, pen(x, 118 - hop + taps + small, 24 - small / 5, 1), guest.who, mood, look, time)
+        if mood == FURIOUS { steam(mut pic, x, 80 + small, time % 50) }
+    }
+}
+
+/// Little puffs over a head that boils.
+fn steam(mut pic: [u8], x: i32, y: i32, step: i32) {
+    for i in 0i32..2 {
+        let up: i32 = (step + i * 25) % 50
+        let r: i32 = 2 + up / 14
+        let at_x: i32 = x + (if i == 0 { -14 } else { 14 }) + kit.sin(up * 8) * 2 / 256
+        if up < 44 {
+            kit.disc(mut pic, at_x, y - up / 3, r + 1, 'k')
+            kit.disc(mut pic, at_x, y - up / 3, r, kit.tone(kit.SAND, 7))
+        }
+    }
+}
+
+/// Tara at her little desk behind the scale, exactly between the two pans. She looks up when there is something to see.
+fn tara_works(mut pic: [u8], g: Game, time: i32) {
+    let x: i32 = 212
+    let y: i32 = 128
+    let is_up: bool = g.shelf > 0 && g.shelf < SHELVES
+    if is_up {
+        // To the shelf, and back again. She has something heavy in her hand.
+        let there: i32 = if g.shelf < 90 { g.shelf } else { if g.shelf < 180 { 90 } else { kit.max(270 - g.shelf, 0) } }
+        let at_x: i32 = x + there * 78 / 90
+        let hop: i32 = if there < 90 { kit.abs(kit.sin(g.shelf * 9)) * 2 / 256 } else { 0 }
+        bust(mut pic, pen(at_x, 112 - hop, 18, if g.shelf < 180 { 1 } else { -1 }), TARA, if g.shelf > SHELVED { GLAD } else { AT_EASE }, 1, time)
+        if g.shelf < SHELVED + 14 {
+            let raise: i32 = kit.clamp(g.shelf - 90, 0, 50)
+            let hx: i32 = at_x + 16 + raise * 10 / 50
+            let hy: i32 = 146 - hop - raise * 74 / 50
+            arm(mut pic, at_x + 6, 142 - hop, at_x + 15, 152 - hop - raise / 2, hx, hy, 5, kit.SEA, 5, 5)
+            if g.shelf < SHELVED { weight_of(mut pic, hx + 5, hy, 22, 18, 0, true) }
+            let h: Pen = Pen { x: hx, y: hy, size: 14, way: 1, turn: 0, edge: 0 }
+            hand(mut pic, h, OFFERS, 5, false)
+        }
+    } else {
+        let sees: bool = g.stroke > 0 || g.word == FORGOTTEN && g.word_left > 0 || g.phase == PAGE
+        let is_glad: bool = (g.word == PAID || g.word == CROSSED) && g.word_left > 0 || g.phase == BACK && g.now > 90
+        bust(mut pic, pen(x, y, 16, 1), TARA, if is_glad { GLAD } else { if sees { PENSIVE } else { LOOKING_DOWN } }, if sees || is_glad { 2 } else { 0 }, time)
+    }
+    // The desk with her computer. Its light falls on her.
+    kit.fill(mut pic, x - 26, 170, 52, 24, kit.tone(kit.WOOD, 1))
+    kit.fill(mut pic, x - 28, 168, 56, 4, 'k')
+    kit.fill(mut pic, x - 27, 168, 54, 2, kit.tone(kit.WOOD, 4))
+    kit.shape_of(mut pic, [x - 16, 150, x + 16, 150, x + 18, 169, x - 18, 169], 'k')
+    kit.shape_of(mut pic, [x - 15, 151, x + 15, 151, x + 17, 168, x - 17, 168], kit.tone(kit.STONE, 4))
+    kit.line(mut pic, x - 15, 151, x + 15, 151, kit.tone(kit.STONE, 7))
+    kit.disc(mut pic, x, 159, 2, kit.tone(kit.STONE, 6))
+    // A glass of tea and a pile of bills.
+    kit.fill(mut pic, x + 20, 160, 6, 8, kit.tone(kit.WOOD, 4))
+    kit.fill(mut pic, x + 20, 160, 2, 8, kit.tone(kit.WOOD, 6))
+    if kit.sin(time * 3) > 0 { kit.dot(mut pic, x + 22, 156 - time / 6 % 5, kit.tone(kit.SAND, 6)) }
+}
+
+/// Madhav Kaka on his cushion behind the counter.
+fn kaka_sits(mut pic: [u8], g: Game, time: i32) {
+    let mood: i32 = if g.sneeze > 0 { if g.sneeze < TICKLES { TICKLED } else { ASTONISHED } } else {
+        if g.phase == BACK { if g.now > 110 { LAUGHING } else { ASTONISHED } } else {
+            if g.phase == PAGE { PENSIVE } else {
+                if (g.word == PAID || g.word == CROSSED) && g.word_left > 0 { GLAD } else {
+                    if (g.word == FORGOTTEN || g.word == ANGRY) && g.word_left > 0 { PENSIVE } else { if g.phase == WEIGHING { LOOKING_DOWN } else { AT_EASE } }
+                }
+            }
+        }
+    }
+    let jump: i32 = if g.sneeze >= TICKLES && g.sneeze < TICKLES + 10 { 4 } else { 0 }
+    bust(mut pic, pen(346 - jump, 116 + jump, 27, -1), KAKA, mood, 1, time)
+    if g.sneeze > 8 && g.sneeze < TICKLES { kit.text_edged_mid(mut pic, 326, 62, if g.sneeze < 26 { "AH" } else { "AAH" }, 'W', 'k') }
+    if g.sneeze >= TICKLES && g.sneeze < SNEEZES - 10 { kit.text_edged_mid(mut pic, 322, 62, "CHHI!", 'Y', 'k') }
+}
+
+/// The arm that does the work: with the scoop, or with two fingers for a pinch.
+fn kaka_works(mut pic: [u8], g: Game, time: i32) {
+    let spice: i32 = if g.many > 0 { g.guests[0].spice } else { TURMERIC }
+    let shoulder_x: i32 = 356
+    let shoulder_y: i32 = 158
+    if g.pinch > 0 {
+        let near: i32 = 9 - kit.abs(g.pinch - 9)
+        let heap_y: i32 = g.right_y() - heap_high(g.spice)
+        let hx: i32 = 330 - near * 30 / 9
+        let hy: i32 = 150 + (heap_y - 158) * near / 9
+        arm(mut pic, shoulder_x, shoulder_y, 344, 178, hx, hy, 9, kit.SAND, 6, 4)
+        hand(mut pic, Pen { x: hx, y: hy, size: 20, way: -1, turn: 28, edge: 0 }, PINCHES_IT, 4, true)
+        if g.pinch > 9 { kit.ball(mut pic, hx - 15, hy + 15, 2, spice_hue(spice), 5) }
+        return
+    }
+    let up: i32 = g.hand
+    let hx: i32 = 328 - up * 17 / 12
+    let hy: i32 = 130 - up * 40 / 12
+    let tip: i32 = up * 25 / 12 + (if g.pouring > 0 { kit.sin(time * 30) / 128 } else { 0 })
+    if g.phase == PAGE || g.phase == BACK { return }
+    arm(mut pic, shoulder_x, shoulder_y, 342 - up / 3, 176 - up * 22 / 12, hx, hy, 9, kit.SAND, 6, 4)
+    scoop(mut pic, hx - 4, hy - 2, tip, spice, if g.pouring > 0 { kit.max(16 - g.pouring / 12, 6) } else { 14 })
+    hand(mut pic, Pen { x: hx + 3, y: hy + 1, size: 19, way: -1, turn: tip - 6, edge: 0 }, HOLDS, 4, true)
+}
+
+fn heap_wide(spice: i32) -> i32 { if spice < GRAM { 0 } else { kit.min(6 + kit.root(spice / 4) / 4, 29) } }
+
+fn heap_high(spice: i32) -> i32 { if spice < GRAM { 0 } else { kit.min(2 + kit.root(spice / 4) * 3 / 8, 36) } }
+
+/// The scale with everything on it, and the spice in the air.
+fn scale(mut pic: [u8], g: Game, time: i32) {
+    let dip: i32 = g.dip()
+    let left_x: i32 = HANGS_X - ARM
+    let right_x: i32 = HANGS_X + ARM
+    let is_level: bool = g.big > 0 && g.spice > 0 && kit.abs(g.spice - g.brass()) <= g.plan.close && kit.abs(g.tip) < 420
+    let spice: i32 = if g.many > 0 { g.guests[0].spice } else { TURMERIC }
+    chains(mut pic, left_x, HANGS_Y - dip + 8, g.left_y(), false)
+    chains(mut pic, right_x, HANGS_Y + dip + 8, g.right_y(), false)
+    dish_back(mut pic, left_x, g.left_y())
+    dish_back(mut pic, right_x, g.right_y())
+    let drop: i32 = if g.phase == COMING { (COMES - g.now) * (COMES - g.now) / 6 } else { 0 }
+    if g.big > 0 || g.little > 0 { weights_on(mut pic, left_x, g.left_y() + 1, g.big, g.little, g.page == 0, drop) }
+    if g.spice >= GRAM { heap(mut pic, right_x, g.right_y() + 5, heap_wide(g.spice), heap_high(g.spice), spice) }
+    dish_front(mut pic, left_x, g.left_y())
+    dish_front(mut pic, right_x, g.right_y())
+    chains(mut pic, left_x, HANGS_Y - dip + 8, g.left_y(), true)
+    chains(mut pic, right_x, HANGS_Y + dip + 8, g.right_y(), true)
+    beam(mut pic, HANGS_X, HANGS_Y, dip, is_level)
+    if g.little > 0 {
+        // How much the little ones are.
+        kit.text_edged(mut pic, left_x - 17, g.left_y() + 18, "+", 'Y', 'k')
+        kit.count_edged(mut pic, left_x - 4, g.left_y() + 18, g.little * LITTLE, -1, 'Y', 'k')
+    }
+    if g.falling > 0 || g.flow > 0 {
+        let from_y: i32 = 108
+        let to_y: i32 = g.right_y() - heap_high(g.spice) + 4
+        let all: i32 = falls(spice)
+        for age in 0..all {
+            let slot: i32 = (time - age) & 31
+            let much: i32 = g.air[slot.to_u64()]
+            if much > 0 {
+                let grains: i32 = if spice == CARDAMOM { much / POD } else { kit.min(1 + much / 24, 7) }
+                for i in 0..grains {
+                    let n: i32 = kit.hash((time - age) * 8 + i).to_i32()
+                    let part: i32 = age * 16 + (n & 15)
+                    let y: i32 = from_y + kit.max(to_y - from_y, 4) * (part * part / 64) / (all * all * 4)
+                    let blown: i32 = if g.gust > FLUTTERS { age * age / 12 } else { 0 }
+                    let x: i32 = 281 - age / 5 + ((n >> 4) & 7) - 3 + blown + (if spice == CARDAMOM { ((n >> 7) & 7) - 3 } else { 0 })
+                    grain_of(mut pic, x, y, spice, n >> 9)
+                }
+            }
+        }
+    }
+}
+
+/// The block with the little weights, a bowl for what was too much, and the notebook.
+fn on_the_counter(mut pic: [u8], g: Game, time: i32) {
+    kit.fill(mut pic, 117, 197, 64, 9, 'k')
+    kit.fill(mut pic, 118, 198, 62, 7, kit.tone(kit.WOOD, 3))
+    kit.fill(mut pic, 118, 198, 62, 1, kit.tone(kit.WOOD, 5))
+    for i in 0..LITTLES {
+        let x: i32 = 123 + i * 7 + i / 2
+        kit.fill(mut pic, x - 2, 199, 5, 3, 'k')
+        if i < LITTLES - g.little { weight_of(mut pic, x, 201, 6, 6, 0, false) }
+    }
+    kit.fill(mut pic, 252, 198, 24, 2, 'k')
+    for i in 0i32..7 { kit.fill(mut pic, 253 + i * i / 5, 199 + i, 22 - i * i / 5 * 2, 1, brass(if i < 1 { 7 } else { 5 - i / 2 })) }
+    if g.phase != PAGE && g.look == 0 { closed_book(mut pic, 338, 205, g.stroke, g.page > 0 && g.phase == WEIGHING && g.little == 0 && g.slip == 0 && is_owed(g), time) }
+}
+
+/// Whether the one at the counter is in the notebook. Only for the sparkle on it at the first page.
+fn is_owed(g: Game) -> bool { g.page == 1 && g.many > 0 && owed_now(g, g.guests[0]) > 0 }
+
+/// The paper is folded, and the packet slides over the counter.
+fn packing(mut pic: [u8], g: Game) {
+    if g.phase != PACKING { return }
+    let all: i32 = if g.is_neat == 1 { PACKS_EXACT } else { PACKS }
+    let part: i32 = kit.min(g.now * 256 / all, 256)
+    let x: i32 = 278 - (278 - 92) * part / 256
+    let y: i32 = 176 + 28 * part / 256 - kit.sin(part / 2) * 34 / 256
+    packet(mut pic, x, y, 26)
+}
+
+/// The slip with the order: what, how much, and how long they are still willing to wait.
+fn slip(mut pic: [u8], g: Game, time: i32) {
+    if g.many == 0 || (g.phase != WEIGHING && g.phase != PACKING) { return }
+    let guest: Guest = g.guests[0]
+    let x: i32 = 8
+    let y: i32 = 5
+    let paper: u8 = kit.tone(kit.SAND, 7)
+    // The pinch that is owed lies under it, on yellow paper.
+    let owed: i32 = if g.page > 0 { owed_now(g, guest) } else { 0 }
+    if g.slip > 0 && owed > 0 {
+        let out: i32 = kit.min(kit.min(SLIPS - g.slip, g.slip), 10) * 2
+        kit.panel(mut pic, x + 4, y + 26 + out, 92, 20, kit.tone(kit.GOLD, 6), 'k')
+        kit.text(mut pic, x + 10, y + 29 + out, "+", kit.tone(kit.RED, 3))
+        kit.count(mut pic, x + 22, y + 29 + out, owed, -1, kit.tone(kit.RED, 3))
+        kit.tiny(mut pic, x + 54, y + 31 + out, "OWED", 'k')
+    }
+    kit.panel(mut pic, x, y, 100, 44, paper, 'k')
+    kit.fill(mut pic, x + 1, y + 42, 98, 1, kit.tone(kit.SAND, 5))
+    heap(mut pic, x + 14, y + 19, 10, 11, guest.spice)
+    kit.count(mut pic, x + 28, y + 5, guest.grams, -1, 'k')
+    let end: i32 = x + 30 + kit.long(guest.grams) * 12
+    if guest.grams2 > 0 {
+        kit.tiny(mut pic, end + 1, y + 9, "+", kit.tone(kit.RED, 3))
+        heap(mut pic, end + 16, y + 19, 7, 8, guest.spice2)
+    } else {
+        kit.tiny(mut pic, end + 1, y + 9, "G", kit.tone(kit.WOOD, 3))
+    }
+    kit.tiny(mut pic, x + 6, y + 24, name_of(guest.who), kit.tone(kit.WOOD, 2))
+    if guest.calm < HURRIED {
+        // A train to catch.
+        kit.disc(mut pic, x + 86, y + 28, 7, 'k')
+        kit.disc(mut pic, x + 86, y + 28, 6, 'W')
+        kit.line(mut pic, x + 86, y + 28, x + 86 + kit.sin(time * 4) * 5 / 256, y + 28 - kit.cos(time * 4) * 5 / 256, 'R')
+        kit.line(mut pic, x + 86, y + 28, x + 86, y + 25, 'k')
+    }
+    let left: i32 = guest.wait / kit.max(guest.full / 100, 1)
+    let c: u8 = if left > 50 { kit.tone(kit.LEAF, 4) } else { if left > 22 { kit.tone(kit.GOLD, 5) } else { if time % 16 < 8 { 'R' } else { kit.tone(kit.RED, 4) } } }
+    kit.bar(mut pic, x + 5, y + 36, 90, 4, left, 100, c, kit.tone(kit.SAND, 4))
+}
+
+/// Everything that is only a sign: how many have left angry, and the word about the last packet.
+fn signs(mut pic: [u8], g: Game, time: i32) {
+    for i in 0..g.most() {
+        let x: i32 = 140 + i * 18
+        let is_lost: bool = i < g.lost
+        let jump: i32 = if is_lost && i == g.lost - 1 && g.anger > 0 { kit.abs(kit.sin(g.anger * 12)) * 5 / 256 } else { 0 }
+        kit.disc(mut pic, x, 18 - jump, 8, 'k')
+        kit.ball(mut pic, x, 18 - jump, 7, if is_lost { kit.RED } else { kit.GOLD }, if is_lost { 4 } else { 5 })
+        kit.fill(mut pic, x - 3, 16 - jump, 2, 3, 'k')
+        kit.fill(mut pic, x + 2, 16 - jump, 2, 3, 'k')
+        if is_lost {
+            kit.line(mut pic, x - 5, 13 - jump, x - 2, 15 - jump, 'k')
+            kit.line(mut pic, x + 5, 13 - jump, x + 2, 15 - jump, 'k')
+            kit.fill(mut pic, x - 2, 21 - jump, 5, 1, 'k')
+        } else {
+            kit.fill(mut pic, x - 2, 22 - jump, 5, 1, 'k')
+            kit.dot(mut pic, x - 3, 21 - jump, 'k')
+            kit.dot(mut pic, x + 3, 21 - jump, 'k')
+        }
+    }
+    if g.word_left > 0 && g.phase != PAGE && g.look == 0 {
+        let up: i32 = kit.min(g.word_left / 4, 4)
+        let (words, c): (str, u8) = match g.word {
+            EXACT => ("EXACT!", 'G')
+            GOOD => ("GOOD", 'W')
+            SHORT => ("TOO LITTLE!", 'R')
+            TOO_MUCH => ("TOO MUCH", 'O')
+            FORGOTTEN => ("STILL OWED", 'P')
+            PAID => ("PAID BACK!", 'Y')
+            CROSSED => ("DEBT CLEARED!", 'Y')
+            _ => ("GONE!", 'R')
+        }
+        kit.text_edged_mid(mut pic, HANGS_X, 96 - up, words, c, 'k')
+    }
+    if g.phase == CLOSING {
+        // The shutter comes down.
+        let down: i32 = kit.min(g.now * kit.DOTS_HIGH / (CLOSES - 14), kit.DOTS_HIGH)
+        let y: i32 = 0
+        while y < down {
+            kit.fill(mut pic, 0, down - y - 12, kit.DOTS_WIDE, 9, kit.tone(kit.NIGHT, 4))
+            kit.fill(mut pic, 0, down - y - 12, kit.DOTS_WIDE, 2, kit.tone(kit.NIGHT, 6))
+            kit.fill(mut pic, 0, down - y - 3, kit.DOTS_WIDE, 3, kit.tone(kit.NIGHT, 2))
+            y += 12
+        }
+        kit.fill(mut pic, 0, down - 2, kit.DOTS_WIDE, 5, 'k')
+    }
+}
+
+/// The notebook opens, and one name after the other is there.
+fn page_opens(mut pic: [u8], g: Game) {
+    kit.dim(mut pic, 0, 0, kit.DOTS_WIDE, kit.DOTS_HIGH, if g.now < 12 { 1 } else { 2 })
+    let rise: i32 = kit.max(20 - g.now, 0)
+    open_book(mut pic, g, 192, 72 + rise * rise / 2, if g.now < 60 { 0 } else { (g.now - 20) / 40 }, -1)
+    if g.now > 24 { kit.text_edged_mid(mut pic, 192, 34, if g.page == 1 { "WHAT I OWE" } else { "THE NEXT PAGE" }, 'Y', 'k') }
+}
+
+/// Zubeida puts it on the counter and laughs.
+fn brings_back(mut pic: [u8], g: Game) {
+    let time: i32 = g.head.time.to_i32()
+    let x: i32 = kit.min(-40 + g.now * 3, 62)
+    // She stands at the counter, so the counter has to come once more over her.
+    bust(mut pic, pen(x, 118, 24, 1), ZUBEIDA, if g.now > 90 { LAUGHING } else { GLAD }, 1, time)
+    counter(mut pic, -1, hour(g.clock))
+    on_the_counter(mut pic, g, time)
+    sacks(mut pic, -1, hour(g.clock))
+    if g.now > 60 {
+        let slide: i32 = kit.min(g.now - 60, 20)
+        packet(mut pic, x + 20 + slide, 204, 20)
+        // It is what he gave her too much, to the gram.
+        kit.text_edged(mut pic, x + 62, 176, "+", 'Y', 'k')
+        kit.count_edged(mut pic, x + 75, 176, g.book[0].owed, -1, 'Y', 'k')
+    }
+    if g.now > 90 && g.head.calm == 0 {
+        for i in 0i32..16 {
+            let n: i32 = kit.hash(i * 9).to_i32()
+            let y: i32 = (g.now - 90) * (2 + (n & 1)) - (n >> 4) % 120
+            if y > 0 && y < 200 { kit.ball(mut pic, 10 + (n >> 3) % 360 + kit.sin(g.now * 4 + n) * 5 / 256, y, 2, if n & 1 == 0 { kit.GOLD } else { kit.RED }, 5) }
+        }
+    }
+}
+

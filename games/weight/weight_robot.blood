@@ -1,0 +1,58 @@
+// What a careful player would do.
+
+namespace weight
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { careful(g) }
+
+fn careful(g: Game) -> u32 {
+    if g.head.over == 1 || g.many == 0 { return 0 }
+    let was: u32 = g.head.held
+    // Reads the notebook and enjoys the moment, and goes on.
+    if (g.phase == PAGE && g.now > 300) || (g.phase == BACK && g.now > 250) { return if was == 0 { kit.FIRE } else { 0 } }
+    if g.phase != WEIGHING { return 0 }
+    let guest: Guest = g.guests[0]
+    let wanted: i32 = guest.grams + (if g.page > 0 { owed_now(g, guest) } else { 0 })
+    // Looks into the notebook now and then, as people do.
+    if wanted > guest.grams && looks_up(g, guest) { return kit.UP }
+    // The little weights go on while the spice is running: one press for each, with the hand off in between.
+    let little: i32 = (wanted - g.big) / LITTLE
+    let other: u32 = 0
+    if g.little != little && was & (kit.LEFT | kit.RIGHT) == 0 && g.now % 10 == 0 {
+        other = if g.little < little { kit.RIGHT } else { kit.LEFT }
+    }
+    if g.little != little && was & (kit.LEFT | kit.RIGHT) != 0 && g.now % 10 < 5 { other = was & (kit.LEFT | kit.RIGHT) }
+    other | pour_hand(g, wanted * GRAM - g.spice - g.falling - g.pod)
+}
+
+/// Whether to look up a pinch: at the start of an order, when there is no slip, and not every time.
+fn looks_up(g: Game, guest: Guest) -> bool {
+    g.slip == 0 && g.little == 0 && g.spice == 0 && g.falling == 0 && g.now < 34 && (g.came + g.served) % 3 == 0
+        && entry_of(g, guest.who) >= 0
+}
+
+/// The hand at the scoop, when so much is `missing` that is neither on the pan nor in the air.
+fn pour_hand(g: Game, missing: i32) -> u32 {
+    // Lets go when somebody is about to sneeze.
+    if g.sneeze > 24 && g.sneeze <= TICKLES + 2 { return 0 }
+    if g.flow == 0 && g.falling == 0 && missing < -g.plan.close * 2 / 3 { return kit.DOWN }
+    if g.pouring > 0 {
+        // One step more, or let go now: whichever comes nearer.
+        let now: i32 = still_comes(g, g.flow)
+        let next: i32 = TRICKLE + (g.pouring + 1) * g.plan.rush / 16
+        return if missing - now > (next + still_comes(g, next) - now) / 2 { kit.FIRE } else { 0 }
+    }
+    // Waits until all of it lies there, and then adds what is missing.
+    if g.flow > 0 || g.falling > 0 { return 0 }
+    if missing > g.plan.close * 2 / 3 { kit.FIRE } else { 0 }
+}
+
+/// What still leaves the scoop after the hand is up.
+fn still_comes(g: Game, flow: i32) -> i32 {
+    let all: i32 = 0
+    let now: i32 = kit.min(flow, g.plan.most)
+    while now > 0 {
+        now -= 1 + g.plan.most / 7
+        all += kit.max(now, 0)
+    }
+    all
+}

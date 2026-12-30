@@ -1,0 +1,496 @@
+// The people of the shop, from the waist up. The same faces are at the counter, in the notebook and in the story, and one
+// has to know them again: that is the game. So everybody has an outline of their own.
+//
+// Points are in hundredths of half a head, with the middle of the head at 0, 0, and everybody looks to the right. See
+// weight_pen.blood.
+
+namespace weight
+
+const KAKA: i32 = 10
+const TARA: i32 = 11
+
+// How somebody feels.
+const AT_EASE: i32 = 0
+const GLAD: i32 = 1
+const RESTLESS: i32 = 2
+const FURIOUS: i32 = 3
+const PENSIVE: i32 = 4
+const LAUGHING: i32 = 5
+const ASTONISHED: i32 = 6
+/// The eyes are on something below: the scale, the notebook.
+const LOOKING_DOWN: i32 = 7
+/// Head back and eyes shut: it tickles.
+const TICKLED: i32 = 8
+/// The eyes are on something high above.
+const LOOKING_UP: i32 = 9
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Folk {
+    skin: i32
+    /// The colour of the hair, and of the clothes and what is on them.
+    hair_hue: i32
+    hair: i32
+    top_hue: i32
+    top: i32
+    trim_hue: i32
+    trim: i32
+    is_old: bool
+    is_woman: bool
+}
+
+fn folk(who: i32) -> Folk {
+    let black: Folk = Folk { skin: 4, hair_hue: kit.NIGHT, hair: 1, top_hue: 0, top: 4, trim_hue: 0, trim: 4, is_old: false, is_woman: false }
+    let one: Folk = black
+    match who {
+        0 => { one.skin = 5; one.hair_hue = kit.STONE; one.hair = 5; one.top_hue = kit.VIOLET; one.top = 3; one.trim_hue = kit.VIOLET; one.trim = 5; one.is_old = true; one.is_woman = true }
+        1 => { one.skin = 4; one.top_hue = kit.LEAF; one.top = 4; one.trim_hue = kit.SAND; one.trim = 6 }
+        2 => { one.skin = 4; one.top_hue = kit.PINK; one.top = 3; one.trim_hue = kit.GOLD; one.trim = 5; one.is_woman = true }
+        3 => { one.skin = 3; one.top_hue = kit.SAND; one.top = 5; one.trim_hue = kit.WOOD; one.trim = 5 }
+        4 => { one.skin = 5; one.hair_hue = kit.STONE; one.hair = 6; one.top_hue = kit.SAND; one.top = 6; one.trim_hue = kit.LEAF; one.trim = 3; one.is_old = true; one.is_woman = true }
+        5 => { one.skin = 5; one.top_hue = kit.BLUE; one.top = 5; one.trim_hue = kit.RED; one.trim = 4 }
+        6 => { one.skin = 3; one.top_hue = kit.SEA; one.top = 4; one.trim_hue = kit.RED; one.trim = 4; one.is_woman = true }
+        7 => { one.skin = 4; one.top_hue = kit.SAND; one.top = 7; one.trim_hue = kit.BLUE; one.trim = 3; one.is_woman = true }
+        8 => { one.skin = 6; one.hair_hue = kit.STONE; one.hair = 5; one.top_hue = kit.STONE; one.top = 5; one.trim_hue = kit.RED; one.trim = 3; one.is_old = true }
+        9 => { one.skin = 5; one.top_hue = kit.RED; one.top = 5; one.trim_hue = kit.NIGHT; one.trim = 2; one.is_woman = true }
+        10 => { one.skin = 4; one.hair_hue = kit.STONE; one.hair = 6; one.top_hue = kit.SAND; one.top = 6; one.trim_hue = kit.SAND; one.trim = 5; one.is_old = true }
+        _ => { one.skin = 5; one.top_hue = kit.SEA; one.top = 5; one.trim_hue = kit.GOLD; one.trim = 5; one.is_woman = true }
+    }
+    one
+}
+
+/// Somebody from the waist up. `lift` lets the shoulders breathe, `time` lets the eyes blink, and `look` moves the eyes: -2
+/// is back, 2 ahead.
+fn bust(mut pic: [u8], p: Pen, who: i32, mood: i32, look: i32, time: i32) {
+    let k: Folk = folk(who)
+    let breath: i32 = kit.sin(time * 2) * 2 / 256
+    let body: Pen = Pen { x: p.x, y: p.y - p.long(breath), size: p.size, way: p.way, turn: 0, edge: 0 }
+    // The head tips a little with the mood, around the neck.
+    let nod: i32 = match mood {
+        TICKLED => -16
+        LAUGHING => -8 + kit.sin(time * 14) * 3 / 256
+        PENSIVE | LOOKING_DOWN => 8
+        LOOKING_UP => -13
+        FURIOUS => 5
+        RESTLESS => kit.sin(time * 5) * 3 / 256
+        _ => 0
+    }
+    let head: Pen = body.tilted(nod)
+    for pass in 0i32..2 {
+        let b: Pen = if pass == 0 { body.dark() } else { body }
+        let h: Pen = if pass == 0 { head.dark() } else { head }
+        behind(mut pic, h, who, k)
+        clothes(mut pic, b, who, k)
+        face(mut pic, h, who, k, mood)
+        on_top(mut pic, h, who, k)
+    }
+    features(mut pic, head, who, k, mood, look, time)
+}
+
+/// Only the head, for the pages of the notebook.
+fn head_only(mut pic: [u8], p: Pen, who: i32, mood: i32) {
+    let k: Folk = folk(who)
+    for pass in 0i32..2 {
+        let h: Pen = if pass == 0 { p.dark() } else { p }
+        if who != 0 && who != 7 && who != TARA { behind(mut pic, h, who, k) }
+        face(mut pic, h, who, k, mood)
+        on_top(mut pic, h, who, k)
+    }
+    features(mut pic, p, who, k, mood, 1, 100)
+}
+
+/// Hair and cloth that lie behind the neck.
+fn behind(mut pic: [u8], p: Pen, who: i32, k: Folk) {
+    let hair: u8 = kit.tone(k.hair_hue, k.hair)
+    match who {
+        0 => p.blob(mut pic, [-10, -108, -62, -84, -84, -20, -84, 60, -112, 140, -40, 170, 40, 150, 50, 90, 30, -70], kit.tone(k.trim_hue, k.trim - 1))
+        2 => {
+            p.oval(mut pic, -74, -34, 40, 40, k.hair_hue, k.hair)
+            for i in 0i32..6 { p.oval(mut pic, -46 - i * 9 + i * i, -72 + i * 14, 9, 9, kit.SAND, 6) }
+        }
+        4 => p.oval(mut pic, -76, 2, 26, 26, k.hair_hue, k.hair - 1)
+        6 => p.oval(mut pic, -70, 10, 30, 28, k.hair_hue, k.hair)
+        7 => {
+            p.limb(mut pic, -58, 30, -84, 112, 17, 13, k.hair_hue, k.hair + 1)
+            p.oval(mut pic, -86, 118, 14, 10, kit.RED, 4)
+            p.limb(mut pic, -86, 124, -90, 150, 10, 5, k.hair_hue, k.hair + 1)
+        }
+        9 => p.blob(mut pic, [-10, -98, -66, -78, -86, -20, -84, 40, -70, 78, -30, 84, 0, 60, 20, -60], hair)
+        11 => {
+            p.limb(mut pic, -56, 40, -86, 130, 18, 14, k.hair_hue, k.hair + 1)
+            p.limb(mut pic, -86, 130, -80, 200, 14, 8, k.hair_hue, k.hair + 1)
+        }
+        _ => {}
+    }
+}
+
+/// Neck, shoulders and clothes.
+fn clothes(mut pic: [u8], p: Pen, who: i32, k: Folk) {
+    let top: u8 = kit.tone(k.top_hue, k.top)
+    let s: i32 = if who == 7 { 14 } else { 0 }
+    p.blob(mut pic, [-40, 40, 14, 60, 24, 118, 34, 150, -20, 164, -60, 146, -42, 110], kit.tone(kit.SKIN, k.skin - 1))
+    p.blob(mut pic, [
+        -44, 118, -84 + s, 130, -120 + s, 158, -134 + s, 220, -140 + s, 420, 0, 440, 112 - s, 420,
+        108 - s, 230, 96 - s, 166, 66 - s, 134, 30, 122, -4, 150,
+    ], top)
+    if p.edge == 1 { return }
+    // The light comes from the left, whichever way somebody looks.
+    if p.way > 0 {
+        p.light(mut pic, [66, 130, 100, 160, 124, 250, 120, 440, 40, 440, 56, 260, 60, 190], k.top_hue, -1)
+        p.light(mut pic, [-84, 132, -118, 164, -126, 240, -104, 250, -96, 180, -70, 146], k.top_hue, 1)
+    } else {
+        p.light(mut pic, [-84, 126, -126, 156, -146, 250, -146, 440, -60, 440, -80, 280, -78, 190], k.top_hue, -1)
+        p.light(mut pic, [50, 134, 84, 152, 98, 210, 100, 290, 82, 240, 70, 180], k.top_hue, 1)
+    }
+    // Folds where the arm hangs down.
+    p.light(mut pic, [-84, 210, -78, 250, -74, 420, -84, 420, -90, 300], k.top_hue, -1)
+    p.light(mut pic, [66, 220, 72, 270, 72, 420, 64, 420, 60, 300], k.top_hue, -1)
+    // The shadow of the chin.
+    p.light(mut pic, [-40, 60, 20, 84, 40, 108, 0, 122, -36, 104], kit.SKIN, -1)
+    let trim: u8 = kit.tone(k.trim_hue, k.trim)
+    match who {
+        0 => {
+            // The end of the scarf over the chest.
+            p.blob(mut pic, [-90, 120, -20, 130, 40, 116, 70, 150, 40, 210, -10, 236, -80, 220, -116, 170], trim)
+            p.light(mut pic, [-60, 140, 0, 160, 50, 140, 40, 156, 0, 178, -64, 160], k.trim_hue, -1)
+            p.light(mut pic, [-90, 176, -20, 200, 30, 190, 0, 214, -70, 200], k.trim_hue, -1)
+            p.light(mut pic, [-84, 130, -40, 138, -70, 150, -100, 160], k.trim_hue, 1)
+        }
+        2 | 4 | 6 => {
+            // The end of the sari over the shoulder, with its border.
+            p.blob(mut pic, [-96, 132, -50, 118, -6, 170, 40, 260, 70, 420, -30, 420, -40, 300, -70, 210], if who == 2 { kit.tone(k.top_hue, k.top + 1) } else { top })
+            p.blob(mut pic, [-52, 116, -36, 124, 8, 178, 52, 262, 84, 420, 66, 420, 34, 266, -8, 186], trim)
+            p.light(mut pic, [-90, 150, -60, 150, -20, 240, -4, 420, -14, 420, -34, 260], k.top_hue, -1)
+            p.line(mut pic, -46, 121, 0, 178, 3, kit.tone(k.trim_hue, k.trim + 2))
+            p.line(mut pic, 0, 178, 42, 262, 3, kit.tone(k.trim_hue, k.trim + 2))
+            if who != 4 {
+                for i in 0i32..5 { p.spot(mut pic, -26 + i * 13, 124 + i * 3 - (i - 2) * (i - 2), 5, 5, kit.tone(kit.GOLD, 6)) }
+            }
+        }
+        7 => {
+            // Collar and school tie.
+            p.cut(mut pic, [-40, 112, -4, 150, -30, 160, -54, 128], kit.tone(kit.SAND, 6))
+            p.cut(mut pic, [28, 112, -4, 150, 24, 162, 40, 128], kit.tone(kit.SAND, 6))
+            p.cut(mut pic, [-12, 142, 6, 142, 4, 160, 12, 236, -4, 250, -18, 236, -8, 160], trim)
+            p.line(mut pic, -12, 190, 8, 182, 5, kit.tone(kit.GOLD, 5))
+            p.line(mut pic, -14, 220, 8, 212, 5, kit.tone(kit.GOLD, 5))
+            p.line(mut pic, -92, 140, -84, 420, 14, trim)
+        }
+        8 => {
+            // A white shirt under the jacket, and a bow tie.
+            p.cut(mut pic, [-36, 116, 26, 118, 10, 250, -14, 250], kit.tone(kit.SAND, 7))
+            p.cut(mut pic, [-44, 114, -14, 250, -40, 236, -66, 130], kit.tone(k.top_hue, k.top - 2))
+            p.cut(mut pic, [30, 116, 10, 250, 34, 236, 52, 130], kit.tone(k.top_hue, k.top - 2))
+            p.cut(mut pic, [-28, 126, -4, 138, 18, 128, 18, 154, -4, 144, -28, 154], trim)
+        }
+        9 => {
+            // A round neck, and the ribbon of an office card.
+            p.blob(mut pic, [-34, 112, 22, 114, 14, 142, -6, 150, -26, 140], kit.tone(kit.SKIN, k.skin))
+            p.line(mut pic, -40, 118, 0, 236, 5, trim)
+            p.line(mut pic, 28, 118, 0, 236, 5, trim)
+            p.cut(mut pic, [-16, 236, 16, 236, 16, 280, -16, 280], kit.tone(kit.SAND, 7))
+            p.cut(mut pic, [-10, 244, 4, 244, 4, 262, -10, 262], kit.tone(kit.BLUE, 4))
+        }
+        11 => {
+            // A scarf around the neck.
+            p.blob(mut pic, [-64, 112, -10, 142, 38, 112, 52, 136, 30, 168, -8, 180, -56, 160, -84, 134], trim)
+            p.light(mut pic, [-60, 132, -10, 158, 40, 132, 34, 152, -8, 170, -56, 150], k.trim_hue, -1)
+            p.blob(mut pic, [-78, 140, -52, 150, -46, 260, -56, 380, -84, 380, -80, 260], trim)
+            p.line(mut pic, -68, 170, -66, 372, 3, kit.tone(k.trim_hue, k.trim - 1))
+        }
+        _ => {
+            // A collar, a row of buttons and a pocket.
+            p.cut(mut pic, [-46, 108, -4, 152, -30, 170, -62, 128], kit.tone(k.top_hue, k.top + 1))
+            p.cut(mut pic, [30, 112, -4, 152, 20, 170, 44, 130], kit.tone(k.top_hue, k.top + 1))
+            p.line(mut pic, -4, 152, 0, 420, 3, kit.tone(k.top_hue, k.top - 2))
+            for i in 0i32..4 { p.spot(mut pic, 5, 180 + i * 46, 4, 4, kit.tone(k.top_hue, k.top - 3)) }
+            if who == 3 { p.cut(mut pic, [30, 216, 64, 212, 66, 256, 34, 260], kit.tone(k.top_hue, k.top - 1)) }
+        }
+    }
+}
+
+/// The skull, the ear and the face, without what moves in it.
+fn face(mut pic: [u8], p: Pen, who: i32, k: Folk, mood: i32) {
+    let skin: u8 = kit.tone(kit.SKIN, k.skin)
+    let hair: u8 = kit.tone(k.hair_hue, k.hair)
+    let is_bald: bool = who == KAKA || who == 8
+    p.blob(mut pic, [-4, -102, -46, -92, -76, -54, -78, -6, -60, 34, -30, 40, 20, 0, 50, -40, 40, -84], if is_bald { skin } else { hair })
+    if is_bald { p.blob(mut pic, [-52, -40, -74, -44, -80, -6, -66, 38, -46, 44, -40, 16, -44, -10], hair) }
+    p.oval(mut pic, -46, 10, 12, 18, kit.SKIN, k.skin)
+    // A woman's chin is finer, a man's jaw is broader.
+    let jaw: i32 = if k.is_woman { 0 } else { 7 }
+    let drop: i32 = if mood == LAUGHING || mood == ASTONISHED || mood == TICKLED { 6 } else { 0 }
+    p.blob(mut pic, [
+        -40, -54, 0, -74, 38, -62, 57, -34, 57, -8, 55, 6, 62, 28, 57, 52, 45 + jaw / 2, 80 + drop, 24, 95 + drop,
+        -4 - jaw, 88 + drop, -30 - jaw, 66, -46, 34, -50, -8,
+    ], skin)
+    if p.edge == 1 { return }
+    if p.way > 0 {
+        p.light(mut pic, [36, -70, 64, -40, 76, 20, 60, 70, 34, 106, 10, 104, 36, 76, 48, 46, 46, 14, 44, -30], kit.SKIN, -1)
+        p.light(mut pic, [-30, -52, 0, -66, 24, -56, 10, -40, -20, -34], kit.SKIN, 1)
+    } else {
+        p.light(mut pic, [-60, -50, -34, -44, -32, 10, -24, 48, 0, 80, 4, 108, -40, 90, -62, 40], kit.SKIN, -1)
+        p.light(mut pic, [0, -66, 30, -60, 48, -36, 48, -24, 26, -36, 4, -46], kit.SKIN, 1)
+    }
+    p.line(mut pic, -48, 2, -42, 16, 3, kit.tone(kit.SKIN, k.skin - 2))
+}
+
+/// Hair over the forehead, hats, hoods: what makes the outline.
+fn on_top(mut pic: [u8], p: Pen, who: i32, k: Folk) {
+    let hair: u8 = kit.tone(k.hair_hue, k.hair)
+    let shine: u8 = kit.tone(k.hair_hue, k.hair + 2)
+    let trim: u8 = kit.tone(k.trim_hue, k.trim)
+    match who {
+        0 => {
+            // A hood of soft cloth around the face.
+            p.blob(mut pic, [
+                -20, -112, 30, -104, 62, -70, 64, -42, 44, -62, 6, -70, -30, -50, -44, -10, -42, 40, -30, 84, 6, 112, -20, 140,
+                -70, 120, -88, 40, -86, -40, -64, -90,
+            ], trim)
+            p.light(mut pic, [-56, -80, -76, -30, -74, 60, -56, 110, -64, 60, -64, -20], k.trim_hue, 1)
+            p.light(mut pic, [-34, -56, -52, -10, -48, 50, -30, 96, -40, 50, -44, -4], k.trim_hue, -1)
+            p.line(mut pic, -28, -52, 6, -70, 3, kit.tone(k.trim_hue, k.trim + 2))
+            p.line(mut pic, 6, -70, 46, -61, 3, kit.tone(k.trim_hue, k.trim + 2))
+        }
+        1 => {
+            // A round white cap, and a beard.
+            p.blob(mut pic, [-66, -46, -60, -88, -20, -112, 24, -106, 48, -78, 50, -52, 10, -62, -30, -56], kit.tone(kit.SAND, 7))
+            p.light(mut pic, [10, -108, 46, -80, 52, -48, 26, -58, 20, -84], kit.SAND, -1)
+            if p.edge == 0 { for i in 0i32..6 { p.spot(mut pic, -50 + i * 18, -72 + kit.abs(i * 2 - 5) * 2, 3, 4, kit.tone(kit.SAND, 4)) } }
+            p.blob(mut pic, [-46, 14, -36, 30, -22, 54, 4, 52, 26, 50, 58, 48, 56, 76, 42, 108, 18, 116, -10, 104, -36, 74], hair)
+            p.blob(mut pic, [8, 58, 30, 56, 48, 56, 44, 72, 28, 77, 12, 72], kit.tone(kit.SKIN, k.skin - 1))
+        }
+        2 => {
+            p.blob(mut pic, [-70, -40, -40, -88, 4, -98, 42, -78, 56, -40, 30, -58, 6, -62, -24, -42, -44, 2, -58, 16], hair)
+            p.line(mut pic, -46, -60, -12, -84, 4, shine)
+        }
+        3 => {
+            // Curls at the side, and a straw hat.
+            p.blob(mut pic, [-70, -44, -44, -54, -34, -20, -44, 12, -62, 22, -76, -8], hair)
+            p.blob(mut pic, [-60, -62, -54, -112, -20, -126, 24, -122, 44, -104, 48, -60], kit.tone(k.trim_hue, k.trim + 1))
+            p.cut(mut pic, [-62, -76, 50, -74, 52, -56, -64, -58], kit.tone(kit.RED, 3))
+            p.blob(mut pic, [-104, -50, -60, -64, 0, -66, 60, -62, 92, -44, 40, -42, -20, -42, -70, -40], kit.tone(k.trim_hue, k.trim + 1))
+            p.light(mut pic, [10, -130, 60, -100, 60, -80, 26, -78], k.trim_hue, -1)
+            p.light(mut pic, [-80, -52, 0, -54, 90, -48, 60, -36, -60, -36], k.trim_hue, -1)
+        }
+        4 => {
+            // White hair with a parting, under the end of the sari.
+            p.blob(mut pic, [-66, -30, -44, -84, 0, -96, 40, -76, 56, -38, 26, -58, 4, -62, -24, -42, -42, 0], hair)
+            p.blob(mut pic, [-22, -112, 22, -104, 34, -86, -6, -92, -44, -66, -60, -10, -58, 60, -40, 116, -84, 130, -96, 40, -90, -40, -64, -92], kit.tone(k.top_hue, k.top))
+            p.light(mut pic, [-70, -70, -84, 0, -78, 100, -70, 40, -72, -20], k.top_hue, -1)
+            p.line(mut pic, 26, -88, -6, -92, 5, trim)
+            p.line(mut pic, -6, -92, -44, -66, 5, trim)
+            p.line(mut pic, -44, -66, -60, -10, 5, trim)
+            p.line(mut pic, -60, -10, -58, 60, 5, trim)
+        }
+        5 => {
+            // A turban in its folds, and a full beard.
+            p.blob(mut pic, [-78, -14, -92, -60, -66, -112, -14, -134, 34, -122, 62, -84, 60, -40, 42, -56, 8, -76, -20, -60, -46, -24], trim)
+            p.light(mut pic, [-6, -128, 40, -110, 58, -60, 40, -66, 8, -92], k.trim_hue, -1)
+            for i in 0i32..4 { p.line(mut pic, -78 + i * 8, -34 - i * 22, 12 + i * 12, -82 - i * 10, 3, kit.tone(k.trim_hue, k.trim - 1)) }
+            p.line(mut pic, -60, -90, -8, -118, 4, kit.tone(k.trim_hue, k.trim + 2))
+            p.blob(mut pic, [-48, 4, -36, 26, -22, 48, 4, 48, 28, 46, 58, 42, 62, 72, 50, 116, 20, 132, -14, 118, -40, 76], hair)
+            p.blob(mut pic, [10, 60, 30, 58, 46, 58, 40, 70, 28, 73, 14, 70], kit.tone(kit.SKIN, k.skin - 1))
+            p.light(mut pic, [-34, 40, -10, 66, -16, 100, -32, 76], k.hair_hue, 1)
+        }
+        6 => {
+            // Hair combed back, and the basket with the morning's fish.
+            p.blob(mut pic, [-70, -30, -42, -86, 4, -94, 42, -76, 56, -40, 28, -60, 4, -64, -26, -44, -46, 4], hair)
+            p.limb(mut pic, -50, -98, 40, -98, 9, 9, kit.RED, 4)
+            p.limb(mut pic, -36, -150, -8, -128, 12, 16, kit.NIGHT, 6)
+            p.cut(mut pic, [-46, -148, -66, -176, -40, -166, -30, -180, -28, -146], kit.tone(kit.NIGHT, 5))
+            p.limb(mut pic, 50, -146, 18, -128, 11, 15, kit.NIGHT, 5)
+            p.cut(mut pic, [56, -146, 74, -170, 52, -162, 40, -172, 42, -142], kit.tone(kit.NIGHT, 6))
+            p.blob(mut pic, [-92, -140, 0, -134, 88, -140, 70, -112, 40, -100, 0, -97, -46, -100, -76, -112], kit.tone(kit.WOOD, 5))
+            if p.edge == 0 {
+                for i in 0i32..8 { p.line(mut pic, -78 + i * 21, -136, -58 + i * 16, -104, 2, kit.tone(kit.WOOD, 3)) }
+                p.line(mut pic, -88, -136, 84, -136, 5, kit.tone(kit.WOOD, 6))
+                p.light(mut pic, [30, -140, 92, -142, 70, -110, 20, -96], kit.WOOD, -1)
+            }
+        }
+        7 => {
+            // A parting in the middle, and the second plait in front.
+            p.blob(mut pic, [-70, -30, -44, -84, 0, -98, 42, -78, 58, -36, 40, -44, 24, -66, 0, -46, -30, -34, -46, 6, -60, 14], hair)
+            p.line(mut pic, -40, -66, -8, -84, 4, shine)
+            p.line(mut pic, 24, -66, 10, -94, 2, kit.tone(kit.SKIN, k.skin - 1))
+            p.limb(mut pic, -46, 40, -50, 118, 15, 12, k.hair_hue, k.hair + 1)
+            if p.edge == 0 { for i in 0i32..5 { p.line(mut pic, -60, 52 + i * 15, -38, 46 + i * 15, 2, hair) } }
+            p.oval(mut pic, -50, 124, 16, 11, kit.RED, 4)
+            p.limb(mut pic, -50, 132, -46, 158, 11, 6, k.hair_hue, k.hair + 1)
+        }
+        8 => p.light(mut pic, [-34, -86, 0, -94, 10, -80, -24, -70], kit.SKIN, 1)
+        9 => {
+            // Short hair that falls into the forehead, and dark glasses on top.
+            p.blob(mut pic, [-78, 60, -86, -20, -60, -84, -6, -102, 40, -80, 60, -34, 44, -36, 10, -40, -18, -22, -36, 14, -40, 64], hair)
+            p.line(mut pic, -56, -52, -18, -82, 5, shine)
+            p.line(mut pic, -60, -10, -58, 44, 4, shine)
+            p.oval(mut pic, 8, -78, 17, 11, kit.NIGHT, 2)
+            p.oval(mut pic, 42, -68, 13, 10, kit.NIGHT, 2)
+            p.line(mut pic, 0, -82, 8, -84, 3, kit.tone(kit.SEA, 6))
+        }
+        10 => {
+            p.light(mut pic, if p.way > 0 { [-34, -84, 0, -92, 10, -78, -24, -68] } else { [6, -90, 34, -72, 30, -60, 4, -74] }, kit.SKIN, 1)
+            for i in 0i32..3 { p.line(mut pic, -50 + i * 6, -58 - i * 12, -20 + i * 14, -92 - i * 2, 2, hair) }
+        }
+        11 => {
+            p.blob(mut pic, [-70, -10, -66, -60, -34, -92, 6, -100, 42, -78, 58, -34, 40, -48, 20, -68, -6, -50, -34, -30, -46, 10, -56, 34], hair)
+            p.line(mut pic, -48, -56, -12, -84, 4, shine)
+        }
+        _ => {}
+    }
+}
+
+/// Eyes, brows, nose and mouth: what moves in a face, and what makes it old.
+fn features(mut pic: [u8], p: Pen, who: i32, k: Folk, mood: i32, look: i32, time: i32) {
+    let line: u8 = kit.tone(kit.SKIN, k.skin - 2)
+    let deep: u8 = kit.tone(kit.SKIN, k.skin - 3)
+    let brow: u8 = if k.is_old { kit.tone(k.hair_hue, k.hair) } else { kit.tone(k.hair_hue, k.hair) }
+    let is_shut: bool = mood == LAUGHING || mood == TICKLED || (time + who * 37) % 210 > 203
+    // Eyes. The far one is narrower.
+    let eye_v: i32 = 4
+    for side in 0i32..2 {
+        let u: i32 = if side == 0 { 6 } else { 42 }
+        let w: i32 = if side == 0 { 15 } else { 11 }
+        if is_shut {
+            let bow: i32 = if mood == LAUGHING { -7 } else { 5 }
+            p.line(mut pic, u - w, eye_v + 2, u, eye_v + 2 + bow, 4, 'k')
+            p.line(mut pic, u, eye_v + 2 + bow, u + w, eye_v + 2, 4, 'k')
+        } else {
+            let high: i32 = if mood == ASTONISHED { 11 } else { if mood == GLAD { 7 } else { 8 } }
+            let down: i32 = if mood == LOOKING_DOWN || mood == PENSIVE { 4 } else { if mood == LOOKING_UP { -2 } else { 0 } }
+            p.spot(mut pic, u, eye_v, w, high, kit.tone(kit.SAND, 7))
+            p.spot(mut pic, u + look * w / 5 + 1, eye_v + down, 7, high, kit.tone(kit.WOOD, 1))
+            p.spot(mut pic, u + look * w / 5 + 1, eye_v + down, 4, 5, 'k')
+            if p.size > 34 { p.spot(mut pic, u + look * w / 5 - 2, eye_v + down - 3, 2, 2, 'W') }
+            // The lid lies over the top of it, lower when somebody looks down.
+            let lid: i32 = eye_v - high + down
+            if down > 0 { p.spot(mut pic, u, eye_v - high + 2, w, 5, kit.tone(kit.SKIN, k.skin - 1)) }
+            p.line(mut pic, u - w - 1, lid + 5, u - 2, lid, 5, 'k')
+            p.line(mut pic, u - 2, lid, u + w + 1, lid + 5, 5, 'k')
+            if k.is_woman && !k.is_old { p.line(mut pic, if side == 0 { u - w - 1 } else { u + w }, lid + 5, if side == 0 { u - w - 8 } else { u + w + 4 }, lid + 1, 4, 'k') }
+        }
+        // The brows say most.
+        let near: i32 = if side == 0 { u + w } else { u - w }
+        let far: i32 = if side == 0 { u - w - 3 } else { u + w + 2 }
+        let (inner, outer): (i32, i32) = match mood {
+            FURIOUS => (10, -8)
+            RESTLESS => (5, -3)
+            PENSIVE => (-8, 5)
+            ASTONISHED | TICKLED => (-10, -8)
+            LOOKING_UP => (-6, -4)
+            GLAD | LAUGHING => (-3, -1)
+            _ => (0, 1)
+        }
+        let v: i32 = -18
+        let thick: i32 = if k.is_woman { 5 } else { 8 }
+        p.line(mut pic, near, v + inner, u, v - 5 + (inner + outer) / 2, thick, brow)
+        p.line(mut pic, u, v - 5 + (inner + outer) / 2, far, v + outer, thick - 2, brow)
+    }
+    if p.size > 34 && !is_shut {
+        // On a big face one sees the fold over the eye and the light in the cheek.
+        p.line(mut pic, -8, -9, 6, -13, 2, line)
+        p.line(mut pic, 6, -13, 20, -8, 2, line)
+        p.line(mut pic, -4, 14, 14, 15, 2, kit.tone(kit.SKIN, k.skin - 1))
+    }
+    // The nose, with its shadow on the side away from the light.
+    if p.way > 0 {
+        p.light(mut pic, [36, -4, 50, 18, 57, 32, 46, 42, 38, 30], kit.SKIN, -1)
+    } else {
+        p.light(mut pic, [26, -6, 30, 14, 30, 34, 20, 40, 22, 20], kit.SKIN, -1)
+        p.light(mut pic, [36, 0, 46, 20, 50, 32, 40, 30, 36, 14], kit.SKIN, 1)
+    }
+    p.line(mut pic, 24, 34, 34, 42, 4, line)
+    p.line(mut pic, 34, 42, 52, 38, 4, line)
+    if p.size > 34 { p.spot(mut pic, 34, 38, 3, 2, deep) }
+    // The mouth.
+    let lip: u8 = kit.tone(kit.RED, kit.max(k.skin - 2, 1))
+    match mood {
+        GLAD => {
+            p.blob(mut pic, [8, 58, 28, 63, 50, 57, 42, 71, 27, 76, 14, 69], kit.tone(kit.RED, 1))
+            p.line(mut pic, 13, 62, 45, 62, 5, kit.tone(kit.SAND, 7))
+            p.line(mut pic, 4, 55, 9, 60, 3, line)
+        }
+        LAUGHING | TICKLED => {
+            let more: i32 = if mood == TICKLED { -4 } else { 0 }
+            p.blob(mut pic, [6 - more, 54, 28, 59, 52 + more, 53, 47 + more, 76, 28, 88, 12 - more, 76], kit.tone(kit.RED, 1))
+            p.line(mut pic, 13, 60, 45, 60, 6, kit.tone(kit.SAND, 7))
+            p.spot(mut pic, 28, 80, 9, 5, kit.tone(kit.RED, 4))
+            p.line(mut pic, 0, 50, 6, 58, 3, line)
+        }
+        ASTONISHED => p.spot(mut pic, 30, 69, 9, 11, kit.tone(kit.RED, 1))
+        FURIOUS => {
+            p.line(mut pic, 10, 72, 28, 64, 5, lip)
+            p.line(mut pic, 28, 64, 47, 70, 5, lip)
+            p.line(mut pic, 18, 80, 38, 79, 3, line)
+        }
+        RESTLESS => {
+            p.line(mut pic, 12, 68, 30, 65, 4, lip)
+            p.line(mut pic, 30, 65, 46, 69, 4, lip)
+        }
+        PENSIVE => {
+            p.line(mut pic, 12, 68, 30, 66, 4, lip)
+            p.line(mut pic, 30, 66, 46, 67, 4, lip)
+        }
+        _ => {
+            p.line(mut pic, 9, 63, 28, 67, 4, lip)
+            p.line(mut pic, 28, 67, 48, 62, 4, lip)
+        }
+    }
+    if mood != LAUGHING && mood != TICKLED && mood != GLAD { p.line(mut pic, 20, 75, 37, 75, 4, kit.tone(kit.SKIN, k.skin + (if p.way > 0 { 0 } else { 1 }))) }
+    if k.is_old {
+        p.line(mut pic, 18, 42, 5, 54, 3, line)
+        p.line(mut pic, 5, 54, 3, 66, 3, line)
+        p.line(mut pic, -13, 0, -24, -6, 2, line)
+        p.line(mut pic, -13, 8, -25, 11, 2, line)
+        p.line(mut pic, -4, 18, 14, 20, 2, line)
+        if who == KAKA || who == 8 {
+            p.line(mut pic, -8, -40, 24, -44, 2, line)
+            p.line(mut pic, 0, -52, 30, -54, 2, line)
+        }
+    }
+    match who {
+        KAKA => {
+            p.limb(mut pic, 30, 51, 6, 59, 8, 5, k.hair_hue, k.hair)
+            p.limb(mut pic, 30, 51, 52, 57, 8, 4, k.hair_hue, k.hair)
+        }
+        3 => {
+            p.limb(mut pic, 30, 50, 4, 56, 6, 3, k.hair_hue, k.hair)
+            p.limb(mut pic, 30, 50, 54, 54, 6, 3, k.hair_hue, k.hair)
+        }
+        5 => {
+            p.limb(mut pic, 30, 50, 2, 52, 7, 4, k.hair_hue, k.hair + 1)
+            p.limb(mut pic, 30, 50, 56, 50, 7, 4, k.hair_hue, k.hair + 1)
+        }
+        8 => {
+            // A big moustache that turns up.
+            p.limb(mut pic, 30, 50, 2, 54, 8, 5, k.hair_hue, k.hair)
+            p.limb(mut pic, 2, 54, -6, 44, 5, 2, k.hair_hue, k.hair)
+            p.limb(mut pic, 30, 50, 56, 52, 8, 4, k.hair_hue, k.hair)
+            p.limb(mut pic, 56, 52, 62, 42, 4, 2, k.hair_hue, k.hair)
+        }
+        2 | 6 => {
+            p.spot(mut pic, 27, -22, 5, 5, kit.tone(kit.RED, 4))
+            p.oval(mut pic, -44, 34, 7, 8, kit.GOLD, 5)
+            p.spot(mut pic, 28, 36, 4, 4, kit.tone(kit.GOLD, 6))
+        }
+        4 => p.spot(mut pic, 27, -22, 3, 3, kit.tone(kit.LEAF, 3))
+        TARA => {
+            p.spot(mut pic, 27, -22, 3, 3, kit.tone(kit.RED, 4))
+            p.oval(mut pic, -44, 34, 5, 7, kit.GOLD, 5)
+        }
+        _ => {}
+    }
+    if who == KAKA || who == 0 || who == 8 {
+        // Spectacles.
+        let rim: u8 = if who == 8 { kit.tone(kit.GOLD, 4) } else { 'k' }
+        let ring_r: i32 = kit.max(p.long(20), 4)
+        for i in 0i32..(if p.size > 34 { 2 } else { 1 }) {
+            kit.ring(mut pic, p.px(6, 6), p.py(6, 6), ring_r + i, rim)
+            kit.ring(mut pic, p.px(43, 6), p.py(43, 6), ring_r * 4 / 5 + i, rim)
+        }
+        p.line(mut pic, 26, 4, 28, 4, 4, rim)
+        p.line(mut pic, -14, 4, -44, 0, 4, rim)
+        p.line(mut pic, -4, -2, 2, -8, 3, 'W')
+        p.line(mut pic, 36, -1, 40, -6, 3, 'W')
+    }
+}
