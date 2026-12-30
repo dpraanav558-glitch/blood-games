@@ -10,12 +10,14 @@ namespace ledges
         let top: i32 = PEAK - 34
         let low: i32 = kit.clamp((top - (g.cam_y >> 8)) * 256 / 1300, 0, 256)
         paint_valley(mut pic, if g.mode == VALLEY { 256 } else { low }, kit.sin((g.gx >> 8) * 4 / 3) / 24, now)
+        if g.mode == DOWN || g.mode == VALLEY { flower_way(mut pic, g.cam_y >> 8, now, g.mode == DOWN) }
     } else {
         let a: Light = light_of(g.old_hour)
         let b: Light = light_of(g.hour)
         paint_sky(mut pic, 0, 288, a, b, g.hour_part)
-        paint_far(g, mut pic, if g.hour_part < 128 { a } else { b })
+        paint_far(g, mut pic, if g.hour_part < 128 { a } else { b }, if g.hour_part < 128 { g.old_hour } else { g.hour })
         paint_wall(g, mut pic, now)
+        grain(mut pic, (g.cam_y >> 9) & 1023)
     }
     if g.mode == ON_TOP { paint_summit(g, mut pic, now) }
     paint_ledges(g, mut pic, now)
@@ -107,12 +109,7 @@ fn herd(g: Game, mut pic: [u8], y: i32, now: i32) {
 @overflow(wrap)
 fn paint_summit(g: Game, mut pic: [u8], now: i32) {
     let y: i32 = g.dots(PEAK * 256)
-    let hue: i32 = kit.VIOLET
-    kit.shape_of(mut pic, [58, y, 326, y, 338, y + 40, 330, y + 90, 356, y + 200, 28, y + 200, 50, y + 90, 46, y + 40], EDGE)
-    kit.shape_of(mut pic, [62, y + 2, 150, y + 2, 132, y + 44, 146, y + 92, 120, y + 200, 32, y + 200, 54, y + 90, 50, y + 40], tone(hue, 5))
-    kit.shape_of(mut pic, [150, y + 2, 226, y + 2, 236, y + 44, 222, y + 92, 240, y + 200, 120, y + 200, 146, y + 92, 132, y + 44], tone(hue, 4))
-    kit.shape_of(mut pic, [226, y + 2, 322, y + 2, 334, y + 40, 326, y + 90, 352, y + 200, 240, y + 200, 222, y + 92, 236, y + 44], tone(hue, 2))
-    for i in 0i32..4 { kit.fill(mut pic, 54 + i * 3, y + 26 + i * 22, 270 - i * 4, 1, tone(hue, 2 + (i & 1))) }
+    crag(mut pic, y, now)
     // Grass that lies down in the wind.
     let blow: i32 = 6 + kit.sin(now * 5) / 60
     kit.fill(mut pic, 56, y - 1, 272, 4, tone(kit.LEAF, 4))
@@ -121,8 +118,43 @@ fn paint_summit(g: Game, mut pic: [u8], now: i32) {
         let lean: i32 = blow + kit.sin(now * 5 + i * 13) / 80
         tri(mut pic, gx, y + 1, gx + 4, y + 1, gx + lean + 3, y - 6 - some(i, 6), tone(kit.LEAF, 3 + (i % 3)))
     }
-    // A cairn that somebody has built.
+    // A cairn that somebody has built, with a saffron rag on a stick.
+    pennant(mut pic, 282, y - 28, 30, now)
     for i in 0i32..4 { kit.shape_of(mut pic, [282 - 13 + i * 3, y + 1 - i * 7, 282 - 10 + i * 3, y - 8 - i * 7, 282 + 9 - i * 2, y - 9 - i * 7, 282 + 13 - i * 3, y + 1 - i * 7], if i & 1 == 0 { tone(kit.STONE, 5) } else { tone(kit.STONE, 3) }) }
+}
+
+/// The summit block: broken basalt in the cold light, with lichen, cracks and the last small flowers.
+@inline(never)
+@overflow(wrap)
+fn crag(mut pic: [u8], y: i32, now: i32) {
+    kit.shape_of(mut pic, [52, y, 332, y, 348, y + 34, 334, y + 70, 362, y + 132, 348, y + 200, 24, y + 200, 40, y + 128, 28, y + 84, 50, y + 46], EDGE)
+    kit.shape_of(mut pic, [55, y + 2, 329, y + 2, 345, y + 34, 331, y + 70, 358, y + 132, 345, y + 200, 27, y + 200, 43, y + 128, 31, y + 84, 53, y + 46], tone(kit.STONE, 4))
+    // Blocks, each with a lit face, a shaded face and a shelf on top.
+    for k in 0i32..5 {
+        let x: i32 = 58 + some(k * 3, 8)
+        let at: i32 = y + 4 + k * 38
+        let i: i32 = 0
+        while x < 316 {
+            let seed: i32 = k * 31 + i * 7 + 2
+            let wide: i32 = 24 + some(seed, 34)
+            let top: i32 = at + some(seed + 1, 17) - 6
+            let to: i32 = top + 40 + some(seed + 2, 16)
+            let cut: i32 = x + wide * 2 / 3
+            let v: i32 = 5 - (if k > 2 { 1 } else { 0 }) - (if x > 220 { 1 } else { 0 })
+            quad(mut pic, x + 3, top + 6, cut + 6, top + 6, cut + 4, to + 4, x + 6, to + 2, tone(kit.STONE, v - 2))
+            quad(mut pic, x, top, cut, top - 3, cut - 4, to, x + 3, to - 3, tone(kit.STONE, v))
+            quad(mut pic, cut, top - 3, x + wide, top + 4, x + wide - 3, to - 6, cut - 4, to, tone(kit.STONE, v - 1))
+            tri(mut pic, x, top, cut, top - 3, x + wide / 4, top + 11, tone(kit.STONE, v + 2))
+            kit.line(mut pic, cut - 6, top + 8, cut - 12 + some(seed + 3, 12), to - 8, tone(kit.NIGHT, 3))
+            if some(seed + 4, 3) == 0 { for j in 0i32..9 { kit.fill(mut pic, x + 4 + some(seed + j * 3, wide - 8), top + 5 + some(seed + j * 5, 16), 3, 2, tone(if j & 1 == 0 { kit.GOLD } else { kit.LEAF }, 5)) } }
+            if some(seed + 6, 4) == 0 {
+                for j in 0i32..3 { tri(mut pic, cut - 8 + j * 5, to - 2, cut - 4 + j * 5, to - 2, cut - 7 + j * 6 + kit.sin(now * 5 + seed) / 90, to - 12 - j % 2 * 4, tone(kit.LEAF, 5)) }
+                star(mut pic, cut - 2, to - 12, 4, kit.VIOLET)
+            }
+            x += wide + 2
+            i += 1
+        }
+    }
 }
 
 /// The cloud closes, and when it opens the view has turned around.
@@ -163,7 +195,7 @@ fn paint_kasturi(g: Game, mut pic: [u8], now: i32) {
         let px: i32 = if side == 0 { x } else { if x < 40 { x + 384 } else { x - 384 } }
         if side == 1 && x > 40 && x < 344 { continue }
         if g.umbrella > 0 && !stands && (g.umbrella > 120 || g.umbrella & 8 == 0) { umbrella(mut pic, px - g.face * 2, y - 44, kit.clamp(-g.vy / 90, -2, 4)) }
-        goat(mut pic, Put { x: px, y: y + squat, size: 256, way: g.face, tilt, mid: 18 }, her_coat(g.bell), legs, ear, blink, chew)
+        goat(mut pic, Put { x: px, y: y + squat, size: 288, way: g.face, tilt, mid: 18 }, her_coat(g.bell), legs, ear, blink, chew)
         if g.berries > 0 && (g.berries > 120 || g.berries & 8 == 0) {
             for i in 0i32..3 {
                 let a: i32 = now * 4 + i * 85
@@ -172,6 +204,15 @@ fn paint_kasturi(g: Game, mut pic: [u8], now: i32) {
             }
         }
         if g.ready == 1 { for i in 0i32..4 { kit.fill(mut pic, px - 24 + some(now / 4 + i * 7, 48), y - some(now / 4 + i * 5, 50), 3, 3, 'Y') } }
+    }
+    // Scraps of paper jump up where she lands.
+    if g.landed < 7 && !stands {
+        for i in 0i32..6 {
+            let way: i32 = if i & 1 == 0 { -1 } else { 1 }
+            let px: i32 = x + way * (14 + g.landed * (2 + i / 2) + i * 2)
+            let py: i32 = y - 2 - g.landed * (3 - i / 2) + g.landed * g.landed / 3
+            tri(mut pic, px - 3, py, px + 3, py - 2, px, py + 3, if i < 3 { 'W' } else { tone(kit.SAND, 6) })
+        }
     }
     if g.mode == CARRIED { puffs(mut pic, x, y + 4, 26, now) }
 }
@@ -214,7 +255,11 @@ fn paint_cloud(g: Game, mut pic: [u8], now: i32) {
     let deep: u8 = tone(kit.NIGHT, if is_dark { 5 } else { 7 })
     let mid: u8 = if is_dark { tone(kit.NIGHT, 6) } else { tone(kit.STONE, 7) }
     let high: u8 = if is_dark { tone(kit.NIGHT, 7) } else { 'W' }
-    for row in 0i32..(if true_y > 276 { 1 } else { 3 }) {
+    if true_y > 276 {
+        wisps(mut pic, now, high, mid, g.head.calm == 1)
+        return
+    }
+    for row in 0i32..3 {
         let c: u8 = [deep, mid, high][row.to_u64()]
         let line: i32 = y + 2 + row * 11
         let drift: i32 = if g.head.calm == 1 { 0 } else { now * (row + 1) / 9 * (if row == 1 { -1 } else { 1 }) }
@@ -227,6 +272,28 @@ fn paint_cloud(g: Game, mut pic: [u8], now: i32) {
             if row > 0 && py - r < 288 { tri(mut pic, x + 2, py - r / 2, x + r * 4 / 5, py + r / 3, x - r / 4, py + r / 3, if row == 1 { deep } else { mid }) }
         }
         kit.fill(mut pic, 0, line + 26, 384, 288 - line - 26, c)
+    }
+}
+
+/// The first breath of the cloud: thin torn tissue that curls up from below.
+@inline(never)
+@overflow(wrap)
+fn wisps(mut pic: [u8], now: i32, high: u8, mid: u8, is_calm: bool) {
+    let t: i32 = if is_calm { 0 } else { now }
+    for i in 0i32..7 {
+        let x: i32 = kit.around(i * 67 + t * (1 + (i & 1)) / 5, 470) - 40
+        let y: i32 = 277 + some(i * 5, 9) + kit.sin(t + i * 50) / 90
+        let long: i32 = 6 + some(i * 7, 5)
+        for row in -9i32..10 {
+            let half: i32 = kit.root(81 - row * row) * long / 2
+            veil(mut pic, y + row, x - half, x + half, 6, mid)
+            veil(mut pic, y + row + 2, x - half * 2 / 3 + 6, x + half / 2 + 6, 7, high)
+        }
+        // A curl with a fold in it.
+        kit.disc(mut pic, x + 8, y + 3, 7, mid)
+        kit.disc(mut pic, x + 6, y + 1, 6, high)
+        kit.disc(mut pic, x - 4, y + 5, 5, high)
+        tri(mut pic, x + 7, y - 4, x + 12, y + 3, x + 3, y + 4, mid)
     }
 }
 
