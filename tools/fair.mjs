@@ -197,7 +197,9 @@ export function runFaults(type, runs, extra = 0) {
   const soon = runs.filter((one) => one.over && one.seconds < 10).length;
   if (soon) faults.push(`${soon} of ${runs.length} lose in the first 10 seconds, and nobody should.`);
   const best = quantile(lengths, 0.9);
-  if (best < 2 * typical) {
+  // Who still plays at the end of the check would have gone on, so then nobody knows how far the best tenth would come.
+  const isKnown = runs.filter((one) => !one.over).length < 0.1 * runs.length;
+  if (isKnown && best < 2 * typical) {
     faults.push(`The best tenth play for ${time(best)}, and should for at least ${time(2 * typical)}, twice as long as the typical player: it gets hard too fast after the middle of a run.`);
   }
 

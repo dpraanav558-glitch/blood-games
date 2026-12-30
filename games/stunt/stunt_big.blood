@@ -1,0 +1,107 @@
+// Paints the big faces and other shapes out of a few points, in any size, tilted, and looking to either side.
+
+namespace stunt
+
+/// Where a shape lies in the picture: its middle, its size in percent, how far it is tilted, which way it looks, and how
+/// many shades darker it is.
+@derive(Copy, Default)
+@repr(C)
+pub struct Place {
+    x: i32
+    y: i32
+    size: i32
+    tilt: i32
+    way: i32
+    dark: i32
+}
+
+fn at_place(x: i32, y: i32, size: i32, tilt: i32, way: i32) -> Place { Place { x, y, size, tilt, way, dark: 0 } }
+
+/// A point of a shape as a place in the picture, in 1/16 of a dot.
+@overflow(wrap) @inline(never) fn laid(p: Place, px: i32, py: i32) -> (i32, i32) {
+    let co: i32 = kit.cos(p.tilt)
+    let si: i32 = kit.sin(p.tilt)
+    let u: i32 = px * p.size
+    let v: i32 = py * p.size
+    (p.x * 16 + (u * co - v * si) / 1600 * p.way, p.y * 16 + (u * si + v * co) / 1600)
+}
+
+/// A place on the soft way from the second of four numbers to the third, after `t` of 8.
+@overflow(wrap) @inline(never) fn soft_way(a: i32, b: i32, c: i32, d: i32, t: i32) -> i32 {
+    // The curve that goes through all of its points.
+    let one: i32 = (c - a) * 64 * t
+    let two: i32 = (2 * a - 5 * b + 4 * c - d) * 8 * t * t
+    let three: i32 = (3 * b - a - 3 * c + d) * t * t * t
+    b + (one + two + three) / 1024
+}
+
+/// Paints all shapes of a list that belong to `groups`.
+@overflow(wrap) @inline(never) fn big(mut pic: [u8], list: [i16], groups: u32, p: Place) {
+    let from: [i16; 288] = [999; 288]
+    let to: [i16; 288] = [-999; 288]
+    let at: u64 = 0
+    while at + 4 <= list.len() {
+        let group: u32 = list[at + 1].to_u32()
+        let how: i32 = list[at + 2].to_i32()
+        let many: u64 = list[at + 3].to_u64()
+        let c: u8 = kit.shaded(list[at].to_u8(), if list[at] >= 128 { -p.dark } else { 0 })
+        let first: u64 = at + 4
+        at = first + many * 2
+        if group != 0 && groups & (1 << (group - 1)) == 0 { continue }
+        let is_line: bool = how > 0
+        let r: i32 = (how * p.size + 500) / 1000
+        let top: i32 = 287
+        let low: i32 = 0
+        let old: (i32, i32) = (0, 0)
+        let has_old: bool = false
+        for i in 0..(if is_line { many - 1 } else { many }) {
+            // The four points around this piece. A line stays at its ends, and a shape goes around.
+            let around: [i32; 8] = [0; 8]
+            for k in 0u64..4 {
+                let n: u64 = i + k
+                let one: u64 = if is_line { if n < 1 { 0 } else { if n > many { many - 1 } else { n - 1 } } } else { (n + many - 1) % many }
+                let q: (i32, i32) = laid(p, list[first + one * 2].to_i32(), list[first + one * 2 + 1].to_i32())
+                around[k * 2] = q.0
+                around[k * 2 + 1] = q.1
+            }
+            let steps: i32 = if how < 0 { 1 } else { if is_line { 4 } else { 8 } }
+            for t in 0..steps + 1 {
+                let x: i32 = if how < 0 { if t == 0 { around[2] } else { around[4] } } else { soft_way(around[0], around[2], around[4], around[6], t * 8 / steps) }
+                let y: i32 = if how < 0 { if t == 0 { around[3] } else { around[5] } } else { soft_way(around[1], around[3], around[5], around[7], t * 8 / steps) }
+                if has_old {
+                    if is_line {
+                        rod(mut pic, old.0 >> 4, old.1 >> 4, x >> 4, y >> 4, r, r, c)
+                    } else {
+                        // Every row that this side goes through gets wider.
+                        let a: i32 = old.1 >> 4
+                        let b: i32 = y >> 4
+                        let rows: i32 = kit.max(kit.abs(b - a), 1)
+                        for row in 0..rows + 1 {
+                            let to_y: i32 = a + (b - a) * row / rows
+                            if to_y >= 0 && to_y < 288 {
+                                let col: i16 = kit.clamp((old.0 + (x - old.0) * row / rows) >> 4, -900, 900).to_i16()
+                                let line: u64 = to_y.to_u64()
+                                if col < from[line] { from[line] = col }
+                                if col > to[line] { to[line] = col }
+                                top = kit.min(top, to_y)
+                                low = kit.max(low, to_y)
+                            }
+                        }
+                    }
+                }
+                old = (x, y)
+                has_old = true
+            }
+        }
+        if is_line { continue }
+        for row in top..low + 1 {
+            let i: u64 = row.to_u64()
+            row_of(mut pic, row, from[i].to_i32(), to[i].to_i32(), c)
+            from[i] = 999
+            to[i] = -999
+        }
+    }
+}
+
+/// The eyes are shut for a moment, now and then.
+fn blinks(t: i32) -> u32 { if t % 170 > 162 { SHUT } else { EYES } }
