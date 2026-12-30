@@ -1,0 +1,113 @@
+// The last ride of the night: the one who drove the last bus wants to go home, and nobody ever drives him.
+//
+// The clock has stopped, and the meter is off. Nothing can be lost here. Whoever holds the wheel softly lets the man
+// behind him fall asleep, and that is all there is to do. For every 45 metres that he sleeps there is a pearl.
+
+namespace taxi
+
+// How far the last ride is: no such thing, the way to the depot through the fog, or on the way with him.
+const NOT_YET: i32 = 0
+const TO_DEPOT: i32 = 1
+const RIDING: i32 = 2
+/// He has gone in.
+const DONE: i32 = 3
+
+const LAST_TOP: i32 = 1560
+/// Metres of the ride, and from one pearl to the next.
+const LAST_LONG: i32 = 860
+const PEARL: i32 = 45 * M
+const PEARLS: i32 = 18
+/// His head sinks, he sleeps, and he does not sleep deeper than this.
+const DROWSY: i32 = 150
+const SLEEPS: i32 = 320
+const DEEP: i32 = 460
+
+/// The empty road in the fog, with a few holes and dogs that one can see in time.
+fn make_last(mut g: Game) {
+    g.last = TO_DEPOT
+    g.doze = 0
+    g.pearls = 0
+    g.passed = 0
+    let z: i32 = 250 * M
+    g.waits[0] = Wait { z, who: DRIVER, need: NOTHING, long: LAST_LONG }
+    let to: i32 = z + LAST_LONG * M
+    let at: i32 = z + 90 * M
+    let side: i32 = 1
+    while at < to - 200 * M {
+        let long: i32 = g.head.between(120, 180) * M
+        add_bend(mut g, Bend { z: at, long, curve: side * g.head.between(50, 95) })
+        side = if side > 0 && g.head.chance(1, 2) { -1 } else { 1 }
+        at += long + 40 * M
+    }
+    let i: i32 = 0
+    at = z + 100 * M
+    while at < to - 60 * M {
+        let lane: i32 = if g.head.chance(1, 2) { -LANE } else { 0 }
+        add_thing(mut g, if i % 3 == 1 { DOG } else { HOLE }, at, lane + g.head.between(-30, 30), 0)
+        at += g.head.between(85, 120) * M
+        i += 1
+    }
+}
+
+/// He walks to the car and gets in. Then Salim switches the meter off.
+fn at_depot(mut g: Game) {
+    halt(mut g)
+    if g.t == 84 {
+        g.lift_v = 14
+        g.head.say(kit.KNOCK, 50)
+        g.has_rider = 1
+        g.said = 0
+    }
+    if g.t == FLAG_DOWN { g.head.say(kit.THUD, 50) }
+    if g.t > FLAG_DOWN + 70 {
+        let one: Wait = g.rider
+        one.z = g.z
+        set_out(mut g, one)
+        g.last = RIDING
+        start(mut g, DRIVE)
+    }
+}
+
+/// When the hand turns the flag of the meter, in steps after the car has stopped.
+const FLAG_DOWN: i32 = 250
+
+fn ride_last(mut g: Game, before: i32) {
+    // A soft hand at the wheel lets him sleep.
+    let hard: i32 = kit.max(kit.abs(g.vx) - 120, 0)
+    if hard == 0 && g.is_braking == 0 {
+        g.doze = kit.min(g.doze + 1, DEEP)
+    } else {
+        g.doze = kit.max(g.doze - 1 - hard / 22, 0)
+    }
+    if before / PEARL != g.z / PEARL && g.passed < PEARLS {
+        g.passed += 1
+        if g.doze >= DROWSY {
+            g.pearls += 1
+            win(mut g, if g.doze >= SLEEPS { 200 } else { 100 })
+            // The notes climb like the string of lamps along the bay.
+            g.head.say(kit.NOTE, 60 + [0i32, 2, 4, 7, 9][(g.pearls % 5).to_u64()] + 12 * (g.pearls / 5 % 2))
+        }
+    }
+}
+
+/// He wakes up and goes in, and Salim waits until there is light in his window.
+fn at_home(mut g: Game) {
+    halt(mut g)
+    if g.t == 1 {
+        g.head.mark += 1
+        g.head.level = kit.min(g.fare + 1, 9999).to_u32()
+    }
+    if g.t == 70 { g.has_rider = 0 }
+    if g.t == LIGHT_ON {
+        g.head.say(kit.FANFARE, 64)
+        win(mut g, 500 + (if g.doze >= SLEEPS { 1000 } else { 0 }))
+        tell(mut g, PERFECT, 90)
+        // The meter goes on again.
+        g.gift = 14
+        g.clock = kit.max(g.clock, 12 * 60) + g.gift * 60
+        g.last = DONE
+    }
+    if g.t > LIGHT_ON + 90 { next_fare(mut g) }
+}
+
+const LIGHT_ON: i32 = 210

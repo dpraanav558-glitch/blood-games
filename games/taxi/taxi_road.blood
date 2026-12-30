@@ -1,0 +1,243 @@
+// The road of a fare: how it bends, what stands on it, and where people wait.
+//
+// Places along the road are in 1/256 of a metre, and begin with 0 at every fare. Places across it are in 1/256 of a lane.
+
+namespace taxi
+
+/// A piece of the road that bends.
+@derive(Copy, Default)
+@repr(C)
+struct Bend {
+    z: i32
+    long: i32
+    curve: i32
+}
+
+fn no_bend() -> Bend { Bend.default() }
+
+/// How sharp the road bends at a place. Below 0 it goes to the left.
+fn Game.curve(g: Game, z: i32) -> i32 {
+    for b in g.bends {
+        let at: i32 = z - b.z
+        if at >= 0 && at < b.long {
+            // It begins and ends softly.
+            let soft: i32 = kit.min(kit.min(at, b.long - at) * 4 / (b.long / 256), 256)
+            return b.curve * soft / 256
+        }
+    }
+    0
+}
+
+/// Something that stands on the road or next to it.
+@derive(Copy, Default)
+@repr(C)
+struct Thing {
+    kind: i32
+    z: i32
+    x: i32
+    long: i32
+    /// Counts the steps of things that change.
+    t: i32
+    /// 1 when the car has met it already.
+    done: i32
+}
+
+fn no_thing() -> Thing { Thing.default() }
+
+// Kinds of things. Those that a fare can have carry the numbers of taxi_plan.blood, and these are always possible.
+const HOLE: i32 = 20
+/// A street dog, asleep on the warm road.
+const DOG: i32 = 21
+/// A stall at the kerb.
+const CART: i32 = 22
+/// A balloon full of small lamps that somebody let go.
+const BALLOON: i32 = 23
+
+/// The first passenger waits here, and the second one so much further on.
+const FIRST: i32 = 130 * M
+const NEXT_WAIT: i32 = 150 * M
+/// The two barriers of the police are so far from each other.
+const ZIGZAG: i32 = 48 * M
+
+/// Everything for the next fare. The car stands at place 0.
+fn make_fare(mut g: Game) {
+    let p: Plan = plan(g.fare)
+    g.plan = p
+    g.things = [no_thing(); 40]
+    g.bends = [no_bend(); 20]
+    g.waits = [nobody(); 2]
+    g.rider = nobody()
+    g.home = 0
+    g.stall = 0
+    g.smile = FULL
+    g.hurry = 0
+    g.is_woken = 0
+    g.said = 0
+    if is_last(g.fare) {
+        make_last(mut g)
+        return
+    }
+    let longest: i32 = 0
+    // The one with the first story stands in front or behind.
+    let lead: i32 = if p.choice > 1 && g.head.chance(1, 2) { 1 } else { 0 }
+    for i in 0i32..p.choice {
+        let who: i32 = if i == lead && g.fare < LAST { g.fare - 1 } else { next_guest(mut g) }
+        // The one who stands further away wants to go further too.
+        let long: i32 = p.long * (4 + i) / 4 + g.head.below(80)
+        g.waits[i.to_u64()] = Wait { z: FIRST + i * NEXT_WAIT, who, need: need_of(who), long }
+        longest = kit.max(longest, i * NEXT_WAIT / M + long)
+    }
+    furnish(mut g, FIRST + 80 * M, FIRST + (longest + 60) * M)
+}
+
+/// Everybody has a turn before somebody comes again.
+fn next_guest(mut g: Game) -> i32 {
+    g.deck = (g.deck + 4) % GUESTS
+    // Those with a story are kept for their own fare.
+    if g.fare < LAST && (g.deck == g.fare - 1 || g.deck == g.fare) { g.deck = (g.deck + 2) % GUESTS }
+    if g.fare < 5 && g.deck == GRANDPA { g.deck = CLERK }
+    g.deck
+}
+
+/// Somebody has got in, so now it is known where the way ends.
+fn set_out(mut g: Game, one: Wait) {
+    g.rider = one
+    g.waits = [nobody(); 2]
+    g.smile = FULL
+    g.home = one.z + one.long * M
+    g.stall = if one.need == BY_THE_STALL { one.z + one.long * 9 / 20 * M } else { 0 }
+    // Half as much again as somebody needs who meets nothing.
+    g.hurry = if one.need == QUICKLY { clean_time(g.plan, one.long) * 60 * way(g.fare, 1, 14, 150, 124) / 100 } else { 0 }
+    // It ends on a straight road with nothing behind the last door. All that is too far away to be seen yet.
+    for b in mut g.bends { if b.z + b.long > g.home - 20 * M { b = no_bend() } }
+    for t in mut g.things { if t.z > g.home + 20 * M { t.kind = 0 } }
+    clear_near(mut g, g.home)
+    if g.stall > 0 { clear_near(mut g, g.stall) }
+    g.slow = if g.stall > 0 { 110 } else { 0 }
+    for t in g.things { g.slow += slow_of(t.kind) }
+}
+
+/// So many steps a thing costs even somebody who does everything right. They come back at the door.
+fn slow_of(kind: i32) -> i32 {
+    match kind {
+        BREAKERS => 70
+        POLICE => 110
+        LIGHTS => 80
+        PARADE => 110
+        TIDE => 40
+        _ => 0
+    }
+}
+
+/// Bends, and everything that stands on the road between two places.
+fn furnish(mut g: Game, from: i32, to: i32) {
+    let p: Plan = g.plan
+    // The bends begin where nobody sees them yet.
+    let z: i32 = 236 * M
+    let side: i32 = 1
+    while z < to {
+        let long: i32 = g.head.between(100, 160) * M
+        // The bay lies on the right, so the road goes more to the right than to the left.
+        let curve: i32 = if side > 0 { p.bend * g.head.between(60, 100) / 100 } else { -p.bend * g.head.between(35, 70) / 100 }
+        add_bend(mut g, Bend { z, long, curve })
+        side = if side > 0 && g.head.chance(3, 5) { -1 } else { 1 }
+        z += long + g.head.between(10, 60) * M
+    }
+
+    // One of the things of this fare at every place, in turn.
+    let kinds: [i32; 8] = [0; 8]
+    let count: i32 = 0
+    for what in HOLES..FOG + 1 {
+        let is_place: bool = what != BLINKERS && what != COACHES && what != RAIN && what != FOG
+        if p.has(what) && is_place && count < 8 {
+            kinds[count.to_u64()] = what
+            count += 1
+        }
+    }
+    // In the later fares there is always a hole somewhere.
+    if g.fare > 1 && count < 3 && !p.has(HOLES) {
+        kinds[count.to_u64()] = HOLES
+        count += 1
+    }
+    let first: i32 = if count > 0 { g.head.below(count) } else { 0 }
+    let newest: i32 = if g.fare < 15 { NEWS[g.fare.to_u64()] } else { 0 }
+    let has_parade: bool = false
+    let i: i32 = 0
+    let at: i32 = from + g.head.below(30) * M
+    while at < to && count > 0 {
+        let kind: i32 = kinds[((first + i) % count).to_u64()]
+        // What is new comes first of all, and by itself.
+        if i < 2 && (newest == HOLES || newest == BREAKERS || (newest >= TIDE && newest <= LIGHTS)) { kind = newest }
+        if kind == PARADE && has_parade { kind = HOLES }
+        if kind == PARADE { has_parade = true }
+        let lane: i32 = if g.head.chance(1, 2) { -LANE } else { 0 }
+        match kind {
+            HOLES => {
+                let is_dog: bool = g.fare > 3 && g.head.chance(1, 3)
+                add_thing(mut g, if is_dog { DOG } else { HOLE }, at, lane + g.head.between(-40, 40), 0)
+            }
+            WORKS => add_thing(mut g, WORKS, at, lane, g.head.between(26, 44) * M)
+            TIDE => add_thing(mut g, TIDE, at, 0, 26 * M)
+            PARADE => add_thing(mut g, PARADE, at, 0, 16 * M)
+            POLICE => add_thing(mut g, POLICE, at, lane, ZIGZAG)
+            _ => add_thing(mut g, kind, at, 0, 0)
+        }
+        at += (p.every + g.head.below(p.every / 4)) * M
+        i += 1
+    }
+    for _ in 0..p.kerb * (to - from) / (500 * M) + 1 {
+        add_thing(mut g, CART, from + g.head.below((to - from) / M) * M, -KERB - 40, 0)
+    }
+    add_thing(mut g, BALLOON, from + (to - from) / 100 * g.head.between(25, 60), 0, 0)
+    for w in g.waits { if w.z > 0 { clear_near(mut g, w.z) } }
+}
+
+fn add_bend(mut g: Game, one: Bend) {
+    for b in mut g.bends {
+        if b.long == 0 {
+            b = one
+            return
+        }
+    }
+}
+
+fn add_thing(mut g: Game, kind: i32, z: i32, x: i32, long: i32) {
+    // Two things need room between them.
+    for t in g.things {
+        if t.kind != 0 && kind == CART && t.z + t.long > z - 26 * M && t.z < z + 26 * M { return }
+    }
+    for t in mut g.things {
+        if t.kind == 0 {
+            t = Thing { kind, z, x, long, t: 0, done: 0 }
+            return
+        }
+    }
+}
+
+/// Nothing stands in the way of somebody who wants to stop.
+fn clear_near(mut g: Game, z: i32) {
+    for t in mut g.things {
+        if t.kind != 0 && t.kind != BALLOON && t.z > z - 60 * M - t.long && t.z < z + 26 * M { t.kind = 0 }
+    }
+}
+
+/// The strips at the kerb where one can stop now: two for those who wait, then the stall, then the door. 0 for none.
+fn Game.strip(g: Game, i: i32) -> i32 {
+    match i {
+        0 | 1 => g.waits[i.to_u64()].z
+        2 => g.stall
+        _ => g.home
+    }
+}
+
+const STRIPS: i32 = 4
+
+/// The next strip in front of the car, or 0.
+fn Game.next_strip(g: Game) -> i32 {
+    let near: i32 = 0
+    for i in 0i32..STRIPS {
+        let z: i32 = g.strip(i)
+        if z > 0 && z + STRIP > g.z && (near == 0 || z < near) { near = z }
+    }
+    near
+}

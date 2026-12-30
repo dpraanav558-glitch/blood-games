@@ -1,0 +1,264 @@
+// What is far away: the sky in hard stripes like a printed poster, the moon, the towers at the end of the bay, and the
+// string of lamps along the water that people call the necklace.
+
+namespace taxi
+
+/// How high the stripes of the sky are, from top to bottom.
+const STRIPES: [i32; 12] = [20, 17, 14, 12, 10, 9, 8, 6, 5, 4, 4, 3]
+
+/// The sky of an hour: twelve stripes.
+fn sky_of(hour: i32) -> [u8; 12] {
+    let b = kit.BLUE
+    let v = kit.VIOLET
+    let n = kit.NIGHT
+    let p = kit.PINK
+    match hour {
+        0 => [kit.tone(b, 0), kit.tone(v, 0), kit.tone(v, 1), kit.tone(v, 2), kit.tone(v, 2), kit.tone(v, 3), kit.tone(p, 2), kit.tone(p, 3), kit.tone(kit.RED, 4), kit.tone(kit.RED, 5), kit.tone(kit.GOLD, 4), kit.tone(kit.GOLD, 5)]
+        1 => [kit.tone(n, 0), kit.tone(b, 0), kit.tone(b, 0), kit.tone(b, 1), kit.tone(b, 1), kit.tone(b, 2), kit.tone(b, 2), kit.tone(b, 3), kit.tone(kit.SEA, 3), kit.tone(kit.SEA, 4), kit.tone(kit.SEA, 5), kit.tone(kit.SEA, 6)]
+        2 => [kit.tone(n, 0), kit.tone(n, 1), kit.tone(n, 1), kit.tone(n, 2), kit.tone(kit.SEA, 1), kit.tone(n, 3), kit.tone(kit.SEA, 2), kit.tone(kit.SEA, 3), kit.tone(kit.LEAF, 4), kit.tone(kit.LEAF, 5), kit.tone(kit.LEAF, 6), kit.tone(kit.GOLD, 6)]
+        3 => [kit.tone(n, 1), kit.tone(n, 2), kit.tone(n, 2), kit.tone(n, 3), kit.tone(n, 3), kit.tone(n, 4), kit.tone(n, 4), kit.tone(kit.STONE, 4), kit.tone(kit.STONE, 5), kit.tone(kit.STONE, 5), kit.tone(kit.STONE, 6), kit.tone(kit.STONE, 6)]
+        _ => [kit.tone(b, 2), kit.tone(b, 3), kit.tone(v, 4), kit.tone(v, 5), kit.tone(p, 4), kit.tone(p, 5), kit.tone(p, 6), kit.tone(kit.RED, 7), kit.tone(kit.SKIN, 7), kit.tone(kit.GOLD, 6), kit.tone(kit.GOLD, 7), kit.tone(kit.GOLD, 7)]
+    }
+}
+
+/// The water of an hour, from the horizon to the wall.
+fn sea_of(hour: i32) -> [u8; 6] {
+    let b = kit.BLUE
+    let n = kit.NIGHT
+    let v = kit.VIOLET
+    match hour {
+        0 => [kit.tone(kit.PINK, 2), kit.tone(v, 2), kit.tone(v, 1), kit.tone(b, 1), kit.tone(v, 0), kit.tone(b, 0)]
+        1 => [kit.tone(kit.SEA, 2), kit.tone(b, 2), kit.tone(b, 1), kit.tone(b, 1), kit.tone(b, 0), kit.tone(n, 0)]
+        2 => [kit.tone(kit.SEA, 3), kit.tone(kit.SEA, 2), kit.tone(kit.SEA, 1), kit.tone(n, 2), kit.tone(kit.SEA, 1), kit.tone(kit.SEA, 0)]
+        3 => [kit.tone(kit.STONE, 5), kit.tone(n, 5), kit.tone(n, 4), kit.tone(n, 3), kit.tone(n, 3), kit.tone(n, 2)]
+        _ => [kit.tone(kit.PINK, 6), kit.tone(kit.PINK, 5), kit.tone(v, 5), kit.tone(b, 4), kit.tone(b, 3), kit.tone(b, 3)]
+    }
+}
+
+/// Everything behind the road.
+fn paint_far(g: Game, mut pic: [u8], road: Way_ahead, time: i32) {
+    // How far to the side the far things are, because the car has turned.
+    let turn: i32 = kit.clamp(g.turn / 75, -110, 110)
+    let hour: i32 = g.hour
+    paint_sky(mut pic, g.old_hour, hour, g.hour_part)
+    let is_new: bool = g.hour_part > 128
+    let shown: i32 = if is_new { hour } else { g.old_hour }
+    if shown == 1 || shown == 0 { paint_stars(mut pic, turn, if shown == 1 { 60 } else { 24 }, time) }
+    if shown == 2 { paint_clouds(mut pic, turn, time, g.head.calm == 1) }
+    paint_sea(mut pic, shown, time)
+    if shown != 2 { paint_moon(mut pic, 300 - turn, shown, time) }
+    paint_shore(mut pic, turn, shown, time)
+    if shown == 4 { paint_gulls(mut pic, turn, time) }
+}
+
+fn paint_sky(mut pic: [u8], old: i32, hour: i32, much: i32) {
+    let now: [u8; 12] = sky_of(hour)
+    let before: [u8; 12] = sky_of(old)
+    let y: i32 = 0
+    for i in 0i32..12 {
+        // The new hour comes down like a blind.
+        let c: u8 = if i * 21 < much { now[i.to_u64()] } else { before[i.to_u64()] }
+        let high: i32 = STRIPES[i.to_u64()]
+        box(mut pic, 0, y, 384, high, c)
+        if i > 0 {
+            // One row of dots between two stripes.
+            let above: u8 = if (i - 1) * 21 < much { now[(i - 1).to_u64()] } else { before[(i - 1).to_u64()] }
+            for k in 0i32..192 { pic[(y * 384 + k * 2 + (i & 1)).to_u64()] = above }
+        }
+        y += high
+    }
+}
+
+fn paint_stars(mut pic: [u8], turn: i32, many: i32, time: i32) {
+    for i in 0..many {
+        let place: i32 = kit.hash(i * 7 + 3).to_i32()
+        let x: i32 = kit.around(place % 520 - turn, 520) - 60
+        let y: i32 = 2 + place / 520 % 74
+        let is_bright: bool = (time / 12 + i * 5) % 37 > 2
+        let c: u8 = if i % 5 == 0 { kit.tone(kit.GOLD, 7) } else { kit.tone(kit.BLUE, if is_bright { 7 } else { 4 }) }
+        kit.dot(mut pic, x, y, c)
+        if i % 9 == 0 {
+            // A few of them shine like a cross.
+            for k in 0i32..4 { kit.dot(mut pic, x + [1i32, -1, 0, 0][k.to_u64()], y + [0i32, 0, 1, -1][k.to_u64()], kit.tone(kit.BLUE, 4)) }
+        }
+    }
+}
+
+/// Rain clouds in flat stripes, with the light of the city on their bellies. Far out there is a storm.
+fn paint_clouds(mut pic: [u8], turn: i32, time: i32, is_calm: bool) {
+    let flash: i32 = time % 420
+    if !is_calm && (flash < 5 || (flash > 9 && flash < 13)) {
+        let x: i32 = 310 - turn + time / 420 % 3 * 30
+        kit.disc(mut pic, x, 100, 30, kit.tone(kit.SEA, 4))
+        let at: i32 = x
+        for k in 0i32..6 {
+            let to: i32 = at + (kit.hash(k + time / 420).to_i32() % 15) - 7
+            kit.line(mut pic, at, 70 + k * 7, to, 77 + k * 7, 'W')
+            at = to
+        }
+    }
+    for i in 0i32..10 {
+        let place: i32 = kit.hash(i * 3 + 40).to_i32()
+        let near: i32 = 1 + i / 4
+        let x: i32 = kit.around(place + time * near / 24 - turn, 560) - 130
+        let y: i32 = 78 - i * 7 + place % 9
+        let long: i32 = 70 + place % 50 + near * 20
+        let thick: i32 = 5 + near * 3
+        let body: u8 = kit.tone(kit.NIGHT, 3 - near)
+        // Three humps on a flat belly.
+        for k in 0i32..3 { kit.disc(mut pic, x + long * (k * 2 + 2) / 8, y, thick + (k & 1) * 4, body) }
+        box(mut pic, x, y, long, thick, body)
+        box(mut pic, x + 6, y + thick, long - 16, 2, kit.tone(kit.SEA, 3))
+        box(mut pic, x + 14, y - 1, long / 3, 1, kit.tone(kit.NIGHT, 5 - near))
+    }
+}
+
+/// The moon goes down over the sea, cut by stripes as on a poster, and lays its way over the water.
+fn paint_moon(mut pic: [u8], x: i32, hour: i32, time: i32) {
+    let r: i32 = match hour {
+        0 => 32
+        1 => 15
+        3 => 20
+        _ => 22
+    }
+    let y: i32 = match hour {
+        0 => 80
+        1 => 66
+        3 => 78
+        _ => 88
+    }
+    let c: [u8; 4] = match hour {
+        0 => [kit.tone(kit.GOLD, 7), kit.tone(kit.GOLD, 6), kit.tone(kit.SKIN, 7), kit.tone(kit.RED, 6)]
+        1 => ['W', kit.tone(kit.SAND, 7), kit.tone(kit.SAND, 7), kit.tone(kit.SEA, 7)]
+        3 => [kit.tone(kit.STONE, 5), kit.tone(kit.STONE, 6), kit.tone(kit.STONE, 6), kit.tone(kit.STONE, 6)]
+        _ => [kit.tone(kit.SAND, 7), kit.tone(kit.PINK, 7), kit.tone(kit.SKIN, 7), kit.tone(kit.GOLD, 7)]
+    }
+    for dy in -r..r + 1 {
+        let row: i32 = y + dy
+        let from_top: i32 = (dy + r) * 32 / r
+        // The dark stripes get wider towards the bottom.
+        let is_cut: bool = hour == 0 && ((from_top > 37 && from_top < 40) || (from_top > 45 && from_top < 49) || (from_top > 53 && from_top < 58))
+        if row < HORIZON && !is_cut {
+            let half: i32 = kit.root(r * r + r / 2 - dy * dy)
+            box(mut pic, x - half, row, half * 2 + 1, 1, c[kit.clamp(from_top / 16, 0, 3).to_u64()])
+        }
+    }
+    if hour < 2 {
+        // Its seas.
+        let spot: u8 = if hour == 0 { kit.tone(kit.GOLD, 6) } else { kit.tone(kit.SAND, 6) }
+        kit.disc(mut pic, x - r / 3, y - r / 2, r / 5, spot)
+        kit.disc(mut pic, x + r / 3, y - r / 3, r / 7, spot)
+        kit.disc(mut pic, x - r / 9, y - r / 9, r / 8, spot)
+    }
+    let row: i32 = HORIZON + 2
+    for i in 0i32..17 {
+        let half: i32 = kit.max(r - i * r / 26 + (kit.hash(i * 31 + time / 14) % 9).to_i32() - 4, 3)
+        let aside: i32 = (kit.hash(i * 17 + time / 22) % 9).to_i32() - 4
+        box(mut pic, x - half + aside, row, half * 2, 1 + i / 4, c[(i / 5).to_u64()])
+        row += 3 + i * 2 / 3
+    }
+}
+
+/// The water: flat stripes, and crests that move.
+fn paint_sea(mut pic: [u8], hour: i32, time: i32) {
+    let c: [u8; 6] = sea_of(hour)
+    let y: i32 = HORIZON
+    for i in 0i32..6 {
+        let high: i32 = 7 + i * 9
+        box(mut pic, 0, y, 384, high, c[i.to_u64()])
+        y += high
+    }
+    let light: u8 = kit.shaded(c[1], 1)
+    let row: i32 = HORIZON + 4
+    let n: i32 = 0
+    while row < 250 {
+        let long: i32 = 8 + (row - HORIZON) / 5
+        let drift: i32 = time * (n % 3 + 2) / 24 * (if n & 1 == 0 { 1 } else { -1 })
+        for k in 0i32..4 {
+            let x: i32 = kit.around(kit.hash(n * 5 + k).to_i32() + drift, 270) + 130
+            box(mut pic, x, row, long, 1, light)
+            box(mut pic, x + long / 3, row + 1, long, 1, c[0])
+        }
+        row += 5 + n
+        n += 1
+    }
+}
+
+/// The far end of the bay: towers with lit windows, and the necklace that mirrors itself in the water.
+fn paint_shore(mut pic: [u8], turn: i32, hour: i32, time: i32) {
+    let is_day: bool = hour == 4
+    let back: u8 = match hour {
+        0 => kit.tone(kit.PINK, 1)
+        1 => kit.tone(kit.BLUE, 1)
+        2 => kit.tone(kit.SEA, 1)
+        3 => kit.tone(kit.NIGHT, 5)
+        _ => kit.tone(kit.PINK, 4)
+    }
+    let front: u8 = match hour {
+        0 => kit.tone(kit.VIOLET, 0)
+        1 => kit.tone(kit.NIGHT, 0)
+        2 => kit.tone(kit.NIGHT, 0)
+        3 => kit.tone(kit.NIGHT, 4)
+        _ => kit.tone(kit.VIOLET, 3)
+    }
+    for row in 0i32..2 {
+        for i in 0i32..34 {
+            let place: i32 = kit.hash(i * 3 + row * 200 + 900).to_i32()
+            let x: i32 = i * 12 - turn - 110 + row * 5
+            // The highest ones stand in the middle, and at the tip the land is low.
+            let most: i32 = 40 - kit.abs(i - 21) * 2
+            let high: i32 = if i > 31 { 3 } else { 6 + place % kit.max(most, 5) + (if row == 0 { 7 } else { 0 }) }
+            let wide: i32 = 9 + place / 64 % 6
+            let c: u8 = if row == 0 { back } else { front }
+            box(mut pic, x, HORIZON - high, wide, high + 2, c)
+            // Steps, a tank, a mast with a red lamp.
+            if place % 3 == 0 { box(mut pic, x + 2, HORIZON - high - 3, wide - 4, 3, c) }
+            if place % 7 == 0 && high > 14 {
+                box(mut pic, x + wide / 2, HORIZON - high - 11, 1, 11, c)
+                if row == 1 && !is_day && (time / 30 + i) & 1 == 0 { kit.dot(mut pic, x + wide / 2, HORIZON - high - 12, 'R') }
+            }
+            if row == 1 && !is_day && hour != 3 {
+                for k in 0i32..high / 2 {
+                    let n: i32 = kit.hash(place + k * 5).to_i32()
+                    if n % 5 < 2 { kit.dot(mut pic, x + 1 + n / 8 % (wide - 2), HORIZON - 2 - k * 2, if n % 5 == 0 { kit.tone(kit.GOLD, 6) } else { kit.tone(kit.GOLD, 4) }) }
+                }
+            }
+        }
+    }
+    let tip: i32 = 34 * 12 - turn - 110
+    box(mut pic, 0, HORIZON + 1, tip, 2, front)
+    if is_day { return }
+    // The lamps along the shore, and their light on the water.
+    for i in 0i32..46 {
+        let x: i32 = tip - 6 - i * 8
+        let y: i32 = HORIZON + 2 + kit.sin(kit.min(i, 32) * 4) / 80
+        let is_white: bool = i % 9 == 4
+        for k in 0i32..6 {
+            let long: i32 = 1 + (kit.hash(i * 13 + k + time / 16) % 3).to_i32()
+            box(mut pic, x + (kit.hash(i + k * 7 + time / 20) % 3).to_i32() - 1, y + 4 + k * 3, long, 1, if k < 3 { kit.tone(kit.GOLD, 5) } else { kit.tone(kit.GOLD, 3) })
+        }
+        box(mut pic, x - 1, y - 1, 3, 3, if hour == 3 { kit.tone(kit.STONE, 7) } else { kit.tone(kit.GOLD, 4) })
+        box(mut pic, x, y - 1, 1, 2, if is_white { 'W' } else { kit.tone(kit.GOLD, 7) })
+    }
+    // Two fishing boats with a lamp.
+    for k in 0i32..2 {
+        let x: i32 = kit.around(330 + k * 47 - turn - time / (40 + k * 30), 460) - 40
+        let y: i32 = HORIZON + 9 + k * 7 + kit.sin(time * 2 + k * 90) / 200
+        if x > tip {
+            box(mut pic, x, y, 9 + k * 4, 2, kit.tone(kit.NIGHT, 0))
+            box(mut pic, x + 1, y + 2, 7 + k * 4, 1, kit.tone(kit.NIGHT, 0))
+            box(mut pic, x + 3, y - 7 - k * 2, 1, 7 + k * 2, kit.tone(kit.NIGHT, 0))
+            box(mut pic, x + 5, y - 2, 2, 2, kit.tone(kit.GOLD, 6))
+        }
+    }
+}
+
+fn paint_gulls(mut pic: [u8], turn: i32, time: i32) {
+    for i in 0i32..7 {
+        let x: i32 = kit.around(i * 53 - turn + time / 3, 460) - 40
+        let y: i32 = 62 + i * 29 % 30 + kit.sin(time + i * 40) / 60
+        let flap: i32 = if (time / 9 + i) & 1 == 0 { -2 } else { 1 }
+        kit.line(mut pic, x - 5, y + flap, x, y, kit.tone(kit.VIOLET, 1))
+        kit.line(mut pic, x, y, x + 5, y + flap, kit.tone(kit.VIOLET, 1))
+    }
+}

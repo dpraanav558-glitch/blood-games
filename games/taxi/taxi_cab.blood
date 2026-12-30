@@ -1,0 +1,177 @@
+// Salim's taxi from behind: black below and yellow above, with a carrier on the roof, chrome, and a doll with a loose
+// head on the shelf behind the back seat.
+
+namespace taxi
+
+/// The car in the picture. `u` goes to the right from its middle and `up` from the road, both in dots.
+@derive(Copy, Default)
+struct Cab {
+    x: i32
+    y: i32
+    /// How far its roof leans to the side, and how far its nose has turned, in dots.
+    lean: i32
+    yaw: i32
+    /// The engine shakes everything above the wheels.
+    shake: i32
+}
+
+@inline(never)
+fn Cab.x(b: Cab, u: i32, up: i32) -> i32 { b.x + u + b.lean * up / 60 }
+
+@inline(never)
+fn Cab.y(b: Cab, up: i32) -> i32 { b.y - up - (if up > 12 { b.shake } else { 0 }) }
+
+/// A shape with up to 8 corners, each with its `u` and `up`.
+@inline(never)
+fn Cab.shape(b: Cab, mut pic: [u8], at: [i32], c: u8) {
+    let all: [i32; 24] = [0; 24]
+    for i in 0..at.len() / 2 {
+        all[i * 2] = b.x(at[i * 2], at[i * 2 + 1])
+        all[i * 2 + 1] = b.y(at[i * 2 + 1])
+    }
+    kit.shape_of(mut pic, all[0..at.len()], c)
+}
+
+@inline(never)
+fn Cab.box(b: Cab, mut pic: [u8], u: i32, up: i32, w: i32, h: i32, c: u8) { box(mut pic, b.x(u, up), b.y(up + h), w, h, c) }
+
+fn paint_cab(g: Game, mut pic: [u8], s: Spot, time: i32) {
+    let x: i32 = s.at(g.across())
+    let shake: i32 = if g.v > 200 && time / 4 & 1 == 0 && g.head.calm == 0 { 1 } else { 0 }
+    let bend: i32 = g.curve(g.z)
+    let b: Cab = Cab {
+        x, y: s.y - g.lift / 8, shake
+        // The body leans to the outside, and the nose goes to the inside.
+        lean: kit.clamp(-g.vx / 44 - bend / 50, -5, 5)
+        yaw: kit.clamp(g.vx / 13 + bend / 14 - g.across() / 60, -17, 17)
+    }
+    // Its shadow, and red light on the road behind it.
+    kit.shadow(mut pic, x, s.y + 1, 46, 5)
+    box(mut pic, x - 39, s.y - 1, 78, 3, 'k')
+    if g.hour != 4 {
+        let glow: u8 = if g.is_braking == 1 { kit.tone(kit.RED, 4) } else { kit.tone(kit.RED, 2) }
+        for k in 0i32..4 {
+            box(mut pic, x - 40 + k * 2, s.y + 3 + k * 2, 16 - k * 3, 1, glow)
+            box(mut pic, x + 25 + k, s.y + 3 + k * 2, 16 - k * 3, 1, glow)
+        }
+    }
+    let is_free: bool = g.has_rider == 0
+    paint_taxi_back(mut pic, b, g.is_braking == 1, is_free, g.hour != 4)
+    // Salim sits on the right, and whoever has got in on the left. Between them the doll nods.
+    paint_back_seat(g, mut pic, b)
+    if g.mode == DRIVE && g.next_strip() > 0 && g.next_strip() - g.z < 60 * M && g.across() < 0 && time / 8 & 1 == 0 { b.box(mut pic, -43, 18, 6, 7, 'O') }
+}
+
+/// The whole car but for the people in it.
+fn paint_taxi_back(mut pic: [u8], b: Cab, is_braking: bool, is_free: bool, is_night: bool) {
+    let black: u8 = kit.tone(kit.NIGHT, 1)
+    let deep: u8 = 'k'
+    let gleam: u8 = kit.tone(kit.NIGHT, 4)
+    let shine: u8 = kit.tone(kit.NIGHT, 6)
+    let yellow: u8 = kit.tone(kit.GOLD, 5)
+    let gold: u8 = kit.tone(kit.GOLD, 4)
+    let sun: u8 = kit.tone(kit.GOLD, 7)
+    // The flank that one sees when the car turns.
+    if b.yaw != 0 {
+        let side: i32 = kit.sign(b.yaw)
+        let far: i32 = b.yaw
+        let e: i32 = side * 38
+        b.shape(mut pic, [e, 0, e, 14, e + far, 18, e + far, 7], deep)
+        b.shape(mut pic, [e, 8, e, 37, e + far, 38, e + far, 13], kit.tone(kit.NIGHT, 2))
+        b.shape(mut pic, [e, 33, e, 37, e + far, 38, e + far, 35], gleam)
+        b.shape(mut pic, [side * 30, 38, side * 25, 58, side * 25 + far * 3 / 4, 57, side * 32 + far, 38], gold)
+        b.shape(mut pic, [side * 31 + far / 6, 40, side * 27 + far / 6, 54, side * 26 + far * 2 / 3, 54, side * 32 + far * 4 / 5, 40], kit.tone(kit.NIGHT, 3))
+        if kit.abs(far) > 6 { box(mut pic, b.x(e + far * 3 / 4, 12), b.y(17), 3, 12, deep) }
+    }
+    // Tyres, the dark under the car, and the exhaust.
+    for side in 0i32..2 {
+        let u: i32 = if side == 0 { -36 } else { 23 }
+        b.box(mut pic, u, 0, 14, 14, deep)
+        b.box(mut pic, u + 2, 1, 2, 9, kit.tone(kit.NIGHT, 2))
+        b.box(mut pic, u + 7, 1, 1, 9, kit.tone(kit.NIGHT, 2))
+    }
+    b.box(mut pic, -24, 5, 48, 9, deep)
+    b.box(mut pic, 14, 4, 5, 4, kit.tone(kit.STONE, 3))
+    b.box(mut pic, 15, 5, 3, 2, deep)
+    // The body: an edge, the back, its shine from the upper left, and the boot.
+    b.shape(mut pic, [-41, 9, -42, 30, -39, 38, -32, 42, 32, 42, 39, 38, 42, 30, 41, 9], deep)
+    b.shape(mut pic, [-40, 10, -41, 30, -38, 37, 38, 37, 41, 30, 40, 10], black)
+    b.shape(mut pic, [-38, 37, -31, 41, 31, 41, 38, 37], kit.tone(kit.NIGHT, 3))
+    b.shape(mut pic, [-35, 38, -30, 41, 4, 41, 2, 38], gleam)
+    b.box(mut pic, -37, 36, 72, 1, shine)
+    b.box(mut pic, -40, 14, 1, 17, gleam)
+    b.box(mut pic, -28, 33, 34, 1, gleam)
+    // The lid of the boot with its handle.
+    b.box(mut pic, -27, 15, 1, 20, deep)
+    b.box(mut pic, 27, 15, 1, 20, deep)
+    b.box(mut pic, -6, 31, 12, 2, kit.tone(kit.STONE, 6))
+    // The yellow top: pillars, glass and roof.
+    b.shape(mut pic, [-33, 40, -28, 60, -22, 64, 22, 64, 28, 60, 33, 40], deep)
+    b.shape(mut pic, [-32, 41, -27, 59, -21, 63, 21, 63, 27, 59, 32, 41], yellow)
+    b.shape(mut pic, [32, 41, 27, 59, 24, 59, 28, 41], gold)
+    b.shape(mut pic, [-24, 60, -20, 63, 10, 63, 12, 60], sun)
+    b.shape(mut pic, [-28, 42, -24, 57, 24, 57, 28, 42], deep)
+    b.shape(mut pic, [-27, 43, -23, 56, 23, 56, 27, 43], if is_night { kit.tone(kit.BLUE, 1) } else { kit.tone(kit.BLUE, 3) })
+    b.box(mut pic, -30, 41, 60, 1, kit.tone(kit.STONE, 6))
+    // Lamps in frames of chrome.
+    for side in 0i32..2 {
+        let u: i32 = if side == 0 { -40 } else { 30 }
+        b.box(mut pic, u, 17, 10, 17, kit.tone(kit.STONE, 6))
+        b.box(mut pic, u + 1, 18, 8, 15, kit.tone(kit.RED, 1))
+        b.box(mut pic, u + 2, 19, 6, 9, if is_braking { 'R' } else { kit.tone(kit.RED, 4) })
+        b.box(mut pic, u + 3, 24, 3, 3, if is_braking { kit.tone(kit.RED, 7) } else { kit.tone(kit.RED, 6) })
+        b.box(mut pic, u + 2, 29, 6, 3, kit.tone(kit.GOLD, 4))
+        if is_braking { kit.glow(mut pic, b.x(u + 5, 23), b.y(23), 11) }
+    }
+    // Taxis have yellow plates.
+    b.box(mut pic, -19, 15, 38, 14, deep)
+    b.box(mut pic, -18, 16, 36, 12, kit.tone(kit.GOLD, 6))
+    kit.tiny(mut pic, b.x(-15, 20), b.y(27), "MH01", 'k')
+    // The bumper with its two horns.
+    b.box(mut pic, -44, 7, 88, 7, deep)
+    b.box(mut pic, -43, 8, 86, 5, kit.tone(kit.STONE, 5))
+    b.box(mut pic, -43, 11, 86, 2, kit.tone(kit.STONE, 7))
+    b.box(mut pic, -43, 8, 86, 1, kit.tone(kit.STONE, 3))
+    for side in 0i32..2 {
+        b.box(mut pic, side * 40 - 23, 6, 6, 10, deep)
+        b.box(mut pic, side * 40 - 22, 7, 4, 8, kit.tone(kit.STONE, 6))
+        b.box(mut pic, side * 40 - 22, 7, 1, 8, 'W')
+    }
+    // The carrier on the roof, and the sign, which is lit when the car is free.
+    b.box(mut pic, -24, 66, 48, 1, kit.tone(kit.STONE, 5))
+    b.box(mut pic, -26, 69, 52, 2, kit.tone(kit.STONE, 6))
+    for k in 0i32..5 { b.box(mut pic, -24 + k * 12, 63, 1, 7, kit.tone(kit.STONE, 4)) }
+    b.box(mut pic, -19, 71, 38, 14, deep)
+    b.box(mut pic, -18, 72, 36, 12, if is_free { kit.tone(kit.GOLD, 7) } else { kit.tone(kit.SAND, 2) })
+    kit.tiny(mut pic, b.x(-15, 76), b.y(83), "TAXI", if is_free { kit.tone(kit.RED, 3) } else { 'k' })
+    if is_free && is_night { kit.glow(mut pic, b.x(0, 78), b.y(78), 24) }
+}
+
+/// Two heads, and the doll: she has the light of the street behind her.
+fn paint_back_seat(g: Game, mut pic: [u8], b: Cab) {
+    paint_head(mut pic, b, 12, look_of(SALIM))
+    if g.has_rider == 1 { paint_head(mut pic, b, -14, look_of(g.rider.who)) }
+    let nod: i32 = g.doll / 45
+    // A wide skirt, a body and a head that goes its own way.
+    b.shape(mut pic, [-5, 43, -3, 48, 2, 48, 4, 43], kit.tone(kit.RED, 4))
+    b.box(mut pic, -5, 43, 9, 1, kit.tone(kit.GOLD, 6))
+    b.box(mut pic, -2 + nod / 2, 48, 3, 2, kit.tone(kit.LEAF, 4))
+    b.box(mut pic, -3 + nod, 50, 5, 4, kit.tone(kit.SKIN, 6))
+    b.box(mut pic, -3 + nod, 53, 5, 2, 'k')
+    // A streak of light on the glass.
+    b.shape(mut pic, [19, 44, 15, 55, 17, 55, 21, 44], kit.tone(kit.BLUE, 4))
+}
+
+@inline(never)
+fn paint_head(mut pic: [u8], b: Cab, u: i32, k: kit.Look) {
+    let x: i32 = b.x(u, 50)
+    let y: i32 = b.y(50)
+    b.box(mut pic, u - 7, 43, 15, 3, kit.tone(k.top_hue, k.top_shade - 1))
+    let is_wrapped: bool = k.signs & (kit.TURBAN | kit.VEIL) != 0
+    let hair: u8 = if is_wrapped { kit.tone(k.low_hue, k.low_shade) } else { if k.signs & kit.CAP != 0 { kit.tone(k.top_hue, k.top_shade) } else { kit.tone(k.hair_hue, k.hair_shade) } }
+    kit.disc(mut pic, x, y, 4, 'k')
+    kit.disc(mut pic, x, y, 3, hair)
+    if k.hair == kit.BUN { kit.disc(mut pic, x, y + 1, 2, kit.lighter(hair)) }
+    if k.hair == kit.PLAIT { box(mut pic, x, y, 2, 7, hair) }
+    box(mut pic, x - 2, y - 3, 3, 1, kit.lighter(hair))
+}
