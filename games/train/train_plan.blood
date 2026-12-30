@@ -1,148 +1,163 @@
-// How each of the 100 stations is planned: one function `plan(level)` decides every speed, margin, and hazard.
+// How hard every stop of every run is: `plan(level, stop)` decides all speeds, margins and hazards in one place.
 //
-// Chapters advance every 8 stations (1..8, 9..16, ... 97..100), introducing one new thing at 9, 17, 25 ... 97.
+// A level is a run of two or three stops. Every eighth level brings something new, and older things come back mixed,
+// another mixture at every stop. Weather lasts for a whole run.
 
 namespace train
 
-// The 12 new elements, introduced at levels 9, 17, 25 ... 97.
-pub const NEW_DOWNHILL: i32 = 1
-pub const NEW_WET: i32 = 2
-pub const NEW_HEAVY: i32 = 3
-pub const NEW_TIMETABLE: i32 = 4
-pub const NEW_SIGNAL: i32 = 5
-pub const NEW_UPHILL: i32 = 6
-pub const NEW_SHORT: i32 = 7
-pub const NEW_FOG: i32 = 8
-pub const NEW_LEAVES: i32 = 9
-pub const NEW_COUPLE: i32 = 10
-pub const NEW_OLD_BRAKE: i32 = 11
-pub const NEW_NIGHT_MAIL: i32 = 12
+// The twelve new things, from the levels 9, 17, 25 ... 97 on.
+/// The track falls towards the station and pushes.
+pub const DOWNHILL: i32 = 1
+/// Monsoon: the brake holds less, and wheels that are pressed too hard slide.
+pub const WET: i32 = 2
+/// Rush hour: fifteen cars, full of people, and they stop at the other board.
+pub const HEAVY: i32 = 3
+/// A red signal before the platform.
+pub const SIGNAL: i32 = 4
+/// Running late: less time.
+pub const HURRY: i32 = 5
+/// The track climbs. Hold the brake until the train is parked, or it rolls back.
+pub const UPHILL: i32 = 6
+/// A short platform: hardly any room behind the board.
+pub const SHORT: i32 = 7
+/// Morning mist: the plan shows the board only when it is near.
+pub const MIST: i32 = 8
+/// Wet leaves on the rails: for a few metres the brake does nearly nothing.
+pub const LEAVES: i32 = 9
+/// Another train still stands at the platform.
+pub const AHEAD: i32 = 10
+/// The brake gets hot and tired when it is held for long.
+pub const OLD_BRAKE: i32 = 11
+/// The last train of the night.
+pub const NIGHT: i32 = 12
 
 pub fn flag_of(what: i32) -> u32 { 1u32 << what.to_u32() }
 
-/// Everything the station number decides.
+fn is_in(flags: u32, what: i32) -> bool { flags & flag_of(what) != 0 }
+
 @derive(Copy, Default)
 @repr(C)
 pub struct Plan {
-    /// Entry speed in cm/s (rises evenly from 920 to 1880).
-    pub speed_cms: i32
-    /// Base dry brake grip in 1/1024 cm/step^2 (falls slightly from 50 to 34).
-    pub base_grip: i32
-    /// Allowed overshoot past the board in cm (tightens evenly from 600 to 180).
-    pub margin_cm: i32
-    /// Extra runway above minimum stopping distance in cm (from 3800 down to 900).
-    pub slack_cm: i32
-    /// Out of 60 steps, how long the stopping prediction arrow is visible on the top strip.
-    pub strip_duty: i32
-    /// Seconds of timetable slack above ideal cruise+brake time.
-    pub par_slack: i32
-    /// Slope magnitude in 1/1024 cm/step^2 when downhill or uphill is active.
-    pub slope_mag: i32
-    /// Length of a slippery leaf patch in cm when LEAVES is active.
-    pub leaf_len: i32
-    /// Brake heat gained per step of continuous braking when OLD BRAKE is active.
-    pub heat_rate: i32
-    /// Visibility distance in metres when FOG is active (smaller = thicker fog).
-    pub fog_vis_m: i32
-    /// Bitmask of active features (bits 1..12).
+    /// How many stops the run has.
+    pub stops: i32
+    /// The speed at which the train comes, in cm a second.
+    pub speed: i32
+    /// How well the brake holds, in 1/1024 cm for each step and step.
+    pub grip: i32
+    /// How many steps of pressure one step of holding gives. The gauge ends at 120.
+    pub rate: i32
+    /// How far the train may stand from the board, in cm.
+    pub margin: i32
+    /// With how much pressure the train may stand at most. More, and the tea jumps out of the glass.
+    pub soft: i32
+    /// The pressure that holds a train on a falling track. Less, and it rolls.
+    pub hold: i32
+    /// Room to spare before one has to brake, in cm.
+    pub room: i32
+    /// Steps to spare in the timetable.
+    pub spare: i32
+    /// Of 60 steps, how many the arrow of the plan can be seen.
+    pub arrow: i32
+    /// What the slope does: more than 0 slows the train, less pushes it.
+    pub slope: i32
+    /// How long a stretch of leaves is, in cm.
+    pub leaves: i32
+    /// How fast the old brake gets hot.
+    pub heat: i32
     pub flags: u32
-    /// Non-zero (1..12) on the introduction level of that new thing.
+    /// 1 to 12 in the level where that new thing comes for the first time.
     pub intro: i32
-    /// Train length: 12 or 15 coaches.
-    pub coaches: i32
+    /// 1 when somebody still comes running at this stop.
+    pub runner: i32
 }
 
-pub fn Plan.has_flag(p: Plan, what: i32) -> bool { (p.flags & flag_of(what)) != 0 }
+pub fn Plan.has(p: Plan, what: i32) -> bool { p.flags & flag_of(what) != 0 }
 
-/// Turns a station number (1..100, and 101+) into its complete gameplay parameters.
-pub fn plan(level: i32) -> Plan {
-    let ch: i32 = kit.chapter(level)
-    let is_intro: bool = kit.is_new(level)
-    let intro: i32 = if is_intro { ch } else { 0 }
+/// Found with tools/crowd.mjs: [level, room at the board in cm, pressure at the stand], and even steps in between.
+const TIGHT: [i32; 33] = [
+    1, 420, 120, 5, 330, 74, 10, 230, 60, 20, 170, 53, 30, 150, 48, 40, 130, 48, 55, 118, 40, 70, 108, 38, 80, 102, 29,
+    90, 97, 25, 100, 92, 20,
+]
 
+fn tight(level: i32, which: u64) -> i32 {
+    let i: u64 = 0
+    while i < 27 && TIGHT[i + 3] <= level { i += 3 }
+    let a: i32 = TIGHT[i]
+    let b: i32 = TIGHT[i + 3]
+    let at: i32 = kit.clamp(level, a, b)
+    TIGHT[i + which] + (TIGHT[i + 3 + which] - TIGHT[i + which]) * (at - a) / (b - a)
+}
+
+/// Which things are there. The newest one is at every second stop at least; mist, rain and night last for the whole run.
+fn flags_at(level: i32, stop: i32) -> u32 {
+    let newest: i32 = kit.chapter(level)
+    if newest == 0 { return 0 }
+    if kit.is_new(level) { return flag_of(newest) }
     let flags: u32 = 0
-    if level >= 100 {
-        // Finale (100) and endless (101+): Night Mail plus rich mix of earlier hazards.
-        flags |= flag_of(NEW_NIGHT_MAIL)
-        flags |= flag_of(NEW_TIMETABLE)
-        flags |= flag_of(NEW_HEAVY)
-        if level == 100 {
-            flags |= flag_of(NEW_SIGNAL) | flag_of(NEW_OLD_BRAKE) | flag_of(NEW_WET)
-        } else {
-            for w in 1i32..12 {
-                if (kit.hash(level * 17 + w) % 100).to_i32() < 42 { flags |= flag_of(w) }
-            }
-        }
-    } else {
-        if is_intro && ch != NEW_NIGHT_MAIL {
-            // Meet each new element alone and in peace on its introduction station.
-            flags = flag_of(ch)
-        } else {
-            if is_intro && ch == NEW_NIGHT_MAIL {
-                // Level 97: Night Mail brings the dark board together with earlier elements.
-                flags = flag_of(NEW_NIGHT_MAIL) | flag_of(NEW_WET) | flag_of(NEW_HEAVY) | flag_of(NEW_TIMETABLE) | flag_of(NEW_OLD_BRAKE)
-            } else {
-                // Mix the current chapter's element with a deterministic subset of earlier ones.
-                for w in 1i32..13 {
-                    let share: i32 = match w {
-                        NEW_SIGNAL => 35
-                        NEW_COUPLE => 30
-                        NEW_FOG => 35
-                        NEW_LEAVES => 35
-                        NEW_OLD_BRAKE => 40
-                        _ => 42
-                    }
-                    if kit.has(level, w, share) { flags |= flag_of(w) }
-                }
-            }
+    let many: i32 = 0
+    let is_free: bool = level > kit.LEVELS
+    for back in 0i32..12 {
+        let what: i32 = 12 - back
+        if what > newest || many >= 3 { continue }
+        let is_weather: bool = what == WET || what == MIST || what == NIGHT
+        let place: i32 = if is_weather { level * 41 } else { level * 41 + stop * 7 + 3 }
+        let luck: i32 = (kit.hash(place + what * 131) % 100).to_i32()
+        let share: i32 = if what == newest && !is_free { if stop == 1 { 100 } else { 60 } } else { if newest > 6 { 26 } else { 34 } }
+        if luck < share {
+            flags |= flag_of(what)
+            many += 1
         }
     }
-
-    // Resolve mutually exclusive combinations cleanly.
-    if (flags & flag_of(NEW_DOWNHILL)) != 0 && (flags & flag_of(NEW_UPHILL)) != 0 {
-        // Keep whichever is the active chapter, else alternate by level parity.
-        if ch == NEW_UPHILL || (ch != NEW_DOWNHILL && (level & 1) == 1) {
-            flags &= ~flag_of(NEW_DOWNHILL)
-        } else {
-            flags &= ~flag_of(NEW_UPHILL)
-        }
-    }
-    // Coupling replaces the end buffer stop and uphill rollback conflict.
-    if (flags & flag_of(NEW_COUPLE)) != 0 {
-        flags &= ~flag_of(NEW_SHORT)
-        flags &= ~flag_of(NEW_UPHILL)
-    }
-
-    let coaches: i32 = if (flags & flag_of(NEW_HEAVY)) != 0 {
-        15
-    } else {
-        if level >= 25 && (kit.hash(level * 29) & 1) == 1 { 15 } else { 12 }
-    }
-
-    let strip_duty: i32 = if level < 57 { 60 } else { kit.ramp(level, 60, 18) }
-
-    Plan {
-        speed_cms: kit.ramp(level, 920, 1880)
-        base_grip: kit.ramp(level, 50, 34)
-        margin_cm: kit.ramp(level, 600, 180)
-        slack_cm: kit.ramp(level, 3800, 900)
-        strip_duty: strip_duty
-        par_slack: kit.ramp(level, 12, 4)
-        slope_mag: if ch >= NEW_DOWNHILL { kit.ramp(level, 6, 12) } else { 0 }
-        leaf_len: if ch >= NEW_LEAVES { kit.ramp(level, 1100, 1800) } else { 0 }
-        heat_rate: if ch >= NEW_OLD_BRAKE { kit.ramp(level, 1, 2) } else { 0 }
-        fog_vis_m: if ch >= NEW_FOG { kit.ramp(level, 28, 12) } else { 40 }
-        flags: flags
-        intro: intro
-        coaches: coaches
-    }
+    if flags & flag_of(DOWNHILL) != 0 { flags &= ~flag_of(UPHILL) }
+    if flags & (flag_of(WET) | flag_of(OLD_BRAKE)) != 0 { flags &= ~flag_of(DOWNHILL) }
+    if flags & flag_of(AHEAD) != 0 { flags &= ~flag_of(SIGNAL) }
+    // Dry weather for the old man's last run.
+    if level == LAST_RUN { flags &= flag_of(HEAVY) | flag_of(DOWNHILL) }
+    flags
 }
 
-/// Which of the 13 poster chapters this station uses for scenery and colour.
-pub fn scenery_chapter(level: i32) -> i32 {
-    if level <= kit.LEVELS {
-        kit.chapter(level)
-    } else {
-        (kit.hash(level * 11 + 3) % 13).to_i32()
+/// Everything that makes a stop hard.
+pub fn plan(level: i32, stop: i32) -> Plan {
+    let flags: u32 = flags_at(level, stop)
+    let is_wet: bool = is_in(flags, WET)
+    let grip: i32 = kit.ramp(level, 50, 40)
+    let speed: i32 = kit.ramp(level, 920, 1700)
+    let margin: i32 = tight(level, 1)
+    let spare: i32 = kit.ramp(level, 900, 420)
+    let rate: i32 = 3
+    if is_wet {
+        grip = grip * 84 / 100
+        margin = margin * 112 / 100
+    }
+    if is_in(flags, HEAVY) { grip = grip * 85 / 100 }
+    if is_in(flags, HURRY) {
+        speed += 90
+        spare = spare * 90 / 100
+    }
+    if is_in(flags, SHORT) { margin = margin * 90 / 100 }
+    // What makes a soft stand easier gets a narrower gauge.
+    let soft: i32 = tight(level, 2)
+    if is_in(flags, LEAVES) {
+        margin = margin * 112 / 100
+        soft = soft * 68 / 100
+    }
+    if is_in(flags, UPHILL) { soft = kit.max(soft * 23 / 100, 7) }
+    if is_in(flags, OLD_BRAKE) { soft = soft * 74 / 100 }
+    if is_in(flags, AHEAD) { soft = soft * 112 / 100 }
+    // On a climb, and with a hot brake, a wait costs more time.
+    if is_in(flags, UPHILL) || is_in(flags, OLD_BRAKE) { spare += 200 }
+    let slope: i32 = if is_in(flags, DOWNHILL) { -kit.ramp(level, 6, 11) } else { if is_in(flags, UPHILL) { kit.ramp(level, 6, 11) } else { 0 } }
+    let hold: i32 = if slope < 0 { (-slope - 1) * 120 / grip + 6 } else { 0 }
+    Plan {
+        hold
+        stops: if level <= 8 { 2 } else { 3 }
+        speed, grip, rate, margin, spare, slope, flags
+        soft: hold + soft
+        room: kit.ramp(level, 3400, 1500)
+        arrow: if level < 41 { 60 } else { kit.ramp(level, 76, 26) }
+        leaves: if is_in(flags, LEAVES) { kit.ramp(level, 1000, 1500) } else { 0 }
+        heat: if is_in(flags, OLD_BRAKE) { 1 } else { 0 }
+        intro: if kit.is_new(level) { kit.chapter(level) } else { 0 }
+        runner: if level >= 17 && stop == level % 3 && level != LAST_RUN { 1 } else { 0 }
     }
 }

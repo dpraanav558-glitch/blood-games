@@ -1,0 +1,504 @@
+// The pictures that the view is made of: walls, floors and things, painted once for each part of the house onto four sheets
+// as big as the picture. They are painted in plain daylight. The candle makes them dark later.
+//
+// The sheets A and B hold six sides of a wall each, 128 dots wide and 144 high. C holds one more side, the floor, the
+// ceiling, Aaji and the cat, and D the hands and what lies around. A dot of 0 lets the view show through.
+
+namespace candle
+
+const SHEET: u64 = 110592
+/// How wide and how high a side of a wall is.
+const SIDE: i32 = 128
+const RISE: i32 = 144
+
+// Which side is where: 0 to 5 on sheet A, 6 to 11 on sheet B, 12 on sheet C.
+const PLAIN: i32 = 0
+const NICHE: i32 = 1
+const PHOTO: i32 = 2
+const SHELF: i32 = 3
+const WINDOW: i32 = 4
+const OPEN_WINDOW: i32 = 5
+const KEY_DOOR: i32 = 6
+const ARCH: i32 = 9
+const STAIRS_UP: i32 = 10
+const OLD_DOOR: i32 = 11
+const STAIRS_DOWN: i32 = 12
+
+/// Where a side begins in the memory of all sheets.
+fn side_at(what: i32) -> i32 { what / 6 * 110592 + what % 6 / 3 * RISE * 384 + what % 3 * SIDE }
+
+const FLOOR_AT: i32 = 221184 + 256
+const CEILING_AT: i32 = 221184 + 320
+
+/// The colours of the plaster and of the painted band below it, one after the other.
+const WALLS: [[i32; 4]; 14] = [
+    [8, 5, 3, 2], [7, 5, 0, 2], [11, 5, 8, 3], [3, 4, 11, 3], [0, 5, 3, 2], [11, 4, 1, 2], [7, 5, 3, 2], [8, 5, 1, 2],
+    [3, 3, 8, 4], [11, 5, 3, 3], [0, 5, 8, 2], [7, 5, 11, 3], [11, 5, 1, 3], [8, 6, 1, 4],
+]
+
+/// Which pictures a level has. The last one of the night has its own, because the morning comes.
+fn look_of(number: i32) -> i32 { if number == DAWN { 13 } else { wing(number) } }
+
+/// The same as kit.fill, once, which keeps the file small.
+@inline(never)
+fn box(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) { kit.fill(mut pic, x, y, w, h, c) }
+
+@inline(never)
+fn ink(hue: i32, shade: i32) -> u8 { kit.tone(hue, shade) }
+
+@inline(never)
+fn paint_sheets(mut all: [u8], look: i32) {
+    for c in mut all { c = 0 }
+    paint_walls(mut all[0..SHEET], look)
+    paint_doors(mut all[SHEET..SHEET * 2], look)
+    paint_people(mut all[SHEET * 2..SHEET * 3], look)
+    paint_hands(mut all[SHEET * 3..SHEET * 4])
+}
+
+// ---- Sheet A ----
+
+/// Old plaster with a painted band, between two pillars of carved wood that carry an arch.
+@inline(never)
+fn plaster(mut pic: [u8], x: i32, y: i32, look: i32, seed: i32) {
+    let c: [i32; 4] = WALLS[look.to_u64()]
+    box(mut pic, x, y, SIDE, RISE, ink(c[0], c[1]))
+    // Clouds in the lime wash, and where it came off.
+    for i in 0i32..34 {
+        let n: i32 = kit.hash(seed * 90 + i).to_i32()
+        let w: i32 = 5 + (n >> 9 & 15)
+        box(mut pic, x + 10 + n % 90, y + 12 + (n >> 4) % 76, w, 1 + (n & 1), ink(c[0], c[1] + (if n & 2 == 0 { 1 } else { -1 })))
+    }
+    let hole: i32 = 24 + (kit.hash(seed) % 50).to_i32()
+    // Bricks look out below the crack.
+    let u: i32 = x + hole
+    kit.shape_of(mut pic, [u + 12, y + 95, u + 15, y + 86, u + 23, y + 81, u + 33, y + 84, u + 37, y + 90, u + 45, y + 95], ink(c[0], c[1] - 2))
+    kit.shape_of(mut pic, [u + 15, y + 95, u + 18, y + 87, u + 24, y + 83, u + 32, y + 86, u + 35, y + 91, u + 42, y + 95], ink(kit.RED, 3))
+    for i in 0i32..3 { box(mut pic, u + 18 + i, y + 86 + i * 4, 15 + i * 3, 1, ink(kit.SAND, 4)) }
+    for i in 0i32..4 { box(mut pic, u + 20 + i * 5, y + 87 + (i & 1) * 4, 1, 3, ink(kit.SAND, 4)) }
+    kit.line(mut pic, x + hole + 26, y + 84, x + hole + 38, y + 60, ink(c[0], c[1] - 2))
+    kit.line(mut pic, x + hole + 38, y + 60, x + hole + 34, y + 48, ink(c[0], c[1] - 2))
+    // The band, with a border of small lotus buds.
+    box(mut pic, x, y + 98, SIDE, 46, ink(c[2], c[3]))
+    box(mut pic, x, y + 96, SIDE, 2, ink(kit.SAND, 7))
+    box(mut pic, x, y + 98, SIDE, 1, ink(c[2], c[3] - 2))
+    for i in 0i32..14 {
+        kit.disc(mut pic, x + 14 + i * 8, y + 105, 2, ink(kit.SAND, 6))
+        box(mut pic, x + 14 + i * 8, y + 102, 1, 2, ink(kit.SAND, 7))
+    }
+    box(mut pic, x, y + 110, SIDE, 1, ink(c[2], c[3] + 1))
+    for i in 0i32..16 {
+        let n: i32 = kit.hash(seed * 70 + i).to_i32()
+        box(mut pic, x + 10 + n % 100, y + 114 + (n >> 5) % 20, 4 + (n & 7), 1, ink(c[2], c[3] + (if n & 16 == 0 { 1 } else { -1 })))
+    }
+    box(mut pic, x, y + 136, SIDE, 8, ink(kit.STONE, 3))
+    box(mut pic, x, y + 136, SIDE, 1, ink(kit.STONE, 5))
+}
+
+/// The frame of every side: half a pillar on the left and on the right, a cusped arch, and the beam.
+@inline(never)
+fn timber(mut pic: [u8], x: i32, y: i32) {
+    // The arch: five bows of wood that hang from the beam, highest in the middle.
+    for col in 0i32..SIDE {
+        let off: i32 = kit.abs(col - 64)
+        let bow: i32 = (off % 22 - 11) * (off % 22 - 11) / 14
+        let low: i32 = 10 + off * off / 150 + bow
+        box(mut pic, x + col, y, 1, low, ink(kit.WOOD, if col % 9 == 0 { 2 } else { 3 }))
+        box(mut pic, x + col, y + low, 1, 1, ink(kit.WOOD, 5))
+        box(mut pic, x + col, y + low + 1, 1, 1, ink(kit.WOOD, 0))
+        box(mut pic, x + col, y + low + 2, 1, 3, ink(kit.WOOD, 1))
+    }
+    box(mut pic, x, y, SIDE, 7, ink(kit.WOOD, 4))
+    box(mut pic, x, y, SIDE, 1, ink(kit.WOOD, 6))
+    box(mut pic, x, y + 7, SIDE, 1, ink(kit.WOOD, 0))
+    for i in 0i32..16 { box(mut pic, x + 2 + i * 8, y + 3, 4, 2, ink(kit.WOOD, 2)) }
+    // A lotus of brass in the middle.
+    kit.ball(mut pic, x + 64, y + 9, 4, kit.GOLD, 5)
+    for side in 0i32..2 {
+        let left: i32 = if side == 0 { x } else { x + SIDE - 10 }
+        for col in 0i32..10 {
+            let from_edge: i32 = if side == 0 { col } else { 9 - col }
+            let shade: i32 = if from_edge < 2 { 3 } else { if from_edge < 6 { 5 } else { if from_edge < 9 { 3 } else { 1 } } }
+            box(mut pic, left + col, y + 8, 1, 136, ink(kit.WOOD, shade))
+        }
+        // Rings, a carved vase, and the foot of stone.
+        for at in [30i32, 34, 64, 100, 104] {
+            box(mut pic, left, y + at, 10, 2, ink(kit.WOOD, 6))
+            box(mut pic, left, y + at + 2, 10, 1, ink(kit.WOOD, 1))
+        }
+        for i in 0i32..6 { box(mut pic, left + 2, y + 70 + i * 5, 5, 2, ink(kit.WOOD, 2)) }
+        box(mut pic, left + (if side == 0 { 0 } else { -3 }), y + 20, 13, 9, ink(kit.WOOD, 4))
+        box(mut pic, left + (if side == 0 { 0 } else { -3 }), y + 20, 13, 2, ink(kit.WOOD, 6))
+        box(mut pic, left + (if side == 0 { 0 } else { -3 }), y + 28, 13, 1, ink(kit.WOOD, 0))
+        box(mut pic, left + (if side == 0 { 0 } else { -2 }), y + 128, 12, 16, ink(kit.STONE, 4))
+        box(mut pic, left + (if side == 0 { 0 } else { -2 }), y + 128, 12, 2, ink(kit.STONE, 6))
+    }
+}
+
+/// The night outside, with rain on it.
+@inline(never)
+fn outside(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, is_dawn: bool) {
+    if is_dawn { return kit.sky(mut pic, x, y, w, h, kit.GOLD, 80, 124) }
+    kit.sky(mut pic, x, y, w, h, kit.BLUE, 24, 60)
+    for i in 0i32..w * h / 160 {
+        let n: i32 = kit.hash(i * 3 + w).to_i32()
+        kit.line(mut pic, x + n % w, y + (n >> 6) % (h - 8), x + n % w - 1, y + (n >> 6) % (h - 8) + 6, ink(kit.BLUE, 5))
+    }
+}
+
+@inline(never)
+fn paint_walls(mut pic: [u8], look: i32) {
+    for i in 0i32..6 { plaster(mut pic, i % 3 * SIDE, i / 3 * RISE, look, look * 6 + i) }
+    // A niche with a lamp. Its light stays on the wall.
+    kit.disc(mut pic, 192, 56, 15, ink(kit.GOLD, 2))
+    box(mut pic, 177, 56, 31, 30, ink(kit.GOLD, 2))
+    kit.disc(mut pic, 192, 57, 13, ink(kit.GOLD, 4))
+    box(mut pic, 179, 57, 27, 28, ink(kit.GOLD, 4))
+    kit.disc(mut pic, 192, 66, 11, 'y')
+    kit.disc(mut pic, 192, 70, 7, 'a')
+    kit.diya(mut pic, 191, 85, 20, 0, 0)
+    box(mut pic, 173, 86, 39, 3, ink(kit.SAND, 7))
+    box(mut pic, 173, 89, 39, 1, ink(kit.WOOD, 2))
+    // Somebody's grandfather, with a garland that is not old, and a view of the ghats.
+    kit.wall_picture(mut pic, 290, 34, 36, 46, 1 + (look & 1), look % 3 != 2, 0)
+    kit.wall_picture(mut pic, 332, 48, 26, 20, 0, false, 0)
+    paint_shelf(mut pic, 0, RISE, look)
+    // A window with bars, and one that the wind has opened.
+    for i in 0i32..2 {
+        let x: i32 = SIDE + i * SIDE
+        box(mut pic, x + 32, RISE + 28, 64, 62, ink(kit.WOOD, 1))
+        box(mut pic, x + 34, RISE + 30, 60, 58, ink(kit.WOOD, 4))
+        box(mut pic, x + 34, RISE + 30, 60, 1, ink(kit.WOOD, 6))
+        outside(mut pic, x + 39, RISE + 35, 50, 48, look == 13)
+        if i == 0 {
+            for k in 0i32..7 {
+                box(mut pic, x + 42 + k * 7, RISE + 35, 2, 48, ink(kit.NIGHT, 2))
+                box(mut pic, x + 42 + k * 7, RISE + 35, 1, 48, ink(kit.NIGHT, 4))
+            }
+            box(mut pic, x + 39, RISE + 57, 50, 3, ink(kit.WOOD, 3))
+        } else {
+            // Its two wings hang open, and a wet curtain blows in.
+            for side in 0i32..2 {
+                let left: i32 = if side == 0 { x + 12 } else { x + 94 }
+                box(mut pic, left, RISE + 28, 22, 62, ink(kit.LEAF, 1))
+                for k in 0i32..9 { box(mut pic, left + 3, RISE + 32 + k * 6, 16, 4, ink(kit.LEAF, if k % 2 == 0 { 3 } else { 4 })) }
+            }
+            kit.shape_of(mut pic, [x + 39, RISE + 35, x + 62, RISE + 35, x + 52, RISE + 60, x + 60, RISE + 80, x + 39, RISE + 72], ink(kit.RED, 4))
+        }
+        box(mut pic, x + 28, RISE + 89, 72, 4, ink(kit.STONE, 6))
+        box(mut pic, x + 28, RISE + 93, 72, 1, ink(kit.STONE, 2))
+    }
+    for i in 0i32..6 { timber(mut pic, i % 3 * SIDE, i / 3 * RISE) }
+}
+
+/// What people have left standing, another thing in every wing: pots, books, a clock, a shrine.
+@inline(never)
+fn paint_shelf(mut pic: [u8], x: i32, y: i32, look: i32) {
+    match look % 4 {
+        1 => {
+            // The clock that somebody winds.
+            kit.wall_clock(mut pic, x + 64, y + 54, 40, 3, 25, 0, 0)
+        }
+        2 => {
+            // A swing on two chains, with a cushion.
+            for side in 0i32..2 {
+                for k in 0i32..10 { kit.ring(mut pic, x + 30 + side * 68, y + 20 + k * 9, 4 - (k & 1) * 2, ink(kit.GOLD, 5 + (k & 1))) }
+            }
+            box(mut pic, x + 22, y + 108, 84, 9, ink(kit.WOOD, 5))
+            box(mut pic, x + 22, y + 108, 84, 2, ink(kit.WOOD, 7))
+            box(mut pic, x + 22, y + 116, 84, 2, ink(kit.WOOD, 1))
+            box(mut pic, x + 36, y + 100, 56, 8, ink(kit.RED, 4))
+            box(mut pic, x + 36, y + 100, 56, 2, ink(kit.GOLD, 5))
+        }
+        3 => {
+            box(mut pic, x + 30, y + 38, 68, 58, ink(kit.WOOD, 2))
+            box(mut pic, x + 33, y + 41, 62, 52, ink(kit.RED, 2))
+            kit.brass_pot(mut pic, x + 64, y + 90, 30, 0)
+            for i in 0i32..2 { kit.diya(mut pic, x + 44 + i * 40, y + 90, 12, 0, i * 7) }
+            kit.garland(mut pic, x + 32, y + 41, x + 96, y + 41, 12, 2, kit.GOLD, 0, 0)
+        }
+        _ => {
+            for row in 0i32..2 {
+                box(mut pic, x + 16, y + 64 + row * 30, 96, 4, ink(kit.WOOD, 5))
+                box(mut pic, x + 16, y + 68 + row * 30, 96, 1, ink(kit.WOOD, 1))
+                for i in 0i32..4 {
+                    if (i + row) & 1 == 0 { kit.brass_pot(mut pic, x + 28 + i * 24, y + 64 + row * 30, 20 + (i & 1) * 3, 0) } else { kit.brass_pot(mut pic, x + 28 + i * 24, y + 64 + row * 30, 15, 0) }
+                }
+            }
+        }
+    }
+}
+
+// ---- Sheet B ----
+
+@inline(never)
+fn paint_doors(mut pic: [u8], look: i32) {
+    let hues: [i32; 3] = [kit.RED, kit.BLUE, kit.GOLD]
+    for i in 0i32..3 {
+        let x: i32 = i * SIDE
+        leaves(mut pic, x, 0, hues[i.to_u64()], 4)
+        // The lock is a plate of brass with the shape of its key.
+        kit.disc(mut pic, x + 64, 66, 21, ink(kit.WOOD, 1))
+        kit.ball(mut pic, x + 64, 66, 19, kit.GOLD, 5)
+        blot(mut pic, x + 64, 66, i, 12, ink(kit.WOOD, 0))
+        blot(mut pic, x + 64, 66, i, 10, COLOURS[i.to_u64()])
+        box(mut pic, x + 63, 62, 3, 6, 'k')
+        box(mut pic, x + 62, 61, 5, 3, 'k')
+    }
+    paint_arch(mut pic, 0, RISE, look == 13)
+    paint_stairs(mut pic, SIDE, RISE, true)
+    leaves(mut pic, SIDE * 2, RISE, kit.WOOD, 4)
+    for i in 0i32..2 { kit.ring(mut pic, SIDE * 2 + 54 + i * 20, RISE + 72, 6, ink(kit.GOLD, 5)) }
+}
+
+/// A door of two leaves in a heavy frame, with brass studs and marigolds above.
+@inline(never)
+fn leaves(mut pic: [u8], x: i32, y: i32, hue: i32, shade: i32) {
+    box(mut pic, x, y, SIDE, RISE, ink(kit.WOOD, 2))
+    for i in 0i32..4 { kit.frame(mut pic, x + i * 2, y + i * 2, SIDE - i * 4, RISE, ink(kit.WOOD, 5 - i)) }
+    for side in 0i32..2 {
+        let left: i32 = x + 12 + side * 53
+        box(mut pic, left, y + 14, 51, 130, ink(hue, shade))
+        box(mut pic, left, y + 14, 1, 130, ink(hue, shade + 2))
+        box(mut pic, left + 49, y + 14, 2, 130, ink(hue, shade - 3))
+        for k in 0i32..3 {
+            let top: i32 = y + 20 + k * 41
+            box(mut pic, left + 6, top, 39, 34, ink(hue, shade - 2))
+            box(mut pic, left + 8, top + 2, 37, 32, ink(hue, shade + 1))
+            box(mut pic, left + 8, top + 2, 35, 30, ink(hue, shade - 1))
+            kit.shape_of(mut pic, [left + 25, top + 5, left + 38, top + 17, left + 25, top + 29, left + 12, top + 17], ink(hue, shade))
+            for n in 0i32..5 { kit.ball(mut pic, left + 5 + n * 10, top + 37, 2, kit.GOLD, 5) }
+        }
+    }
+    kit.garland(mut pic, x + 8, y + 8, x + 64, y + 8, 12, 3, kit.GOLD, 0, 0)
+    kit.garland(mut pic, x + 64, y + 8, x + 120, y + 8, 12, 3, kit.GOLD, 0, 0)
+}
+
+/// The way out: an arch, and behind it the next courtyard with its tulsi, in the rain or in the first sun.
+@inline(never)
+fn paint_arch(mut pic: [u8], x: i32, y: i32, is_dawn: bool) {
+    if is_dawn {
+        // The morning: rose above, gold below, a great sun and its rays, and birds.
+        kit.sky(mut pic, x, y, SIDE, 40, kit.PINK, 56, 88)
+        kit.sky(mut pic, x, y + 40, SIDE, 46, kit.GOLD, 70, 122)
+        for i in 0i32..7 {
+            let out: i32 = (i - 3) * 26
+            kit.shape_of(mut pic, [x + 64, y + 74, x + 60 + out, y + 16 + kit.abs(i - 3) * 9, x + 68 + out, y + 16 + kit.abs(i - 3) * 9], ink(kit.GOLD, 6))
+        }
+        kit.disc(mut pic, x + 64, y + 56, 19, 'y')
+        kit.disc(mut pic, x + 64, y + 56, 14, 'z')
+        kit.tile_roof(mut pic, x, y + 80, SIDE, 12, 0, 0)
+        for i in 0i32..3 {
+            let bx: i32 = x + 30 + i * 30
+            let by: i32 = y + 34 + (i & 1) * 9
+            kit.line(mut pic, bx - 5, by - 3, bx, by, ink(kit.WOOD, 1))
+            kit.line(mut pic, bx, by, bx + 5, by - 3, ink(kit.WOOD, 1))
+        }
+        kit.sky(mut pic, x, y + 86, SIDE, 58, kit.SKIN, 70, 104)
+    } else {
+        outside(mut pic, x, y, SIDE, 84, false)
+        kit.disc(mut pic, x + 90, y + 34, 9, ink(kit.SAND, 7))
+        kit.disc(mut pic, x + 94, y + 31, 8, ink(kit.BLUE, 3))
+        box(mut pic, x, y + 60, SIDE, 26, ink(kit.BLUE, 2))
+        for i in 0i32..6 { box(mut pic, x + 14 + i * 18, y + 62, 6, 20, ink(kit.BLUE, 1))
+            if i == 4 { box(mut pic, x + 16 + i * 18, y + 68, 3, 5, 'y') } }
+        kit.sky(mut pic, x, y + 84, SIDE, 60, kit.BLUE, 30, 66)
+        // The moon in the wet stones.
+        for i in 0i32..20 {
+            let n: i32 = kit.hash(i + 40).to_i32()
+            box(mut pic, x + 62 + n % 56 - i, y + 90 + i * 2, 6 + (n & 7), 1, ink(kit.BLUE, 6 + (i & 1)))
+        }
+    }
+    // The tulsi on its painted block, with a lamp.
+    box(mut pic, x + 46, y + 88, 36, 40, ink(kit.RED, 2))
+    box(mut pic, x + 48, y + 90, 32, 36, ink(kit.RED, 5))
+    box(mut pic, x + 42, y + 84, 44, 6, ink(kit.SAND, 6))
+    box(mut pic, x + 42, y + 126, 44, 6, ink(kit.SAND, 5))
+    kit.bush(mut pic, x + 64, y + 86, 34, -1, 5, 0)
+    kit.diya(mut pic, x + 64, y + 118, 14, 0, 3)
+    // The arch itself, cut out of the wall in five bows.
+    for col in 0i32..SIDE {
+        let off: i32 = kit.abs(col - 64)
+        let bow: i32 = (off % 20 - 10) * (off % 20 - 10) / 11
+        let low: i32 = if off > 48 { RISE } else { 14 + off * off / 60 + bow }
+        box(mut pic, x + col, y, 1, low, ink(kit.WOOD, 3))
+        if off < 49 {
+            box(mut pic, x + col, y + low, 1, 2, ink(kit.WOOD, 6))
+            box(mut pic, x + col, y + low + 2, 1, 1, ink(kit.WOOD, 1))
+        }
+    }
+    for side in 0i32..2 {
+        let left: i32 = x + side * 112
+        for col in 0i32..16 { box(mut pic, left + col, y + 14, 1, 130, ink(kit.WOOD, 5 - kit.abs(col - 5) / 3)) }
+        for i in 0i32..8 { box(mut pic, left + 3, y + 30 + i * 13, 10, 2, ink(kit.WOOD, 1)) }
+    }
+    kit.garland(mut pic, x + 8, y + 10, x + 120, y + 10, 14, 3, kit.GOLD, 0, 0)
+}
+
+/// Wooden stairs with light at their end.
+@inline(never)
+fn paint_stairs(mut pic: [u8], x: i32, y: i32, is_up: bool) {
+    box(mut pic, x, y, SIDE, RISE, ink(kit.WOOD, 2))
+    kit.sky(mut pic, x + 12, y + 12, 104, 132, kit.GOLD, if is_up { 100 } else { 10 }, if is_up { 20 } else { 80 })
+    for i in 0i32..9 {
+        // Up they become smaller towards the top, and down towards the foot.
+        let far: i32 = if is_up { i } else { 8 - i }
+        let half: i32 = 52 - far * 3
+        let at: i32 = y + RISE - 13 - i * 13
+        let is_there: bool = is_up || i < 6
+        if is_there {
+            box(mut pic, x + 64 - half, at, half * 2, 13, ink(kit.WOOD, 2 + (if is_up { i } else { 6 - i }) / 3))
+            box(mut pic, x + 64 - half, at, half * 2, 4, ink(kit.WOOD, 4 + (if is_up { i } else { 6 - i }) / 3))
+            box(mut pic, x + 64 - half, at + 12, half * 2, 1, ink(kit.WOOD, 0))
+        }
+    }
+    // The rail, and an arrow of brass on the beam.
+    for side in 0i32..2 {
+        let way: i32 = side * 2 - 1
+        kit.rod(mut pic, x + 64 + way * 50, y + 96, x + 64 + way * (if is_up { 26 } else { 50 }), y + 34, 2, 2, ink(kit.WOOD, 6))
+        box(mut pic, x + side * 116, y, 12, RISE, ink(kit.WOOD, 4))
+    }
+    box(mut pic, x, y, SIDE, 14, ink(kit.WOOD, 4))
+    box(mut pic, x, y + 13, SIDE, 1, ink(kit.WOOD, 0))
+    let tip: i32 = if is_up { y + 2 } else { y + 12 }
+    let foot: i32 = if is_up { y + 11 } else { y + 3 }
+    kit.shape_of(mut pic, [x + 54, foot, x + 64, tip, x + 74, foot], 'y')
+}
+
+// ---- Sheet C ----
+
+/// Aaji: small, straight, in a nine-yard sari of green with a border of gold.
+fn aaji() -> kit.Look {
+    kit.looks(4, kit.BUN, kit.SARI, kit.LEAF, 4, kit.GOLD, 5, kit.OLD | kit.GLASSES | kit.BINDI | kit.EARRINGS | kit.NOSE_PIN)
+}
+
+/// Rukmini, with a pen behind her ear and a kurta the colour of rain.
+fn rukmini() -> kit.Look { kit.looks(4, kit.PLAIT, kit.SALWAR, kit.SEA, 5, kit.GOLD, 5, kit.BINDI | kit.EARRINGS) }
+
+@inline(never)
+fn paint_people(mut pic: [u8], look: i32) {
+    paint_stairs(mut pic, 0, 0, false)
+    // The floor: slabs of stone, or old tiles with a flower. Above it the beams.
+    let is_tiled: bool = look & 1 == 1
+    for v in 0i32..64 {
+        for u in 0i32..64 {
+            let a: i32 = u & 31
+            let b: i32 = v & 31
+            let is_joint: bool = a == 0 || b == 0
+            let which: i32 = (u / 32 + v / 32) & 1
+            let n: u32 = kit.hash(u / 5 * 71 + v / 3 * 13 + look)
+            let rough: i32 = if n % 13 == 0 { 1 } else { if n % 11 == 0 { -1 } else { 0 } }
+            // Some floors have a small flower of darker stone in every slab, worn nearly away.
+            let is_inlay: bool = is_tiled && kit.abs(a - 16) + kit.abs(b - 16) < 7 && n % 3 != 0
+            let c: u8 = if is_joint { ink(kit.STONE, 1) } else { if is_inlay { ink(kit.STONE, 2 + which) } else { ink(kit.STONE, (if a == 1 || b == 1 { 5 } else { 3 + which }) + rough) } }
+            pic[(v * 384 + 256 + u).to_u64()] = c
+            let beam: i32 = u & 15
+            pic[(v * 384 + 320 + u).to_u64()] = if beam < 5 { ink(kit.WOOD, 5 - kit.abs(beam - 1)) } else { ink(kit.WOOD, if beam == 5 { 0 } else { if v % 21 == 0 { 0 } else { 2 } }) }
+        }
+    }
+    let her: kit.Look = aaji()
+    let sits: kit.Bones = kit.person(mut pic, 36, 284, 118, her, kit.holding(20), 1)
+    kit.person(mut pic, 108, 284, 118, her, kit.walking(40, 9), 1)
+    kit.person(mut pic, 180, 284, 118, her, kit.walking(168, 9), 1)
+    key(mut pic, sits.near_hand_x + 6, sits.near_hand_y - 4, 0, 6)
+    // The cat: looking back, and two steps of its walk.
+    kit.cat_sitting(mut pic, 276, 142, 66, 1, kit.GOLD, 4, 0, 40)
+    kit.disc(mut pic, 284, 109, 3, ink(kit.GOLD, 7))
+    // The tail stands straight up, and curls at the end.
+    kit.limb(mut pic, 254, 136, 247, 108, 4, 3, kit.GOLD, 4)
+    kit.limb(mut pic, 247, 108, 253, 97, 3, 2, kit.GOLD, 5)
+    kit.cat_walking(mut pic, 250, 196, 58, 1, kit.GOLD, 4, 40, 0)
+    kit.cat_walking(mut pic, 338, 196, 58, 1, kit.GOLD, 4, 168, 0)
+    for i in 0i32..3 { key(mut pic, 236 + i * 40, 222, i, 11) }
+    // A pot under a leak, and a mat with a plan of the house.
+    kit.brass_pot(mut pic, 356, 282, 32, 0)
+    kit.shape_of(mut pic, [230, 262, 282, 262, 292, 284, 220, 284], ink(kit.SAND, 3))
+    kit.shape_of(mut pic, [231, 262, 281, 262, 290, 282, 222, 282], ink(kit.SAND, 7))
+    for i in 0i32..4 { kit.line(mut pic, 238 + i * 12, 264, 234 + i * 14, 280, ink(kit.BLUE, 3)) }
+    kit.line(mut pic, 230, 270, 284, 270, ink(kit.BLUE, 3))
+}
+
+/// A key of brass with a coloured head: round, square or a triangle. `r` is half the width of its head.
+@inline(never)
+fn key(mut pic: [u8], x: i32, y: i32, which: i32, r: i32) {
+    let long: i32 = r * 3
+    blot(mut pic, x, y, which, r + 2, 'k')
+    box(mut pic, x - r / 3 - 1, y + r - 1, r * 2 / 3 + 3, long + 3, 'k')
+    box(mut pic, x, y + r + long / 2 - 2, r + 2, long / 2 + 3, 'k')
+    box(mut pic, x - r / 3, y + r - 1, r * 2 / 3 + 1, long + 2, ink(kit.GOLD, 4))
+    box(mut pic, x - r / 3, y + r - 1, kit.max(r / 4, 1), long + 2, ink(kit.GOLD, 7))
+    for i in 0i32..2 { box(mut pic, x + 1, y + r + long / 2 - 1 + i * r * 8 / 10, r - i * 2, r / 2, ink(kit.GOLD, 5)) }
+    blot(mut pic, x, y, which, r, COLOURS[which.to_u64()])
+    blot(mut pic, x, y + (if which == 2 { 1 } else { 0 }), which, r / 3 + 1, 'k')
+    box(mut pic, x - r / 2, y - r / 2 + (if which == 2 { r } else { 0 }), kit.max(r / 4, 1), kit.max(r / 4, 1), 'W')
+}
+
+/// The shape of a key, full: 0 is round, 1 is square and 2 is a triangle.
+@inline(never)
+fn blot(mut pic: [u8], x: i32, y: i32, which: i32, r: i32, c: u8) {
+    match which {
+        0 => kit.disc(mut pic, x, y, r, c)
+        1 => box(mut pic, x - r, y - r, r * 2 + 1, r * 2 + 1, c)
+        _ => { for row in -r..r + 1 { box(mut pic, x - (row + r + 1) / 2, y + row, (row + r + 1) / 2 * 2 + 1, 1, c) } }
+    }
+}
+
+// ---- Sheet D ----
+
+@inline(never)
+fn paint_hands(mut pic: [u8]) {
+    // Her own hand around the candlestick, from below on the right.
+    let own: kit.Look = rukmini()
+    kit.hand(mut pic, 88, 78, 24, 168, kit.GRIP, own, -1)
+    // The dish of brass that catches the wax, over the fingers.
+    for row in 0i32..9 {
+        let half: i32 = 34 - row * row / 3
+        box(mut pic, 72 - half - 1, 46 + row, half * 2 + 3, 1, ink(kit.GOLD, 0))
+        box(mut pic, 72 - half, 46 + row, half * 2 + 1, 1, ink(kit.GOLD, 4 - row / 3))
+        box(mut pic, 72 - half + 3, 46 + row, half / 2, 1, ink(kit.GOLD, 6 - row / 3))
+    }
+    box(mut pic, 39, 45, 67, 1, ink(kit.GOLD, 7))
+    // Aaji's hand, for the shoulder at the left edge: thin, with bangles of green glass.
+    kit.hand(mut pic, 200, 56, 22, 24, kit.OPEN, aaji(), 1)
+    // And her finger.
+    box(mut pic, 254, 0, 130, 110, 0)
+    kit.hand(mut pic, 344, 60, 15, 0, kit.POINT, aaji(), 1)
+    // What lies and stands around, where the arms have been.
+    box(mut pic, 0, 150, 384, 138, 0)
+    candle_end(mut pic, 24, 186)
+    lamp_stand(mut pic, 84, 226, false)
+    lamp_stand(mut pic, 144, 226, true)
+    for i in 0i32..2 {
+        // The lever, one way and the other.
+        let x: i32 = 210 + i * 60
+        kit.ball(mut pic, x, 208, 14, kit.STONE, 3)
+        box(mut pic, x - 18, 210, 36, 16, ink(kit.STONE, 1))
+        box(mut pic, x - 17, 210, 34, 15, ink(kit.STONE, 4))
+        box(mut pic, x - 17, 210, 34, 2, ink(kit.STONE, 6))
+        let tip: i32 = x + (if i == 0 { -16 } else { 16 })
+        kit.rod(mut pic, x, 208, tip, 174, 4, 4, 'k')
+        kit.rod(mut pic, x, 208, tip, 174, 2, 2, ink(kit.NIGHT, 6))
+        kit.disc(mut pic, tip, 174, 7, 'k')
+        kit.ball(mut pic, tip, 174, 6, kit.RED, 4)
+    }
+}
+
+@inline(never)
+fn candle_end(mut pic: [u8], x: i32, y: i32) {
+    kit.egg(mut pic, x, y, 17, 5, kit.GOLD, 3)
+    box(mut pic, x - 8, y - 20, 17, 21, ink(kit.SAND, 2))
+    box(mut pic, x - 7, y - 19, 15, 20, ink(kit.SAND, 7))
+    box(mut pic, x + 3, y - 19, 5, 20, ink(kit.SAND, 5))
+    box(mut pic, x - 7, y - 19, 3, 12, 'W')
+    box(mut pic, x, y - 24, 2, 5, 'k')
+}
+
+/// A tall lamp of brass, as it stands before a shrine.
+@inline(never)
+fn lamp_stand(mut pic: [u8], x: i32, y: i32, is_lit: bool) {
+    kit.egg(mut pic, x, y - 4, 19, 6, kit.GOLD, 3)
+    kit.limb(mut pic, x, y - 8, x, y - 50, 4, 3, kit.GOLD, 4)
+    for at in [14i32, 26, 38] { kit.egg(mut pic, x, y - at, 7, 3, kit.GOLD, 5) }
+    kit.egg(mut pic, x, y - 52, 18, 6, kit.GOLD, 4)
+    box(mut pic, x - 16, y - 55, 33, 2, ink(kit.GOLD, 7))
+    if is_lit { for i in 0i32..3 { kit.flame(mut pic, x - 12 + i * 12, y - 55, 14, i * 9) } }
+}

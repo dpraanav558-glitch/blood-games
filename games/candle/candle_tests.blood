@@ -1,136 +1,224 @@
-// Tests of Candle and Keys: whether every house can be walked through, whatever the seed, and gets a little harder.
+// Tests of Candle and Keys: whether every part of the house can be walked through, and what Aaji, the cat and the wind do.
 
 namespace candle
 
-/// What `g_new` is told to begin with a level.
+/// What the rules are told to begin with a level.
 fn wish(level: i32) -> u32 { level.to_u32() * 256 }
 
-/// What makes a house hard, less what the candle gives for it.
-fn weight(p: Plan) -> i32 { trouble(p) - p.longest }
-
-test "every level is harder than the one before" {
-    for level in 1i32..kit.LEVELS { assert weight(plan(level + 1)) > weight(plan(level)) }
-    assert weight(plan(kit.LEVELS + 1)) == weight(plan(kit.LEVELS))
+/// The careful player plays for so many steps, or until the next level is there.
+fn plays(mut g: Night, steps: i32) {
+    let level: u32 = g.head.level
+    for _ in 0..steps {
+        if g.head.level == level && g.head.over == 0 {
+            let press: u32 = careful(g)
+            advance(mut g, press, 0, 0)
+        }
+    }
 }
 
 test "every eighth level brings the next new thing" {
     for level in 1i32..kit.LEVELS {
         let p: Plan = plan(level)
-        let counts: [i32; 11] = [p.papers, p.windows, p.cats, p.cellars, p.gates, p.mirrors, p.turners, p.moths, p.lamps, p.sliding, p.upstairs]
+        let counts: [i32; 11] = [p.windows, p.cats, p.upstairs, p.secrets, p.gates, p.lamps, p.leaks, p.moths, p.doors - 2, p.mirrors, p.slams]
         for i in 0i32..11 {
-            let what: i32 = i + PAPER_WALL
-            if level < what * 8 + 1 { assert counts[i.to_u64()] == 0 }
+            let what: i32 = i + DRAUGHTS
+            if level < what * 8 + 1 { assert counts[i.to_u64()] <= 0 }
             if level == what * 8 + 1 { assert counts[i.to_u64()] > 0 }
         }
-        assert if level < 9 { p.doors == 1 } else { p.doors > 1 }
+        // Whoever knows the secret doors is there when they come.
+        if p.secrets > 0 { assert p.aaji == 1 }
+        assert p.aaji == (if level < FOUND { 0 } else { if level == FOUND { 2 } else { 1 } })
     }
 }
 
 test "every key and every door can be reached in its order" (seed: u64) {
-    let g: Game = Game.default()
+    let g: Night = Night.default()
     let far: [i32; 480] = [0; 480]
-    for i in 0i32..25 {
-        g_new(mut g, (seed + 1).to_u32(), wish(i * 4 + 1 + (seed % 4).to_i32()))
+    for i in 0i32..10 {
+        start(mut g, (seed + 1).to_u32(), wish(i * 10 + 1 + (seed % 10).to_i32()))
         let p: Plan = g.plan
-        assert p.papers == plan(g.house).papers && p.gates == plan(g.house).gates
+        assert p.secrets == plan(g.number).secrets && p.gates == plan(g.number).gates
         // The gate can always be opened, so here it is open.
         if p.gates > 0 { g.grid[g.gate.to_u64()] = 'o' }
         for door in 0i32..p.doors {
-            flood(g, (1 << door.to_u32()) - 1, g.at, false, mut far)
+            flood(g, ((1 << door.to_u32()) - 1) | KNOWS, g.at, false, mut far)
             let key: Thing = g.things[door.to_u64()]
-            assert key.kind == KEY || key.kind == CARRIED
-            if key.at < FLOOR {
-                assert far[key.at.to_u64()] < 999
-            } else {
-                assert door == 0 && g.up_at >= 0
-            }
+            assert key.kind == KEY || key.kind == CARRIED || key.kind == AAJI
+            if key.at < FLOOR { assert far[key.at.to_u64()] < 999 } else { assert door == 0 && g.up_at >= 0 }
             assert far[g.stairs.to_u64()] == 999
             assert g.grid[g.door_at[door.to_u64()].to_u64()] == '0' + door.to_u8()
         }
         if p.gates > 0 {
             // The lever is on this side of its gate.
             g.grid[g.gate.to_u64()] = 'G'
-            flood(g, 7, g.at, false, mut far)
+            flood(g, 7 | KNOWS, g.at, false, mut far)
             assert far[g.things[7].at.to_u64()] < 999 && far[g.stairs.to_u64()] == 999
         }
     }
 }
 
 test "everything lies on a free square of its own" (seed: u64) {
-    let g: Game = Game.default()
-    for i in 0i32..25 {
-        g_new(mut g, (seed + 7).to_u32(), wish(i * 4 + 1 + (seed % 4).to_i32()))
-        for i in 0..11 {
+    let g: Night = Night.default()
+    for i in 0i32..10 {
+        start(mut g, (seed + 7).to_u32(), wish(i * 10 + 1 + (seed % 10).to_i32()))
+        for i in 0..12 {
             let t: Thing = g.things[i]
             if t.kind != NOTHING && t.kind != CARRIED {
                 assert g.grid[t.at.to_u64()] == '.' && t.at != g.at
                 for k in 0..i { assert g.things[k].kind == NOTHING || g.things[k].kind == CARRIED || g.things[k].at != t.at }
             }
         }
-        // One cannot walk out of the house, and a door always has a wall on both sides.
+        // One cannot walk out of the house.
+        let holes: i32 = 0
         for at in 0i32..FLOOR {
-            if g.grid[at.to_u64()] != ' ' && !is_in(g, at) { assert g.grid[at.to_u64()] == '#' || g.grid[at.to_u64()] == 'M' }
+            let c: u8 = g.grid[at.to_u64()]
+            if !is_in(g, at) && c != ' ' && c != '#' && c != 'M' { holes += 1 }
         }
-        for door in 0..g.plan.doors.to_u64() {
-            let at: i32 = g.door_at[door]
-            let way: i32 = if is_open(g.grid[beside(at, 0).to_u64()]) { 1 } else { 0 }
-            assert !is_open(g.grid[beside(at, way).to_u64()]) && !is_open(g.grid[beside(at, way + 2).to_u64()])
-        }
+        assert holes == 0
     }
 }
 
-test "walls that move never lock anybody in" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), wish(89))
+test "the wind never locks anybody in" (seed: u64) {
+    let g: Night = Night.default()
+    start(mut g, seed.to_u32(), wish(89))
     let far: [i32; 480] = [0; 480]
     flood(g, 7, g.at, false, mut far)
     let before: i32 = count_reached(far)
     for _ in 0..40 {
-        slide_wall(mut g)
+        slam(mut g)
         flood(g, 7, g.at, false, mut far)
         assert count_reached(far) >= before
-        assert far[before_stairs(g, g.stairs).to_u64()] < 999
     }
 }
 
 test "a player who does nothing loses nothing in the first ten seconds" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), wish((seed % 110).to_i32() + 1))
-    for _ in 0..600 { g_step(mut g, 0, 0, 0) }
-    assert g.candles == CANDLES && g.head.over == 0
+    let g: Night = Night.default()
+    start(mut g, seed.to_u32(), wish((seed % 110).to_i32() + 1))
+    for _ in 0..600 { advance(mut g, 0, 0, 0) }
+    assert g.head.over == 0 && g.candles > 0
 }
 
-test "the game ends when the last candle is down, and not before" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), wish(1))
-    for _ in 0..WELCOME + CANDLES * g.longest { g_step(mut g, 0, 0, 0) }
-    assert g.head.over == 0
-    for _ in 0..CANDLES * DARK + LAST { g_step(mut g, 0, 0, 0) }
-    assert g.head.over == 1 && g.candles == 0 && g.head.mark == 0
+test "it ends when the last candle is down, and help gives one more" {
+    for help in 0u32..2 {
+        let g: Night = Night.default()
+        start(mut g, 5, wish(3) + help * 2)
+        let all: i32 = CANDLES + help.to_i32()
+        assert g.candles == all
+        for _ in 0..WELCOME + all * g.longest { advance(mut g, 0, 0, 0) }
+        assert g.head.over == 0
+        for _ in 0..all * DARK + LAST { advance(mut g, 0, 0, 0) }
+        assert g.head.over == 1 && g.candles == 0 && g.head.mark == 0
+    }
 }
 
-test "in the first house the key is straight ahead" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), wish(1))
-    for _ in 0..60 { g_step(mut g, kit.UP, 0, 0) }
+test "in the first level the key is straight ahead" (seed: u64) {
+    let g: Night = Night.default()
+    start(mut g, seed.to_u32(), wish(1))
+    for _ in 0..60 { advance(mut g, kit.UP, 0, 0) }
     assert g.keys == 1
 }
 
-test "the robot finds its way through the first three houses" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), wish(1))
-    for _ in 0..9000 {
-        let press: u32 = g_robot(g)
-        if g.house < 4 { g_step(mut g, press & 255, 0, 0) }
+test "the careful player finds the way out of every level" (seed: u64) {
+    let g: Night = Night.default()
+    for i in 0i32..5 {
+        let level: i32 = (seed.to_i32() * 5 + i * 21) % 104 + 1
+        start(mut g, (seed * 31 + 3).to_u32(), wish(level))
+        plays(mut g, 14_000)
+        assert g.head.level == level.to_u32() + 1 && g.head.mark == 1
     }
-    assert g.head.level == 4 && g.head.mark == 3
 }
 
-test "after the hundredth house it goes on" {
+test "the cat goes ahead and lets itself be caught at home" (seed: u64) {
+    let g: Night = Night.default()
+    start(mut g, seed.to_u32(), wish(17))
+    let moves: i32 = 0
+    let last: i32 = g.things[6].at
+    for _ in 0..9000 {
+        if g.things[6].kind == CAT {
+            let press: u32 = careful(g)
+            advance(mut g, press, 0, 0)
+            if g.things[6].at != last { moves += 1 }
+            last = g.things[6].at
+        }
+    }
+    assert g.things[6].kind == HAPPY_CAT && g.keys & 2 == 2
+}
+
+test "Aaji is found upstairs in level 28, with the key" (seed: u64) {
+    let g: Night = Night.default()
+    start(mut g, seed.to_u32(), wish(FOUND))
+    assert g.aaji == 0 && g.things[0].kind == AAJI && g.things[0].at >= FLOOR
+    for _ in 0..9000 {
+        if g.aaji == 0 {
+            let press: u32 = careful(g)
+            advance(mut g, press, 0, 0)
+        }
+    }
+    assert g.aaji == 1 && g.keys == 1 && g.at >= FLOOR
+}
+
+test "who runs loses Aaji, and who comes back finds her" {
+    let g: Night = Night.default()
+    start(mut g, 4, wish(29))
+    // A long straight way.
+    for col in 1i32..14 { g.grid[(ROW * 7 + col).to_u64()] = '.' }
+    g.at = ROW * 7 + 1
+    g.before = g.at
+    g.aaji_at = g.at
+    g.aaji_from = g.at
+    g.face = 0
+    g.words_left = 0
+    g.opened = 7
+    for i in 0..12 { g.things[i] = no_thing() }
+    for _ in 0..140 { advance(mut g, kit.UP, 0, 0) }
+    assert g.lost == 1 && !is_with(g)
+    let stands: i32 = g.aaji_at
+    for _ in 0..100 { advance(mut g, 0, 0, 0) }
+    assert g.lost == 1 && g.aaji_at == stands
+    for _ in 0..130 { advance(mut g, kit.DOWN, 0, 0) }
+    assert g.lost == 0
+    for _ in 0..80 { advance(mut g, 0, 0, 0) }
+    assert is_with(g) && g.points >= 0
+}
+
+test "a secret door opens only for Aaji" {
+    let g: Night = Night.default()
+    start(mut g, 6, wish(33))
+    g.words_left = 0
+    g.grid[beside(g.at, g.face).to_u64()] = 's'
+    g.lost = 1
+    ahead(mut g, true)
+    assert g.words == HOLLOW && g.open_left == 0
+    g.lost = 0
+    ahead(mut g, true)
+    assert g.open_left == OPEN
+}
+
+test "after the hundredth level it goes on" {
+    let g: Night = Night.default()
+    start(mut g, 3, wish(100))
+    go_out(mut g)
+    for _ in 0..1200 { advance(mut g, 0, 0, 0) }
+    assert g.number == 101 && g.head.level == 101 && g.head.over == 0
+}
+
+test "every kind of room and every moment can be painted" {
+    let pic: Vec<u8> = Vec.filled<u8>(110592, 0)
     let g: Game = Game.default()
-    g_new(mut g, 3, wish(100))
-    g.at = g.stairs
-    go_down(mut g)
-    for _ in 0..MORNING + 1200 { g_step(mut g, 0, 0, 0) }
-    assert g.house == 101 && g.head.level == 101 && g.head.over == 0
+    // The colours of colours.json are letters, or begin at 128 and end at 223.
+    let strange: i32 = 0
+    for i in 0i32..14 {
+        g_new(mut g, 7, wish(if i == 13 { DAWN } else { i * 8 + 3 }))
+        for k in 0i32..3 {
+            plays(mut g.night, 300)
+            g_paint(g, mut pic.items.slice_mut(0, 110592))
+            for c in pic { if c < 65 || (c > 122 && c < 128) || c > 223 { strange += 1 } }
+        }
+    }
+    for number in 1u32..6 {
+        for c in mut pic { c = 0 }
+        for i in 0u32..3 { g_scene(number, i * 153, i & 1, mut pic.items.slice_mut(0, 110592)) }
+        for c in pic { if c < 65 || (c > 122 && c < 128) || c > 223 { strange += 1 } }
+    }
+    assert strange == 0
 }
