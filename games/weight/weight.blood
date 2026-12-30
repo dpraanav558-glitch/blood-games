@@ -122,6 +122,8 @@ pub struct Game {
     tip: i32
     spin: i32
     still: i32
+    /// How many notes the beam has sung on its way up.
+    sung: i32
     /// 1 after a packet came back, until something changes on the pan of the weights.
     refused: i32
     /// Cardamom that waits in the scoop until there is a whole pod of it.
@@ -155,6 +157,8 @@ pub struct Game {
     slip: i32
     /// How many customers until Zubeida comes back. -1 when she has nothing to bring, -2 when she has been here.
     brings: i32
+    /// The grams that she brings back.
+    gift: i32
     /// How long ago Tara got up with the light weight. 0 when she has not.
     shelf: i32
     paid: i32
@@ -166,6 +170,8 @@ pub struct Game {
     shaking: i32
     /// How long the last customer who left angry is still felt.
     anger: i32
+    /// How long the joy lasts that somebody has come back.
+    joy: i32
 }
 
 fn Game.stage(g: Game) -> i32 { g.head.level.to_i32() }
@@ -188,7 +194,6 @@ fn tell(mut g: Game, word: i32) {
 @export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { step(mut g, buttons, x, y) }
 
 fn start(mut g: Game, seed: u32, wish: u32) {
-    // Everything back to nothing, and then what is not nothing.
     g.head.start(seed, wish)
     g.sparks.start(14)
     g.points.start()
@@ -223,6 +228,7 @@ fn start(mut g: Game, seed: u32, wish: u32) {
     for one in mut g.owed_to { one = -1 }
     g.look = 0
     g.brings = -1
+    g.gift = 0
     g.shelf = 0
     g.is_neat = 0
     g.paid = 0
@@ -231,6 +237,7 @@ fn start(mut g: Game, seed: u32, wish: u32) {
     g.word_left = 0
     g.shaking = 0
     g.anger = 0
+    g.joy = 0
     clean_pans(mut g)
     enter(mut g)
     begin_order(mut g)
@@ -245,6 +252,7 @@ fn step(mut g: Game, buttons: u32, x: i32, y: i32) {
     g.word_left = kit.max(g.word_left - 1, 0)
     g.shaking = kit.max(g.shaking - 1, 0)
     g.anger = kit.max(g.anger - 1, 0)
+    g.joy = kit.max(g.joy - 1, 0)
     g.stroke = kit.max(g.stroke - 1, 0)
     g.hand = if g.pouring > 0 { kit.min(g.hand + 3, 12) } else { kit.max(g.hand - 1, 0) }
     if g.leaving > 0 { g.leaving = if g.leaving > 70 { 0 } else { g.leaving + 1 } }
@@ -396,7 +404,8 @@ fn weigh(mut g: Game) {
     if g.pinch > 0 {
         g.pinch += 1
         if g.pinch == PINCHES / 2 {
-            g.spice = kit.max(g.spice - PINCH, 0)
+            // Of cardamom he takes a whole pod.
+            g.spice = kit.max(g.spice - (if g.guests[0].spice == CARDAMOM { POD } else { PINCH }), 0)
             g.pinches += 1
             g.head.say(kit.TICK, 60)
         }
@@ -405,8 +414,18 @@ fn weigh(mut g: Game) {
 
     let pours: bool = (g.head.is_held(kit.FIRE) || touch == ON_SPICE) && !looks && g.pinch == 0
     scale_step(mut g, pours)
+    sing(mut g)
     if is_settled(g) { g.still += 1 } else { g.still = 0 }
     if g.still >= STILL && g.refused == 0 { hand_over(mut g) }
+}
+
+/// The beam sings on its way up: five notes, and the last one says that it is level.
+fn sing(mut g: Game) {
+    if g.sung > 4 || g.spice == 0 { return }
+    if g.tip > [-2300i32, -1500, -950, -450, -110][g.sung.to_u64()] {
+        g.head.say(kit.NOTE, [62i32, 65, 67, 69, 74][g.sung.to_u64()])
+        g.sung += 1
+    }
 }
 
 // Where a finger can go on the picture.
@@ -516,6 +535,9 @@ fn after_packing(mut g: Game) {
         return
     }
     if g.page > 0 && is_page_done(g) {
+        // Everybody on the page has got back what was theirs. Such a thing gets around.
+        g.head.score += 1000
+        win_back(mut g)
         new_page(mut g)
         return
     }
@@ -540,14 +562,21 @@ fn next_order(mut g: Game) {
     begin_order(mut g)
 }
 
-/// She always knew. The queue laughs with her, and one who left angry is forgiven.
+/// She always knew. The queue laughs with her, and one who left angry comes back.
 fn forgive(mut g: Game) {
     g.head.score += 1000
     g.points.show(38, 40, 1000, 'Y')
     g.head.say(kit.FANFARE, 72)
     g.sparks.burst(mut g.head, 60, 70, 20, 260, 'y')
-    if g.lost > 0 { g.lost -= 1 }
+    win_back(mut g)
     for one in mut g.guests { if one.who >= 0 { one.wait = one.full } }
+}
+
+/// One of those who left angry comes to this shop again.
+fn win_back(mut g: Game) {
+    if g.lost == 0 { return }
+    g.lost -= 1
+    g.joy = 100
 }
 
 /// The light weight stands where everybody can see it.

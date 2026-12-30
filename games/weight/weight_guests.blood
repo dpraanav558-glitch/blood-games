@@ -8,7 +8,7 @@ const ZUBEIDA: i32 = 0
 /// Who has less patience than this looks at the watch.
 const HURRIED: i32 = 75
 /// How fast the patience of somebody runs who is not at the counter yet, in percent.
-const WAITS: i32 = 38
+const WAITS: i32 = 20
 
 @derive(Copy, Default)
 @repr(C)
@@ -102,7 +102,10 @@ fn pay(mut g: Game, who: i32) -> i32 {
     }
     tell(mut g, CROSSED)
     g.head.say(kit.FANFARE, 67)
-    if who == ZUBEIDA && g.brings == -1 { g.brings = 2 }
+    if who == ZUBEIDA && g.brings == -1 {
+        g.brings = 2
+        g.gift = g.book[i].owed
+    }
     600
 }
 
@@ -122,7 +125,8 @@ fn new_page(mut g: Game) {
     g.phase = PAGE
     g.now = 0
     g.look = 0
-    g.names = kit.min(2 + g.page, 6)
+    // Three names, then four, and slowly more: a page should be done in about a minute.
+    g.names = if g.page == 1 { 3 } else { kit.min(4 + (g.page - 1) / 4, 6) }
     clean_pans(mut g)
     // Everybody in another order each time.
     let order: [i32; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
@@ -188,7 +192,8 @@ fn enter(mut g: Game) {
             if who >= 0 { break }
             let one: i32 = g.head.below(PEOPLE)
             let is_owed: bool = entry_of(g, one) >= 0 && g.book[entry_of(g, one).to_u64()].left > 0
-            let is_soon: bool = g.came < 2 && one == ZUBEIDA
+            // She comes third, and nobody meets her while she is at home with her own scale.
+            let is_soon: bool = one == ZUBEIDA && (g.came < 2 || g.brings >= 0)
             if !is_here(g, one) && one != g.last && !is_owed && !is_soon { who = one }
         }
         if who < 0 { who = 1 + g.came % (PEOPLE - 1) }
@@ -203,14 +208,16 @@ fn enter(mut g: Game) {
     let wait: i32 = g.plan.wait + (guest.grams - 200) + (if guest.grams2 > 0 { g.plan.wait / 2 } else { 0 })
     // Some have all day and some have a train to catch. In the first minute nobody is in a hurry.
     guest.calm = if g.came < 9 { 100 } else { g.head.between(g.plan.calm, 135) }
-    wait = wait * guest.calm / 100
+    // Nobody is in such a hurry that a good hand could not do it.
+    wait = kit.max(wait * guest.calm / 100, 350 + guest.grams * 2 / 5)
     if g.head.help == 1 { wait = wait * 6 / 5 }
     guest.wait = wait * 100
     guest.full = wait * 100
     guest.place = kit.max(g.many, 1) * 256 + 256
     g.guests[g.many.to_u64()] = guest
     g.many += 1
-    g.next = g.plan.gap + g.head.between(-60, 60)
+    // Whoever wants much keeps the next one away for a while.
+    g.next = g.plan.gap + g.head.between(-60, 60) + (guest.grams - 200) / 4 + (if guest.grams2 > 0 { 170 } else { 0 })
 }
 
 /// What somebody wants. The first orders are always the same ones: they teach.
@@ -267,6 +274,7 @@ fn clean_pans(mut g: Game) {
     g.pinches = 0
     g.pinch = 0
     g.still = 0
+    g.sung = 0
     g.refused = 0
     g.pod = 0
     g.sticks_in = 40
