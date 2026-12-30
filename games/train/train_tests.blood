@@ -1,110 +1,119 @@
-// Tests of Slow Local: strict difficulty ramp across 100 stations, all 12 new things, fair braking room, and robot play.
+// Tests of Slow Local: the plan, the brake, the glasses of tea, the boy who runs, Kulkarni's words, and the robot.
 
 namespace train
 
-/// Sums everything that makes a station harder into one monotonic weight.
-priv fn weight(p: Plan) -> i32 {
-    p.speed_cms
-        + (600 - p.margin_cm) * 2
-        + (3800 - p.slack_cm) / 8
-        + (50 - p.base_grip) * 8
-        + (60 - p.strip_duty) * 3
-        + p.slope_mag * 6
-        + p.leaf_len / 50
-        + p.heat_rate * 8
-        + (40 - p.fog_vis_m) * 4
-}
-
-test "every station is harder than the one before" {
-    for lv in 1i32..100 {
-        assert weight(plan(lv + 1)) > weight(plan(lv))
-    }
-    assert weight(plan(101)) == weight(plan(100)) && weight(plan(100)) > weight(plan(1)) * 2
-}
-
-test "each of the twelve new things arrives on its milestone station" (seed: u64) {
+fn begun(seed: u64, level: i32) -> Game {
     let g: Game = Game.default()
-    for w in 1i32..13 {
-        let lv: i32 = w * 8 + 1
-        g_new(mut g, seed.to_u32(), lv.to_u32() * 256)
-        assert g.level() == lv && g.plan.intro == w && g.plan.has_flag(w)
-        // Before Night Mail (97), each new element is met alone on its first station.
-        if w < NEW_NIGHT_MAIL {
-            assert g.plan.flags == flag_of(w)
-        }
-    }
+    start(mut g, seed.to_u32(), level.to_u32() * 256)
+    g
 }
 
-test "every station from 1 to 100 has valid boards and stopping room" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for lv in 1i32..101 {
-        prepare_station(mut g, lv)
-        assert g.coaches == 12 || g.coaches == 15
-        assert g.plat_start < g.board12 && g.board12 < g.board15 && g.board15 < g.plat_end
-        assert g.target == (if g.coaches == 12 { g.board12 } else { g.board15 })
-        let full_dec: i32 = kit.max(g.grip + g.slope + g.drag, 12)
-        let full_d: i32 = stop_dist(g.vel, full_dec)
-        let first_goal: i32 = if g.sig_state == SIG_RED { g.sig_pos } else { g.target }
-        assert full_d > 0 && full_d + (600 << 10) < first_goal
-        let span_cm: i32 = (g.plat_end - g.plat_start) >> 10
-        for r in g.riders { assert r.cm >= 0 && r.cm <= span_cm }
-    }
-}
-
-test "a player who does nothing loses nothing in the first ten seconds" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for _ in 0..600 { g_step(mut g, 0, 0, 0) }
-    assert g.hearts == START_HEARTS && g.head.over == 0 && g.head.score == 0
-}
-
-test "doors open only while the train stands still" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    let opened: i32 = 0
-    for _ in 0..2400 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
-        if g.door_open > 0 {
-            assert g.vel == 0
-            opened += 1
-        }
-    }
-    assert opened > 0
-}
-
-test "stopping short lets the train roll on for half points" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for _ in 0..READY_STEPS + 2 { g_step(mut g, 0, 0, 0) }
+/// Lets the robot play until something else goes on, at most `most` steps.
+fn play_while(mut g: Game, phase: i32, most: i32) {
     let steps: i32 = 0
-    while g.phase == PHASE_APPROACH && steps < 1800 {
-        g_step(mut g, kit.FIRE, 0, 0)
+    while g.phase == phase && steps < most {
+        step(mut g, careful(g) & 255, 0, 0)
         steps += 1
     }
-    assert g.phase == PHASE_CREEP && g.crept == 1 && g.hearts == START_HEARTS
-    while g.phase != PHASE_RIDE && steps < 3600 && g.head.over == 0 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
-        steps += 1
-    }
-    assert g.level() == 2 && g.hearts == START_HEARTS && g.head.score > 0
 }
 
-test "starting at a later station works cleanly and the robot wins key milestones" (seed: u64) {
-    let g: Game = Game.default()
-    let spots: [i32; 8] = [1, 9, 17, 41, 49, 81, 89, 97]
-    for i in 0..8 {
-        let lv: i32 = spots[i]
-        g_new(mut g, seed.to_u32(), lv.to_u32() * 256)
-        assert g.level() == lv && g.hearts == START_HEARTS && g.head.score == 0
+test "every level is at least as narrow as the one before" {
+    for level in 1i32..101 {
+        assert tight(level + 1, 1) <= tight(level, 1) && tight(level + 1, 2) <= tight(level, 2)
+        assert plan(level + 1, 0).stops >= plan(level, 0).stops
+    }
+    assert tight(100, 2) < 40 && tight(1, 2) == FULL
+}
+
+test "each new thing comes alone in its first level, and at every stop of it" {
+    for what in 1i32..13 {
+        for stop in 0i32..3 {
+            let p: Plan = plan(what * 8 + 1, stop)
+            assert p.intro == what && p.flags == flag_of(what)
+        }
+    }
+}
+
+test "never up and down at once, and never a signal behind a train" {
+    for level in 1i32..200 {
+        for stop in 0i32..3 {
+            let p: Plan = plan(level, stop)
+            assert !(p.has(UPHILL) && p.has(DOWNHILL)) && !(p.has(SIGNAL) && p.has(AHEAD)) && !(p.has(WET) && p.has(DOWNHILL))
+            let at: i32 = station_of(level, stop)
+            assert at >= 0 && at < 37
+        }
+    }
+    assert station_of(1, 0) == 0 && station_of(LAST_RUN, 2) == 28
+}
+
+test "who does nothing loses nothing in the first ten seconds" (seed: u64) {
+    let g: Game = begun(seed, 1)
+    for _ in 0..600 { step(mut g, 0, 0, 0) }
+    assert g.hearts == HEARTS && g.head.over == 0 && g.head.score == 0
+}
+
+test "a hard stop spills one glass, and the run goes on" (seed: u64) {
+    let g: Game = begun(seed, 30)
+    play_while(mut g, RIDE, 400)
+    play_while(mut g, DRIVE, 100)
+    g.pos = g.board - (g.plan.margin << 9)
+    g.signal = NO_SIGNAL
+    g.vel = 200
+    g.brake = FULL
+    step(mut g, kit.FIRE, 0, 0)
+    for _ in 0..60 { if g.phase == DRIVE { step(mut g, kit.FIRE, 0, 0) } }
+    assert g.grade == JOLT && g.hearts == HEARTS - 1 && g.phase == DOORS
+}
+
+test "past the board the same stop comes again, and after two glasses it is over" (seed: u64) {
+    let g: Game = begun(seed, 12)
+    let steps: i32 = 0
+    while g.head.over == 0 && steps < 6000 {
+        step(mut g, 0, 0, 0)
+        steps += 1
+        assert g.stop == 0
+    }
+    assert g.head.over == 1 && g.hearts == 0 && g.head.level == 12
+}
+
+test "a boy who runs is taken along, or left behind by those who leave too early" (seed: u64) {
+    let g: Game = begun(seed, 18)
+    play_while(mut g, RIDE, 400)
+    play_while(mut g, DRIVE, 3000)
+    assert g.phase == DOORS && g.runner == RUNS
+    let early: Game = g.clone()
+    for _ in 0..50 { step(mut early, 0, 0, 0) }
+    step(mut early, kit.FIRE, 0, 0)
+    assert early.runner == LEFT_BEHIND && early.hearts == g.hearts
+    let before: u32 = g.head.score
+    play_while(mut g, DOORS, HOLDS)
+    assert g.runner == IS_IN || g.phase == RIDE
+    assert g.head.score > before
+}
+
+test "Kulkarni speaks at the first stop and is silent from run 29 on" (seed: u64) {
+    for level in [1i32, 29, 36] {
+        let g: Game = begun(seed, level)
+        let words: i32 = 0
+        for _ in 0..900 {
+            step(mut g, careful(g) & 255, 0, 0)
+            if g.word_left > 0 { words += 1 }
+        }
+        assert if level == 1 { words > 40 } else { words == 0 }
+    }
+}
+
+test "the last run ends with a band, and the robot wins the runs with something new" (seed: u64) {
+    for level in [1i32, 9, 17, 25, 33, 40, 41, 49, 57, 73, 81, 89, 97] {
+        let g: Game = begun(seed, level)
         let steps: i32 = 0
-        while g.level() == lv && steps < 3600 && g.head.over == 0 {
-            let press: u32 = g_robot(g)
-            g_step(mut g, press & 255, 0, 0)
+        let seen: i32 = 0
+        while g.head.level.to_i32() == level && steps < 9000 && g.head.over == 0 {
+            step(mut g, careful(g) & 255, 0, 0)
+            if g.phase == PARADE { seen = 1 }
             steps += 1
         }
-        assert g.level() == lv + 1 && g.head.over == 0
+        assert g.head.level.to_i32() == level + 1 && g.head.mark.to_i32() == level
+        assert (seen == 1) == (level == LAST_RUN)
     }
 }

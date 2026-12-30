@@ -1,0 +1,72 @@
+// What a careful driver does: brakes in time, keeps the arrow on the board, and eases off just before the train stands.
+
+namespace train
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { careful(g) }
+
+fn careful(g: Game) -> u32 {
+    if g.head.over == 1 { return 0 }
+    match g.phase {
+        RIDE => if g.horn == 0 && boy_x(g) > 180 && boy_x(g) < 240 { kit.FIRE } else { 0 }
+        DRIVE => if wants_brake(g) { kit.FIRE } else { 0 }
+        DOORS => if g.runner == IS_IN && g.takes == HOLDS && g.now > JUMPS + 12 { kit.FIRE } else { 0 }
+        PARADE => if g.now > 330 { kit.FIRE } else { 0 }
+        _ => 0
+    }
+}
+
+/// How many cm of leaves still lie before `goal`.
+fn leaves_before(g: Game, goal: i32) -> i32 {
+    if g.leaf_long == 0 { return 0 }
+    let sum: i32 = 0
+    for one in [g.leaf_a, g.leaf_b] { sum += kit.max(kit.min(one + g.leaf_long, goal) - kit.max(one, g.pos), 0) }
+    sum
+}
+
+/// Where to stand next: before the signal, behind the other train, or at the board.
+pub fn goal_of(g: Game) -> i32 {
+    if g.signal != RED { return g.board }
+    g.signal_at - (if g.plan.has(AHEAD) { 700 << 10 } else { 260 << 10 })
+}
+
+/// How far it still is until one has to press.
+pub fn way_to_brake(g: Game) -> i32 {
+    let goal: i32 = goal_of(g)
+    let slows: i32 = kit.max(slows_at(g, firm(g.plan)), 8)
+    goal - g.pos - stop_way(g.vel, slows) - leaves_before(g, goal) - g.vel * (firm(g.plan) / g.plan.rate / 2 + 3)
+}
+
+/// Whether the moment has come to let go: from now on the pressure falls, and the train stands softly at its board.
+pub fn can_ease(g: Game) -> bool {
+    if g.vel <= 0 || g.vel > cms(260) || g.brake < g.plan.hold + 8 || g.signal == RED { return false }
+    let pos: i32 = g.pos
+    let vel: i32 = g.vel
+    let brake: i32 = g.brake
+    // Not much left at the end, but something.
+    for _ in 0..60 {
+        brake = kit.max(brake - EASES, 0)
+        vel -= slows_at(g, brake)
+        if vel <= 0 { return brake <= g.plan.hold + (g.plan.soft - g.plan.hold) * 5 / 8 && kit.abs(pos - g.board) < ((g.plan.margin * 2 / 3) << 10) }
+        pos += vel
+    }
+    false
+}
+
+fn wants_brake(g: Game) -> bool {
+    if g.signal == WAITS { return false }
+    if g.vel <= 0 { return g.plan.slope > 0 && g.pos >= g.board - ((g.plan.margin + 40) << 10) }
+    let goal: i32 = goal_of(g)
+    let rest: i32 = goal - g.pos
+    if rest <= 0 { return true }
+    if can_ease(g) { return false }
+    if g.plan.has(WET) && g.brake >= SLIDES - 3 { return false }
+    // An old brake wants to breathe.
+    if g.plan.heat > 0 && rest > (900 << 10) && (g.heat > 70 || (g.brake <= 60 && g.heat > 30)) {
+        let hard: i32 = stop_way(g.vel, kit.max(slows_at(g, 100), 10)) + leaves_before(g, goal)
+        if hard + g.vel * 34 < rest { return false }
+    }
+    if g.brake == 0 { return way_to_brake(g) <= 0 }
+    let slows: i32 = slows_at(g, g.brake)
+    if slows <= 0 { return true }
+    g.pos + stop_way(g.vel, slows) + leaves_before(g, goal) > goal - (12 << 10)
+}

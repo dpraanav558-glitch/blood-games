@@ -1,0 +1,307 @@
+// The way from one station to the next, step by step.
+
+namespace train
+
+fn is_braking(g: Game) -> bool { g.head.held & (kit.FIRE | kit.RIGHT | kit.TOUCH) != 0 }
+
+fn is_new_press(g: Game) -> bool { g.head.pressed & (kit.FIRE | kit.RIGHT | kit.TOUCH) != 0 }
+
+fn next_phase(mut g: Game, phase: i32, takes: i32) {
+    g.phase = phase
+    g.now = 0
+    g.takes = takes
+}
+
+fn roll(mut g: Game) {
+    g.pos += g.vel
+    g.gone += g.vel
+    if g.gone > (9000 << 10) { g.gone = 9000 << 10 }
+    g.way = (g.way + (g.vel >> 8)) & 0x3FFFFFF
+}
+
+/// Between two stations: the train gets up its speed, and a boy waves at the line.
+fn ride(mut g: Game) {
+    g.vel = kit.min(g.vel + 190, cms(g.plan.speed))
+    roll(mut g)
+    if g.now == 8 { speak_of_station(mut g) }
+    let boy: i32 = boy_x(g)
+    if g.horn == 0 && boy > 60 && boy < 372 && is_new_press(g) {
+        g.horn = 1
+        g.head.score += 25
+        g.points.show(boy / 2, 60, 25, 'Y')
+        g.head.say(kit.NOTE, 67)
+        g.head.say(kit.NOTE, 71)
+    }
+    if g.now >= g.takes {
+        g.pos = 0
+        g.crept = 0
+        next_phase(mut g, DRIVE, 0)
+    }
+}
+
+/// Where the boy who waves stands in the picture, in dots. He is there on the way to the second stop.
+pub fn boy_x(g: Game) -> i32 {
+    if g.phase != RIDE || g.stop != 1 || g.run < 2 { return -99 }
+    420 - (g.now - 18) * 6
+}
+
+fn press_brake(mut g: Game) {
+    if is_braking(g) {
+        if g.brake == 0 { g.head.say(kit.SWISH, 46) }
+        g.brake = kit.min(g.brake + g.plan.rate, FULL)
+    } else {
+        if g.brake > 40 && g.head.held != 0 { g.head.say(kit.TICK, 50) }
+        g.brake = kit.max(g.brake - EASES, 0)
+    }
+    if g.plan.heat > 0 {
+        if g.brake > 60 && g.vel > 0 { g.heat = kit.min(g.heat + (g.now & 1), 100) } else { g.heat = kit.max(g.heat - 2, 0) }
+    }
+}
+
+/// The signal, or the train that still stands at the platform.
+fn watch_signal(mut g: Game) {
+    if g.plan.has(AHEAD) {
+        g.signal_wait -= 1
+        if g.signal_wait <= 0 {
+            if g.signal == RED {
+                g.signal = GREEN
+                g.head.say(kit.GOOD, 70)
+            }
+            g.ahead = kit.min(g.ahead + 26, cms(1900))
+            g.signal_at += g.ahead
+        }
+        return
+    }
+    if g.signal == RED && g.vel == 0 && g.signal_at - g.pos < (2400 << 10) {
+        g.signal = WAITS
+        g.head.say(kit.TICK, 58)
+    }
+    if g.signal != WAITS { return }
+    g.signal_wait -= 1
+    if g.signal_wait <= 0 {
+        g.signal = GREEN
+        g.crept = 1
+        g.head.say(kit.GOOD, 72)
+    }
+}
+
+/// When the train is nearly out of breath and far from its board, it rolls on by itself.
+fn pull(mut g: Game) {
+    let goal: i32 = if g.signal == RED { g.signal_at - (500 << 10) } else { g.board }
+    let rest: i32 = (goal - g.pos) >> 10
+    if g.signal == WAITS || rest < 20 || g.brake > 44 || is_braking(g) { return }
+    if g.crept == 0 && (rest < 600 || g.vel > cms(330)) { return }
+    let most: i32 = cms(if rest > 2300 { 860 } else { if rest > 500 { 420 } else { 170 } })
+    if g.vel < most { g.vel = kit.min(g.vel + 24 + kit.max(g.plan.slope, 0) + g.brake * g.plan.grip / FULL, most) }
+}
+
+fn drive(mut g: Game) {
+    g.left -= 1
+    press_brake(mut g)
+    watch_signal(mut g)
+    if g.signal == WAITS {
+        g.vel = 0
+        return
+    }
+    if g.vel > 0 {
+        let slows: i32 = slows_at(g, g.brake)
+        if on_leaves(g) { slows = (slows - g.plan.slope) / 5 + g.plan.slope }
+        g.vel = kit.max(g.vel - slows, 0)
+        if g.vel == 0 { g.felt = g.brake }
+    }
+    pull(mut g)
+    // On a climb a train rolls back when the brake is off.
+    if g.vel <= 0 && g.plan.slope > 0 {
+        g.vel = if g.brake > 30 { kit.min(g.vel + 60, 0) } else { kit.max(g.vel - g.plan.slope, -cms(180)) }
+    }
+    roll(mut g)
+    fly_sparks(mut g)
+    kulkarni_helps(mut g)
+
+    if g.signal != NO_SIGNAL && g.pos > g.signal_at - (if g.plan.has(AHEAD) { 200 << 10 } else { -(150 << 10) }) && (g.signal == RED || g.plan.has(AHEAD)) {
+        go_wrong(mut g, if g.plan.has(AHEAD) { TOO_NEAR } else { PAST_RED })
+        return
+    }
+    let off: i32 = (g.pos - g.board) >> 10
+    if off > g.plan.margin {
+        go_wrong(mut g, PAST)
+        return
+    }
+    if g.left <= 0 {
+        go_wrong(mut g, LATE)
+        return
+    }
+    if g.vel != 0 || g.signal == RED {
+        if g.vel != 0 { g.parked = 0 }
+        if g.vel == 0 { g.crept = 1 }
+        return
+    }
+    if off < -g.plan.margin - 40 {
+        if g.crept == 0 { g.head.say(kit.KNOCK, 50) }
+        g.crept = 1
+        g.chain = 0
+        return
+    }
+    // It stands at its board. On a climb the brake has to be held for a moment.
+    if g.plan.slope > 0 {
+        if g.brake <= 30 { return }
+        g.parked += 1
+        if g.parked < PARKS { return }
+    }
+    stands(mut g, off)
+}
+
+fn fly_sparks(mut g: Game) {
+    if g.vel < cms(200) || g.head.time % 4 != 0 { return }
+    let slides: bool = g.plan.has(WET) && g.brake > SLIDES
+    if on_leaves(g) {
+        g.sparks.burst(mut g.head, 66, 88, 2, 220, kit.tone(kit.LEAF, 4))
+    } else {
+        if slides || g.brake > 74 { g.sparks.burst(mut g.head, 66, 88, if slides { 4 } else { 1 }, 230, if g.heat > 70 { 'R' } else { 'Y' }) }
+    }
+    if slides && g.head.time % 12 == 0 { g.head.say(kit.TICK, 88) }
+}
+
+/// The train stands where it should.
+fn stands(mut g: Game, off: i32) {
+    g.off = off
+    let far: i32 = kit.abs(off)
+    let is_soft: bool = g.felt <= g.plan.soft
+    let is_near: bool = far <= kit.max(g.plan.margin / 3, 30)
+    g.grade = if !is_soft { JOLT } else { if is_near { UNNOTICED } else { if far <= g.plan.margin * 2 / 3 { EXACT } else { FINE } } }
+    g.chain = if g.grade == JOLT || g.crept == 1 { 0 } else { g.chain + 1 }
+    let points: i32 = 40 + 60 * (g.plan.margin + 40 - far) / (g.plan.margin + 40)
+    if g.grade == UNNOTICED { points += 60 }
+    if g.grade == JOLT || g.crept == 1 { points /= 2 }
+    points += kit.clamp(g.left / 20, 0, if g.plan.has(HURRY) { 60 } else { 30 }) + kit.min(kit.max(g.chain - 1, 0), 6) * 15
+    g.won = points
+    g.head.score += points.to_u32()
+    g.points.show(100, 60, points, 'Y')
+    if g.grade == UNNOTICED {
+        g.head.say(kit.FANFARE, kit.min(64 + g.chain, 76))
+        g.sparks.burst(mut g.head, 84, 60, 14, 340, 'Y')
+        g.smile = 150
+    } else {
+        g.head.say(if g.grade == JOLT { kit.THUD } else { kit.GOOD }, kit.min(60 + g.chain, 74))
+    }
+    if g.grade == JOLT {
+        // Everybody in the train has noticed.
+        g.shaking = 8
+        g.hearts -= 1
+        g.head.say(kit.BAD, 56)
+        if g.hearts <= 0 {
+            next_phase(mut g, SPILL, SPILLS)
+            return
+        }
+    }
+    g.runner = if g.plan.runner == 1 { RUNS } else { NOBODY }
+    if g.runner == RUNS && helps(g) { speak(mut g, WAIT, 90) }
+    next_phase(mut g, DOORS, if g.runner == RUNS { HOLDS } else { OPENS })
+}
+
+/// People get in and out. When somebody comes running, the driver decides when the train leaves.
+fn doors(mut g: Game) {
+    g.vel = 0
+    g.brake = kit.max(g.brake - 4, 0)
+    if g.now == 6 { g.head.say(kit.KNOCK, 58) }
+    if g.runner == RUNS {
+        if g.now == JUMPS {
+            g.runner = IS_IN
+            g.head.say(kit.PICK, 72)
+        } else {
+            if g.now > 36 && is_new_press(g) {
+                // A minute too early, and a boy stands there with his bag.
+                g.runner = LEFT_BEHIND
+                g.chain = 0
+                g.head.say(kit.BAD, 50)
+                g.takes = g.now + 60
+            }
+        }
+    } else {
+        if g.runner == IS_IN && g.takes == HOLDS && is_new_press(g) {
+            let prize: i32 = 40 + kit.max(HOLDS - g.now, 0) / 2
+            g.head.score += prize.to_u32()
+            g.points.show(100, 60, prize, 'G')
+            g.head.say(kit.GOOD, 72)
+            g.takes = g.now + 22
+        }
+    }
+    if g.now < g.takes { return }
+    leave(mut g)
+}
+
+fn leave(mut g: Game) {
+    g.gone = 0
+    g.gone_end = g.end - g.pos
+    g.gone_start = g.start - g.pos
+    g.gone_name = station_of(g.run, g.stop)
+    g.crept = 0
+    if g.stop + 1 < g.plan.stops {
+        g.stop += 1
+        g.head.say(kit.NOTE, 60)
+        begin_ride(mut g)
+        return
+    }
+    if g.run == LAST_RUN || g.run == kit.LEVELS {
+        g.head.say(kit.FANFARE, 72)
+        next_phase(mut g, PARADE, PARADES)
+        return
+    }
+    finish_run(mut g)
+}
+
+fn finish_run(mut g: Game) {
+    g.head.level = (g.run + 1).to_u32()
+    g.head.mark = g.run.to_u32()
+    g.head.say(kit.NOTE, 64)
+    begin_run(mut g, g.run + 1)
+}
+
+/// The band plays at the end of the line.
+fn parade(mut g: Game) {
+    if g.now % 34 == 12 && g.now < 360 {
+        let x: i32 = g.head.between(30, 170)
+        let y: i32 = g.head.between(20, 46)
+        let hue: i32 = if g.head.chance(1, 3) { kit.PINK } else { kit.GOLD }
+        g.sparks.burst(mut g.head, x, y, 14, 300, kit.tone(hue, 5))
+        g.head.say(kit.PICK, 66 + g.now / 34)
+    }
+    if g.now >= g.takes || (g.now > 120 && is_new_press(g)) { finish_run(mut g) }
+}
+
+/// One glass of tea less.
+fn go_wrong(mut g: Game, what: i32) {
+    g.off = (g.pos - g.board) >> 10
+    g.grade = what
+    g.hearts -= 1
+    g.chain = 0
+    g.shaking = 16
+    g.word_left = 0
+    g.head.say(kit.BAD, 52)
+    g.head.say(kit.THUD, 44)
+    g.sparks.burst(mut g.head, 66, 88, 12, 320, 'O')
+    next_phase(mut g, SPILL, SPILLS)
+}
+
+fn spill(mut g: Game) {
+    g.brake = kit.min(g.brake + 8, FULL)
+    g.vel = kit.max(g.vel - 110, 0)
+    roll(mut g)
+    if g.now < g.takes { return }
+    if g.hearts <= 0 {
+        next_phase(mut g, CLOSING, CLOSES)
+        g.head.say(kit.END, 48)
+        return
+    }
+    // The same stop again.
+    g.gone = 0
+    g.gone_end = g.end - g.pos
+    g.gone_start = g.start - g.pos
+    g.gone_name = station_of(g.run, g.stop)
+    g.crept = 1
+    begin_ride(mut g)
+}
+
+fn closing(mut g: Game) {
+    if g.now >= g.takes { g.head.over = 1 }
+}
