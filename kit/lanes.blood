@@ -1,0 +1,959 @@
+// The street itself, and everything that stands in it: lamps, wires, stalls, shops, walls with posters, the roofs, the
+// platform of a station and the drive along the sea.
+//
+// See places.blood for `air`, the light in which a thing stands.
+
+namespace kit
+
+// ------------------------------------------------------------------------------------------------------------ The ground
+
+/// A street from the side over the whole width: a pavement whose upper edge is the row `y`, a kerb in yellow and black, and
+/// the road below it over the rest of `h` rows. `shift` moves it. In the rain and at night it mirrors the light a little.
+pub fn street(mut pic: [u8], y: i32, h: i32, shift: i32, air: i32) {
+    let walk: i32 = max(h * 26 / 100, 4)
+    let kerb: i32 = max(h / 16, 3)
+    let road_y: i32 = y + walk + kerb
+    // Paving stones, seen slanting: the joints run together at the horizon.
+    bands(mut pic, 0, y, DOTS_WIDE, walk, [lit(STONE, 4, air), lit(STONE, 5, air), lit(STONE, 5, air)])
+    for i in 0i32..14 {
+        let px: i32 = around(i * 34 - shift, 476) - 46
+        line(mut pic, 192 + (px - 192) * 88 / 100, y, px, y + walk, lit(STONE, 3, air))
+        if some((i * 34 - shift - px) / 34 + i, 4) == 0 { box(mut pic, px + 6, y + walk / 2, 12, 2, lit(STONE, 4, air)) }
+    }
+    box(mut pic, 0, y + walk * 4 / 10, DOTS_WIDE, 1, lit(STONE, 3, air))
+    box(mut pic, 0, y, DOTS_WIDE, 1, lit(STONE, 2, air))
+    for i in 0i32..14 {
+        let px: i32 = around(i * 32 - shift, 448) - 32
+        let is_black: bool = i & 1 == 0
+        box(mut pic, px, y + walk, 32, kerb, if is_black { lit(NIGHT, 1, air) } else { lit(GOLD, 5, air) })
+        box(mut pic, px, y + walk, 32, 1, if is_black { lit(NIGHT, 4, air) } else { lit(GOLD, 7, air) })
+        box(mut pic, px + 31, y + walk, 1, kerb, lit(NIGHT, 0, air))
+    }
+    let deep: i32 = h - walk - kerb
+    bands(mut pic, 0, road_y, DOTS_WIDE, deep, [lit(STONE, 1, air), lit(STONE, 2, air), lit(NIGHT, 3, air), lit(NIGHT, 3, air)])
+    box(mut pic, 0, road_y, DOTS_WIDE, 2, lit(STONE, 0, air))
+    for i in 0..deep * 2 {
+        // Grit and small cracks.
+        let py: i32 = some(i * 3, max(deep - 3, 1))
+        let px: i32 = around(some(i * 7, 384) - shift, 384)
+        box(mut pic, px, road_y + 3 + py, 1 + py / 18 + (i & 1), 1, lit(STONE, if i % 3 == 0 { 4 } else { 1 }, air))
+    }
+    for i in 0i32..5 {
+        // The line in the middle of the road.
+        let px: i32 = around(i * 96 - shift * 5 / 4, 480) - 60
+        let py: i32 = road_y + deep * 46 / 100
+        shape_of(mut pic, [px, py, px + 44, py, px + 42, py + max(deep / 14, 2), px - 4, py + max(deep / 14, 2)], lit(SAND, 6, air))
+    }
+    if air == IN_RAIN || air == AT_NIGHT {
+        for i in 0i32..5 { puddle(mut pic, around(some(i * 5, 420) - shift, 440) - 28, road_y + deep * (18 + i * 17) / 100, 18 + some(i, 24), air) }
+    }
+}
+
+/// Water on the ground that mirrors the sky, `r` dots to each side.
+pub fn puddle(mut pic: [u8], x: i32, y: i32, r: i32, air: i32) {
+    let high: i32 = max(r / 6, 1)
+    for dy in -high..high + 1 {
+        let half: i32 = r * root((high * high + high - dy * dy) * 64) / max(high * 8, 1) + sin(dy * 40 + x) * r / 1500
+        box(mut pic, x - half, y + dy, half * 2, 1, lit(BLUE, if dy < 0 { 5 } else { 6 }, air))
+        if dy == -high / 2 { box(mut pic, x - half / 2, y + dy, half, 1, lit(BLUE, 7, air)) }
+    }
+    box(mut pic, x - r * 2 / 5, y - high - 1, r * 4 / 5, 1, lit(NIGHT, 0, air))
+}
+
+// ----------------------------------------------------------------------------------------------------------------- Lamps
+
+/// A cast iron lamp with a glass head as from the time of gas, `size` dots high. After dark it burns, and lights what is
+/// around it: paint it after the wall that stands behind it.
+pub fn gas_lamp(mut pic: [u8], x: i32, y: i32, size: i32, air: i32, time: i32) {
+    let r: i32 = max(size / 50, 1)
+    let head_y: i32 = y - size * 88 / 100
+    let half: i32 = max(size * 7 / 100, 2)
+    let high: i32 = size * 13 / 100
+    if is_dark(air) { lamplight(mut pic, x, head_y, size * 34 / 100 + (if time % 47 < 3 { 1 } else { 0 }), 100) }
+    let iron: u8 = lit(NIGHT, 1, air)
+    let shine_c: u8 = lit(NIGHT, 4, air)
+    post(mut pic, x, head_y, x, y, r, r, lit(NIGHT, 0, air), iron, shine_c)
+    post(mut pic, x, y - size * 22 / 100, x, y, r * 2, r * 2 + 1, lit(NIGHT, 0, air), iron, shine_c)
+    for i in 0i32..3 { box(mut pic, x - r * 2 - (if i == 0 { r } else { 1 }), y - size * (i * 11 + 2) / 100, r * 4 + (if i == 0 { r * 2 } else { 2 }), max(size / 50, 1), if i == 0 { iron } else { shine_c }) }
+    box(mut pic, x - half, head_y + high + 1, half * 2 + 1, max(size / 60, 1), iron)
+    // A bar for the ladder.
+    box(mut pic, x - half * 5 / 4, head_y + high * 2, half * 5 / 2 + 1, max(size / 70, 1), shine_c)
+    let glass: u8 = if is_dark(air) { 'a' } else { lit(SEA, 6, air) }
+    shape_of(mut pic, [x - half, head_y - high / 2, x + half, head_y - high / 2, x + half * 2 / 3, head_y + high, x - half * 2 / 3, head_y + high], glass)
+    if is_dark(air) {
+        disc(mut pic, x, head_y + high / 3, max(half / 2, 1), 'z')
+        box(mut pic, x, head_y + high / 4 - time / 6 % 2, 1, max(high / 3, 1), 'W')
+    } else { line(mut pic, x - half / 2, head_y - high / 3, x - half / 3, head_y + high / 2, lit(SAND, 7, air)) }
+    line(mut pic, x - half, head_y - high / 2, x - half * 2 / 3, head_y + high, iron)
+    line(mut pic, x + half, head_y - high / 2, x + half * 2 / 3, head_y + high, iron)
+    shape_of(mut pic, [x - half - 1, head_y - high / 2, x - half / 2, head_y - high, x + half / 2, head_y - high, x + half + 1, head_y - high / 2], iron)
+    box(mut pic, x - half / 2, head_y - high, half, 1, shine_c)
+    disc(mut pic, x, head_y - high - max(size / 60, 1), max(size / 60, 1), shine_c)
+}
+
+/// An electric street lamp of steel with an arm to the right (`way` 1) or to the left (-1), `size` dots high. After dark its
+/// light falls on the ground.
+pub fn street_lamp(mut pic: [u8], x: i32, y: i32, size: i32, way: i32, air: i32) {
+    let r: i32 = max(size / 70, 1)
+    let arm: i32 = size * 22 / 100
+    let end_x: i32 = x + way * arm
+    let end_y: i32 = y - size * 97 / 100
+    post(mut pic, x, y - size * 84 / 100, x, y, r, r + max(size / 80, 0), lit(STONE, 2, air), lit(STONE, 4, air), lit(STONE, 6, air))
+    box(mut pic, x - r * 2, y - size / 12, r * 4 + 1, size / 12, lit(STONE, 3, air))
+    box(mut pic, x - r * 2, y - size / 12, r * 4 + 1, 1, lit(STONE, 6, air))
+    let last_x: i32 = x
+    let last_y: i32 = y - size * 84 / 100
+    for i in 1i32..7 {
+        let px: i32 = x + way * arm * i * i / 36
+        let py: i32 = y - size * 84 / 100 - size * 13 * sin(i * 64 / 6) / 25600
+        rod(mut pic, last_x, last_y, px, py, r / 2, r / 2, lit(STONE, 5, air))
+        last_x = px
+        last_y = py
+    }
+    let head: i32 = max(size * 8 / 100, 3)
+    rod(mut pic, end_x - way * head / 3, end_y, end_x + way * head, end_y + head / 6, max(head / 5, 1), max(head / 5, 1), lit(STONE, 3, air))
+    box(mut pic, if way > 0 { end_x - 1 } else { end_x - head + 1 }, end_y + max(head / 5, 1), head, max(head / 5, 1), if is_dark(air) { 'z' } else { lit(SAND, 6, air) })
+    if is_dark(air) {
+        lamplight(mut pic, end_x + way * head / 2, end_y + head / 3, size * 22 / 100, 100)
+        lamplight(mut pic, end_x + way * head / 2, y, size * 45 / 100, 24)
+    }
+}
+
+/// Wires from one place to another that hang through by `sag` dots, `many` of them, with `birds` crows on them that
+/// look around.
+pub fn wires(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, sag: i32, many: i32, birds: i32, air: i32, time: i32) {
+    for k in 0..many {
+        let old_x: i32 = x0
+        let old_y: i32 = y0 + k * 5
+        for i in 1i32..17 {
+            let px: i32 = x0 + (x1 - x0) * i / 16
+            let py: i32 = y0 + k * 5 + (y1 - y0) * i / 16 + (sag + k * 2) * i * (16 - i) / 64
+            line(mut pic, old_x, old_y, px, py, lit(NIGHT, 0, air))
+            old_x = px
+            old_y = py
+        }
+    }
+    for i in 0..birds {
+        let at: i32 = 2 + some(i * 5 + sag, 13)
+        let px: i32 = x0 + (x1 - x0) * at / 16 + some(i, 5)
+        let py: i32 = y0 + (y1 - y0) * at / 16 + sag * at * (16 - at) / 64
+        crow(mut pic, px, py, 11, if (time / 90 + i) % 3 == 0 { -1 } else { 1 }, air, time + i * 40)
+    }
+}
+
+/// A pole of the electricity works with arms, white insulators and a grey box, `size` dots high.
+pub fn wire_pole(mut pic: [u8], x: i32, y: i32, size: i32, air: i32) {
+    let r: i32 = max(size / 60, 1)
+    post(mut pic, x, y - size, x, y, r, r + 1, lit(WOOD, 0, air), lit(WOOD, 2, air), lit(WOOD, 4, air))
+    for i in 0i32..2 {
+        let row: i32 = y - size * (96 - i * 9) / 100
+        let half: i32 = size * (13 - i * 3) / 100
+        box(mut pic, x - half, row, half * 2, max(size / 60, 1), lit(WOOD, 1, air))
+        for k in 0i32..4 { box(mut pic, x - half + k * half * 2 / 3 - 1, row - max(size / 40, 2), 2, max(size / 40, 2), lit(SAND, 7, air)) }
+    }
+    let box_h: i32 = size / 8
+    box(mut pic, x + r, y - size / 2, box_h * 2 / 3, box_h, lit(NIGHT, 0, air))
+    box(mut pic, x + r, y - size / 2 + 1, box_h * 2 / 3 - 1, box_h - 2, lit(STONE, 5, air))
+    box(mut pic, x + r + box_h / 4, y - size / 2 + box_h / 3, max(box_h / 6, 1), max(box_h / 3, 1), lit(RED, 4, air))
+}
+
+// ------------------------------------------------------------------------------------------------------- Shops and stalls
+
+/// An awning of striped cloth over `w` dots that slopes down by `h` dots, and moves at its edge.
+pub fn awning(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, air: i32, time: i32) {
+    let stripe: i32 = max(h / 2, 3)
+    for r in 0..h {
+        let out: i32 = r * h / max(h * 3, 1)
+        let shade: i32 = if r < h / 4 { 5 } else { 4 }
+        for i in 0..w / stripe + 1 {
+            let left: i32 = x + i * stripe - out + (out * 2 * i * stripe) / max(w, 1)
+            let right: i32 = min(x + (i + 1) * stripe - out + (out * 2 * (i + 1) * stripe) / max(w, 1), x + w + out)
+            box(mut pic, left, y + r, right - left, 1, if i & 1 == 0 { lit(hue, shade, air) } else { lit(SAND, shade + 2, air) })
+        }
+    }
+    let out: i32 = h / 3
+    for i in 0..(w + out * 2) / stripe + 1 {
+        let left: i32 = x - out + i * stripe
+        let wide: i32 = min(stripe, x + w + out - left)
+        let drop: i32 = max(h / 4, 2) + sin(time * 2 + i * 40) / 200
+        box(mut pic, left, y + h, wide, drop, if i & 1 == 0 { lit(hue, 3, air) } else { lit(SAND, 5, air) })
+        box(mut pic, left + 1, y + h + drop, wide - 2, 1, if i & 1 == 0 { lit(hue, 2, air) } else { lit(SAND, 4, air) })
+    }
+    box(mut pic, x, y, w, 1, lit(hue, 6, air))
+}
+
+/// A painted board with words: `edge` is the hue of its frame. The words are 14 dots high when it is at least 20 dots high,
+/// otherwise 10. Only capitals.
+pub fn sign_board(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, words: str, hue: i32, shade: i32, edge: i32, air: i32) {
+    box(mut pic, x, y, w, h, lit(edge, 1, air))
+    box(mut pic, x + 1, y + 1, w - 2, h - 2, lit(edge, 5, air))
+    box(mut pic, x + 2, y + 2, w - 4, h - 4, lit(hue, shade, air))
+    box(mut pic, x + 2, y + 2, w - 4, 1, lit(hue, shade + 1, air))
+    box(mut pic, x + 2, y + h - 3, w - 4, 1, lit(hue, shade - 1, air))
+    let ink: u8 = if shade > 4 { lit(NIGHT, 0, air) } else { lit(SAND, 7, air) }
+    let under: u8 = lit(hue, shade - 2, air)
+    if h >= 20 {
+        text_mid(mut pic, x + w / 2 + 1, y + (h - 14) / 2 + 1, words, under)
+        text_mid(mut pic, x + w / 2, y + (h - 14) / 2, words, ink)
+    } else if h >= 13 {
+        tiny_mid(mut pic, x + w / 2 + 1, y + (h - 10) / 2 + 1, words, under)
+        tiny_mid(mut pic, x + w / 2, y + (h - 10) / 2, words, ink)
+    } else {
+        // Too small to be read: only strokes.
+        let long: i32 = min(words.len().to_i32() * 4, w - 8)
+        for i in 0..long / 4 { box(mut pic, x + (w - long) / 2 + i * 4, y + h / 3, 3, max(h / 3, 1), ink) }
+    }
+}
+
+/// A shutter of steel that rolls down in front of a shop. `open` is how far it is up, from 0, closed, to 100.
+pub fn shutter(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, open: i32, air: i32) {
+    let down: i32 = h * (100 - clamp(open, 0, 100)) / 100
+    for r in 0..down {
+        let c: i32 = r & 3
+        box(mut pic, x, y - h + r, w, 1, lit(hue, if c == 0 { 5 } else if c == 1 { 4 } else if c == 2 { 3 } else { 2 }, air))
+    }
+    if down > 4 {
+        box(mut pic, x, y - h, w / 12, down, lit(hue, 3, air))
+        box(mut pic, x, y - h + down - 3, w, 3, lit(NIGHT, 2, air))
+        box(mut pic, x, y - h + down - 3, w, 1, lit(STONE, 5, air))
+        box(mut pic, x + w / 2 - 3, y - h + down - 5, 6, 2, lit(STONE, 6, air))
+        for i in 0..w / 9 { box(mut pic, x + some(i * 7 + w, w - 3), y - h + some(i * 3 + h, down), 2, 1, lit(WOOD, 3, air)) }
+    }
+    // The box into which it rolls.
+    let roll: i32 = max(h / 10, 3)
+    box(mut pic, x - 1, y - h - roll, w + 2, roll, lit(STONE, 3, air))
+    box(mut pic, x - 1, y - h - roll, w + 2, max(roll / 3, 1), lit(STONE, 5, air))
+}
+
+// What a shop sells.
+/// Jars, sacks, soap: a grocer.
+pub const GROCER: i32 = 0
+pub const CLOTH: i32 = 1
+pub const SWEETS: i32 = 2
+pub const BOOKS: i32 = 3
+/// Pots and pans.
+pub const POTS: i32 = 4
+/// Radios, clocks and everything that has to be mended.
+pub const REPAIR: i32 = 5
+
+/// A small shop, open to the street, with a board that carries the name `words`, shelves full of `goods`, and a counter.
+/// `h` is the height with the board; 80 fits a person of 60. `open` is how far the shutter is up, from 0 to 100.
+pub fn shop(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, words: str, hue: i32, goods: i32, open: i32, air: i32, time: i32) {
+    let board: i32 = clamp(h * 24 / 100, 8, 24)
+    let inner: i32 = h - board - 2
+    let side: i32 = max(w / 18, 2)
+    let dark: bool = is_dark(air)
+    let there: i32 = if dark { BY_LAMP } else { air }
+    box(mut pic, x, y - inner, w, inner, lit(hue, 2, air))
+    box(mut pic, x, y - inner, side, inner, lit(hue, 4, air))
+    box(mut pic, x + side, y - inner, w - side * 2, inner, lit(WOOD, if dark { 3 } else { 1 }, there))
+    box(mut pic, x + side, y - inner, w - side * 2, inner / 6, lit(WOOD, if dark { 2 } else { 0 }, there))
+    let step: i32 = max(inner / 5, 6)
+    let left: i32 = x + side + 1
+    let wide: i32 = w - side * 2 - 2
+    for r in 1i32..4 {
+        let shelf: i32 = y - inner + r * step + 2
+        let i: i32 = 0
+        let px: i32 = left
+        while px < left + wide - 3 {
+            let k: i32 = goods * 100 + r * 17 + i
+            let high: i32 = step * (50 + some(k, 40)) / 100
+            let gw: i32 = clamp(step * (35 + some(k + 3, 40)) / 100, 2, left + wide - px)
+            let gh: i32 = some(k + 7, 8)
+            let hue_of_it: i32 = if goods == CLOTH || goods == BOOKS { gh } else if goods == SWEETS { if gh < 4 { GOLD } else if gh < 6 { PINK } else { LEAF } } else if goods == POTS { if gh < 4 { GOLD } else { STONE } } else if goods == REPAIR { if gh < 5 { WOOD } else { STONE } } else if gh < 3 { RED } else if gh < 5 { GOLD } else { SEA }
+            let shade: i32 = 4 + some(k + 9, 2)
+            if goods == POTS {
+                puff(mut pic, px + gw / 2 + 1, shelf - high / 2, max(gw / 2 + 1, 2), max(high / 2, 2), 0, shelf, ramp_of(hue_of_it, there), 74, 60)
+                box(mut pic, px, shelf - high, gw + 1, 1, lit(hue_of_it, 7, there))
+                gw += 3
+            } else {
+                box(mut pic, px, shelf - high, gw, high, lit(hue_of_it, shade, there))
+                box(mut pic, px, shelf - high, 1, high, lit(hue_of_it, shade + 1, there))
+                box(mut pic, px + gw - 1, shelf - high, 1, high, lit(hue_of_it, shade - 2, there))
+                if goods == GROCER || goods == SWEETS { box(mut pic, px, shelf - high, gw, max(high / 5, 1), lit(if gh & 1 == 0 { SAND } else { STONE }, 6, there)) }
+                if goods == REPAIR && gw > 4 { disc(mut pic, px + gw / 2, shelf - high / 2, gw / 4, lit(SAND, 6, there)) }
+                gw += some(k + 1, 2)
+            }
+            px += gw
+            i += 1
+        }
+        box(mut pic, left, shelf, wide, 1, lit(WOOD, 5, there))
+        box(mut pic, left, shelf + 1, wide, 1, lit(WOOD, 0, there))
+    }
+    if dark {
+        // A naked bulb.
+        box(mut pic, x + w / 2, y - inner, 1, inner / 8, 'k')
+        lamplight(mut pic, x + w / 2, y - inner + inner / 6, w * 2 / 5, 80)
+        disc(mut pic, x + w / 2, y - inner + inner / 6, max(h / 40, 1), 'W')
+    }
+    // The counter.
+    let top: i32 = y - inner * 34 / 100
+    box(mut pic, x + side, top, w - side * 2, y - top, lit(hue, 3, air))
+    for i in 0..(w - side * 2) / 12 + 1 { box(mut pic, x + side + i * 12, top, 1, y - top, lit(hue, 1, air)) }
+    box(mut pic, x + side - 1, top - 1, w - side * 2 + 2, 2, lit(WOOD, 6, there))
+    box(mut pic, x + side - 1, top + 1, w - side * 2 + 2, 1, lit(WOOD, 1, air))
+    if open < 100 { shutter(mut pic, x + side, y, w - side * 2, inner, NIGHT, open, air) }
+    // The step, and the board on top.
+    box(mut pic, x - 1, y - max(h / 30, 2), w + 2, max(h / 30, 2), lit(STONE, 5, air))
+    sign_board(mut pic, x - 2, y - h, w + 4, board, words, hue, 3, GOLD, if dark { BY_DAY } else { air })
+    box(mut pic, x, y - inner - 2, w, 2, lit(NIGHT, 0, air))
+    // Small bags hang in a row at the front.
+    if goods == GROCER || goods == SWEETS {
+        for i in 0..w / 9 {
+            let px: i32 = x + side + 3 + i * 9
+            let swing: i32 = sin(time + i * 30) / 256
+            if px < x + w - side - 5 && open > 60 { box(mut pic, px + swing, y - inner, 5, max(inner / 9, 3), lit(if i % 3 == 0 { RED } else if i % 3 == 1 { SEA } else { GOLD }, 5, there)) }
+        }
+    }
+}
+
+/// A tea stall under a cloth: a big kettle that steams over blue flames, glasses, jars of biscuits, and a board with
+/// `words`. `size` is its height; a person beside it is about three quarters of that. `x` is its middle.
+pub fn tea_stall(mut pic: [u8], x: i32, y: i32, size: i32, words: str, air: i32, time: i32) {
+    let half: i32 = size * 52 / 100
+    let table: i32 = y - size * 36 / 100
+    let dark: bool = is_dark(air)
+    let there: i32 = if dark { BY_LAMP } else { air }
+    let thin: i32 = max(size / 50, 1)
+    // Two poles, and a dark cloth behind.
+    box(mut pic, x - half + thin, y - size * 82 / 100, half * 2 - thin * 2, size * 46 / 100, lit(BLUE, if dark { 1 } else { 2 }, air))
+    for i in 0i32..5 { box(mut pic, x - half + half * 2 * (i * 2 + 1) / 11, y - size * 82 / 100, max(size / 40, 1), size * 46 / 100, lit(BLUE, 3, air)) }
+    for i in 0i32..2 { post(mut pic, x + (i * 2 - 1) * half, y - size * 90 / 100, x + (i * 2 - 1) * half, y, thin, thin, lit(WOOD, 1, air), lit(WOOD, 4, air), lit(WOOD, 5, air)) }
+    if dark { lamplight(mut pic, x, y - size * 66 / 100, size * 48 / 100, 70) }
+    // A shelf with glasses, turned over.
+    box(mut pic, x - half * 8 / 10, y - size * 62 / 100, half * 16 / 10, thin, lit(WOOD, 5, there))
+    for i in 0i32..7 {
+        let px: i32 = x - half * 7 / 10 + i * half * 2 / 10
+        box(mut pic, px, y - size * 68 / 100, max(size / 26, 2), size * 6 / 100, lit(SEA, 6, there))
+        box(mut pic, px, y - size * 68 / 100, 1, size * 6 / 100, lit(SEA, 7, there))
+    }
+    // The counter: tin plates with rivets, painted.
+    box(mut pic, x - half - thin, table, half * 2 + thin * 2, y - table - size * 6 / 100, lit(SEA, 3, air))
+    box(mut pic, x - half - thin, table, size / 12, y - table - size * 6 / 100, lit(SEA, 4, air))
+    for i in 0i32..4 {
+        let px: i32 = x - half + i * half / 2
+        box(mut pic, px + half / 2 - 1, table, 1, y - table - size * 6 / 100, lit(SEA, 1, air))
+        frame(mut pic, px + half / 10, table + size * 8 / 100, half * 3 / 10, size * 16 / 100, lit(GOLD, 5, air))
+        disc(mut pic, px + half / 4, table + size * 16 / 100, max(size / 36, 1), lit(RED, 4, air))
+    }
+    box(mut pic, x - half - thin * 2, table - thin, half * 2 + thin * 4, thin * 2, lit(STONE, 6, there))
+    box(mut pic, x - half - thin * 2, table + thin, half * 2 + thin * 4, 1, lit(NIGHT, 0, air))
+    for i in 0i32..2 { wheel(mut pic, x + (i * 2 - 1) * half * 6 / 10, y - size * 7 / 100, size * 7 / 100, 0, air) }
+    // The stove and the kettle.
+    let kx: i32 = x - half * 45 / 100
+    let r: i32 = size * 9 / 100
+    box(mut pic, kx - r, table - size * 7 / 100, r * 2, size * 6 / 100, lit(NIGHT, 2, air))
+    for i in 0i32..4 { box(mut pic, kx - r + 1 + i * r / 2, table - size * 8 / 100 - (time / 5 + i) % 2, max(size / 50, 1), size * 3 / 100 + 1, if (time / 4 + i) % 3 == 0 { 'C' } else { tone(BLUE, 5) }) }
+    kettle(mut pic, kx, table - size * 8 / 100, r, there)
+    for i in 0i32..4 {
+        // Steam.
+        let age: i32 = (time + i * 20) % 80
+        disc(mut pic, kx + r * 3 / 2 + sin(age * 4 + i * 60) * size / 6400 + age / 14, table - size * 19 / 100 - age * size / 300, if age > 12 && age < 50 { max(size / 80, 0) } else { 0 }, lit(STONE, if age < 50 { 7 } else { 6 }, there))
+    }
+    // Glasses that are full, and jars with biscuits.
+    for i in 0i32..3 { tea_glass(mut pic, x - half * 5 / 100 + i * size * 7 / 100, table - thin, max(size * 6 / 100, 3), there) }
+    for i in 0i32..2 {
+        let px: i32 = x + half * (48 + i * 28) / 100
+        let jw: i32 = size * 10 / 100
+        box(mut pic, px, table - size * 17 / 100, jw, size * 16 / 100, lit(SEA, 6, there))
+        box(mut pic, px + 1, table - size * 13 / 100, jw - 2, size * 12 / 100, lit(if i == 0 { GOLD } else { SKIN }, 5, there))
+        for k in 0i32..3 { box(mut pic, px + 1, table - size * (12 - k * 4) / 100, jw - 2, 1, lit(WOOD, 3, there)) }
+        box(mut pic, px, table - size * 19 / 100, jw, max(size * 3 / 100, 1), lit(RED, 4, there))
+        box(mut pic, px + 1, table - size * 15 / 100, 1, size * 12 / 100, 'W')
+    }
+    awning(mut pic, x - half, y - size * 98 / 100, half * 2, size * 14 / 100, RED, air, time)
+    if size > 60 { sign_board(mut pic, x - half * 6 / 10, y - size * 118 / 100, half * 12 / 10, clamp(size * 18 / 100, 13, 24), words, GOLD, 5, RED, if dark { BY_DAY } else { air }) }
+}
+
+/// A kettle of tin, `r` dots to each side, standing on the row `y`.
+pub fn kettle(mut pic: [u8], x: i32, y: i32, r: i32, air: i32) {
+    let c: [u8; 8] = ramp_of(STONE, air)
+    rod(mut pic, x + r / 2, y - r * 2 / 3, x + r * 3 / 2, y - r * 5 / 4, r / 4 + 1, r / 8 + 1, lit(NIGHT, 0, air))
+    puff(mut pic, x, y - r * 3 / 4, r + 1, r + 1, 0, y + 1, [c[0], c[0], c[0], c[0], c[0], c[0], c[0], c[0]], 0, 0)
+    stick(mut pic, x + r / 2, y - r * 2 / 3, x + r * 3 / 2, y - r * 5 / 4, max(r / 4, 1), max(r / 8, 0), STONE, 5, air)
+    puff(mut pic, x, y - r * 3 / 4, r, r, 0, y, c, 84, 60)
+    box(mut pic, x - r / 2, y - r * 7 / 4, r, max(r / 6, 1), c[6])
+    disc(mut pic, x, y - r * 2, max(r / 7, 0), c[1])
+    ring(mut pic, x, y - r * 7 / 4, r * 3 / 4, c[1])
+    box(mut pic, x - r / 3, y - r * 5 / 4, max(r / 5, 1), max(r / 3, 1), 'W')
+}
+
+/// A small glass of tea, `size` dots high, standing on the row `y`.
+pub fn tea_glass(mut pic: [u8], x: i32, y: i32, size: i32, air: i32) {
+    let wide: i32 = max(size * 6 / 10, 2)
+    box(mut pic, x, y - size, wide, size, lit(SEA, 7, air))
+    box(mut pic, x, y - size * 7 / 10, wide, size * 7 / 10, lit(SKIN, 4, air))
+    box(mut pic, x, y - size * 7 / 10, wide, 1, lit(SKIN, 6, air))
+    box(mut pic, x + wide - 1, y - size * 7 / 10, 1, size * 7 / 10, lit(SKIN, 2, air))
+    if size > 9 { for i in 0..wide / 3 { box(mut pic, x + i * 3, y - size / 3, 1, size / 3, lit(SKIN, 3, air)) } }
+    box(mut pic, x, y - size, 1, size, 'W')
+}
+
+/// A flower stall: baskets of marigolds, roses and jasmine in steps, and garlands that hang and swing. `x` is its middle,
+/// `size` its height.
+pub fn flower_stall(mut pic: [u8], x: i32, y: i32, size: i32, air: i32, time: i32) {
+    let half: i32 = size * 56 / 100
+    let dark: bool = is_dark(air)
+    let there: i32 = if dark { BY_LAMP } else { air }
+    let thin: i32 = max(size / 50, 1)
+    box(mut pic, x - half, y - size * 88 / 100, half * 2, size * 70 / 100, lit(LEAF, 1, there))
+    for i in 0i32..6 { box(mut pic, x - half + i * half / 3, y - size * 88 / 100, 1, size * 70 / 100, lit(LEAF, 0, there)) }
+    for i in 0i32..2 { post(mut pic, x + (i * 2 - 1) * half, y - size * 90 / 100, x + (i * 2 - 1) * half, y, thin, thin, lit(WOOD, 1, air), lit(WOOD, 3, air), lit(WOOD, 5, air)) }
+    // Garlands from a pole.
+    for i in 0i32..9 {
+        let px: i32 = x - half * 86 / 100 + i * half * 21 / 100
+        let hue: i32 = match i % 4 {
+            0 => GOLD
+            1 => SAND
+            2 => RED
+            _ => GOLD
+        }
+        let long: i32 = size * (30 + some(i, 14)) / 100
+        garland(mut pic, px, y - size * 82 / 100, px + sin(time + i * 25) * size / 12800, y - size * 82 / 100 + long, 0, max(size / 34, 1), hue, there, 0)
+    }
+    if dark { lamplight(mut pic, x, y - size * 55 / 100, size * 60 / 100, 80) }
+    // Baskets in two steps.
+    for row in 0i32..2 {
+        let base: i32 = y - size * (22 - row * 20) / 100
+        box(mut pic, x - half + thin, base, half * 2 - thin * 2, y - base, lit(WOOD, 3 - row, air))
+        box(mut pic, x - half + thin, base, half * 2 - thin * 2, 1, lit(WOOD, 5, air))
+        for i in 0i32..5 {
+            let px: i32 = x - half * 78 / 100 + i * half * 39 / 100
+            let r: i32 = size * 11 / 100
+            let hue: i32 = match (i * 2 + row * 3) % 5 {
+                0 => GOLD
+                1 => RED
+                2 => SAND
+                3 => PINK
+                _ => GOLD
+            }
+            tuft(mut pic, px, base - r * 6 / 10, r, r * 8 / 10, base - r / 3, ramp_of(hue, there), 66, 50, LEAVES, 40, 30, i + row * 5)
+            shape_of(mut pic, [px - r, base - r / 2, px + r, base - r / 2, px + r * 3 / 4, base - 1, px - r * 3 / 4, base - 1], lit(WOOD, 4, there))
+            for k in 0..r / 2 { box(mut pic, px - r + k * 4 + (k & 1), base - r / 2 + 1, 2, max(r / 3, 1), lit(WOOD, 5, there)) }
+            box(mut pic, px - r, base - r / 2, r * 2, 1, lit(WOOD, 6, there))
+        }
+    }
+    awning(mut pic, x - half, y - size, half * 2, size * 12 / 100, LEAF, air, time)
+}
+
+/// A garland of flowers from one place to another, hanging through by `sag` dots: `r` is how thick it is. GOLD is marigold,
+/// SAND jasmine, RED roses. It swings with `time`.
+pub fn garland(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, sag: i32, r: i32, hue: i32, air: i32, time: i32) {
+    let far: i32 = length(x1 - x0, y1 - y0) + sag
+    let many: i32 = max(far / max(r * 2, 2), 1)
+    for i in 0..many + 1 {
+        let swing: i32 = sin(time * 2 + i * 256 / many) * sag / 5120
+        let px: i32 = x0 + (x1 - x0) * i / many
+        let py: i32 = y0 + (y1 - y0) * i / many + (sag + swing) * 4 * i * (many - i) / (many * many)
+        // Flowers of two shades in turn, some leaves between them.
+        let is_leaf: bool = i % 7 == 6
+        let k: i32 = if is_leaf { LEAF } else if hue == GOLD && i % 3 == 0 { RED } else { hue }
+        let shade: i32 = if is_leaf { 3 } else if k == RED && hue == GOLD { 5 } else if hue == SAND { 6 } else { 4 + (i & 1) }
+        if r > 1 {
+            disc(mut pic, px, py, r, lit(k, shade - 2, air))
+            disc(mut pic, px - 1, py - 1, r - 1, lit(k, shade, air))
+            box(mut pic, px - r / 2 - 1, py - r / 2 - 1, max(r / 2, 1), max(r / 2, 1), lit(k, shade + 2, air))
+        } else {
+            box(mut pic, px, py, 2, 2, lit(k, shade, air))
+            dot(mut pic, px + 1, py + 1, lit(k, shade - 2, air))
+        }
+    }
+}
+
+/// A string of small coloured lamps from one place to another, as at every feast. They blink in turn.
+pub fn light_string(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, sag: i32, size: i32, time: i32) {
+    let many: i32 = max(length(x1 - x0, y1 - y0) / max(size * 5, 7), 1)
+    let old_x: i32 = x0
+    let old_y: i32 = y0
+    for i in 1..many + 1 {
+        let px: i32 = x0 + (x1 - x0) * i / many
+        let py: i32 = y0 + (y1 - y0) * i / many + sag * 4 * i * (many - i) / (many * many)
+        line(mut pic, old_x, old_y, px, py, tone(NIGHT, 0))
+        old_x = px
+        old_y = py
+    }
+    for i in 0..many + 1 {
+        let px: i32 = x0 + (x1 - x0) * i / many
+        let py: i32 = y0 + (y1 - y0) * i / many + sag * 4 * i * (many - i) / (many * many)
+        let on: bool = (time / 24 + i) % 4 != 0
+        let c: u8 = match i % 5 {
+            0 => 'R'
+            1 => 'Y'
+            2 => 'G'
+            3 => 'C'
+            _ => 'M'
+        }
+        if on && size > 1 { lamplight(mut pic, px, py + size, size * 4, 100) }
+        box(mut pic, px - size / 2, py + 1, max(size, 1), max(size * 3 / 2, 2), if on { c } else { darker(darker(c)) })
+        if on { dot(mut pic, px - size / 2, py + 1, 'W') }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------- Balconies, roofs, walls
+
+/// A balcony, seen from the street: a door behind it, pots with plants, a railing, and brackets under its floor. (`x`, `y`)
+/// is the left end of the floor, `w` how wide it is, `h` how high the storey is.
+pub fn balcony(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, is_open: bool, air: i32, time: i32) {
+    door(mut pic, x + w * 36 / 100, y, w * 28 / 100, h * 74 / 100, hue, 3, is_open, air)
+    window(mut pic, x + w * 10 / 100, y - h * 70 / 100, w * 17 / 100, h * 30 / 100, BARRED, hue, 4, is_open && is_dark(air), 2, air)
+    window(mut pic, x + w * 74 / 100, y - h * 70 / 100, w * 17 / 100, h * 30 / 100, BARRED, hue, 4, is_dark(air), 3, air)
+    for i in 0i32..3 {
+        let px: i32 = x + w * (12 + i * 36) / 100
+        let r: i32 = max(h * 6 / 100, 2)
+        shape_of(mut pic, [px - r, y - r * 2, px + r, y - r * 2, px + r * 2 / 3, y - 1, px - r * 2 / 3, y - 1], lit(SKIN, 4, air))
+        bush(mut pic, px, y - r * 2 + 1, h * 24 / 100, if i == 1 { RED } else { -1 }, i, air)
+    }
+    railing(mut pic, x, y, w, h * 32 / 100, NIGHT, 2, air)
+    let slab: i32 = max(h / 14, 2)
+    box(mut pic, x - slab, y, w + slab * 2, slab, lit(SAND, 5, air))
+    box(mut pic, x - slab, y, w + slab * 2, 1, lit(SAND, 7, air))
+    box(mut pic, x - slab, y + slab, w + slab * 2, max(slab / 2, 1), lit(NIGHT, 1, air))
+    for i in 0i32..3 { for r in 0..h / 8 { box(mut pic, x + (w - h / 12) * i / 2, y + slab + r, max(h / 12 - r * h / 12 / max(h / 8, 1), 1), 1, lit(SAND, 3, air)) } }
+    if h > 40 { washing(mut pic, x + w * 58 / 100, y - h * 34 / 100, w * 36 / 100, h * 34 / 100, w, air, time) }
+}
+
+/// A tank for water on a roof, `size` dots high: black and ribbed, or, when it `is_concrete`, a square one on legs.
+pub fn water_tank(mut pic: [u8], x: i32, y: i32, size: i32, is_concrete: bool, air: i32) {
+    let half: i32 = size * 42 / 100
+    if is_concrete {
+        for i in 0i32..3 { post(mut pic, x - half * 8 / 10 + i * half * 8 / 10, y - size * 40 / 100, x - half * 8 / 10 + i * half * 8 / 10, y, max(size / 24, 1), max(size / 24, 1), lit(STONE, 2, air), lit(STONE, 4, air), lit(STONE, 5, air)) }
+        box(mut pic, x - half - 1, y - size - 1, half * 2 + 2, size * 62 / 100 + 2, lit(NIGHT, 0, air))
+        plaster(mut pic, x - half, y - size, half * 2, size * 62 / 100, SAND, 4, size, air)
+        box(mut pic, x + half * 6 / 10, y - size, half * 4 / 10, size * 62 / 100, lit(SAND, 3, air))
+        box(mut pic, x - half - 2, y - size - 2, half * 2 + 4, max(size / 16, 2), lit(SAND, 6, air))
+        box(mut pic, x + half / 3, y - size * 45 / 100, max(size / 30, 1), size * 45 / 100, lit(STONE, 2, air))
+        return
+    }
+    box(mut pic, x - half - 1, y - size * 88 / 100, half * 2 + 2, size * 88 / 100, lit(NIGHT, 0, air))
+    rounded(mut pic, x - half, y - size * 88 / 100, half, size * 88 / 100 - 1, -1, NIGHT, 2, air)
+    rounded(mut pic, x, y - size * 88 / 100, half, size * 88 / 100 - 1, 1, NIGHT, 2, air)
+    for i in 1i32..5 {
+        box(mut pic, x - half - 1, y - size * 88 * i / 500, half * 2 + 2, max(size / 30, 1), lit(NIGHT, 0, air))
+        box(mut pic, x - half, y - size * 88 * i / 500 - 1, half, 1, lit(NIGHT, 4, air))
+    }
+    shape_of(mut pic, [x - half, y - size * 88 / 100, x - half / 3, y - size * 98 / 100, x + half / 3, y - size * 98 / 100, x + half, y - size * 88 / 100], lit(NIGHT, 3, air))
+    box(mut pic, x - half / 4, y - size, half / 2, max(size / 20, 1), lit(NIGHT, 4, air))
+}
+
+/// The flat roof of a house over the whole width, on which one can stand: the floor begins at the row `y` and is `h` rows
+/// deep, behind it runs a low wall with tanks, aerials and pipes. `shift` moves it.
+pub fn rooftop(mut pic: [u8], y: i32, h: i32, shift: i32, air: i32, time: i32) {
+    for i in 0i32..4 {
+        let px: i32 = around(i * 128 - shift, 512) - 64
+        water_tank(mut pic, px + 20, y - 14, 38 + i % 3 * 8, i & 1 == 1, air)
+        // An aerial.
+        box(mut pic, px + 72, y - 60, 1, 46, lit(NIGHT, 1, air))
+        for k in 0i32..4 { box(mut pic, px + 64 + k, y - 58 + k * 4, 17 - k * 2, 1, lit(NIGHT, 1, air)) }
+        if i == 2 {
+            for k in 0i32..2 { box(mut pic, px + 77 + k * 48, y - 36, 1, 22, lit(WOOD, 2, air)) }
+            washing(mut pic, px + 78, y - 34, 47, 18, 3, air, time)
+        }
+    }
+    plaster(mut pic, 0, y - 16, DOTS_WIDE, 16, SAND, 4, 9, air)
+    box(mut pic, 0, y - 18, DOTS_WIDE, 3, lit(SAND, 6, air))
+    box(mut pic, 0, y - 15, DOTS_WIDE, 1, lit(SAND, 2, air))
+    bands(mut pic, 0, y, DOTS_WIDE, h, [lit(SAND, 2, air), lit(SAND, 3, air), lit(SAND, 4, air), lit(SAND, 4, air), lit(SAND, 5, air)])
+    box(mut pic, 0, y, DOTS_WIDE, 1, lit(SAND, 1, air))
+    // Joints of the slabs, and a pipe that runs along the wall.
+    for i in 0i32..9 {
+        let px: i32 = around(i * 56 - shift, 504) - 60
+        line(mut pic, 192 + (px - 192) * 70 / 100, y + 1, px, y + h, lit(SAND, 3, air))
+    }
+    box(mut pic, 0, y + h * 35 / 100, DOTS_WIDE, 1, lit(SAND, 3, air))
+    box(mut pic, 0, y - 6, DOTS_WIDE, 3, lit(STONE, 4, air))
+    box(mut pic, 0, y - 6, DOTS_WIDE, 1, lit(STONE, 6, air))
+}
+
+/// A wall with film posters that were pasted over each other and torn off again: big faces, big letters, no real film.
+pub fn poster_wall(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, seed: i32, air: i32) {
+    plaster(mut pic, x, y, w, h, SAND, 4, seed, air)
+    let high: i32 = h * 74 / 100
+    let wide: i32 = high * 68 / 100
+    for i in 0..w / max(wide * 9 / 10, 1) + 1 {
+        let px: i32 = x + i * wide * 95 / 100 + some(seed + i, 4)
+        let py: i32 = y + h * 12 / 100 + some(seed + i * 3, max(h / 10, 1))
+        poster(mut pic, px, py, min(wide, x + w - px), high, seed * 5 + i, air)
+    }
+}
+
+/// One of them. Another `seed` is another film.
+pub fn poster(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, seed: i32, air: i32) {
+    if w < 8 || h < 10 { return }
+    let sky_hue: i32 = match some(seed, 5) {
+        0 => RED
+        1 => BLUE
+        2 => GOLD
+        3 => VIOLET
+        _ => SEA
+    }
+    let face_hue: i32 = if sky_hue == GOLD { RED } else { GOLD }
+    box(mut pic, x, y, w, h, lit(SAND, 7, air))
+    bands(mut pic, x + 1, y + 1, w - 2, h - 2, [lit(sky_hue, 3, air), lit(sky_hue, 4, air), lit(sky_hue, 5, air), lit(face_hue, 5, air)])
+    // Rays behind the hero.
+    for i in 0i32..5 { shape_of(mut pic, [x + w / 2, y + h * 4 / 10, x + 1 + i * (w - 3) / 5, y + 1, x + 1 + i * (w - 3) / 5 + w / 12, y + 1], lit(face_hue, 6, air)) }
+    // Heads in the two colours of a cheap print, light from one side: two of them, or one that fills the sheet.
+    let is_alone: bool = seed % 3 == 1
+    if seed % 3 == 2 {
+        disc(mut pic, x + w * 60 / 100, y + h * 28 / 100, w * 26 / 100, lit(face_hue, 7, air))
+        disc(mut pic, x + w * 60 / 100, y + h * 28 / 100, w * 22 / 100, lit(face_hue, 5, air))
+    }
+    for i in 0i32..2 {
+        if is_alone && i == 0 { continue }
+        let cx: i32 = x + w * (if is_alone { 50 } else if i == 0 { 66 } else { 33 }) / 100
+        let cy: i32 = y + h * (if is_alone { 36 } else if i == 0 { 33 } else { 43 }) / 100
+        let r: i32 = w * (if is_alone { 27 } else if i == 0 { 19 } else { 16 }) / 100
+        let is_woman: bool = i == 1 && !(is_alone && seed % 2 == 0)
+        let coat: i32 = if is_woman { PINK } else if sky_hue == BLUE { RED } else { BLUE }
+        shape_of(mut pic, [cx - r * 7 / 4, y + h * 71 / 100, cx - r, cy + r * 5 / 4, cx - r / 3, cy + r, cx + r / 3, cy + r, cx + r, cy + r * 5 / 4, cx + r * 7 / 4, y + h * 71 / 100], lit(coat, 3, air))
+        shape_of(mut pic, [cx + r / 3, y + h * 71 / 100, cx + r / 3, cy + r, cx + r, cy + r * 5 / 4, cx + r * 7 / 4, y + h * 71 / 100], lit(coat, 1, air))
+        // Hair first, then the neck and the face over it.
+        disc(mut pic, cx, cy - r / 5, r * 11 / 10, lit(NIGHT, 0, air))
+        if is_woman { for side in 0i32..2 { rod(mut pic, cx + (side * 2 - 1) * r * 8 / 10, cy, cx + (side * 2 - 1) * r, cy + r * 3 / 2, r / 3, r / 4, lit(NIGHT, 0, air)) } }
+        box(mut pic, cx - r / 3, cy + r / 2, r * 2 / 3, r * 7 / 10, lit(SKIN, 4, air))
+        egg(mut pic, cx, cy + r / 6, r * 8 / 10, r * 9 / 10, SKIN, if air == BY_DAY { 6 } else { 4 })
+        shape_of(mut pic, [cx + r * 4 / 10, cy - r * 4 / 10, cx + r * 8 / 10, cy - r / 5, cx + r * 6 / 10, cy + r * 7 / 10, cx + r / 4, cy + r], lit(SKIN, 4, air))
+        shape_of(mut pic, [cx - r, cy - r / 5, cx - r / 2, cy - r, cx + r * 7 / 10, cy - r * 9 / 10, cx + r, cy - r / 6, cx + r / 3, cy - r * 6 / 10], lit(NIGHT, 0, air))
+        if r > 4 {
+            if !is_woman && seed % 2 == 0 {
+                // Dark glasses.
+                box(mut pic, cx - r * 6 / 10, cy - r / 12, r * 5 / 10, max(r * 3 / 10, 2), 'k')
+                box(mut pic, cx + r / 10, cy - r / 12, r * 5 / 10, max(r * 3 / 10, 2), 'k')
+                box(mut pic, cx - r * 6 / 10, cy - r / 12, r * 12 / 10, 1, 'k')
+            } else {
+                for side in 0i32..2 {
+                    let ex: i32 = cx + (side * 2 - 1) * r * 35 / 100
+                    box(mut pic, ex - r / 6, cy + r / 12, max(r / 3, 2), max(r / 6, 1), 'k')
+                    box(mut pic, ex - r / 5, cy - r / 6, max(r * 4 / 10, 2), 1, 'k')
+                }
+            }
+            box(mut pic, cx - r / 5, cy + r * 6 / 10, max(r * 4 / 10, 2), max(r / 7, 1), lit(RED, 3, air))
+            if !is_woman { box(mut pic, cx - r * 3 / 10, cy + r * 45 / 100, r * 6 / 10, max(r / 8, 1), 'k') } else { dot(mut pic, cx, cy - r / 5, lit(RED, 4, air)) }
+        }
+    }
+    // The title: slanting strokes, not letters.
+    let ty: i32 = y + h * 70 / 100
+    box(mut pic, x + 1, ty, w - 2, h * 20 / 100, lit(face_hue, 6, air))
+    let i: i32 = 0
+    let at: i32 = x + w * 8 / 100
+    while at < x + w * 88 / 100 {
+        let long: i32 = w * (5 + some(seed * 3 + i, 6)) / 100 + 1
+        shape_of(mut pic, [at + 1, ty + h * 3 / 100, at + long, ty + h * 2 / 100, at + long - 1, ty + h * 17 / 100, at - 1, ty + h * 18 / 100], lit(RED, 3, air))
+        if long > 5 { box(mut pic, at + long / 3, ty + h * 7 / 100, max(long / 3, 1), max(h * 4 / 100, 1), lit(face_hue, 6, air)) }
+        at += long + 2
+        i += 1
+    }
+    for k in 0i32..2 { box(mut pic, x + w / 6, y + h * (92 + k * 4) / 100, w * 2 / 3 - k * w / 5, 1, lit(NIGHT, 1, air)) }
+    // Corners and strips that somebody has torn off: white paper, and the wall under it.
+    for k in 0i32..2 {
+        let from_x: i32 = if some(seed * 7 + k, 2) == 0 { x } else { x + w }
+        let top: i32 = if some(seed + k * 5, 2) == 0 { y } else { y + h - h / 5 }
+        for r in 0..h / 5 {
+            let long: i32 = (if top == y { h / 5 - r } else { r }) * w / max(h, 1) + some(r + k * 9 + seed, 4)
+            let left: i32 = clamp(from_x - long / 2, x, x + w)
+            let right: i32 = clamp(from_x + long / 2, x, x + w)
+            box(mut pic, left - 1, top + r, right - left + 2, 1, lit(SAND, 7, air))
+            box(mut pic, left, top + r, right - left, 1, lit(SAND, if some(r + k, 5) == 0 { 3 } else { 4 }, air))
+        }
+    }
+    // Folds in the paper.
+    box(mut pic, x + w / 2, y + 1, 1, h - 2, lit(sky_hue, 2, air))
+    mist(mut pic, x + 1, y + h / 2, w - 2, 1, lit(SAND, 6, air))
+}
+
+// --------------------------------------------------------------------------------------------------------- At the sea side
+
+/// The bay with the drive along the sea, seen from a hill: the sea from the horizon `y` down to the end of the picture, the
+/// shore that bends around it like a bow, houses behind it, and the lamps. After dark they are the string of pearls that
+/// everybody knows, and mirror themselves in the water. The sky above `y` is yours.
+pub fn marine_drive(mut pic: [u8], y: i32, air: i32, time: i32) {
+    let dark: bool = is_dark(air)
+    let far: i32 = far_air(air)
+    skyline(mut pic, y, 46, 2, 3, 40, air)
+    sea(mut pic, y, DOTS_HIGH - y, air, time)
+    if dark {
+        // The light of the lamps on the water. The land comes over it.
+        for i in 0i32..41 {
+            let near: i32 = shore_size(i)
+            if has_lamp(i) { glitter(mut pic, shore_x(i) + near / 14, y + shore_y(i) + 2, near * 11 / 10, 3 + near / 12, 'y', time + i * 13) }
+        }
+    }
+    let land: u8 = lit(if dark { VIOLET } else { SAND }, if dark { 1 } else { 5 }, far)
+    // The land behind the shore: from the far end on the left around to the right side of the picture.
+    let old_x: i32 = 0
+    let old_y: i32 = 0
+    for i in 0i32..41 {
+        let px: i32 = shore_x(i)
+        let py: i32 = y + shore_y(i)
+        if i > 0 {
+            // Row by row, everything to the right of the shore.
+            for row in old_y..py + 1 {
+                let at: i32 = if py == old_y { min(px, old_x) } else { old_x + (px - old_x) * (row - old_y) / (py - old_y) }
+                box(mut pic, at, row, DOTS_WIDE - at, 1, land)
+            }
+        }
+        old_x = px
+        old_y = py
+    }
+    // Houses from the far end to the near one, each a little higher.
+    for i in 0i32..40 {
+        let near: i32 = shore_size(i)
+        let px: i32 = shore_x(i) + near * (if i < 14 { 0 } else { (i - 14) * 4 }) / 32
+        let py: i32 = y + shore_y(i) - near / 6
+        let high: i32 = near * (13 + some(i * 7, 8)) / 10
+        let wide: i32 = max(near * (12 + some(i * 3, 5)) / 10, 9)
+        let there: i32 = if i < 26 { far } else { air }
+        let hue: i32 = match i % 5 {
+            0 => SAND
+            1 => PINK
+            2 => SEA
+            3 => GOLD
+            _ => SAND
+        }
+        let top: i32 = py - high
+        box(mut pic, px, top - 1, wide + 1, high + 1, lit(NIGHT, 1, there))
+        box(mut pic, px, top, wide * 2 / 3, high, lit(SAND, if dark { 4 } else { 6 }, there))
+        box(mut pic, px + wide * 2 / 3, top, wide / 3, high, lit(SAND, 3, there))
+        box(mut pic, px, top, wide * 2 / 3, 1, lit(SAND, 7, there))
+        if i % 3 == 0 { box(mut pic, px + wide / 4, top - near / 4, wide / 4, near / 4, lit(SAND, 5, there)) }
+        let storey: i32 = max(near / 4, 3)
+        for f in 0..high / storey {
+            box(mut pic, px, top + f * storey + storey - 1, wide * 2 / 3, 1, lit(hue, 4, there))
+            for k in 0..wide / 4 {
+                let on: bool = dark && some(i * 31 + f * 7 + k * 3, 5) < 2
+                box(mut pic, px + 1 + k * 4, top + f * storey + 1, 2, max(storey / 2 - 1, 1), if on { if k & 1 == 0 { 'a' } else { 'y' } } else { lit(NIGHT, 2, there) })
+            }
+        }
+    }
+    // The road, the wall at the water with its stones, and the lamps.
+    for i in 1i32..41 {
+        let near: i32 = shore_size(i)
+        let px: i32 = shore_x(i)
+        let py: i32 = y + shore_y(i)
+        let last_x: i32 = shore_x(i - 1)
+        let last_y: i32 = y + shore_y(i - 1)
+        let thick: i32 = near / 7
+        rod(mut pic, last_x, last_y - thick, px, py - thick, thick, thick, lit(STONE, if dark { 2 } else { 4 }, air))
+    }
+    for i in 1i32..41 {
+        let near: i32 = shore_size(i)
+        let px: i32 = shore_x(i)
+        let py: i32 = y + shore_y(i)
+        let last_x: i32 = shore_x(i - 1)
+        let last_y: i32 = y + shore_y(i - 1)
+        rod(mut pic, last_x, last_y, px, py, near / 50, near / 50, lit(STONE, if dark { 4 } else { 7 }, air))
+        // Stones that break the waves.
+        let steps: i32 = max(length(px - last_x, py - last_y) / 4, 1)
+        for k in 0..steps {
+            let sx: i32 = last_x + (px - last_x) * k / steps - near / 50 - 2 - some(i * 7 + k, 3)
+            let sy: i32 = last_y + (py - last_y) * k / steps + some(i + k * 3, 3)
+            box(mut pic, sx, sy + 1, 2 + near / 40, 2 + near / 60, lit(STONE, 1 + k % 3, air))
+            box(mut pic, sx, sy + 1, 2 + near / 40, 1, lit(STONE, 4, air))
+        }
+    }
+    for i in 0i32..14 {
+        // Cars go along the road, with white lamps or red ones.
+        let at: i32 = (some(i * 7, 3900) + (if i & 1 == 0 { time * 2 } else { 3900 - time * 2 % 3900 })) % 3900
+        let k: i32 = at / 100
+        let near: i32 = shore_size(k)
+        let px: i32 = shore_x(k) + (shore_x(k + 1) - shore_x(k)) * (at % 100) / 100 + near * (if i & 1 == 0 { 3 } else { 5 }) / 24
+        let py: i32 = y + shore_y(k) + (shore_y(k + 1) - shore_y(k)) * (at % 100) / 100 - near / 8
+        let r: i32 = max(near / 20, 1)
+        box(mut pic, px, py, r * 2, r, if dark { if i & 1 == 0 { 'R' } else { 'W' } } else { lit(if i % 3 == 0 { GOLD } else if i % 3 == 1 { RED } else { NIGHT }, 4, air) })
+        if !dark { box(mut pic, px, py + r - 1, r * 2, 1, lit(NIGHT, 0, air)) }
+    }
+    for i in 0i32..41 {
+        if !has_lamp(i) { continue }
+        let near: i32 = shore_size(i)
+        let px: i32 = shore_x(i) + near / 14
+        let py: i32 = y + shore_y(i)
+        let high: i32 = near * 7 / 10
+        box(mut pic, px, py - high, max(near / 40, 1), high, lit(STONE, if dark { 3 } else { 2 }, air))
+        if dark {
+            // The pearl: white inside, gold around it, and a shine.
+            let r: i32 = near / 26
+            lamplight(mut pic, px, py - high, 6 + r * 5, 100)
+            disc(mut pic, px, py - high, r + 1, tone(GOLD, 6))
+            disc(mut pic, px, py - high, r, 'W')
+            if r == 0 { box(mut pic, px, py - high, 1, 2, 'W') }
+        } else { box(mut pic, px - near / 12, py - high, near / 6 + 1, max(near / 30, 1), lit(STONE, 6, air)) }
+    }
+}
+
+// The shore is a part of a circle that lies on the water. These are its places in the picture, computed once: 41 of them from
+// the far end to the lower right corner.
+const SHORE_X: [i16; 41] = [
+    58, 66, 75, 84, 93, 103, 113, 124, 135, 146, 157, 168, 179, 190, 201, 212, 222, 232, 242, 251, 260, 268, 276, 283, 290, 296, 302,
+    307, 312, 316, 320, 324, 327, 330, 333, 336, 339, 343, 347, 352, 360,
+]
+const SHORE_Y: [i16; 41] = [
+    22, 21, 20, 20, 19, 19, 19, 19, 19, 19, 20, 20, 21, 21, 22, 23, 24, 25, 27, 28, 30, 32, 34, 36, 39, 42, 45,
+    49, 53, 57, 62, 67, 73, 80, 87, 95, 104, 116, 131, 152, 192,
+]
+
+priv fn shore_x(i: i32) -> i32 { SHORE_X[clamp(i, 0, 40).to_u64()].to_i32() }
+
+priv fn shore_y(i: i32) -> i32 { SHORE_Y[clamp(i, 0, 40).to_u64()].to_i32() }
+
+priv fn shore_size(i: i32) -> i32 { min(shore_y(i) * 7 / 10, 96) }
+
+/// The lamps stand in equal steps, so in the picture the near ones are further apart.
+priv fn has_lamp(i: i32) -> bool { if i > 33 { i % 4 == 0 } else if i > 22 { i & 1 == 0 } else { true } }
+
+/// The broad pavement at the sea, from the side, over the whole width: the wall on which everybody sits is 18 dots high and
+/// ends at the row `y`, and the pavement goes down from there over `h` rows. Paint the sea behind it first. `shift` moves
+/// it.
+pub fn promenade(mut pic: [u8], y: i32, h: i32, shift: i32, air: i32) {
+    box(mut pic, 0, y - 18, DOTS_WIDE, 18, lit(SAND, 4, air))
+    box(mut pic, 0, y - 20, DOTS_WIDE, 4, lit(SAND, 6, air))
+    box(mut pic, 0, y - 20, DOTS_WIDE, 1, lit(SAND, 7, air))
+    box(mut pic, 0, y - 16, DOTS_WIDE, 2, lit(SAND, 2, air))
+    for i in 0i32..11 {
+        let px: i32 = around(i * 40 - shift, 440) - 40
+        box(mut pic, px, y - 16, 1, 16, lit(SAND, 2, air))
+        box(mut pic, px + 1, y - 14, 1, 14, lit(SAND, 5, air))
+        box(mut pic, px + 8 + some(i, 20), y - 9 + some(i * 3, 5), 7, 1, lit(SAND, 3, air))
+        box(mut pic, px + 6 + some(i * 5, 20), y - 4, 9, 1, lit(SAND, 3, air))
+    }
+    bands(mut pic, 0, y, DOTS_WIDE, h, [lit(STONE, 3, air), lit(STONE, 4, air), lit(STONE, 5, air), lit(STONE, 5, air), lit(STONE, 6, air)])
+    box(mut pic, 0, y, DOTS_WIDE, 2, lit(STONE, 1, air))
+    // Paving stones in perspective: rows get higher towards the front.
+    let row: i32 = 5
+    let gap: i32 = 5
+    while row < h {
+        box(mut pic, 0, y + row, DOTS_WIDE, 1, lit(STONE, 3, air))
+        gap += 3
+        row += gap
+    }
+    for i in 0i32..16 {
+        let px: i32 = around(i * 36 - shift * (100 + h) / 100, 576) - 100
+        line(mut pic, 192 + (px - 192) * 100 / (100 + h), y + 2, px, y + h, lit(STONE, 3, air))
+    }
+}
+
+// --------------------------------------------------------------------------------------------------------------- A station
+
+/// The other platform of a station, across the rails: its low wall and its columns. Paint it after the sky, then a train on
+/// the row `y` - 4, and then `platform` with the same `y`.
+pub fn platform_beyond(mut pic: [u8], y: i32, shift: i32, air: i32) {
+    let there: i32 = far_air(air)
+    box(mut pic, 0, y - 22, DOTS_WIDE, 22, lit(SAND, 4, there))
+    box(mut pic, 0, y - 22, DOTS_WIDE, 2, lit(SAND, 6, there))
+    box(mut pic, 0, y - 6, DOTS_WIDE, 6, lit(STONE, 3, air))
+    for i in 0i32..9 {
+        let px: i32 = around(i * 54 - shift / 2, 486) - 50
+        box(mut pic, px, 34, 4, y - 40, lit(STONE, 4, there))
+        box(mut pic, px, 34, 1, y - 40, lit(STONE, 6, there))
+        for k in 0i32..3 { box(mut pic, px + 10 + k * 12, y - 16, 9, 7, lit(if (i + k) % 3 == 0 { RED } else if (i + k) % 3 == 1 { SEA } else { GOLD }, 4, there)) }
+    }
+}
+
+/// The platform of a station over the whole width: a roof of steel on columns above, the floor from the row `y` on, with
+/// its yellow line, and at the bottom the edge and the rails. What was painted before is seen between the columns: the sky,
+/// a skyline, `platform_beyond`, a train. `shift` moves it.
+pub fn platform(mut pic: [u8], y: i32, shift: i32, air: i32) {
+    let dark: bool = is_dark(air)
+    let deep: i32 = DOTS_HIGH - y
+    // The roof: corrugated sheets, and trusses under them.
+    box(mut pic, 0, 0, DOTS_WIDE, 30, lit(NIGHT, 2, air))
+    for i in 0i32..DOTS_WIDE / 6 + 1 {
+        box(mut pic, around(i * 6 - shift, 390) - 6, 0, 2, 16, lit(NIGHT, 3, air))
+        box(mut pic, around(i * 6 - shift, 390) - 4, 0, 1, 16, lit(NIGHT, 1, air))
+    }
+    box(mut pic, 0, 16, DOTS_WIDE, 3, lit(SEA, 3, air))
+    box(mut pic, 0, 16, DOTS_WIDE, 1, lit(SEA, 5, air))
+    for i in 0i32..18 {
+        let px: i32 = around(i * 24 - shift, 432) - 24
+        rod(mut pic, px, 19, px + 12, 30, 0, 0, lit(SEA, 4, air))
+        rod(mut pic, px + 12, 30, px + 24, 19, 0, 0, lit(SEA, 2, air))
+    }
+    box(mut pic, 0, 30, DOTS_WIDE, 4, lit(SEA, 3, air))
+    box(mut pic, 0, 30, DOTS_WIDE, 1, lit(SEA, 6, air))
+    box(mut pic, 0, 34, DOTS_WIDE, 2, lit(NIGHT, 0, air))
+    // Drops of light: tubes under the roof.
+    for i in 0i32..5 {
+        let px: i32 = around(i * 96 - shift + 30, 480) - 60
+        box(mut pic, px, 36, 34, 3, if dark { 'W' } else { lit(SAND, 7, air) })
+        box(mut pic, px, 39, 34, 1, lit(NIGHT, 1, air))
+        if dark { lamplight(mut pic, px + 17, 42, 46, 60) }
+    }
+    // The floor.
+    bands(mut pic, 0, y, DOTS_WIDE, deep * 60 / 100, [lit(STONE, 4, air), lit(STONE, 5, air), lit(STONE, 6, air)])
+    box(mut pic, 0, y, DOTS_WIDE, 1, lit(STONE, 1, air))
+    for i in 0i32..14 {
+        let px: i32 = around(i * 44 - shift * 5 / 4, 616) - 110
+        line(mut pic, 192 + (px - 192) * 80 / 100, y + 1, px, y + deep * 46 / 100, lit(STONE, 4, air))
+    }
+    box(mut pic, 0, y + deep * 14 / 100, DOTS_WIDE, 1, lit(STONE, 4, air))
+    box(mut pic, 0, y + deep * 30 / 100, DOTS_WIDE, 1, lit(STONE, 4, air))
+    let edge: i32 = y + deep * 44 / 100
+    box(mut pic, 0, edge, DOTS_WIDE, deep * 7 / 100 + 1, lit(GOLD, 5, air))
+    box(mut pic, 0, edge, DOTS_WIDE, 1, lit(GOLD, 7, air))
+    for i in 0i32..DOTS_WIDE / 6 + 1 { box(mut pic, around(i * 6 - shift * 5 / 4, 390) - 6, edge + deep * 3 / 100, 2, 2, lit(GOLD, 3, air)) }
+    box(mut pic, 0, edge + deep * 8 / 100, DOTS_WIDE, deep * 6 / 100 + 1, lit(STONE, 6, air))
+    box(mut pic, 0, edge + deep * 14 / 100, DOTS_WIDE, 2, 'W')
+    // Below the edge: the wall, stones, sleepers and rails.
+    let pit: i32 = edge + deep * 14 / 100 + 2
+    bands(mut pic, 0, pit, DOTS_WIDE, DOTS_HIGH - pit, [lit(STONE, 0, air), lit(STONE, 2, air), lit(WOOD, 2, air), lit(WOOD, 3, air)])
+    for i in 0i32..170 {
+        let px: i32 = around(some(i * 3, 400) - shift * 3 / 2, 400) - 8
+        box(mut pic, px, pit + deep * 12 / 100 + some(i * 7, max(DOTS_HIGH - pit - deep * 12 / 100, 1)), 3, 2, lit(if i & 1 == 0 { STONE } else { WOOD }, 3 + i % 3, air))
+    }
+    for i in 0i32..14 { box(mut pic, around(i * 32 - shift * 3 / 2, 448) - 32, DOTS_HIGH - deep * 17 / 100, 14, deep * 14 / 100, lit(WOOD, 1, air)) }
+    for i in 0i32..2 {
+        let row: i32 = DOTS_HIGH - deep * (17 - i * 10) / 100
+        box(mut pic, 0, row, DOTS_WIDE, 3, lit(WOOD, 1, air))
+        box(mut pic, 0, row - 1, DOTS_WIDE, 2, lit(NIGHT, 6, air))
+        box(mut pic, 0, row - 1, DOTS_WIDE, 1, 'W')
+    }
+    // The near columns stand on the platform.
+    for i in 0i32..4 {
+        let px: i32 = around(i * 144 - shift * 9 / 8 + 70, 576) - 60
+        box(mut pic, px - 1, 34, 11, y + deep * 12 / 100 - 34, lit(NIGHT, 0, air))
+        box(mut pic, px, 34, 9, y + deep * 12 / 100 - 34, lit(SAND, 5, air))
+        box(mut pic, px, 34, 2, y + deep * 12 / 100 - 34, lit(SAND, 7, air))
+        box(mut pic, px + 6, 34, 3, y + deep * 12 / 100 - 34, lit(SAND, 3, air))
+        box(mut pic, px - 1, y - 38, 11, 38 + deep * 12 / 100, lit(RED, 2, air))
+        box(mut pic, px, y - 38, 7, 38 + deep * 12 / 100, lit(RED, 3, air))
+        box(mut pic, px, y - 38, 2, 38 + deep * 12 / 100, lit(RED, 5, air))
+        for r in 0i32..14 {
+            box(mut pic, px - (14 - r) * (14 - r) / 10, 34 + r, (14 - r) * (14 - r) / 5 + 9, 1, lit(SEA, if r == 0 { 5 } else { 3 }, air))
+        }
+        box(mut pic, px - 3, y + deep * 12 / 100 - 4, 15, 4, lit(STONE, 3, air))
+        box(mut pic, px - 3, y + deep * 12 / 100 - 4, 15, 1, lit(STONE, 6, air))
+    }
+}
+
+/// The board that hangs from the roof of a station, 118 by 44 dots: where the next train goes, when, and in how many
+/// minutes. `place` has at most eight letters.
+pub fn indicator(mut pic: [u8], x: i32, y: i32, place: str, hour: i32, minute: i32, wait: i32, time: i32) {
+    for i in 0i32..2 { box(mut pic, x + 16 + i * 84, y - 12, 2, 12, tone(STONE, 3)) }
+    box(mut pic, x - 1, y - 1, 120, 46, 'k')
+    box(mut pic, x, y, 118, 44, tone(NIGHT, 2))
+    box(mut pic, x, y, 118, 1, tone(NIGHT, 5))
+    box(mut pic, x + 3, y + 3, 112, 38, 'k')
+    text(mut pic, x + 8, y + 6, place, 'O')
+    box(mut pic, x + 3, y + 23, 112, 1, tone(NIGHT, 1))
+    // The clock is in small figures, with a colon that blinks.
+    let left: i32 = x + 8
+    tiny_count(mut pic, left, y + 28, hour / 10, -1, 'G')
+    tiny_count(mut pic, left + 8, y + 28, hour % 10, -1, 'G')
+    if time / 30 % 2 == 0 {
+        box(mut pic, left + 16, y + 31, 2, 2, 'G')
+        box(mut pic, left + 16, y + 35, 2, 2, 'G')
+    }
+    tiny_count(mut pic, left + 20, y + 28, minute / 10, -1, 'G')
+    tiny_count(mut pic, left + 28, y + 28, minute % 10, -1, 'G')
+    tiny_count(mut pic, x + 82, y + 28, wait, 1, 'R')
+    tiny(mut pic, x + 86, y + 28, "MIN", 'R')
+}
+
+/// The yellow board with the name of a station, on two posts, `w` dots wide. Black letters on yellow, as on every line.
+pub fn station_board(mut pic: [u8], x: i32, y: i32, w: i32, name: str, air: i32) {
+    for i in 0i32..2 { post(mut pic, x + w / 8 + i * w * 3 / 4, y - 46, x + w / 8 + i * w * 3 / 4, y, 1, 1, lit(STONE, 2, air), lit(STONE, 4, air), lit(STONE, 6, air)) }
+    box(mut pic, x - 1, y - 53, w + 2, 30, lit(NIGHT, 0, air))
+    box(mut pic, x, y - 52, w, 28, lit(GOLD, 5, air))
+    box(mut pic, x, y - 52, w, 2, lit(GOLD, 7, air))
+    box(mut pic, x, y - 27, w, 3, lit(GOLD, 3, air))
+    frame(mut pic, x + 2, y - 50, w - 4, 24, lit(NIGHT, 0, air))
+    text_mid(mut pic, x + w / 2, y - 45, name, lit(NIGHT, 0, air))
+}
