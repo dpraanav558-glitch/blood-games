@@ -37,6 +37,7 @@ fn cat_of(one: Tigress, x: i32, y: i32, size: i32, time: i32) -> Cat {
         dip: one.dip, lie: one.lie, turn: one.turn, time, seed: HER, young: 0
         mood: if one.mode == CHARGE { 1 } else { 0 }
         is_up: 1
+        wary: if one.mode == PRICK || one.mode == LOOK { 1 } else { if one.mode == CHARGE { 2 } else { 0 } }
     }
 }
 
@@ -61,6 +62,11 @@ fn field(g: Game, mut pic: [u8]) {
     if g.plan.jeep == 1 { track(mut pic, shift) }
 
     // Her pool, her rock and her trees lie behind everybody.
+    dapples(g, mut pic, shift, air, time)
+    let mask: [u8; 17600] = [0; 17600]
+    let box: (i32, i32) = ((g.cat.x >> 7) - shift - 80, (g.cat.y >> 7) - 100)
+    let her_row: i32 = kit.clamp(g.cat.y >> 8, FAR, NEAR + 2)
+    let is_there: bool = g.cat.mode != AWAY
     for row in FAR..NEAR + 3 {
         for i in 0..g.many_spots.to_u64() {
             let one: Spot = g.spots[i]
@@ -69,7 +75,11 @@ fn field(g: Game, mut pic: [u8]) {
         }
         for i in 0..g.many_things.to_u64() {
             let one: Thing = g.things[i]
-            if one.y == row { thing(mut pic, one.x * 2 - shift, one.y * 2, size_at(one.y), one.kind, g.wind, air, time) }
+            if one.y == row {
+                thing(mut pic, one.x * 2 - shift, one.y * 2, size_at(one.y), one.kind, g.wind, air, time)
+                // Through a trunk or bamboo her stripes still shimmer.
+                if is_there && row > her_row && kit.abs(one.x * 2 - shift - box.0 - 80) < 110 { shimmer(mut pic, mut mask, box, time) }
+            }
         }
         for i in 0..g.many_clumps.to_u64() {
             let one: Clump = g.clumps[i]
@@ -79,7 +89,13 @@ fn field(g: Game, mut pic: [u8]) {
                 tall_grass(mut pic, x, one.y * 2, one.r, size_at(one.y), one.y + one.r / 4 + 2 == row, one.is_burnt, g.wind, if is_in { 6 } else { 0 }, air, time + i.to_i32() * 40)
             }
         }
-        if g.cat.mode != AWAY && kit.clamp(g.cat.y >> 8, FAR, NEAR + 2) == row { tigress(g, mut pic, shift, time) }
+        if is_there && her_row == row {
+            let before: [u8; 17600] = [0; 17600]
+            keep(pic, mut before, box)
+            tigress(g, mut pic, shift, time)
+            changed(pic, mut mask, before, box)
+            about_her(g, mut pic, shift, air, time)
+        }
         for one in g.beasts {
             if one.kind > 0 && one.y >> 8 == row {
                 let x: i32 = (one.x >> 7) - shift
@@ -94,9 +110,12 @@ fn field(g: Game, mut pic: [u8]) {
     }
     if g.jeep >= 0 { jeep(mut pic, g.jeep * 2 - 100, 282, time) }
     if g.plan.rain == 1 { rain_over(mut pic, time) }
-    if g.plan.air == kit.IN_MIST { mist(mut pic, time) }
+    if g.plan.air == kit.IN_MIST { mist(mut pic, time, 7) }
+    if air == kit.AT_DAWN { mist(mut pic, time, 3) }
+    season(g, mut pic, shift, air, time)
     if g.wind != 0 { seeds(g, mut pic, shift, time) }
     foreground(mut pic, shift, g.wind, air, time)
+    if g.cat.mode == LOOK && g.cat.turn > 80 { gaze(g, mut pic, shift) }
     if g.cat.mode != AWAY && g.cat.mode != LEAVE && g.part == PLAY { eye(g, mut pic, shift) }
     // The flash.
     if g.shot.is_flash == 1 && g.shot.time > 0 && g.shot.time < 7 && g.head.calm == 0 { kit.shine(mut pic, (g.x >> 7) - shift, (g.y >> 7) - 30, 190, 40) }
@@ -164,6 +183,10 @@ priv fn guard(g: Game, mut pic: [u8], shift: i32, time: i32) {
     let lens: Lens = whole()
     stroke(mut pic, lens, (b.neck_x - 3 * way) * 16, (b.neck_y + 1) * 16, (b.neck_x + 3 * way) * 16, (b.neck_y + 3) * 16, 34 * s / 100 + 6, 30 * s / 100 + 6, flat(kit.tone(kit.RED, 4)), 0)
     stroke(mut pic, lens, (b.neck_x - 4 * way) * 16, (b.neck_y + 2) * 16, (b.neck_x - 9 * way) * 16, (b.neck_y + 8) * 16 + kit.sin(time * 3) / 16, 26, 14, flat(kit.tone(kit.RED, 3)), 0)
+    // The badge of the forest on her cap. Still, she holds her breath.
+    kit.fill(mut pic, b.head_x + way * 2 - 1, b.head_y - b.head_r + 2, 2, 2, kit.tone(kit.GOLD, 7))
+    let air: i32 = hour(g)
+    if is_moving && (air == kit.AT_NIGHT || air == kit.AT_DAWN) { breath(mut pic, b.head_x + way * (b.head_r + 2), b.head_y + 3, way, time) }
     if g.aim > 0 {
         let cx: i32 = b.head_x + way * (b.head_r + 1)
         kit.fill(mut pic, cx - 5, b.head_y - 3, 10, 8, 'k')
@@ -208,14 +231,15 @@ priv fn seeds(g: Game, mut pic: [u8], shift: i32, time: i32) {
 /// Mist lies in long bands over the ground.
 @inline(never)
 @overflow(wrap)
-priv fn mist(mut pic: [u8], time: i32) {
-    for i in 0i32..7 {
+priv fn mist(mut pic: [u8], time: i32, many: i32) {
+    for i in 0..many {
         let y: i32 = 96 + i * 26
         let x: i32 = kit.around(i * 131 + time * (1 + i % 2) / 5, 620) - 230
         for k in 0i32..9 {
             let long: i32 = 210 - kit.abs(k - 4) * 34
             for px in kit.max(x + 105 - long / 2, 0)..kit.min(x + 105 + long / 2, 384) {
-                if (px + k * 3) & 3 != k & 1 { pic[((y + k) * 384 + px).to_u64()] = kit.lighter(kit.lighter(pic[((y + k) * 384 + px).to_u64()])) }
+                // Thick in its middle and thin at its edges, without lines.
+                if soon(px, y + k) < (if k > 2 && k < 6 { many + 1 } else { many - 2 }) { pic[((y + k) * 384 + px).to_u64()] = kit.lighter(kit.lighter(pic[((y + k) * 384 + px).to_u64()])) }
             }
         }
     }
@@ -278,7 +302,7 @@ fn blades(mut pic: [u8], v: Lens, y: i32, high: i32, moved: i32, wind: i32, time
 fn portrait_of(mut pic: [u8], v: Lens, one: Tigress, near: i32, sway_x: i32, sway_y: i32, wind: i32, air: i32, time: i32, has_cubs: bool) {
     view(mut pic, v, sway_x, wind, time)
     if air != kit.BY_DAY && v.top > 0 { kit.wash(mut pic, v.left, v.top, v.right - v.left, v.bottom - v.top, air) }
-    let size: i32 = 48 + near * mix(42, 68, one.lie) / 92
+    let size: i32 = 54 + near * mix(58, 74, one.lie) / 92
     let x: i32 = ((v.left + v.right) / 2 + sway_x - one.way * size / 8) * 16
     let y: i32 = (v.bottom - 12 + sway_y) * 16
     let c: Cat = cat_of(one, x, y, size, time)
@@ -311,7 +335,7 @@ priv fn finder(g: Game, mut pic: [u8]) {
             stroke(mut pic, v, (v.left + 96) * 16, v.top * 16, (v.left + 90) * 16, v.bottom * 16, 26 * 16, 30 * 16, [kit.tone(kit.WOOD, 0), kit.tone(kit.WOOD, 1), kit.tone(kit.WOOD, 1), kit.tone(kit.WOOD, 2), kit.tone(kit.WOOD, 3), kit.tone(kit.WOOD, 3), kit.tone(kit.WOOD, 4), kit.tone(kit.WOOD, 4)], 50)
         }
     }
-    if is_sharp < 96 { unsharp(mut pic, v, (104 - is_sharp) / 9) }
+    if is_sharp < 96 { soft(mut pic, v, kit.min((110 - is_sharp) / 26, 3)) }
     // The marks of the frame, and the stripes that this picture would bring.
     for side in [0i32, 1] {
         let x: i32 = if side == 0 { v.left + 8 } else { v.right - 9 }
@@ -353,23 +377,6 @@ fn frame_of(mut pic: [u8], v: Lens, c: u8, edge: u8) {
     kit.panel(mut pic, v.left - 5, v.top - 5, v.right - v.left + 10, v.bottom - v.top + 10, c, edge)
 }
 
-/// Dots that are pushed aside, the more the less sharp a picture is.
-@inline(never)
-@overflow(wrap)
-fn unsharp(mut pic: [u8], v: Lens, much: i32) {
-    if much < 1 { return }
-    let far: i32 = much * 2 + 1
-    for y in v.top..v.bottom {
-        let row: i32 = y * 384
-        for x in v.left..v.right {
-            let n: i32 = (x * 37 + y * 73 + (x * y >> 3)) % far - much
-            let from: i32 = kit.clamp(x + n, v.left, v.right - 1)
-            let from_y: i32 = kit.clamp(y + (n * 5 + x) % (much + 1), v.top, v.bottom - 1)
-            pic[(row + x).to_u64()] = pic[(from_y * 384 + from).to_u64()]
-        }
-    }
-}
-
 /// The picture that was just taken. It comes out, stays a moment and slides away.
 @inline(never)
 @overflow(wrap)
@@ -383,7 +390,7 @@ priv fn print(g: Game, mut pic: [u8]) {
     if v.bottom < 30 { return }
     let near: i32 = kit.clamp(g.shot.q, 0, 92)
     portrait_of(mut pic, v, g.shot.cat, near, 0, 0, 0, if g.shot.is_flash == 1 { kit.BY_DAY } else { hour(g) }, 60, g.plan.cubs == 1)
-    if g.shot.stripes == 0 && v.top > 0 { unsharp(mut pic, v, 6) }
+    if g.shot.stripes == 0 && v.top > 0 { soft(mut pic, v, 2) }
     if g.shot.time < 5 { for y in v.top..v.bottom { if y & 1 == 0 { row_of(mut pic, v, v.left, v.right, y, 'W') } } }
     if away == 0 { plate(mut pic, (v.left + v.right) / 2, v.bottom + 4, g.shot.stripes, 0) }
 }

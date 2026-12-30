@@ -32,6 +32,8 @@ pub struct Cat {
     mood: i32
     /// 1 when she lifts her head to look.
     is_up: i32
+    /// What the tail says: 0 at ease, 1 listening, 2 angry.
+    wary: i32
 }
 
 @inline(never)
@@ -79,9 +81,11 @@ fn edge_of(c: Cat, u: i32, is_back: bool) -> i32 {
     let up: i32 = if is_back { mix(along(BACK, u), along(BACK_DOWN, u), c.lie) } else { mix(along(BELLY, u), along(BELLY_DOWN, u), c.lie) }
     // Drinking she goes down in front.
     let low: i32 = if u > 380 { (u - 380) * c.dip * (100 - c.lie) / 100 * 30 / 10000 } else { 0 }
-    let step: i32 = if c.gait == STROLL && is_back && u > 700 { kit.sin(c.phase + 30) * (150 - kit.abs(u - 860)) / 2600 } else { 0 }
+    let step: i32 = if c.gait == STROLL && is_back && u > 700 { kit.sin(c.phase + 30) * (170 - kit.abs(u - 830)) / 1500 } else { 0 }
     let breath: i32 = if is_back { 0 } else { kit.sin(c.time * 2) / 60 }
-    up - low + step + breath
+    // A cub is one soft round ball.
+    let soft: i32 = if c.young == 1 { if is_back { 8 } else { -55 } } else { 0 }
+    up - low + step + breath + soft
 }
 
 // Every stripe: where it begins and ends along the body, how far down from 0 at the back to 100 at the belly, how wide it
@@ -224,7 +228,7 @@ priv fn leg(mut pic: [u8], lens: Lens, c: Cat, is_front: bool, is_far: bool, is_
     let coat: [u8; 8] = if is_edge { flat(kit.tone(kit.WOOD, 0)) } else { fur() }
     let more: i32 = if is_edge { 16 } else { 0 }
     let mid: i32 = if is_far { 36 } else { 66 }
-    let r: i32 = if c.young == 1 { 116 } else { 100 }
+    let r: i32 = if c.young == 1 { 150 } else { 100 }
     if is_front {
         if !is_far { egg(mut pic, lens, c.px(top_u + 4), c.py(top_h - 10), c.long(112) + more, c.long(150) + more, coat, mid) }
         stroke(mut pic, lens, c.px(top_u), c.py(top_h - 30), c.px(mid_u), c.py(mid_h), c.long(78) + more, c.long(56) * r / 100 + more, coat, mid)
@@ -271,7 +275,16 @@ priv fn tail(mut pic: [u8], lens: Lens, c: Cat, is_edge: bool) {
         let to_h: i32 = if c.gait == RACE { 500 + kit.sin(c.phase + i * 16) * i / 30 } else {
             mix(500 - i * 84 + i * i * 7 + (if i > 6 { (i - 6) * (i - 6) * 14 } else { 0 }), kit.max(230 - i * 60, 34) + (if i > 7 { sway + 30 } else { 0 }), c.lie)
         }
-        let at_u: i32 = to_u + sway
+        if c.wary == 1 && c.lie < 50 {
+            // Stiff and low, only the tip twitches.
+            to_u = 30 - i * 56
+            to_h = 500 - i * 42 + (if i > 6 { kit.abs(kit.sin(c.time * 11)) * (i - 6) / 10 } else { 0 })
+        }
+        if c.wary == 2 {
+            to_u = 30 - i * 44 + kit.sin(c.time * 9 - i * 24) * i / 24
+            to_h = 500 + i * 30
+        }
+        let at_u: i32 = to_u + (if c.wary == 0 { sway } else { 0 })
         let r: i32 = c.long(42 - i * 2)
         let is_ring: bool = i > 2 && i & 1 == 1
         stroke(mut pic, lens, c.px(u), c.py(h), c.px(at_u), c.py(to_h), r + more, r + more, if is_ring && !is_edge { flat('k') } else { coat }, 60)
@@ -287,13 +300,13 @@ fn head_at(c: Cat) -> (i32, i32) {
     let nod: i32 = if c.gait == STROLL { kit.sin(c.phase * 2) / 28 } else { kit.sin(c.time) / 60 }
     let up: i32 = if c.is_up == 1 { c.turn } else { 0 }
     let stand_u: i32 = mix(mix(1170, 1130, up), 1235, c.dip)
-    let stand_h: i32 = mix(mix(560, 700, up), 120, c.dip)
+    let stand_h: i32 = mix(mix(if c.gait == STROLL { 455 } else { 560 }, 700, up), 120, c.dip)
     let lie_u: i32 = mix(1130, 1105, up)
     let lie_h: i32 = mix(mix(440, 540, up), 230, c.dip)
     (mix(stand_u, lie_u, c.lie), mix(stand_h, lie_h, c.lie) + nod)
 }
 
-fn head_size(c: Cat) -> i32 { c.long(if c.young == 1 { 220 } else { 172 }) }
+fn head_size(c: Cat) -> i32 { c.long(if c.young == 1 { 240 } else { 176 }) }
 
 /// The whole animal, first its dark edge and then its parts from the far side to the near one.
 @inline(never)
@@ -333,6 +346,13 @@ fn big_cat(mut pic: [u8], lens: Lens, one: Cat) {
     }
     leg(mut pic, lens, c, false, false, false)
     leg(mut pic, lens, c, true, false, false)
+    // The blade of the shoulder rises and slides as she walks.
+    if c.gait == STROLL && c.lie < 30 {
+        let u: i32 = 830 + kit.sin(c.phase) * 45 / 256
+        let h: i32 = edge_of(c, u, true) - 20
+        mark(mut pic, lens, c.px(u), c.py(h), c.long(100), (-85 * c.way, 95), (0, 0), (8, 14), fur(), 100)
+        mark(mut pic, lens, c.px(u), c.py(h), c.long(100), (0, 0), (60 * c.way, 110), (14, 4), flat(kit.tone(kit.WOOD, 0)), 0)
+    }
     if c.turn > 50 { face(mut pic, lens, hx, hy, r, c) } else { profile(mut pic, lens, hx, hy, r, c.way, c) }
 }
 
@@ -359,10 +379,20 @@ fn profile(mut pic: [u8], lens: Lens, x: i32, y: i32, r: i32, way: i32, c: Cat) 
     let is_big: bool = r > 24 * 16
     egg(mut pic, lens, x + f * 72 / 100, y + r * 24 / 100, r * 56 / 100 + 16, r * 42 / 100 + 16, dark, 0)
     egg(mut pic, lens, x + f * 0 / 100, y - r * 2 / 100, r * 90 / 100 + 16, r * 80 / 100 + 16, dark, 0)
-    // The far ear, and the near one, black behind with a white spot.
+    // The far ear, and the near one, black behind with a white spot. Listening she sets them up high.
+    if c.wary == 1 {
+        mark(mut pic, lens, x, y, r, (-way * 34, -60), (-way * 40, -140), (26, 8), ink, 0)
+        mark(mut pic, lens, x, y, r, (way * 14, -62), (way * 24, -134), (20, 6), ink, 0)
+        dab(mut pic, lens, x, y, r, (-way * 38, -104), (9, 14), light, 80)
+    }
     egg(mut pic, lens, x + f * 16 / 100, y - r * 78 / 100, r * 22 / 100, r * 28 / 100, ink, 0)
     egg(mut pic, lens, x - f * 32 / 100, y - r * 76 / 100, r * 29 / 100, r * 34 / 100, ink, 0)
     egg(mut pic, lens, x - f * 36 / 100, y - r * 82 / 100, r * 9 / 100, r * 10 / 100, light, 70)
+    // The ruff of the cheek hangs in points.
+    for t in [(-112i32, 42i32), (-92, 72), (-58, 92)] {
+        mark(mut pic, lens, x, y, r, (-way * 34, 28), (way * (t.0 - 2), t.1 + 3), (28, 3), dark, 0)
+        mark(mut pic, lens, x, y, r, (-way * 34, 28), (way * t.0, t.1), (25, 1), light, 72)
+    }
     egg(mut pic, lens, x + f * 0 / 100, y - r * 2 / 100, r * 90 / 100, r * 78 / 100, coat, 74)
     egg(mut pic, lens, x - f * 26 / 100, y + r * 36 / 100, r * 52 / 100, r * 46 / 100, light, 76)
     egg(mut pic, lens, x + f * 72 / 100, y + r * 20 / 100, r * 52 / 100, r * 34 / 100, coat, 78)
@@ -393,7 +423,20 @@ fn profile(mut pic: [u8], lens: Lens, x: i32, y: i32, r: i32, way: i32, c: Cat) 
     }
 }
 
-/// Her face, looking at us.
+/// A round part and a stroke of the head, in hundredths of its radius.
+@inline(never)
+@overflow(wrap)
+fn dab(mut pic: [u8], lens: Lens, x: i32, y: i32, r: i32, at: (i32, i32), big: (i32, i32), ramp: [u8; 8], mid: i32) {
+    egg(mut pic, lens, x + r * at.0 / 100, y + r * at.1 / 100, r * big.0 / 100, r * big.1 / 100, ramp, mid)
+}
+
+@inline(never)
+@overflow(wrap)
+fn mark(mut pic: [u8], lens: Lens, x: i32, y: i32, r: i32, from: (i32, i32), to: (i32, i32), wide: (i32, i32), ramp: [u8; 8], mid: i32) {
+    stroke(mut pic, lens, x + r * from.0 / 100, y + r * from.1 / 100, x + r * to.0 / 100, y + r * to.1 / 100, r * wide.0 / 100, r * wide.1 / 100, ramp, mid)
+}
+
+/// Her face, looking at us: the heavy head of a grown tigress, or the round one of a cub. No two sides are the same.
 @inline(never)
 @overflow(wrap)
 fn face(mut pic: [u8], lens: Lens, x: i32, y: i32, r: i32, c: Cat) {
@@ -402,59 +445,89 @@ fn face(mut pic: [u8], lens: Lens, x: i32, y: i32, r: i32, c: Cat) {
     let light: [u8; 8] = cream()
     let coat: [u8; 8] = fur()
     let is_big: bool = r > 24 * 16
+    let cub: bool = c.young == 1
+    let ear: i32 = if cub { 48 } else { 33 }
     for side in [-1i32, 1] {
-        let f: i32 = r * side
-        // Round ears, black behind and pale within.
-        egg(mut pic, lens, x + f * 70 / 100, y - r * 76 / 100, r * 35 / 100 + 14, r * 36 / 100 + 14, ink, 0)
-        egg(mut pic, lens, x + f * 69 / 100, y - r * 72 / 100, r * 25 / 100, r * 26 / 100, light, 58)
-        egg(mut pic, lens, x + f * 52 / 100, y + r * 27 / 100, r * 46 / 100 + 16, r * 50 / 100 + 16, dark, 0)
-    }
-    egg(mut pic, lens, x, y - r * 6 / 100, r * 90 / 100 + 16, r * 88 / 100 + 16, dark, 0)
-    for side in [-1i32, 1] { egg(mut pic, lens, x + r * side * 52 / 100, y + r * 27 / 100, r * 46 / 100, r * 50 / 100, light, 78) }
-    egg(mut pic, lens, x, y - r * 6 / 100, r * 90 / 100, r * 86 / 100, coat, 74)
-    for side in [-1i32, 1] {
-        let f: i32 = r * side
-        egg(mut pic, lens, x + f * 46 / 100, y + r * 38 / 100, r * 34 / 100, r * 30 / 100, light, 86)
-        egg(mut pic, lens, x + f * 36 / 100, y - r * 32 / 100, r * 19 / 100, r * 10 / 100, light, 96)
-    }
-    egg(mut pic, lens, x, y + r * 14 / 100, r * 24 / 100, r * 44 / 100, coat, 82)
-    egg(mut pic, lens, x, y + r * 71 / 100, r * 24 / 100, r * 15 / 100, light, 72)
-    if c.mood == 1 {
-        egg(mut pic, lens, x, y + r * 72 / 100, r * 34 / 100, r * 26 / 100, flat(kit.tone(kit.RED, 1)), 0)
-        egg(mut pic, lens, x, y + r * 84 / 100, r * 18 / 100, r * 12 / 100, flat(kit.tone(kit.RED, 5)), 0)
-        for side in [-1i32, 1] {
-            stroke(mut pic, lens, x + r * side * 20 / 100, y + r * 60 / 100, x + r * side * 18 / 100, y + r * 82 / 100, r * 6 / 100, r * 2 / 100, flat(kit.tone(kit.SAND, 7)), 0)
-        }
-    }
-    for side in [-1i32, 1] { egg(mut pic, lens, x + r * side * 18 / 100, y + r * 50 / 100, r * 26 / 100, r * 20 / 100, light, 96) }
-    // The nose, and the line down to the mouth.
-    egg(mut pic, lens, x, y + r * 33 / 100, r * 20 / 100, r * 12 / 100, dark, 0)
-    egg(mut pic, lens, x, y + r * 32 / 100, r * 16 / 100, r * 8 / 100, flat(kit.tone(kit.SKIN, 5)), 0)
-    stroke(mut pic, lens, x, y + r * 40 / 100, x, y + r * 60 / 100, r * 3 / 100, r * 3 / 100, ink, 0)
-    for side in [-1i32, 1] {
-        let f: i32 = r * side
-        if c.mood == 0 { stroke(mut pic, lens, x, y + r * 60 / 100, x + f * 26 / 100, y + r * 66 / 100, r * 3 / 100, r * 3 / 100, ink, 0) }
-        // The eyes.
-        egg(mut pic, lens, x + f * 37 / 100, y - r * 10 / 100, r * 20 / 100, r * 13 / 100, ink, 0)
-        stroke(mut pic, lens, x + f * 26 / 100, y - r * 6 / 100, x + f * 17 / 100, y + r * 16 / 100, r * 5 / 100, r * 2 / 100, ink, 0)
-        let is_shut: bool = (c.time + 40) % 230 < 7
-        if !is_shut {
-            egg(mut pic, lens, x + f * 37 / 100, y - r * 10 / 100, r * 14 / 100, r * 10 / 100, flat(kit.tone(kit.GOLD, 6)), 0)
-            if is_big { egg(mut pic, lens, x + f * 38 / 100, y - r * 9 / 100, r * 13 / 100, r * 8 / 100, flat(kit.tone(kit.GOLD, 5)), 0) }
-            egg(mut pic, lens, x + f * 37 / 100, y - r * 12 / 100, r * 6 / 100, r * 7 / 100, ink, 0)
-            if is_big { egg(mut pic, lens, x + f * 38 / 100 - r * 5 / 100, y - r * 17 / 100, r * 3 / 100, r * 3 / 100, flat('W'), 0) }
-        }
-        // The marks of the forehead and of the cheeks.
-        for s in [(11i32, -82i32, 7i32, -50i32), (25, -80, 15, -54), (41, -72, 27, -52), (58, -60, 44, -46), (82, -22, 60, -8), (88, 6, 62, 14), (88, 30, 62, 34), (78, 52, 56, 52), (60, 70, 44, 64)] {
-            stroke(mut pic, lens, x + f * s.0 / 100, y + r * s.1 / 100, x + f * s.2 / 100, y + r * s.3 / 100, r * 5 / 100, r * 2 / 100, ink, 0)
-        }
-        if is_big {
-            for i in 0i32..4 {
-                let wy: i32 = y + r * (42 + i * 6) / 100
-                egg(mut pic, lens, x + f * (24 + (i & 1) * 9) / 100, wy, r * 2 / 100, r * 2 / 100, ink, 0)
-                stroke(mut pic, lens, x + f * 34 / 100, wy, x + f * (112 - i * 6) / 100, wy + r * (i * 9 - 12) / 100, 8, 5, flat('W'), 0)
+        // Round ears, black behind, with long pale hair within.
+        dab(mut pic, lens, x, y, r, (side * 68, -74), (ear + 3, ear + 4), ink, 0)
+        dab(mut pic, lens, x, y, r, (side * 66, -69), (ear * 2 / 3, ear * 2 / 3), light, 56)
+        dab(mut pic, lens, x, y, r, (side * 62, -62), (ear / 3, ear / 3), dark, 0)
+        // The ruff of the cheeks, in pointed tufts.
+        if !cub {
+            for t in [(100i32, 6i32), (116, 34), (108, 62), (88, 84)] {
+                mark(mut pic, lens, x, y, r, (side * 50, t.1 - 14), (side * (t.0 + 3), t.1 + 3), (27, 4), dark, 0)
+                mark(mut pic, lens, x, y, r, (side * 50, t.1 - 14), (side * t.0, t.1), (24, 1), light, 70)
             }
         }
     }
-    stroke(mut pic, lens, x, y - r * 86 / 100, x, y - r * 58 / 100, r * 6 / 100, r * 2 / 100, ink, 0)
+    dab(mut pic, lens, x, y, r, (0, -6), (if cub { 100 } else { 89 }, if cub { 93 } else { 91 }), dark, 0)
+    for side in [-1i32, 1] { dab(mut pic, lens, x, y, r, (side * 46, 32), (48, 46), light, 74) }
+    dab(mut pic, lens, x, y, r, (0, -10), (if cub { 95 } else { 84 }, if cub { 88 } else { 84 }), coat, 70)
+    for side in [-1i32, 1] {
+        dab(mut pic, lens, x, y, r, (side * 54, 14), (36, 34), coat, 66)
+        // White above the eyes, under them and on the cheeks.
+        dab(mut pic, lens, x, y, r, (side * 36, -35 + side * 2), (19, 11), light, 100)
+        dab(mut pic, lens, x, y, r, (side * 40, 8), (21, 10), light, 90)
+        dab(mut pic, lens, x, y, r, (side * 66, 38), (27, 24), light, 84)
+    }
+    // The broad bridge of the nose.
+    mark(mut pic, lens, x, y, r, (0, -30), (0, 30), (17, 25), coat, 60)
+    mark(mut pic, lens, x, y, r, (-4, -30), (-3, 22), (7, 9), coat, 80)
+    dab(mut pic, lens, x, y, r, (0, 76), (31, 20), dark, 0)
+    dab(mut pic, lens, x, y, r, (0, 73), (28, 17), light, 76)
+    if c.mood == 1 {
+        dab(mut pic, lens, x, y, r, (0, 74), (36, 28), flat(kit.tone(kit.RED, 1)), 0)
+        dab(mut pic, lens, x, y, r, (0, 86), (19, 13), flat(kit.tone(kit.RED, 5)), 0)
+        for side in [-1i32, 1] { mark(mut pic, lens, x, y, r, (side * 21, 60), (side * 18, 85), (7, 1), flat(kit.tone(kit.SAND, 7)), 0) }
+    }
+    for side in [-1i32, 1] {
+        dab(mut pic, lens, x, y, r, (side * 20, 53), (28, 21), dark, 0)
+        dab(mut pic, lens, x, y, r, (side * 19, 51), (27, 20), light, 98)
+    }
+    // The nose.
+    mark(mut pic, lens, x, y, r, (-14, 29), (14, 29), (12, 12), dark, 0)
+    mark(mut pic, lens, x, y, r, (0, 40), (0, 36), (11, 11), dark, 0)
+    mark(mut pic, lens, x, y, r, (-13, 28), (13, 28), (8, 8), flat(kit.tone(kit.SKIN, 5)), 0)
+    mark(mut pic, lens, x, y, r, (-9, 25), (7, 25), (3, 3), flat(kit.tone(kit.SKIN, 6)), 0)
+    for side in [-1i32, 1] { dab(mut pic, lens, x, y, r, (side * 14, 33), (5, 4), ink, 0) }
+    mark(mut pic, lens, x, y, r, (0, 38), (0, 62), (3, 3), ink, 0)
+    let is_shut: bool = (c.time + 40) % 230 < 7
+    let eye: i32 = if cub { 25 } else { if is_big { 19 } else { 23 } }
+    for side in [-1i32, 1] {
+        if c.mood == 0 { mark(mut pic, lens, x, y, r, (0, 61), (side * 27, 68), (3, 2), ink, 0) }
+        let ex: i32 = side * 38
+        let ey: i32 = if cub { -6 } else { -12 }
+        dab(mut pic, lens, x, y, r, (ex, ey), (eye + 2, eye * 2 / 3 + 3), ink, 0)
+        // Amber, darker above and bright below, a round pupil and the light in it.
+        if !is_shut {
+            dab(mut pic, lens, x, y, r, (ex, ey), (eye * 4 / 5, eye * 3 / 5), flat(kit.tone(kit.GOLD, 3)), 0)
+            dab(mut pic, lens, x, y, r, (ex, ey + 2), (eye * 2 / 3, eye / 2 - 1), flat(kit.tone(kit.GOLD, 5)), 0)
+            if is_big { dab(mut pic, lens, x, y, r, (ex, ey + 5), (eye / 2, eye / 4), flat(kit.tone(kit.GOLD, 7)), 0) }
+            dab(mut pic, lens, x, y, r, (ex, ey - 1), (eye * 2 / 7 + 1, eye / 3 + 1), ink, 0)
+            if is_big {
+                dab(mut pic, lens, x, y, r, (ex - 6, ey - 5), (4, 4), flat('W'), 0)
+                dab(mut pic, lens, x, y, r, (ex + 6, ey + 4), (2, 2), flat('W'), 0)
+            }
+        }
+        // The heavy lid, and the dark line down beside the nose.
+        if !cub { mark(mut pic, lens, x, y, r, (side * 58, -24), (side * 22, -23), (2, 5), ink, 0) }
+        mark(mut pic, lens, x, y, r, (side * 24, -7), (side * 17, 20), (5, 2), ink, 0)
+    }
+    // The stripes of the face.
+    for s in [(-4i32, -88i32, 9i32, -72i32, 6i32), (8, -66, -10, -55, 6), (-9, -49, 4, -42, 4),
+        (-25, -84, -13, -50, 6), (24, -82, 18, -62, 6), (19, -64, 31, -54, 4), (-48, -74, -27, -53, 6), (44, -71, 24, -49, 5), (-66, -52, -48, -44, 5), (68, -56, 49, -40, 6),
+        (-90, -18, -60, -4, 7), (88, -26, 66, -12, 5), (-96, 8, -68, 14, 4), (92, 2, 58, 10, 7), (-90, 30, -64, 34, 6), (96, 28, 74, 30, 4), (-78, 54, -54, 50, 4), (82, 50, 60, 54, 5), (-60, 68, -46, 62, 3)] {
+        if !(cub && s.4 < 6) { mark(mut pic, lens, x, y, r, (s.0, s.1), (s.2, s.3), (s.4, 1), ink, 0) }
+    }
+    if is_big {
+        for side in [-1i32, 1] {
+            for i in 0i32..4 {
+                dab(mut pic, lens, x, y, r, (side * (22 + (i & 1) * 9), 45 + i * 6), (2, 2), ink, 0)
+                // Whiskers that bend down at their ends.
+                let far: i32 = (if cub { 80 } else { 104 }) + i * 9 - (side + 1) * 3
+                mark(mut pic, lens, x, y, r, (side * 30, 46 + i * 6), (side * (far - 26), 34 + i * 11), (1, 1), flat('W'), 0)
+                mark(mut pic, lens, x, y, r, (side * (far - 26), 34 + i * 11), (side * far, 45 + i * 14), (1, 0), flat('W'), 0)
+            }
+        }
+    }
 }
