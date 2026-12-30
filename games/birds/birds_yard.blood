@@ -14,25 +14,30 @@ const FAR_FLOOR: i32 = 270
 const FAR_LEFT: i32 = 122
 const STOREY: i32 = 52
 
-/// The sky of one long morning, from the last of the night to the sun over the roofs.
-const MORNING: [u8; 15] = [
-    209, 210, 178, 179, 180, 188, 189, 190, 149, 150, 150, 151, 151, 223, 223,
-]
-
-/// The sky at this hour, from 0 (six o'clock) to 1000 (the school bell). It moves up like one long picture.
+/// The skies of morning mist, noon, golden evening and the blue hour lie one above the other, and `day` (0 to 768) moves
+/// along them.
 @overflow(wrap)
-fn morning_sky(mut pic: [u8], hour: i32, high: i32) {
-    let all: i32 = 620
-    kit.bands(mut pic, 0, -(all - high) * kit.clamp(hour, 0, 1000) / 1000, kit.DOTS_WIDE, all, MORNING)
+@inline(never) fn day_sky(mut pic: [u8], day: i32) {
+    let skies: [u8; 24] = [
+        kit.tone(kit.VIOLET, 4), kit.tone(kit.STONE, 5), kit.tone(kit.STONE, 6), kit.tone(kit.PINK, 6), kit.tone(kit.SAND, 6), kit.tone(kit.SAND, 7),
+        kit.tone(kit.BLUE, 4), kit.tone(kit.BLUE, 5), kit.tone(kit.BLUE, 5), kit.tone(kit.BLUE, 6), kit.tone(kit.BLUE, 7), kit.tone(kit.SAND, 7),
+        kit.tone(kit.VIOLET, 3), kit.tone(kit.PINK, 4), kit.tone(kit.GOLD, 4), kit.tone(kit.GOLD, 5), kit.tone(kit.GOLD, 6), kit.tone(kit.GOLD, 7),
+        kit.tone(kit.NIGHT, 1), kit.tone(kit.NIGHT, 2), kit.tone(kit.NIGHT, 3), kit.tone(kit.BLUE, 4), kit.tone(kit.VIOLET, 5), kit.tone(kit.PINK, 5),
+    ]
+    kit.bands(mut pic, 0, -day * 200 / 256, kit.DOTS_WIDE, 800, skies)
 }
 
 /// Everything on the other side of the yard, without the people below.
 @overflow(wrap)
-@inline(never) fn far_side(mut pic: [u8], hour: i32, folk: i32, air: i32, time: i32) {
-    morning_sky(mut pic, hour, 200)
-    if hour > 250 { kit.sun(mut pic, 330, 176 - (hour - 250) / 9, 15, kit.AT_DAWN) }
-    kit.skyline(mut pic, 184, 46, 2, 5, 0, if air == kit.BY_DAY { kit.IN_MIST } else { kit.AT_DAWN })
-    kit.chawl(mut pic, FAR_LEFT, FAR_FLOOR, STOREY, 6, 2, kit.GOLD, folk, air, time)
+@inline(never) fn far_side(mut pic: [u8], day: i32, folk: i32, air: i32, time: i32) {
+    day_sky(mut pic, day)
+    // The sun rises on the right, stands high, and sinks again.
+    if day < 700 { kit.sun(mut pic, 330, 180 - kit.sin(kit.clamp(day, 0, 640) * 128 / 640) * 130 / 256, if day > 400 { 17 } else { 12 }, kit.AT_DAWN) }
+    kit.skyline(mut pic, 204, 36, 2, 5, 0, if air == kit.AT_NIGHT { kit.AT_NIGHT } else { kit.IN_MIST })
+    // One storey under the crow, so that it has the sky behind it, and two on the right.
+    kit.chawl(mut pic, FAR_LEFT, FAR_FLOOR, STOREY, 3, 1, kit.GOLD, folk, air, time)
+    kit.washing(mut pic, 132, 193, 34, 16, 3, air, time)
+    kit.chawl(mut pic, 252, FAR_FLOOR, STOREY, 3, 2, kit.GOLD, folk, air, time)
     // The yard: old stone, swept every morning.
     box(mut pic, 0, FAR_FLOOR, kit.DOTS_WIDE, kit.DOTS_HIGH - FAR_FLOOR, kit.lit(kit.STONE, 4, air))
     for i in 0i32..9 {
@@ -87,7 +92,7 @@ fn morning_sky(mut pic: [u8], hour: i32, high: i32) {
 /// somebody knows the end.
 @overflow(wrap)
 fn pots(mut pic: [u8], sung: i32, time: i32) {
-    for i in 0i32..8 { pot(mut pic, 141 + i * 29, 284, 11, kit.clamp(sung - i * 4, 0, 4), i, time) }
+    for i in 0i32..8 { pot(mut pic, 152 + i * 20, 284, 11, kit.clamp(sung - i * 4, 0, 4), i, time) }
 }
 
 /// A broom of palm ribs from the hand (x, y) to the floor.
@@ -125,12 +130,16 @@ fn broom(mut pic: [u8], x: i32, y: i32, tip_x: i32, tip_y: i32) {
         // The broom lies where it fell.
         let fall: i32 = kit.min(stopped, 24)
         broom(mut pic, x - high / 2, y - 1 - (24 - fall) * high / 60, x - high / 2 - high * 2 / 5, y)
+        // It clatters on the stone.
+        if stopped >= 24 && stopped < 42 {
+            for i in 0i32..5 { kit.line(mut pic, x - high * 7 / 10 + i * 9 - 18, y - 8 - (i & 1) * 4, x - high * 7 / 10 + i * 13 - 26, y - 15 - (stopped - 24) / 3 - (i & 1) * 4, 'W') }
+        }
     }
 }
 
 /// The window on the near side, cut off at the front edge. `whistle` is 1 while he whistles.
 @overflow(wrap)
-@inline(never) fn near_window(mut pic: [u8], mood: i32, whistle: i32, air: i32, time: i32) {
+@inline(never) fn near_window(mut pic: [u8], mood: i32, whistle: i32, air: i32, time: i32, turns: i32, up: i32, beat: i32) {
     let wall: i32 = 112
     kit.plaster(mut pic, 0, 150, wall, 138, kit.SEA, 4, 3, air)
     box(mut pic, wall, 150, 3, 138, kit.lit(kit.SEA, 2, air))
@@ -150,8 +159,26 @@ fn broom(mut pic: [u8], x: i32, y: i32, tip_x: i32, tip_y: i32) {
     box(mut pic, 13, 162, 88, 5, kit.lit(kit.WOOD, 4, air))
     box(mut pic, 13, 162, 88, 1, kit.lit(kit.WOOD, 6, air))
     let bob: i32 = if whistle == 1 { 2 } else { 0 }
-    kit.portrait(mut pic, 57, 214 - bob, 27, omkar(), mood, 5, time)
-    if whistle == 1 { lips(mut pic, 60, 230 - bob, 3) }
+    // His shoulders in the vest rise with the beat.
+    kit.egg(mut pic, 57, 252 - beat, 37, 17, kit.NIGHT, 0)
+    kit.egg(mut pic, 57, 252 - beat, 35, 15, kit.SKIN, 4)
+    box(mut pic, 36, 240 - beat, 43, 16, kit.tone(kit.SAND, 6))
+    box(mut pic, 36, 240 - beat, 9, 16, kit.tone(kit.SAND, 7))
+    let y: i32 = 214 - bob - up - beat / 2
+    kit.portrait(mut pic, 57 + turns / 3, y, 27, omkar(), mood, turns, time)
+    // Bright eyes that look where the head turns.
+    if (mood == kit.CALM || mood == kit.SAD) && time % 190 <= 182 {
+        let fx: i32 = 57 + turns / 3 + turns * 27 / 26
+        for side in 0i32..2 {
+            let ex: i32 = fx - 9 + side * 18
+            kit.egg(mut pic, ex, y + 3, 5, 4, kit.SAND, 7)
+            let at: i32 = ex + kit.clamp(turns / 3, -2, 2)
+            kit.disc(mut pic, at, y + 3 - up / 2, 3, kit.tone(kit.WOOD, 1))
+            kit.fill(mut pic, at - 1, y + 2 - up / 2, 2, 2, 'W')
+            box(mut pic, ex - 5, y - 2, 11, if mood == kit.SAD { 4 } else { 1 }, kit.tone(kit.SKIN, 2))
+        }
+    }
+    if whistle == 1 { lips(mut pic, 57 + turns / 3 + turns * 27 / 40, y + 16, 3) }
     // The eave.
     kit.tile_roof(mut pic, -8, 153, wall + 14, 15, 4, air)
     // The sill with his arms on it, and the wall below.
@@ -165,7 +192,12 @@ fn broom(mut pic: [u8], x: i32, y: i32, tip_x: i32, tip_y: i32) {
     kit.rod(mut pic, 88, 247, 64, 251, 7, 6, 'k')
     kit.limb(mut pic, 28, 247, 52, 251, 6, 5, kit.SKIN, 4)
     kit.limb(mut pic, 88, 247, 64, 251, 6, 5, kit.SKIN, 4)
-    for i in 0i32..4 { kit.line(mut pic, 50 + i * 3, 253, 53 + i * 3, 250, kit.tone(kit.SKIN, 2)) }
+    // His fingers tap the sill, one after the other.
+    for i in 0i32..4 {
+        let lift: i32 = if beat > 0 && (time / EIGHTH / 2 + i) & 3 == 0 { 4 } else { 0 }
+        kit.rod(mut pic, 49 + i * 5, 251, 51 + i * 5, 258 - lift, 4, 3, 'k')
+        kit.rod(mut pic, 49 + i * 5, 251, 51 + i * 5, 257 - lift, 2, 2, kit.tone(kit.SKIN, 5))
+    }
 }
 
 /// Lips that whistle.

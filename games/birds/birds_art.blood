@@ -6,9 +6,13 @@
 namespace birds
 
 /// Dots of a bird on the wire.
-const TALL: i32 = 54
+const TALL: i32 = 64
 
-fn hour_of(g: Game) -> i32 { kit.min(g.head.time.to_i32() / 18, 1000) }
+/// The hours of the run, from 0 to 768: morning mist, noon, golden evening and the blue hour, each a minute long.
+fn day_of(g: Game) -> i32 {
+    let t: i32 = g.head.time.to_i32()
+    kit.min(t / 3600 * 256 + kit.max(t % 3600 - 3000, 0) * 256 / 600, 768)
+}
 
 fn place_x(place: i32) -> i32 { PLACE_X[(place & 3).to_u64()] * 2 }
 fn place_y(place: i32) -> i32 { PLACE_Y[(place & 3).to_u64()] * 2 }
@@ -19,10 +23,13 @@ fn sings(left: i32, all: i32) -> i32 { if left <= 0 { 0 } else { kit.clamp(kit.m
 @export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
     let time: i32 = g.head.time.to_i32()
     let slow: i32 = if g.head.calm == 1 { time / 2 } else { time }
-    let air: i32 = if g.round < 4 { kit.AT_DAWN } else { kit.BY_DAY }
-    far_side(mut pic, hour_of(g), g.folk, air, slow)
-    yard_people(g, mut pic, slow, air)
-    near_window(mut pic, mood_of(g), if whistles(g) { 1 } else { 0 }, air, time)
+    let day: i32 = day_of(g)
+    let stage: i32 = (day + 128) / 256
+    let air: i32 = [kit.AT_DAWN, kit.BY_DAY, kit.AT_DUSK, kit.AT_NIGHT][(stage & 3).to_u64()]
+    far_side(mut pic, day, g.folk, air, slow)
+    yard_people(g, mut pic, slow, air, stage)
+    let (turns, up, beat): (i32, i32, i32) = listens(g)
+    near_window(mut pic, mood_of(g), if whistles(g) { 1 } else { 0 }, air, time, turns, up, beat)
     poles_and_wires(g, mut pic, air)
     for place in 0i32..4 { one_bird(g, mut pic, place, slow) }
     for place in 0i32..4 { sound_of(g, mut pic, place) }
@@ -58,20 +65,90 @@ fn given_back(g: Game) -> i32 {
     g.sung
 }
 
+/// Which way Omkar turns his head to the bird that sings, how far up, and his shoulders that beat time.
+fn listens(g: Game) -> (i32, i32, i32) {
+    let turns: i32 = 6
+    let up: i32 = 0
+    let most: i32 = 0
+    for place in 0i32..4 {
+        let left: i32 = g.beaks[g.birds[place.to_u64()].to_u64()]
+        if left > most && g.is_muttering == 0 {
+            most = left
+            turns = [6i32, 8, 7, -6][place.to_u64()]
+            up = [4i32, 2, 0, 3][place.to_u64()]
+        }
+    }
+    let beat: i32 = if (most > 0 || g.phase == CHORUS) && g.head.time.to_i32() / EIGHTH & 1 == 1 { 2 } else { 0 }
+    (turns, up, beat)
+}
+
+/// The floor under her feet, at the front of the yard.
+const HER_FLOOR: i32 = 286
+const HER_HIGH: i32 = 86
+
+fn her_x(g: Game) -> i32 {
+    let walk: i32 = kit.around(g.head.time.to_i32() / 8, 52)
+    if g.is_heard == 1 || g.phase == HEARS { 328 } else { 322 + (if walk > 26 { 52 - walk } else { walk }) }
+}
+
 @overflow(wrap)
-@inline(never) fn yard_people(g: Game, mut pic: [u8], time: i32, air: i32) {
+@inline(never) fn yard_people(g: Game, mut pic: [u8], time: i32, air: i32, stage: i32) {
     let stopped: i32 = if g.phase == HEARS { g.tick - 60 } else { if g.is_heard == 1 { 999 } else { -1 } }
-    if g.phase == CHORUS && g.tick > 20 { kit.onlookers(mut pic, 200, FAR_FLOOR + 3, 184, 40, 11, time, kit.CHEERING_ON) }
-    // She sweeps from one end of the gallery to the other and back.
-    let walk: i32 = kit.around(g.head.time.to_i32() / 6, 200)
-    let x: i32 = if g.is_heard == 1 || g.phase == HEARS { 226 } else { 176 + (if walk > 100 { 200 - walk } else { walk }) }
-    sweeper(mut pic, x, FAR_FLOOR + 2, 46, kit.max(stopped, -1), time)
+    let is_all: bool = g.phase == CHORUS && g.tick > 20
+    if is_all { kit.onlookers(mut pic, 118, FAR_FLOOR + 4, 260, 46, 11, time, kit.CHEERING_ON) }
+    small_lives(mut pic, air, time)
     // The milkman comes through the yard now and then.
     let ride: i32 = g.head.time.to_i32() % 2700
     if ride > 700 && ride < 1300 && g.head.calm == 0 {
-        kit.bicycle(mut pic, 410 - (ride - 700) / 2, FAR_FLOOR + 10, 40, -1, true, -ride * 3, air)
+        kit.bicycle(mut pic, 410 - (ride - 700) / 2, FAR_FLOOR + 8, 40, -1, true, -ride * 3, air)
     }
+    // Shadows grow long towards the evening.
+    let long: i32 = [4i32, 6, 34, 16][(stage & 3).to_u64()]
+    for i in 0i32..8 { kit.shadow(mut pic, 152 + i * 20 - long, 285, long + 4, 2) }
     pots(mut pic, given_back(g), time)
+    tap(mut pic, 119, air, time)
+    let x: i32 = her_x(g)
+    if is_all {
+        // She stands in the middle and sings with all of them, and the neighbours clap.
+        kit.shine(mut pic, 244, 224, 44, 2)
+        kit.shadow(mut pic, 244, 288, 24, 4)
+        let _ = kit.person(mut pic, 176, 286, 66, kit.looks(3, kit.SHORT_HAIR, kit.VEST, kit.BLUE, 5, kit.STONE, 3, kit.MOUSTACHE), kit.clapping(time), 1)
+        let _ = kit.person(mut pic, 312, 286, 46, kit.looks(5, kit.BUN, kit.SARI, kit.PINK, 4, kit.GOLD, 5, kit.CHILD), kit.cheering(time + 20), -1)
+        let _ = kit.person(mut pic, 244, 288, 108, mrs_rege(), kit.talking(time), 1)
+        note_sign(mut pic, 280, 196 + kit.sin(time * 2) / 80, 5, kit.LEAF, 5)
+    } else {
+        kit.shadow(mut pic, x - long, HER_FLOOR, 18 + long, 4)
+        sweeper(mut pic, x, HER_FLOOR, HER_HIGH, kit.max(stopped, -1), time)
+    }
+}
+
+/// A brass tap on a post of stone, with a drop that falls into the pot.
+@overflow(wrap)
+@inline(never) fn tap(mut pic: [u8], left: i32, air: i32, time: i32) {
+    box(mut pic, left, 250, 12, 37, 'k')
+    box(mut pic, left + 1, 251, 10, 35, kit.lit(kit.STONE, 4, air))
+    box(mut pic, left + 1, 251, 3, 35, kit.lit(kit.STONE, 6, air))
+    kit.rod(mut pic, left + 9, 260, left + 20, 260, 4, 4, 'k')
+    kit.rod(mut pic, left + 20, 260, left + 20, 265, 4, 3, 'k')
+    kit.rod(mut pic, left + 9, 260, left + 20, 260, 2, 2, kit.tone(kit.GOLD, 5))
+    kit.rod(mut pic, left + 20, 260, left + 20, 264, 2, 2, kit.tone(kit.GOLD, 4))
+    kit.rod(mut pic, left + 15, 259, left + 15, 254, 2, 2, kit.tone(kit.GOLD, 6))
+    box(mut pic, left + 12, 253, 7, 2, kit.tone(kit.GOLD, 7))
+    let fall: i32 = time % 46
+    if fall < 14 { box(mut pic, left + 20, 266 + fall * fall / 16, 2, 3, kit.tone(kit.BLUE, 7)) }
+    kit.brass_pot(mut pic, left + 20, 287, 13, air)
+}
+
+/// A cat on the step, a child on a threshold, and in the blue hour a lamp at the door.
+@overflow(wrap)
+@inline(never) fn small_lives(mut pic: [u8], air: i32, time: i32) {
+    kit.cat_sitting(mut pic, 236, FAR_FLOOR - 2, 19, -1, kit.GOLD, 4, air, time)
+    let _ = kit.person(mut pic, 180, FAR_FLOOR - 1, 34, kit.looks(4, kit.SHORT_HAIR, kit.VEST, kit.RED, 4, kit.BLUE, 3, kit.CHILD), kit.sitting_on_floor(), 1)
+    if air == kit.AT_NIGHT || air == kit.AT_DUSK {
+        kit.shine(mut pic, 200, FAR_FLOOR - 5, 14, 3)
+        kit.egg(mut pic, 200, FAR_FLOOR - 3, 5, 2, kit.SKIN, 4)
+        box(mut pic, 199, FAR_FLOOR - 9 + (time / 7 & 1), 2, 4, kit.tone(kit.GOLD, 7))
+    }
 }
 
 @overflow(wrap)
@@ -142,15 +219,38 @@ fn hides(g: Game) -> bool { g.tricks & WINDY != 0 && (g.phase == TURN || (g.phas
         if g.phase == GIVES && who != MYNAH { act.leans = 6 }
         if g.phase == GIVES && who == MYNAH { at.y -= kit.max(kit.sin(g.tick * 4 & 127) / 24, 0) }
         if open > 10 && g.is_muttering == 0 { act.wing = -7 }
+        // A hop as the note begins, and both wings when somebody was wrong.
+        let gone: i32 = g.opened[who.to_u64()] - left
+        if left > 0 && gone < 12 && g.is_muttering == 0 { at.y -= kit.sin(gone * 10) / 40 }
+        if g.phase == SHOW && who == g.wrong && g.tick < 40 { act.wing = kit.sin(g.tick * 20) / 24 + 2 }
         if is_asleep { act.leans = 7 }
     }
     let is_hidden: bool = hides(g)
-    if open > 0 && !is_hidden && g.is_muttering == 0 { kit.shine(mut pic, at.x, at.y - 30, 36, 1 + open / 6) }
+    if open > 0 && !is_hidden && g.is_muttering == 0 { aura(mut pic, at.x, at.y - 30, 30 + open / 2, kit.tone(note_hue(who), note_shade(who))) }
     bird(mut pic, at.x, at.y, TALL, who, way, act, time)
     if is_hidden { cloth(mut pic, at.x, at.y, if left > 0 { open * 2 } else { 0 }, place, time, kit.min(g.tick * 5, 60)) }
     if is_asleep && left == 0 && g.phase != SHOW {
         let k: i32 = (time + who * 20) % 90
         kit.text_edged(mut pic, at.x + 14, at.y - 52 - k / 8, "Z", kit.tone(kit.STONE, 7), 'k')
+    }
+}
+
+/// The light of one bird's song: a ring of dots in its own colour, thick at the middle and thin outside.
+@overflow(wrap)
+@inline(never) fn aura(mut pic: [u8], x: i32, y: i32, r: i32, c: u8) {
+    for dy in -r..r + 1 {
+        let half: i32 = kit.root(r * r - dy * dy)
+        let mid: i32 = kit.root(kit.max((r - 9) * (r - 9) - dy * dy, 0))
+        let row: i32 = y + dy
+        if row > 23 {
+            let dx: i32 = -half + ((x - half + row) & 1)
+            while dx <= half {
+                if kit.abs(dx) >= mid || (row & 1 == 0 && (x + dx) & 3 < 2) {
+                    if kit.abs(dx) < half - 4 || (x + dx) & 2 == 0 { kit.dot(mut pic, x + dx, row, c) }
+                }
+                dx += 2
+            }
+        }
     }
 }
 
@@ -198,7 +298,9 @@ fn hides(g: Game) -> bool { g.tricks & WINDY != 0 && (g.phase == TURN || (g.phas
     for place in 0i32..4 {
         let x: i32 = place_x(place)
         let y: i32 = place_y(place) + 13
-        let c: u8 = if is_mine { kit.tone(kit.GOLD, 6) } else { kit.tone(kit.STONE, 3) }
+        // In the colour of the bird that sits there, unless a sheet hides it.
+        let who: i32 = g.birds[place.to_u64()]
+        let c: u8 = if hides(g) { kit.tone(kit.STONE, 5) } else { kit.tone(note_hue(who), if is_mine { note_shade(who) } else { note_shade(who) - 2 }) }
         kit.disc(mut pic, x, y, 7, 'k')
         kit.disc(mut pic, x, y, 6, if is_mine { kit.tone(kit.NIGHT, 1) } else { kit.tone(kit.NIGHT, 2) })
         match place {
@@ -217,8 +319,9 @@ fn hides(g: Game) -> bool { g.tricks & WINDY != 0 && (g.phase == TURN || (g.phas
     let who: i32 = lowest(wanted(g).who)
     let place: i32 = place_of(g, who)
     let part: i32 = kit.min(g.since * 8, 256)
-    let x: i32 = 226 + (place_x(place) - 226) * part / 256
-    let y: i32 = 222 + (place_y(place) - 30 - 222) * part / 256
+    let from: i32 = her_x(g) - 8
+    let x: i32 = from + (place_x(place) - from) * part / 256
+    let y: i32 = 204 + (place_y(place) - 36 - 204) * part / 256
     if part < 256 { note_sign(mut pic, x, y, 4, kit.LEAF, 5) } else {
         for i in 0i32..12 {
             let a: i32 = i * 21 + g.since
