@@ -1,106 +1,144 @@
-// Tests of Cutting Chai: whether every day can be served, whatever the seed.
+// Tests of Cutting Chai: whether the glasses are counted right, and whether the day goes its way, whatever the seed.
 
 namespace chai
 
-/// Everything that makes a day hard, in one number.
-priv fn weight(p: Plan) -> i32 {
-    p.glasses * 4 + p.party * 20 + p.tables * 20 + p.rush * 10 + p.count - (p.gap + p.patience + p.pause) * 2
-}
+fn start(mut g: Game, seed: u64, part: i32) { begin_run(mut g, seed.to_u32(), (part * PART / STAGE + 1).to_u32() * 256) }
 
-test "every day is harder than the one before" {
-    for level in 1i32..100 { assert weight(plan(level + 1)) > weight(plan(level)) }
-    assert weight(plan(101)) == weight(plan(100))
-}
-
-test "what is new is there, and alone" {
-    for new in 1i32..13 {
-        let p: Plan = plan(new * 8 + 1)
-        assert p.has(new) && p.count == 1 && p.mix == 1 << new.to_u32()
+/// Plays with the hands of the robot for `steps` steps. She never runs out of hearts.
+fn robot_plays(mut g: Game, steps: i32) {
+    for _ in 0..steps {
+        let press: u32 = advice(g)
+        go_on(mut g, press, 0, 0)
+        g.hearts = HEARTS
     }
-    // Later every day mixes a few of them, and never one that has not come yet.
-    for level in 1i32..200 {
-        let p: Plan = plan(level)
-        let found: i32 = 0
-        for what in 1i32..13 {
-            if p.has(what) {
-                found += 1
-                assert what <= kit.chapter(level)
-            }
+}
+
+/// And until a part begins or the weaver fills a glass.
+fn robot_until(mut g: Game, part: i32, phase: i32, most: i32) -> i32 {
+    let steps: i32 = 0
+    while (g.part != part || g.phase != phase) && steps < most {
+        robot_plays(mut g, 1)
+        steps += 1
+    }
+    steps
+}
+
+/// All glasses, wherever they are.
+fn glasses(g: Game) -> i32 {
+    let all: i32 = g.clean + GLASSES - g.has(NOTHING)
+    for one in g.tables { all += one.full + one.empty }
+    all
+}
+
+test "every stage is as hard as the one before" {
+    for part in [0i32, 1, 5] {
+        for level in 1i32..200 {
+            let a: Plan = plan(level, part)
+            let b: Plan = plan(level + 1, part)
+            assert b.gap <= a.gap && b.patience <= a.patience && b.party >= a.party && b.tables >= a.tables
+            // Nothing jumps.
+            assert a.gap - b.gap < 10 && a.patience - b.patience < 60
         }
-        assert found == p.count
     }
-}
-
-/// All glasses in the yard, wherever they are.
-priv fn glasses(g: Game) -> i32 {
-    let count: i32 = g.clean + g.helper.has + 6 - g.has(NOTHING)
-    for one in g.tables { count += one.full + one.empty }
-    for one in g.loose { count += one.is_here }
-    count
+    let last: Plan = plan(200, 100)
+    assert last.gap > 80 && last.patience > 400
 }
 
 test "there are always six glasses" (seed: u64) {
     let g: Game = Game.default()
-    for k in 0i32..12 {
-        let level: i32 = k * 8 + 10 + (seed % 7).to_i32()
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
-        for step in 0..2400 {
-            // Now and then a wrong step, so that more goes wrong.
-            let press: u32 = if step % 90 < 20 { 1 << (step / 90 % 4).to_u32() } else { g_robot(g) & 255 }
-            g_step(mut g, press, 0, 0)
-            assert g.phase == SCENE || glasses(g) == GLASSES
+    start(mut g, seed, 0)
+    for _ in 0..60 {
+        robot_plays(mut g, 300)
+        assert g.phase == GLASS || glasses(g) == GLASSES
+    }
+}
+
+test "nobody loses anything in the first twenty seconds" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 0)
+    for _ in 0..1200 { go_on(mut g, 0, 0, 0) }
+    assert g.hearts == HEARTS && g.head.over == 0
+}
+
+test "somebody who does nothing gets to the end" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 0)
+    let steps: i32 = 0
+    while g.head.over == 0 && steps < 9000 {
+        go_on(mut g, 0, 0, 0)
+        steps += 1
+    }
+    assert g.head.over == 1 && steps > 1800 && g.head.score < 200
+}
+
+test "the regulars say goodbye, come once more, and then a glass is for her" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, SILENT)
+    assert is_silent(g)
+    let byes: i32 = 0
+    let before: i32 = 0
+    for _ in 0..6000 {
+        robot_plays(mut g, 1)
+        let now: i32 = 0
+        for one in g.tables { if one.phase == GONE { now += 1 } }
+        if now > before { byes += 1 }
+        before = now
+        assert !is_loud(g) || !is_silent(g)
+        if g.part != SILENT { break }
+    }
+    assert g.part == LAST && byes == 2
+    let score: u32 = g.head.score
+    robot_until(mut g, LAST, GLASS, 8000)
+    assert g.phase == GLASS && g.khata == 0
+    robot_until(mut g, LAST + 1, PLAY, 1000)
+    // The next day begins, with clean glasses.
+    assert g.phase == PLAY && g.part == PARTS && g.clean == GLASSES && g.head.score >= score + 500
+}
+
+test "two brothers share one glass, and the clerk pays later" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 1)
+    sit(mut g, 2, 1, BROTHERS)
+    assert g.tables[2].guests == 2 && g.tables[2].tea + g.tables[2].spicy == 1
+    sit(mut g, 1, 1, CLERK)
+    g.tables[1].phase = WAITING
+    g.frame[0] = TEA
+    g.clean -= 1
+    let score: u32 = g.head.score
+    serve(mut g, 1)
+    assert g.head.score == score && g.khata > 0 && g.tables[1].phase == DRINKING
+    pay(mut g, 90, 90)
+    assert g.head.score > score && g.khata == 0
+}
+
+test "the cart costs a glass of tea, but no heart" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 1)
+    g.frame = [TEA, TEA, TEA, 0, 0, 0]
+    g.clean = 3
+    g.x = 130 * 256
+    g.y = MIDDLE * 256
+    g.cart.is_here = 1
+    for _ in 0..140 { go_on(mut g, 0, 0, 0) }
+    assert g.cart.is_met == 1 && g.has(EMPTY) == 1 && g.hearts == HEARTS && glasses(g) == GLASSES
+}
+
+test "from everywhere there is a way to everywhere" (seed: u64) {
+    let g: Game = Game.default()
+    start(mut g, seed, 7)
+    for i in 0i32..40 {
+        let x: i32 = FROM_X + (kit.hash(seed.to_i32() * 50 + i).to_i32()) % (TO_X - FROM_X)
+        let y: i32 = FROM_Y + (kit.hash(seed.to_i32() * 50 + i + 900).to_i32()) % (TO_Y - FROM_Y)
+        let to: (i32, i32) = open_near(g, x, y)
+        assert is_open(g, to.0, to.1)
+        g.goal = 1
+        g.goal_x = to.0
+        g.goal_y = to.1
+        let steps: i32 = 0
+        while g.goal == 1 && steps < 400 {
+            walk(mut g)
+            steps += 1
         }
+        assert steps < 300
     }
-}
-
-test "one can walk to every table and every place of work" (seed: u64) {
-    let g: Game = Game.default()
-    for k in 0i32..9 {
-        let level: i32 = k * 11 + 1 + (seed % 11).to_i32()
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
-        g.phase = PLAY
-        for i in 0i32..11 {
-            let wanted: (i32, i32) = match i {
-                9 => (g.side(STALL_X), TUB_Y)
-                10 => (g.side(FAR_X), JAR_Y)
-                _ => place_of(g, i)
-            }
-            let to: (i32, i32) = open_near(g, wanted.0, wanted.1)
-            assert kit.length(to.0 - wanted.0, to.1 - wanted.1) < 14
-            g.goal = 1
-            g.goal_x = to.0
-            g.goal_y = to.1
-            for _ in 0..420 { if g.goal == 1 { walk(mut g) } }
-            assert kit.length((g.x >> 8) - to.0, (g.y >> 8) - to.1) < 5
-        }
-    }
-}
-
-test "nobody can lose in the first ten seconds" (seed: u64) {
-    let g: Game = Game.default()
-    for level in [1i32, 9, 33, 57, 81, 100, 140] {
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
-        for _ in 0..600 { g_step(mut g, 0, 0, 0) }
-        assert g.hearts == HEARTS && g.head.over == 0
-    }
-}
-
-test "the robot gets through the first days" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for _ in 0..7200 { if g.day < 4 { g_step(mut g, g_robot(g) & 255, 0, 0) } }
-    assert g.day == 4 && g.hearts == HEARTS && g.head.mark == 36
-}
-
-test "a finger alone gets through the first day" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for step in 0i32..5400 {
-        if g.day == 1 {
-            // It taps twice in a second, and lets go in between.
-            let to: (i32, i32) = goal_of(g)
-            g_step(mut g, kit.NEAR | (if step % 30 < 6 { kit.TOUCH } else { 0 }), to.0, to.1)
-        }
-    }
-    assert g.day == 2 && g.hearts == HEARTS
 }

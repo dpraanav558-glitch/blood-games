@@ -1,0 +1,568 @@
+// Everybody who lives in a house: how they sleep, walk, listen and look.
+//
+// Nobody rolls dice. What somebody does next follows from what they do now, so a player can learn their ways, and the robot
+// can look ahead. There is one rule for eyes: whoever stands in the light and in front of somebody who is awake is seen.
+
+namespace returner
+
+const DOG: i32 = 1
+const NANA: i32 = 2
+const FATHER: i32 = 3
+const SLEEPER: i32 = 4
+/// Somebody with a newspaper: behind it he sees nothing.
+const READER: i32 = 5
+/// Somebody at a sewing machine, who looks up when it stops.
+const SEWER: i32 = 6
+/// A child that reads under the blanket, and shines around with a torch now and then.
+const CHILD: i32 = 7
+const CAT: i32 = 8
+const PARROT: i32 = 9
+const GUARD: i32 = 10
+const GUEST: i32 = 11
+/// A young thief, who takes what Francis has just brought back.
+const YOUNG: i32 = 12
+const PHILOMENA: i32 = 13
+
+// What they are doing.
+const ASLEEP: i32 = 0
+const RISE: i32 = 1
+const SEEK: i32 = 2
+const SEARCH: i32 = 3
+const BACK: i32 = 4
+const WALK: i32 = 5
+const PAUSE: i32 = 6
+const NOTICE: i32 = 7
+/// Awake, but the eyes are on something else.
+const BUSY: i32 = 8
+const WATCH: i32 = 9
+
+const MANY: i32 = 12
+/// How far a candle, a torch and a telephone shine.
+const CANDLE: i32 = 26
+const TORCH: i32 = 46
+const PHONE: i32 = 17
+/// And an open fridge.
+const FRIDGE_LIGHT: i32 = 34
+/// Steps between two dark times of the power, and how long one lasts.
+const POWER: i32 = 840
+const OUTAGE: i32 = 320
+/// Steps between two lightnings, how long one is, and how long its thunder covers every step.
+const CLOUDS: i32 = 470
+const FLASH: i32 = 14
+const ROLL: i32 = 150
+/// The songs next door, and the pauses between them.
+const SONG: i32 = 330
+const PAUSES: i32 = 200
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Folk {
+    kind: i32
+    floor: i32
+    /// In 1/256 of a step.
+    x: i32
+    face: i32
+    state: i32
+    /// Steps until the next thing.
+    wait: i32
+    /// Where a walk begins and ends.
+    from: i32
+    to: i32
+    home: i32
+    /// How much a sleeper has heard: at 256 the sleep is over. For somebody awake, how long small noises are only the wind.
+    ear: i32
+    /// Where a noise came from.
+    goal: i32
+    /// Counts the rounds.
+    turn: i32
+    /// The first look of a night, and the side of a chair.
+    side: i32
+}
+
+fn no_folk() -> Folk { Folk.default() }
+
+fn is_walker(kind: i32) -> bool { kind == NANA || kind == FATHER || kind == GUARD }
+
+@overflow(wrap)
+@cold
+fn join_in(mut g: Game, kind: i32, floor: i32, x: i32, face: i32) {
+    for f in mut g.folk {
+        if f.kind == 0 {
+            f.kind = kind
+            f.floor = floor
+            f.x = x * 256
+            f.home = x
+            f.goal = x
+            f.face = face
+            f.side = face
+            f.from = x
+            f.to = x
+            return
+        }
+    }
+}
+
+@overflow(wrap)
+@cold
+fn walk_in(mut g: Game, kind: i32, floor: i32, from: i32, to: i32) {
+    for f in mut g.folk {
+        if f.kind == 0 {
+            f.kind = kind
+            f.floor = floor
+            f.x = to * 256
+            f.home = to
+            f.goal = to
+            f.face = -1
+            f.side = -1
+            f.from = from
+            f.to = to
+            return
+        }
+    }
+}
+
+/// How everybody is at the beginning of a night.
+@overflow(wrap)
+@cold
+fn to_bed(mut g: Game) {
+    // No two nights are quite the same.
+    let n: i32 = g.head.below(500) * 100
+    for f in mut g.folk {
+        n += 1
+        f.x = f.home * 256
+        f.goal = f.home
+        f.ear = 0
+        f.face = f.side
+        f.turn = (kit.hash(n * 31 + 7) % 8).to_i32()
+        f.wait = 40 + (kit.hash(n * 17 + 3) % 90).to_i32()
+        f.state = match f.kind {
+            NANA | FATHER | GUARD => PAUSE
+            READER | SEWER | CHILD | YOUNG => BUSY
+            CAT | PHILOMENA => WATCH
+            _ => ASLEEP
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------ Light in the house
+
+/// Whether the power is off at a time of the night.
+@overflow(wrap)
+fn is_outage(p: Plan, clock: i32) -> bool { p.darkness == 1 && clock % POWER > POWER - OUTAGE }
+
+/// Steps since the last lightning.
+@overflow(wrap)
+fn since_flash(clock: i32) -> i32 {
+    let round: i32 = clock / CLOUDS
+    let at: i32 = 90 + (kit.hash(round * 7 + 5) % 200).to_i32()
+    let away: i32 = clock % CLOUDS - at
+    if away >= 0 { away } else { 9999 }
+}
+
+fn is_flash(p: Plan, clock: i32) -> bool { p.storm == 1 && since_flash(clock) < FLASH }
+
+/// How far a noise carries, of 256: music and thunder cover it.
+@overflow(wrap)
+fn cover(p: Plan, clock: i32) -> i32 {
+    if p.party == 1 && clock % (SONG + PAUSES) < SONG { return 80 }
+    if p.storm == 1 && since_flash(clock) < ROLL { return 60 }
+    256
+}
+
+/// Which rooms are full of light, one bit for each.
+@overflow(wrap)
+@inline(never)
+fn lamps(g: Game, folk: [Folk], clock: i32) -> u32 {
+    if is_flash(g.plan, clock) { return 511 }
+    if is_outage(g.plan, clock) { return 0 }
+    let mask: u32 = 0
+    for at in 0u32..9 { if g.house.rooms[at.to_u64()].lamp == 1 { mask |= 1 << at } }
+    for f in folk {
+        if f.kind == SLEEPER && f.state != ASLEEP {
+            let at: i32 = room_at(g.house, f.floor, f.x >> 8)
+            if at >= 0 { mask |= 1 << at.to_u32() }
+        }
+    }
+    mask
+}
+
+/// Whether somebody stands at the open fridge.
+@overflow(wrap)
+fn is_at_fridge(g: Game, f: Folk) -> bool {
+    f.floor == 0 && f.state == PAUSE && (f.kind == NANA || f.kind == FATHER) && kit.abs(g.house.fridge - (f.x >> 8)) < 9
+}
+
+/// From where to where somebody sees now on their floor. Nothing when the second number is below the first one.
+@overflow(wrap)
+@inline(never)
+fn view(g: Game, f: Folk, lit: u32) -> (i32, i32) {
+    let nothing: (i32, i32) = (1, 0)
+    if f.kind == 0 || f.kind == DOG || f.kind == CAT || f.kind == PARROT || f.kind == PHILOMENA || f.kind == YOUNG { return nothing }
+    if f.state == ASLEEP || f.state == RISE || f.state == BUSY { return nothing }
+    let x: i32 = f.x >> 8
+    let left: i32 = 0
+    let right: i32 = kit.WIDE
+    let far: i32 = TORCH
+    if f.kind == GUARD {
+        // He walks around the house, and is seen, and sees, only in the garden.
+        if x >= g.house.left && x < g.house.right { return nothing }
+        if x < g.house.left { right = g.house.left - 1 } else { left = g.house.right }
+    } else {
+        let at: i32 = room_at(g.house, f.floor, x)
+        if at < 0 { return nothing }
+        let room: Room = g.house.rooms[at.to_u64()]
+        left = room.left
+        right = room.right - 1
+        if lit & (1 << at.to_u32()) != 0 {
+            if room.mirror == 1 { return (left, right) }
+            return if f.face > 0 { (x - 2, right) } else { (left, x + 2) }
+        }
+        far = match f.kind {
+            NANA | FATHER => if is_at_fridge(g, f) { FRIDGE_LIGHT } else { CANDLE }
+            CHILD => TORCH
+            GUEST => PHONE
+            _ => 0
+        }
+        if room.mirror == 1 && far > 0 { return (kit.max(x - far, left), kit.min(x + far, right)) }
+    }
+    if far == 0 { return nothing }
+    if f.face > 0 { (kit.max(x - 2, left), kit.min(x + far, right)) } else { (kit.max(x - far, left), kit.min(x + 2, right)) }
+}
+
+// ------------------------------------------------------------------------------------------------------------- What they do
+
+/// Goes on with what somebody does, `by` steps at once. It asks for nothing else, so it can also tell what will be.
+@overflow(wrap)
+@inline(never)
+fn drift(mut f: Folk, p: Plan, by: i32) {
+    if f.wait > 0 { f.wait = kit.max(f.wait - by, 0) }
+    let fast: i32 = match f.kind {
+        FATHER => p.pace * 5 / 4
+        GUARD => p.pace * 5 / 4 + 20
+        DOG => 170
+        _ => p.pace
+    }
+    match f.state {
+        WALK => {
+            let end: i32 = (if f.face > 0 { f.to } else { f.from }) * 256
+            f.x = kit.toward(f.x, end, fast * by)
+            if f.x == end {
+                f.state = PAUSE
+                f.turn += 1
+                f.wait = if f.face > 0 { 150 } else { 80 }
+            }
+        }
+        PAUSE => if f.wait == 0 {
+            f.state = WALK
+            f.face = if (f.x >> 8) * 2 > f.from + f.to { -1 } else { 1 }
+        }
+        BUSY => if f.wait == 0 {
+            f.state = WATCH
+            f.wait = if f.kind == CHILD { 150 } else { 110 }
+        }
+        WATCH => {
+            if f.kind == CAT || f.kind == PHILOMENA { return }
+            // First to one side, then to the other.
+            let half: i32 = if f.kind == CHILD { 75 } else { 45 }
+            if f.kind != CHILD && f.wait <= half && f.wait + by > half { f.face = -f.face }
+            if f.wait == 0 {
+                f.turn += 1
+                if f.kind == SLEEPER || f.kind == GUEST {
+                    f.state = ASLEEP
+                    f.ear = 60
+                } else {
+                    f.state = BUSY
+                    f.wait = 190 + (kit.hash(f.turn * 13 + f.home) % 110).to_i32()
+                }
+            }
+        }
+        RISE => if f.wait == 0 {
+            f.state = if f.kind == DOG { SEEK } else { WATCH }
+            f.wait = 190
+            f.face = if f.goal * 256 > f.x { 1 } else { -1 }
+        }
+        NOTICE => if f.wait == 0 {
+            if is_walker(f.kind) { f.state = SEEK } else {
+                f.state = WATCH
+                f.wait = 90
+            }
+        }
+        SEEK => {
+            f.x = kit.toward(f.x, f.goal * 256, fast * by * 5 / 4)
+            if f.x == f.goal * 256 {
+                f.state = SEARCH
+                f.wait = 110
+            }
+        }
+        SEARCH => {
+            if f.wait <= 60 && f.wait + by > 60 { f.face = -f.face }
+            if f.wait == 0 {
+                f.state = BACK
+                // For a while small noises were only the wind.
+                f.ear = if f.kind == DOG { 40 } else { 300 }
+                f.face = if f.home * 256 > f.x { 1 } else { -1 }
+            }
+        }
+        BACK => {
+            if is_walker(f.kind) {
+                f.state = WALK
+            } else {
+                f.x = kit.toward(f.x, f.home * 256, fast * by / 2)
+                if f.x == f.home * 256 { f.state = ASLEEP }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Everybody moves by one step, and Francis is seen or not.
+@overflow(wrap)
+fn folk_step(mut g: Game) {
+    let lit: u32 = lamps(g, g.folk, g.clock)
+    let looker: i32 = -1
+    let is_near: bool = false
+    for i in 0i32..MANY {
+        let f: Folk = g.folk[i.to_u64()]
+        if f.kind == 0 { continue }
+        if f.ear > 0 && (f.state != ASLEEP || g.clock & 1 == 0) { f.ear -= 1 }
+        match f.kind {
+            CAT => cat_step(mut g, mut f)
+            PARROT => parrot_step(mut g, mut f, i)
+            YOUNG => young_step(mut g, mut f)
+            _ => {
+                let before: i32 = f.state
+                drift(mut f, g.plan, 1)
+                if f.kind == DOG { dog_step(mut g, mut f, i, before) }
+                if f.kind == SEWER && f.state == BUSY && g.clock % 22 == 0 { g.head.say(kit.TICK, 50) }
+            }
+        }
+        g.folk[i.to_u64()] = f
+        if g.stage != PLAY { return }
+        let eyes: (i32, i32) = view(g, f, lit)
+        if can_see(g, f, eyes) {
+            looker = i
+            if kit.abs((g.me.x >> 8) - (f.x >> 8)) < 14 { is_near = true }
+        }
+    }
+    if looker < 0 {
+        g.seen = kit.max(g.seen - 3, 0)
+        return
+    }
+    g.seen += if is_near { 400 / g.plan.eyes } else { 256 / g.plan.eyes }
+    g.looker = looker
+    let who: Folk = g.folk[looker.to_u64()]
+    if g.seen > 90 {
+        g.is_clean = 0
+        // Somebody who thinks to have seen something stops and stares.
+        if who.state != NOTICE {
+            g.folk[looker.to_u64()].state = NOTICE
+            g.folk[looker.to_u64()].wait = 40
+            g.head.say(kit.KNOCK, 72)
+        }
+        g.folk[looker.to_u64()].goal = g.me.x >> 8
+        g.folk[looker.to_u64()].face = if g.me.x > who.x { 1 } else { -1 }
+    }
+    if g.seen >= 256 { be_caught(mut g, looker) }
+}
+
+/// Where Francis stands for the eyes of the others: his floor and his place, or -1 when nobody can see him there.
+@overflow(wrap)
+fn shown_floor(g: Game) -> i32 {
+    if g.me.hide > 0 { return -1 }
+    if g.me.link == 0 { return g.me.floor }
+    let l: Link = g.house.links[(g.me.link - 1).to_u64()]
+    if l.kind == LIFT { return -1 }
+    // Between two floors nobody sees him.
+    let part: i32 = g.me.along * 100 / long_of(l)
+    if part < 60 { l.floor } else { if part > 86 { l.floor + 1 } else { -1 } }
+}
+
+@overflow(wrap)
+@inline(never)
+fn can_see(g: Game, f: Folk, eyes: (i32, i32)) -> bool {
+    let x: i32 = g.me.x >> 8
+    if shown_floor(g) != f.floor { return false }
+    // Nobody walks through somebody with a candle.
+    if is_walker(f.kind) && kit.abs(x - (f.x >> 8)) < 5 && (f.kind != GUARD || room_at(g.house, 0, x) < 0) { return true }
+    eyes.1 >= eyes.0 && x >= eyes.0 && x <= eyes.1
+}
+
+/// The dog barks when it wakes, follows its nose, and holds whom it finds by the trousers.
+@overflow(wrap)
+@cold
+priv fn dog_step(mut g: Game, mut f: Folk, i: i32, before: i32) {
+    if f.state == ASLEEP { return }
+    let away: i32 = (g.me.x >> 8) - (f.x >> 8)
+    let is_here: bool = shown_floor(g) == f.floor && kit.abs(away) < 48
+    if f.state == RISE && f.wait == 14 {
+        noise(mut g, f.x >> 8, floor_y(f.floor) - 6, 62, BARK, i)
+        g.head.say(kit.THUD, 62)
+    }
+    if f.state == SEEK && is_here { f.goal = g.me.x >> 8 }
+    if f.state == SEEK && before == SEEK { f.face = if f.goal * 256 >= f.x { 1 } else { -1 } }
+    if (f.state == SEEK || f.state == SEARCH) && is_here && kit.abs(away) < 6 { be_caught(mut g, i) }
+}
+
+/// The cat likes Francis. It comes to him, sits down, and tells everybody when he stands behind a curtain for long.
+@overflow(wrap)
+@cold
+priv fn cat_step(mut g: Game, mut f: Folk) {
+    let away: i32 = g.me.x - f.x
+    let is_here: bool = g.me.floor == f.floor && g.me.link == 0
+    if !is_here || kit.abs(away) < 11 * 256 {
+        f.state = WATCH
+        f.wait = if is_here && g.me.hide > 0 { f.wait + 1 } else { 0 }
+        if f.wait > 170 {
+            f.wait = 0
+            noise(mut g, f.x >> 8, floor_y(f.floor) - 4, 26, MEOW, -1)
+            g.head.say(kit.NOTE, 84)
+        }
+        return
+    }
+    let room: i32 = room_at(g.house, f.floor, g.me.x >> 8)
+    if room < 0 { return }
+    f.face = kit.sign(away)
+    f.state = WALK
+    f.x += f.face * 118
+}
+
+/// The parrot says everything again a moment later, and louder.
+@overflow(wrap)
+@cold
+priv fn parrot_step(mut g: Game, mut f: Folk, i: i32) {
+    if f.wait == 0 { return }
+    f.wait -= 1
+    if f.state == RISE && f.wait == 0 {
+        noise(mut g, f.x >> 8, floor_y(f.floor) - 22, 46, SQUAWK, i)
+        g.head.say(kit.NOTE, 91)
+        f.state = PAUSE
+        f.wait = 200
+    } else {
+        if f.wait == 0 { f.state = ASLEEP }
+    }
+}
+
+/// The young thief goes to what was just brought back. A hand on the shoulder is enough, and it all falls out of the bag.
+@overflow(wrap)
+@cold
+priv fn young_step(mut g: Game, mut f: Folk) {
+    let me: i32 = g.me.x >> 8
+    let x: i32 = f.x >> 8
+    let is_here: bool = g.me.floor == f.floor && g.me.link == 0
+    if f.state == BACK {
+        // Off through the window, and never seen again.
+        f.wait -= 1
+        f.x += f.face * 230
+        if f.wait <= 0 { f.kind = 0 }
+        return
+    }
+    if is_here && kit.abs(me - x) < 7 {
+        f.state = BACK
+        f.wait = 70
+        f.face = if x > me { 1 } else { -1 }
+        for i in 0..g.house.spots_long {
+            if g.house.spots[i.to_u64()].done == 2 {
+                g.house.spots[i.to_u64()].done = 1
+                g.house.spots[i.to_u64()].glow = 1
+            }
+        }
+        win(mut g, 300)
+        g.head.say(kit.GOOD, 72)
+        g.sparks.burst(mut g.head, x, floor_y(f.floor) - 16, 14, 320, 'y')
+        return
+    }
+    // What stands there and is on this floor.
+    for k in 0..g.house.spots_long {
+        let s: Spot = g.house.spots[k.to_u64()]
+        if s.kind > 0 && s.kind < NOTE && s.done == 1 && s.floor == f.floor && s.glow > 240 {
+            f.state = WALK
+            f.face = if s.x > x { 1 } else { -1 }
+            f.x = kit.toward(f.x, s.x * 256, 70)
+            if f.x >> 8 == s.x {
+                g.house.spots[k.to_u64()].done = 2
+                g.head.say(kit.KNOCK, 55)
+                f.state = BUSY
+            }
+            return
+        }
+    }
+    f.state = BUSY
+}
+
+// ------------------------------------------------------------------------------------------------------------------- Noise
+
+// Who made it. It only changes the look of the rings.
+const STEP: i32 = 0
+const CREAK: i32 = 1
+const BARK: i32 = 2
+const MEOW: i32 = 3
+const SQUAWK: i32 = 4
+const CLATTER: i32 = 5
+const SIREN: i32 = 6
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Noise {
+    x: i32
+    y: i32
+    /// How far it can be heard.
+    far: i32
+    age: i32
+    kind: i32
+}
+
+fn no_noise() -> Noise { Noise.default() }
+
+/// Something can be heard as far as `far` steps from a place. `source` is who made it, or -1.
+@overflow(wrap)
+@inline(never)
+fn noise(mut g: Game, x: i32, y: i32, far: i32, kind: i32, source: i32) {
+    let real: i32 = if kind == SIREN { far } else { far * cover(g.plan, g.clock) / 256 }
+    if real < 1 { return }
+    g.noises[g.next_noise.to_u64()] = Noise { x, y, far: real, age: 1, kind }
+    g.next_noise = (g.next_noise + 1) % 8
+    for i in 0i32..MANY {
+        let f: Folk = g.folk[i.to_u64()]
+        if f.kind == 0 || i == source || f.kind == CAT || f.kind == PHILOMENA || f.kind == YOUNG { continue }
+        let ear_y: i32 = floor_y(f.floor) - (if f.kind == DOG || f.kind == GUEST { 4 } else { if f.kind == PARROT { 24 } else { 10 } })
+        let loud: i32 = real - kit.length((f.x >> 8) - x, ear_y - y)
+        if loud < 0 { continue }
+        hear(mut g, mut f, loud, x, y, kind)
+        g.folk[i.to_u64()] = f
+    }
+}
+
+@overflow(wrap)
+@inline(never)
+priv fn hear(mut g: Game, mut f: Folk, loud: i32, x: i32, y: i32, kind: i32) {
+    if f.kind == PARROT {
+        // It does not mind who walks upstairs.
+        if f.wait == 0 && kind != SQUAWK && loud > 3 && y > floor_y(f.floor) - 34 {
+            f.state = RISE
+            f.wait = 55
+        }
+        return
+    }
+    if f.state == ASLEEP {
+        f.ear += (20 + loud * 5) * (if f.kind == DOG { kit.min(g.plan.ears, 125) } else { g.plan.ears }) / 100
+        if f.ear < 256 { return }
+        f.ear = 0
+        f.state = RISE
+        f.wait = if f.kind == DOG { 34 } else { 46 }
+        f.goal = x
+        g.is_clean = 0
+        g.head.say(kit.KNOCK, 67)
+        return
+    }
+    if f.state == RISE || f.state == SEEK || f.kind == DOG || loud < (if f.ear > 0 { 17 } else { 3 }) { return }
+    // Somebody who is awake turns around, and then comes and looks.
+    if f.state != NOTICE { g.head.say(kit.KNOCK, 69) }
+    f.ear = 420
+    f.state = NOTICE
+    f.wait = 44
+    f.face = if x * 256 >= f.x { 1 } else { -1 }
+    let is_same_floor: bool = y > floor_y(f.floor) - 34 && y < floor_y(f.floor) + 6
+    let room_left: i32 = if f.kind == GUARD { 4 } else { g.house.left + 5 }
+    let room_right: i32 = if f.kind == GUARD { kit.WIDE - 5 } else { g.house.right - 5 }
+    f.goal = if is_same_floor { kit.clamp(x, room_left, room_right) } else { f.x >> 8 }
+}

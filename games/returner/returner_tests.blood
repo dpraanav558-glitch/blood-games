@@ -1,0 +1,209 @@
+// Tests of The Returner: whether every house can be entered, emptied of its gaps, and left again.
+
+namespace returner
+
+priv fn new_game(seed: u64, level: i32) -> Game {
+    let g: Game = Game.default()
+    begin(mut g, seed.to_u32(), level.to_u32() * 256)
+    g
+}
+
+priv fn go(mut g: Game, buttons: u32, steps: i32) { for _ in 0..steps { step(mut g, buttons, 0, 0) } }
+
+/// Lets the robot play until the level is won or the time is up.
+priv fn robot_wins(mut g: Game, steps: i32) -> bool {
+    let level: i32 = g.level()
+    let left: i32 = steps
+    while left > 0 && g.level() == level && g.head.over == 0 {
+        let press: u32 = think(g)
+        step(mut g, press & 255, 0, 0)
+        left -= 1
+    }
+    g.level() > level
+}
+
+test "every house is sound" {
+    for level in 1i32..101 {
+        let g: Game = new_game(3, level)
+        let h: House = g.house
+        assert h.spots_long >= g.plan.things && h.spots_long < 6
+        assert h.left > 14 && h.right < kit.WIDE - 14
+        for i in 0..h.spots_long {
+            let s: Spot = h.spots[i.to_u64()]
+            // Everything belongs into a room, and one can stand in front of it.
+            let to: (i32, i32) = ends(h, s.floor)
+            assert room_at(h, s.floor, s.x) >= 0 && s.x >= to.0 && s.x <= to.1
+            assert s.kind == NOTE || (s.kind > 0 && s.kind <= THINGS)
+        }
+        for i in 0..h.links_long {
+            let l: Link = h.links[i.to_u64()]
+            assert l.floor >= 0 && l.floor < h.floors - 1
+            assert l.kind != STAIRS || (room_at(h, l.floor, l.foot) >= 0 && room_at(h, l.floor + 1, l.head) >= 0)
+        }
+        for i in 0..h.hides_long { assert h.hides[i.to_u64()].kind == PLANT || room_at(h, h.hides[i.to_u64()].floor, h.hides[i.to_u64()].x) >= 0 }
+    }
+}
+
+test "every upper floor has stairs" {
+    for level in 1i32..101 {
+        let g: Game = new_game(3, level)
+        for floor in 0..g.house.floors - 1 {
+            let found: i32 = 0
+            for i in 0..g.house.links_long { if g.house.links[i.to_u64()].kind == STAIRS && g.house.links[i.to_u64()].floor == floor { found += 1 } }
+            assert found == 1
+        }
+    }
+}
+
+test "where a candle walks one can hide, and it never stops at the stairs" {
+    for level in 1i32..101 {
+        let g: Game = new_game(3, level)
+        for f in g.folk {
+            if f.kind != NANA && f.kind != FATHER { continue }
+            let curtains: i32 = 0
+            for i in 0..g.house.hides_long {
+                let one: Hide = g.house.hides[i.to_u64()]
+                if one.floor == f.floor && one.x > f.from && one.x < f.to { curtains += 1 }
+            }
+            assert curtains > 0
+            for i in 0..g.house.links_long {
+                let l: Link = g.house.links[i.to_u64()]
+                if l.kind != STAIRS { continue }
+                assert l.floor != f.floor || (kit.abs(l.foot - f.from) > 20 && kit.abs(l.foot - f.to) > 20)
+                assert l.floor + 1 != f.floor || (kit.abs(l.head - f.from) > 20 && kit.abs(l.head - f.to) > 20)
+            }
+        }
+    }
+}
+
+test "what is new is there" {
+    for new in 1i32..13 {
+        let g: Game = new_game(3, new * 8 + 1)
+        let guests: i32 = 0
+        for f in g.folk { if f.kind == GUEST { guests += 1 } }
+        let has_it: bool = match new {
+            GROWN => g.house.spots[0].grown == 1
+            LETTERS => g.house.letter == 1
+            PARROTS => g.plan.parrot == 1
+            GUARDS => g.plan.guard == 1
+            PARTY => g.plan.party == 1
+            MIRRORS => g.plan.mirrors == 1
+            LIFTS => g.house.links[(g.house.links_long - 1).to_u64()].kind == LIFT
+            STORM => g.plan.storm == 1
+            ALARMS => g.house.beam_x > 0
+            DARKNESS => g.plan.darkness == 1
+            GUESTS => guests > 1
+            _ => g.plan.thief == 1
+        }
+        assert has_it
+    }
+}
+
+test "eyes, ears and feet get better from house to house" {
+    for level in 1i32..100 {
+        let a: Plan = shaped(level, 0, 0)
+        let b: Plan = shaped(level + 1, 0, 0)
+        assert b.eyes <= a.eyes && b.ears >= a.ears && b.pace >= a.pace
+    }
+    assert shaped(100, 0, 0).eyes < shaped(1, 0, 0).eyes && plan(120).eyes == shaped(100, 0, 0).eyes
+}
+
+test "from the twenty-ninth house on a note has to stay" {
+    for level in 1i32..101 {
+        let g: Game = new_game(3, level)
+        let notes: i32 = 0
+        for i in 0..g.house.spots_long { if g.house.spots[i.to_u64()].kind == NOTE { notes += 1 } }
+        assert notes == (if level >= NOTES_FROM { 1 } else { 0 })
+        // And it comes last.
+        if notes == 1 { for i in 0..g.house.spots_long { assert g.house.spots[i.to_u64()].kind != NOTE || !is_open_for(g, g.house.spots[i.to_u64()]) } }
+    }
+}
+
+test "somebody who does nothing loses nothing" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    go(mut g, 0, 1800)
+    assert g.nerves == NERVES && g.head.over == 0 && g.head.score == 0
+}
+
+test "whoever tramps past a dog wakes it, and whoever goes on tiptoe does not" (seed: u64) {
+    let loud: Game = new_game(seed, 1)
+    go(mut loud, 0, 110)
+    let soft: Game = new_game(seed, 1)
+    go(mut soft, 0, 110)
+    let woke: bool = false
+    // There and back again: the first time it only opens an eye.
+    for i in 0i32..600 {
+        step(mut loud, if i < 160 { kit.RIGHT } else { kit.LEFT }, 0, 0)
+        for f in loud.folk { if f.kind == DOG && f.state != ASLEEP { woke = true } }
+    }
+    assert woke
+    for _ in 0..500 {
+        step(mut soft, kit.RIGHT | kit.DOWN, 0, 0)
+        for f in soft.folk { assert f.kind != DOG || f.state == ASLEEP }
+    }
+}
+
+test "nobody sees anything behind a newspaper, in the dark, or in their sleep" {
+    let g: Game = new_game(3, 5)
+    let lit: u32 = lamps(g, g.folk, 0)
+    for one in g.folk {
+        if one.kind != READER && one.kind != SEWER { continue }
+        let f: Folk = one
+        f.state = BUSY
+        let busy: (i32, i32) = view(g, f, lit)
+        assert busy.1 < busy.0
+        f.state = WATCH
+        let watch: (i32, i32) = view(g, f, lit)
+        assert watch.1 > watch.0
+        let dark: (i32, i32) = view(g, f, 0)
+        assert dark.1 < dark.0
+    }
+}
+
+test "there is always room beside what is new" {
+    for level in 9i32..101 {
+        let g: Game = new_game(3, level)
+        for i in 0..g.house.spots_long {
+            if g.house.spots[i.to_u64()].grown != 1 { continue }
+            open_niche(mut g, i)
+            assert best_place(g.niche) >= 0
+            assert !is_clear(g.niche, OLD_X, OLD_Y, g.niche.w, g.niche.h)
+        }
+    }
+}
+
+test "the robot brings the first things back" (seed: u64) {
+    for level in 1i32..4 {
+        let g: Game = new_game(seed, level)
+        assert robot_wins(mut g, 60 * 90)
+        assert g.head.score >= 200 && g.nerves == NERVES
+    }
+}
+
+test "after the fortieth house he sits down at a table" {
+    let g: Game = new_game(11, 40)
+    g.is_home = 1
+    move_house(mut g)
+    assert g.house.spots[0].kind == HIMSELF
+    assert robot_wins(mut g, 60 * 60)
+    assert g.level() == 41 && g.is_home == 0 && g.nerves == NERVES
+}
+
+test "the sun ends a night, and the things that are back stay back" {
+    let g: Game = new_game(5, 6)
+    go(mut g, 0, 110)
+    g.house.spots[0].done = 1
+    g.clock = g.plan.night - 2
+    go(mut g, 0, 6)
+    assert g.stage == CAUGHT && g.is_dawn == 1 && g.nerves == NERVES - 1
+    go(mut g, 0, 130)
+    assert g.stage != CAUGHT && g.house.spots[0].done == 1 && g.clock < 60
+}
+
+test "a finger finds the way to any place of a house" (seed: u64) {
+    let g: Game = new_game(seed, 2)
+    // To the upper floor, where the thing belongs.
+    let s: Spot = g.house.spots[0]
+    for _ in 0..1500 { if g.me.floor != s.floor || kit.abs((g.me.x >> 8) - s.x) > 5 { step(mut g, kit.TOUCH | kit.NEAR, s.x, floor_y(s.floor) - 10) } }
+    assert g.me.floor == s.floor && kit.abs((g.me.x >> 8) - s.x) < 6
+}

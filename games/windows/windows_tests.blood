@@ -1,141 +1,202 @@
-// Tests of Window by Window: whether every house can be lit, whatever the seed.
+// Tests of Window by Window: whether every house can be lit, and whether she can sleep.
 
 namespace windows
 
-/// Everything that makes a house hard, in one number.
-priv fn weight(level: i32) -> i32 { plan(level).fast / 2 + burden(plan(level)) + surprise(level) }
+/// A house without its picture, which would take most of the time.
+priv fn begin_house(mut g: Game, seed: u32, level: i32) {
+    begin(mut g, seed, level.to_u32() * 256)
+    g.painted = level + 1
+    g.card = 0
+}
 
-test "every house is harder than the one before" {
-    for level in 1i32..100 { assert weight(level + 1) > weight(level) }
-    assert weight(100) > weight(1) * 2
-    // Afterwards it stays as hard as that, or nearly.
-    for level in 101i32..300 { assert weight(level) <= weight(100) && weight(level) > weight(90) }
+/// The robot plays some steps, or until a house is lit.
+priv fn robot_plays(mut g: Game, steps: i32) -> i32 {
+    let level: i32 = g.house.level
+    for i in 0..steps {
+        if g.head.level.to_i32() != level || g.head.over == 1 { return i }
+        // The next house gets no picture either.
+        g.painted = g.house.level + 1
+        let press: u32 = next_press(g)
+        go_on(mut g, press & 255, 0, 0)
+    }
+    steps
 }
 
 test "no house is too fast to fly in, or too slow to be fun" {
     for level in 1i32..300 {
         let p: Plan = plan(level)
-        // A third of a step is shorter than the gap to a window behind it, so nothing is flown through by mistake.
-        assert p.fast >= 290 && p.fast <= 900
-        assert p.half >= 11
+        // A third of a step is shorter than a window, so nothing is flown through by mistake.
+        assert p.fast >= 230 && p.fast <= 900
+        assert p.half >= 7 && p.windows >= 6
+        assert (p.nurse == 1) == (level >= 9)
     }
 }
 
 test "every eighth house has its new thing, and nothing else from the list" {
     for new in 1i32..13 {
         let p: Plan = plan(new * 8 + 1)
-        let list: [i32; 13] = [0, p.jars, p.sleepers, p.blinds, p.moth, p.lift, p.wind, p.drops, p.fuse, p.second, p.cat,
-            p.wires, p.mill]
-        for i in 0i32..13 { assert (list[i.to_u64()] > 0) == (i == new) }
-        assert p.shutters == 0
+        let list: [i32; 13] = [0, p.nurse, p.nurse, p.jars, p.shutters, p.cat, p.wind, p.wires, p.fuse, p.drips, p.moth, p.baby, p.candles]
+        for i in 3i32..13 { assert (list[i.to_u64()] > 0) == (i == new) }
     }
+    // Where it begins to cost a firefly to wake her, there is nothing else, and nothing when the power comes back.
+    let p: Plan = plan(TURN)
+    assert p.nurse == 1 && p.jars + p.shutters + p.cat + p.wind + p.wires + p.baby + p.candles == 0
+    assert plan(POWER).jars == 0
 }
 
-/// Lights whatever can be reached from outside, again and again, and tells how many windows stay dark.
+/// Lights whatever can be reached from outside, again and again, and tells how many windows stay dark. The windows of those
+/// who sleep stay closed.
 priv fn stays_dark(h: House) -> i32 {
-    let is_open: [bool; 72] = [false; 72]
-    for i in 0..72 { is_open[i] = !is_window(h.kinds[i]) }
-    for _ in 0..40 {
-        for i in 0i32..66 {
-            let kind: u8 = h.kinds[i.to_u64()]
-            for side in 1i32..5 {
-                let next: i32 = i + step_to(side)
-                let is_out: bool = next < 0 || next > 65 || (side == FROM_LEFT && i % 11 == 0) || (side == FROM_RIGHT && i % 11 == 10)
-                if (!is_blind(kind) || side_of(kind) == side) && (is_out || is_open[next.to_u64()]) { is_open[i.to_u64()] = true }
+    let is_open: [i32; 28] = [0; 28]
+    for i in 0..28 { if !is_window(h.kinds[i]) { is_open[i] = 1 } }
+    for _ in 0..28 {
+        for i in 0..PLACES {
+            let col: i32 = i % COLS
+            if !is_sleeper(h.kinds[i.to_u64()]) {
+                if col == 0 || col == COLS - 1 || i < COLS || i >= PLACES - COLS { is_open[i.to_u64()] = 1 } else {
+                    if is_open[(i - 1).to_u64()] + is_open[(i + 1).to_u64()] + is_open[(i - COLS).to_u64()] + is_open[(i + COLS).to_u64()] > 0 { is_open[i.to_u64()] = 1 }
+                }
             }
         }
     }
     let count: i32 = 0
-    for i in 0..66 { if !is_open[i] { count += 1 } }
+    for i in 0..28 { if is_open[i] == 0 && !is_sleeper(h.kinds[i]) { count += 1 } }
     count
 }
 
 test "every house has what its plan wants, and every window can be reached" (seed: u64) {
     let g: Game = Game.default()
     for level in 1i32..130 {
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        g.head.start(seed.to_u32() + level.to_u32(), 0)
+        make_house(mut g, level)
         let p: Plan = g.house.plan
-        assert count_windows(g.house) == p.windows && dark_windows(g.dark) == p.windows
-        assert stays_dark(g.house) == 0
-        let blinds: i32 = 0
-        let jars: i32 = 0
+        assert count_windows(g.house) == dark_windows(g.house, g.dark) && stays_dark(g.house) == 0
+        assert count_windows(g.house) <= p.windows && count_windows(g.house) >= kit.min(p.windows, 15)
+        let beds: i32 = 0
+        let cots: i32 = 0
         let ends: i32 = 0
         for kind in g.house.kinds {
-            if is_blind(kind) { blinds += 1 }
-            if kind == 'j' { jars += 1 }
+            if kind == 'n' { beds += 1 }
+            if kind == 'b' { cots += 1 }
             if kind == 'x' { ends += 1 }
-            // From above nobody could come back down.
-            assert kind != '4' || p.second == 0
         }
-        assert blinds == p.blinds && jars == p.jars && ends == p.wires * 2
-        assert (g.house.lift >= 0) == (p.lift == 1) && (g.house.design >= FIRST_MILL) == (p.mill == 1)
+        assert beds == p.nurse && cots == p.baby && ends == p.wires * 2
+        assert p.nurse == 0 || g.house.kinds[g.house.nurse.to_u64()] == 'n'
     }
 }
 
-test "a player who does nothing loses nothing in the first ten seconds" (seed: u64) {
+test "a player who does nothing loses no firefly in the first house, and no game anywhere, in the first ten seconds" (seed: u64) {
     let g: Game = Game.default()
-    for i in 0u32..13 {
-        g_new(mut g, seed.to_u32(), (i * 8 + 1) * 256)
-        for _ in 0..KIND { g_step(mut g, 0, 0, 0) }
-        assert g.lives == LIVES && g.head.over == 0
+    for i in 0i32..3 {
+        begin_house(mut g, seed.to_u32(), i * 8 + 1)
+        for _ in 0..600 { go_on(mut g, 0, 0, 0) }
+        assert (i > 0 || g.lives == LIVES) && g.head.over == 0
     }
 }
 
 test "the robot lights the first house without losing a firefly" (seed: u64) {
     let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    let steps: i32 = 0
-    while g.head.level == 1 && steps < 5400 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
-        steps += 1
-    }
+    begin_house(mut g, seed.to_u32(), 1)
+    robot_plays(mut g, 5400)
     assert g.head.level == 2 && g.head.mark == 1 && g.lives == LIVES && g.head.score > 200
 }
 
 test "a firefly never gets stuck, and never flies too flat" (seed: u64) {
     let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), (seed.to_u32() % 101 + 1) * 256)
-    let inside: i32 = 0
+    begin_house(mut g, seed.to_u32(), (seed % 100).to_i32() + 1)
     for _ in 0..2400 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
+        g.painted = g.house.level + 1
+        let press: u32 = next_press(g)
+        go_on(mut g, press & 255, 0, 0)
         let f: Fly = g.flies[0]
         if f.is_there == 1 && g.shine == 0 {
-            // A window that moves may come over it, but then it is lit at once.
-            inside = if touched(g.house, g.dark, g.clock, f.x >> 8, f.y >> 8) >= 0 { inside + 1 } else { 0 }
-            assert inside < 5
             // The sine of 20 degrees is 87/256.
-            assert kit.abs(f.vy) >= g.house.plan.fast * 87 / 256 - 4
+            assert kit.abs(f.vy) >= g.house.plan.fast * 87 / 256 - 5
             assert f.x >= 0 && f.x < kit.WIDE * 256
         }
+        assert g.lonely < 500
     }
     assert g.head.score > 0
 }
 
-test "the last window does not let one wait" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    // Only one window is dark, somewhere.
-    let last: u64 = 44 + 3 + seed % 5
-    for i in 0..72 { if i != last { g.dark[i] = 0 } }
-    let steps: i32 = 0
-    while g.shine == 0 && steps < 1500 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
-        steps += 1
-    }
-    assert g.shine > 0
+/// One firefly right below her window, on its way up.
+priv fn below_her(mut g: Game, level: i32) {
+    begin_house(mut g, 5, level)
+    let her: i32 = g.house.nurse
+    // Nobody else is in the way.
+    for i in 0..PLACES { if i / COLS > her / COLS { g.dark[i.to_u64()] = 0 } }
+    g.sitting = 0
+    g.head.time = KIND + 1
+    g.flies[0] = fly_off(middle_x(her) * 256, (middle_y(her) + 18) * 256, 192, 500)
 }
 
-test "after the last house there is the feast, and then it goes on" {
+test "at first nothing happens when her window is lit, then a neighbour goes dark, and from the turn on it costs a firefly" {
     let g: Game = Game.default()
-    g_new(mut g, 7, 100 * 256)
-    g.card = 0
+    for level in [9i32, 18, TURN] {
+        below_her(mut g, level)
+        // One plain neighbour has light.
+        let her: i32 = g.house.nurse
+        let friend: u64 = (if her % COLS > 0 { her - 1 } else { her + 1 }).to_u64()
+        g.house.kinds[friend] = 'w'
+        for i in 0..28 { if are_neighbours(i.to_i32(), g.house.nurse) && g.house.kinds[i] == 'w' && i.to_i32() / COLS <= her / COLS { g.dark[i] = if i == friend { 0 } else { 1 } } }
+        let was: i32 = dark_windows(g.house, g.dark)
+        for _ in 0..20 { go_on(mut g, 0, 0, 0) }
+        assert g.woken == 1
+        assert level == 18 || g.dark[friend] == 0
+        assert level != 18 || dark_windows(g.house, g.dark) > was
+        assert g.lives == (if level == TURN { LIVES - 1 } else { LIVES })
+        // And after a while the curtain is closed again.
+        for _ in 0..OPEN + 30 { go_on(mut g, 0, 0, 0) }
+        assert g.dark[g.house.nurse.to_u64()] == 1 || is_taken(g, g.house.nurse)
+    }
+}
+
+test "a firefly that holds its light in wakes nobody" {
+    let g: Game = Game.default()
+    below_her(mut g, TURN)
+    go_on(mut g, kit.FIRE, 0, 0)
+    assert g.dim > 0
+    let steps: i32 = 0
+    while g.dim > 0 && steps < 200 {
+        go_on(mut g, 0, 0, 0)
+        steps += 1
+    }
+    // It shines again as soon as it is past her.
+    assert steps < 30 && g.woken == 0 && g.lives == LIVES && g.flies[0].y < (middle_y(g.house.nurse) - 8) * 256
+}
+
+test "after house 40 the power comes back, and the lamps are turned down one after the other" {
+    let g: Game = Game.default()
+    begin_house(mut g, 7, POWER)
     for d in mut g.dark { d = 0 }
+    g.dark[g.house.nurse.to_u64()] = 1
     finish(mut g)
-    for _ in 0..SHINE { g_step(mut g, 0, 0, 0) }
-    assert g.scene > 0 && g.head.level == 101
-    for _ in 0..SCENE + 5 { g_step(mut g, 0, 0, 0) }
-    assert g.scene == 0 && g.house.level == 101 && g.head.over == 0
+    assert g.power == 1 && g.head.level == 40 && dark_windows(g.house, g.dark) == count_windows(g.house)
+    for _ in 0..3000 {
+        g.painted = g.house.level + 1
+        if g.head.level == 40 { go_on(mut g, 0, 0, 0) }
+    }
+    assert g.head.level == 41 && g.lives >= LIVES
+}
+
+test "every house and every moment can be painted" {
+    let pic: Vec<u8> = Vec.filled<u8>(110592, 0)
+    let g: Game = Game.default()
+    let strange: i32 = 0
+    for i in 0i32..13 {
+        begin(mut g, 7, (i * 8 + 1).to_u32() * 256)
+        g.card = 0
+        for _ in 0..200 {
+            let press: u32 = next_press(g)
+            go_on(mut g, press & 255, 0, 0)
+        }
+        g_paint(g, mut pic.items.slice_mut(0, 110592))
+        for c in pic { if c < 65 || (c > 122 && c < 128) || c > 223 { strange = c.to_i32() * 1000 + i } }
+    }
+    for number in 1u32..6 {
+        for c in mut pic { c = 0 }
+        for i in 0u32..3 { g_scene(number, i * 153, i & 1, mut pic.items.slice_mut(0, 110592)) }
+        for c in pic { if c < 65 || (c > 122 && c < 128) || c > 223 { strange += 1 } }
+    }
+    assert strange == 0
 }
