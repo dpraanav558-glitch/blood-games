@@ -129,3 +129,39 @@ Every function is `kit.NAME(mut pic, ...)`. Numbers are `i32` unless marked. `y`
 - `brass_pot(x, y, size, air)`, `tiffin(x, y, size, boxes, hue, air)`: 2 to 5 boxes
 - `wall_picture(x, y, w, h, who, has_garland: bool, air)`: `x`, `y` is the upper left corner; who 0 landscape, 1 old man, 2 younger
 - `bulb(x, y, long, is_on: bool, time)`: hangs from (x, y)
+
+## People
+
+Figures and faces (kit/people.blood). `x`, `y` are the feet of a figure and the middle of a face.
+
+- `looks(skin, hair, wear, top_hue, top_shade, low_hue, low_shade, signs)`: how somebody looks. New signs: `CHILD`, `NOSE_PIN`, `MANGALSUTRA`. A `LUNGI` in `SAND` 6 or 7 is a dhoti.
+- `person(mut pic, x, y, high, look, pose, way)`: a figure `high` dots high; returns its `Bones`, to put things into its hands.
+- `portrait(mut pic, x, y, r, look, mood, turn, time)`: a big face; `r` 40 to 70 fills a scene.
+- `between(a, b, part)`: a pose on the way from one to another.
+
+Poses:
+
+- `standing(time)`: at ease, weight on one leg, breathing.
+- `walking(phase, far)`: a step after the other.
+- `running(phase)`: fast, leaning forward.
+- `sitting()`: on a chair or a low wall.
+- `holding(time)`: two hands in front of the chest, for a tray, a pot, a drum.
+- `pointing(time)`: the near arm stretched out.
+- `clapping(time)`: hands that meet and part.
+- `pleading(time)`: hands together before the face, back bent.
+- `cheering(time)`: arms up, and hops.
+- `talking(time)`: a hand that helps the words.
+- `carrying(phase)`: a walk with something heavy in both hands.
+- `crouching()`: down on the heels.
+- `climbing(phase)`: up a ladder, a wall or a rope.
+- `falling(part)`: over backwards, `part` of 256.
+- `bowing(part)`: a bow from the hips, `part` of 256.
+- `sitting_on_floor()`: cross-legged on the ground.
+
+Close-ups and many people (kit/hands.blood, kit/crowds.blood):
+
+- `hand(mut pic, x, y, r, angle, kind, look, way)`: a big hand: `OPEN`, `FIST`, `PINCH`, `POINT`, `GRIP`, `HOLDING_PEN`. `angle` as `direction` gives it (0 right, 192 up). The arm runs `6 * r` back from the palm: let it leave the picture.
+- `back_of_head(mut pic, x, y, r, look, time)`: head and shoulders from behind, to look over a shoulder.
+- `onlookers(mut pic, x, y, w, high, seed, time, mood)`: a crowd standing on the line `y`: `QUIET`, `KEEN` or `CHEERING_ON`, plus `FROM_BEHIND`.
+- `edges(mut pic, x, y, w, h, strong)`: dark corners in dots, `strong` 1 to 3. Paint it before the signs and numbers. About 1 ms for a whole picture: for scenes, or over still backdrops.
+
