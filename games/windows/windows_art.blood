@@ -7,8 +7,11 @@ namespace windows
     let calm: bool = g.head.calm == 1
     if g.painted == g.house.level + 1 { for i in 0..110592 { pic[i] = g.back[i] } } else { paint_house(g.house, mut pic) }
     twinkle(mut pic, t)
-    pools(mut pic, g)
-    windows_of(mut pic, g, t, calm)
+    let near: i32 = if g.head.over == 0 { hushed(g) } else { 0 }
+    lights(mut pic, g, t, near)
+    candles_of_the_lane(mut pic, g.house.level, t)
+    // When one comes close to her, the whole lane holds its breath.
+    windows_of(mut pic, g, t, if near > 2 { g.clock - g.clock } else { t }, calm, near)
     if g.house.wire >= 0 { wire(mut pic, g, t) }
     if g.house.plan.cat == 1 { rail(mut pic, g) }
     if g.house.plan.drips == 1 { drop(mut pic, g) }
@@ -20,6 +23,7 @@ namespace windows
     for f in g.flies { if f.is_there == 1 { jugnu(mut pic, f.x >> 7, f.y >> 7, f.vx, f.vy, g.dim > 0, t) } }
     if g.sitting > 0 && g.dying == 0 { jugnu(mut pic, (g.leaf >> 7) + seat(g) * 2, LAND_Y * 2 + 1, kit.cos(g.seat_from + g.sitting * 2), -60, false, t) }
     if g.shine > 0 && !calm { feast(mut pic, g) }
+    if g.shine == 0 && g.power == 0 && near == 0 { motes(mut pic, g, t) }
     g.sparks.paint_fine(mut pic)
     g.points.paint_fine(mut pic)
     front_leaves(mut pic, g.house.level, t)
@@ -60,19 +64,153 @@ fn feast(mut pic: [u8], g: Game) {
     }
 }
 
-/// The light of the lower windows on the stones.
-fn pools(mut pic: [u8], g: Game) {
-    let many: i32 = 0
-    for col in 0..COLS {
-        let place: i32 = 21 + col
-        if is_window(g.house.kinds[place.to_u64()]) && (g.dark[place.to_u64()] == 0) == (g.power == 0) && many < 5 {
-            kit.lamplight(mut pic, cell_x(place) + 24, FOOT + 14, 34, 34)
-            many += 1
+/// When most of the house is lit, the warm air over it is full of small lights.
+fn motes(mut pic: [u8], g: Game, t: i32) {
+    let all: i32 = count_windows(g.house)
+    let many: i32 = (all - dark_windows(g.house, g.dark)) * 16 / kit.max(all, 1) - 8
+    for i in 0..kit.max(many, 0) {
+        let up: i32 = (t / 2 + i * 41) % 150
+        let x: i32 = 34 + some(i * 7 + g.house.level, 316) + kit.sin(t + i * 50) / 32
+        let y: i32 = 180 - up
+        box(mut pic, x, y, 2, 2, if up > 100 { 'O' } else { 'y' })
+        if up < 60 { box(mut pic, x, y, 1, 1, 'z') }
+    }
+}
+
+/// How close a firefly is to her window while she sleeps behind it: 0 to 8.
+fn hushed(g: Game) -> i32 {
+    if g.house.nurse < 0 || g.house.level < TURN || g.power > 0 { return 0 }
+    let x: i32 = cell_x(g.house.nurse) + 24
+    let y: i32 = cell_y(g.house.nurse) + 18
+    let near: i32 = 0
+    for f in g.flies {
+        if f.is_there == 1 { near = kit.max(near, (80 - kit.length((f.x >> 7) - x, (f.y >> 7) - y)) / 5) }
+    }
+    kit.clamp(near, 0, 8)
+}
+
+fn is_lit(g: Game, place: i32) -> bool {
+    let at: u64 = place.to_u64()
+    let kind: u8 = g.house.kinds[at]
+    if !is_window(kind) || is_sleeper(kind) { return false }
+    if g.power > 0 { g.dark[at] > 0 && g.power * 2 > place * 6 } else { g.dark[at] == 0 }
+}
+
+/// The warm light of every lit window: on the sill, the boards around it and the stones of the lane. Jugnu carries some
+/// along as it flies, and her curtain has the soft light of the moon.
+fn lights(mut pic: [u8], g: Game, t: i32, near: i32) {
+    let walls: u32 = 0
+    for i in 0..PLACES {
+        let letter: u8 = g.house.letters[i.to_u64()]
+        if letter != '.' && letter != 'r' { walls |= 1u32 << i.to_u32() }
+    }
+    let roofs: u32 = 0
+    for i in 0..PLACES {
+        let letter: u8 = g.house.letters[i.to_u64()]
+        if letter == 'r' || letter == 'o' { roofs |= 1u32 << i.to_u32() }
+    }
+    let step: i32 = stairs_at(g.house.design, g.house.is_mirrored)
+    if step >= 0 { walls |= 1u32 << (21 + step).to_u32() }
+    let hue: i32 = hue_of(g.house.level)
+    let lit: i32 = 0
+    let all: i32 = 0
+    for i in 0..PLACES {
+        if is_window(g.house.kinds[i.to_u64()]) { all += 1 }
+        if is_lit(g, i) { lit += 1 }
+    }
+    // The more of the house is lit, the further each window shines.
+    let more: i32 = lit * 8 / kit.max(all, 1) - near / 2
+    for pass in 0i32..2 {
+        for i in 0..PLACES {
+            if is_lit(g, i) {
+                let x: i32 = cell_x(i) + 24
+                let y: i32 = cell_y(i) + 22
+                let waver: i32 = if (i + g.house.level) % 4 == 1 { kit.sin(t * 7 + i * 40) / 128 } else { 0 }
+                if pass == 0 { shine(mut pic, walls, x, y, 29 + more / 2 + waver, 21 + more / 2, hue, 3, false) }
+                else { shine(mut pic, walls, x, y, 41 + more + waver, 31 + more, hue, 1, true) }
+            }
+        }
+    }
+    for i in 0..PLACES {
+        if is_lit(g, i) { glint(mut pic, roofs, cell_x(i) + 24, cell_y(i) + 14, 46 + more * 2, 30 + more) }
+    }
+    for f in g.flies {
+        if f.is_there == 1 && g.dim == 0 {
+            let r: i32 = 25 + kit.sin(t * 5) / 48
+            shine(mut pic, walls, f.x >> 7, f.y >> 7, r, r, hue, 2, true)
+        }
+    }
+    if g.house.nurse >= 0 && g.power == 0 && g.dark[g.house.nurse.to_u64()] > 0 && (g.house.level > 16 || g.woken > 0) {
+        shine(mut pic, walls, cell_x(g.house.nurse) + 24, cell_y(g.house.nurse) + 20, 32, 25, kit.VIOLET, 1, true)
+    }
+    for i in 0..PLACES {
+        if i / COLS > 0 && is_lit(g, i) { spill(mut pic, cell_x(i) + 24, (i / COLS) * 14 + more, hue) }
+    }
+}
+
+@overflow(wrap)
+fn shine(mut pic: [u8], walls: u32, cx: i32, cy: i32, rx: i32, ry: i32, hue: i32, up: i32, is_edge: bool) {
+    for y in kit.max(cy - ry, HOUSE_Y * 2)..kit.min(cy + ry, FOOT) {
+        let row: i32 = kit.min((y - HOUSE_Y * 2) / CELL_H, 3)
+        let half: i32 = rx * kit.root(ry * ry - (y - cy) * (y - cy)) / ry
+        let from: i32 = kit.max(cx - half, HOUSE_X * 2)
+        if is_edge && (from + y) & 1 == 1 { from += 1 }
+        let to: i32 = kit.min(cx + half, HOUSE_X * 2 + COLS * CELL_W - 1)
+        let x: i32 = from
+        while x <= to {
+            if walls & (1u32 << (row * COLS + (x - HOUSE_X * 2) / CELL_W).to_u32()) != 0 {
+                let at: u64 = (y * 384 + x).to_u64()
+                let c: i32 = pic[at].to_i32() - 128 - kit.NIGHT * 8
+                if c >= 0 && c < 8 { pic[at] = kit.tone(hue, c + up) }
+            }
+            x += if is_edge { 2 } else { 1 }
         }
     }
 }
 
-fn windows_of(mut pic: [u8], g: Game, t: i32, calm: bool) {
+/// The tiles near a lit window turn red again.
+@overflow(wrap)
+fn glint(mut pic: [u8], roofs: u32, cx: i32, cy: i32, rx: i32, ry: i32) {
+    for y in kit.max(cy - ry, HOUSE_Y * 2)..kit.min(cy + ry, FOOT - CELL_H) {
+        let row: i32 = (y - HOUSE_Y * 2) / CELL_H
+        let half: i32 = rx * kit.root(ry * ry - (y - cy) * (y - cy)) / ry
+        for x in kit.max(cx - half, HOUSE_X * 2)..kit.min(cx + half, HOUSE_X * 2 + COLS * CELL_W) {
+            let at: u64 = (y * 384 + x).to_u64()
+            let c: i32 = pic[at].to_i32() - 128 - kit.RED * 8
+            if c > 0 && c < 3 && roofs & (1u32 << (row * COLS + (x - HOUSE_X * 2) / CELL_W).to_u32()) != 0 { pic[at] = kit.tone(kit.RED, c + 2) }
+        }
+    }
+}
+
+/// A patch of light on the lane, wider the further it falls.
+@overflow(wrap)
+fn spill(mut pic: [u8], cx: i32, long: i32, hue: i32) {
+    for y in FOOT + 3..FOOT + 3 + long {
+        let half: i32 = 23 + (y - FOOT) / 3
+        let is_far: bool = y - FOOT > long * 2 / 3
+        for x in kit.max(cx - half, 0)..kit.min(cx + half, 384) {
+            if (is_far || x < cx - half + 12 || x > cx + half - 13) && (x + y) & 1 == 1 { continue }
+            let at: u64 = (y * 384 + x).to_u64()
+            let c: i32 = pic[at].to_i32() - 128 - kit.NIGHT * 8
+            if c >= 0 && c < 8 { pic[at] = kit.tone(kit.WOOD, c + 1) }
+        }
+    }
+}
+
+/// The candle at the foot of a cross.
+fn candles_of_the_lane(mut pic: [u8], n: i32, t: i32) {
+    for side in 0i32..2 {
+        if (n % 3 + side * (1 + n / 3 % 2)) % 3 == 1 {
+            let x: i32 = if side == 0 { 45 } else { 337 }
+            kit.lamplight(mut pic, x, 224, 24 + kit.sin(t * 7 + side * 90) / 100, 70)
+            box(mut pic, x - 1, 221, 3, 7, 'W')
+            kit.flame(mut pic, x, 221, 7, t)
+        }
+    }
+}
+
+fn windows_of(mut pic: [u8], g: Game, t: i32, lane_t: i32, calm: bool, near: i32) {
+    let nth: i32 = 0
     let arched: i32 = arch_of(g.house.level)
     for i in 0..PLACES {
         let at: u64 = i.to_u64()
@@ -80,21 +218,24 @@ fn windows_of(mut pic: [u8], g: Game, t: i32, calm: bool) {
         if is_window(kind) {
             let x: i32 = cell_x(i)
             let y: i32 = cell_y(i)
-            let now: i32 = t + i * 37
+            let now: i32 = lane_t + i * 37
+            // No two windows of a house show the same.
+            let life: i32 = (nth * 7 + g.house.level * 5) % LIVES_SHOWN
+            nth += 1
             match kind {
                 'n' => {
                     if g.dark[at] == 0 && g.doze[at] > 0 { open_window(mut pic, x, y, arched, g.house.level, g.doze[at], now) } else {
                         // In the first houses nothing shows that this window is another one.
-                        if g.house.level > 16 || g.woken > 0 { her_window(mut pic, x, y, arched, g.house.level >= TURN, now) }
+                        if g.house.level > 16 || g.woken > 0 { her_window(mut pic, x, y, arched, g.house.level >= TURN, near, t) }
                     }
                 }
                 'b' => baby_window(mut pic, x, y, arched, g.doze[at], now)
                 _ => {
                     if g.power > 0 {
                         // One lamp after the other jumps on.
-                        if g.power * 2 > i * 6 || calm { lit_window(mut pic, x, y, arched, g.house.lives[at], if g.dark[at] > 0 { HARD } else { LOW }, now) }
+                        if g.power * 2 > i * 6 || calm { lit_window(mut pic, x, y, arched, life, if g.dark[at] > 0 { HARD } else { LOW }, now) }
                     } else {
-                        if g.dark[at] == 0 { lit_window(mut pic, x, y, arched, g.house.lives[at], WARM, now) } else {
+                        if g.dark[at] == 0 { lit_window(mut pic, x, y, arched, life, WARM, now) } else {
                             match kind {
                                 's' => shutters(mut pic, x, y, g.dark[at] == 1)
                                 'j' => jar(mut pic, x + 24, y + 22, now)
@@ -255,13 +396,26 @@ fn girl(mut pic: [u8], g: Game, t: i32) {
     kit.disc(mut pic, x, y - 8, 9, 'k')
     kit.disc(mut pic, x, y - 8, 8, kit.tone(kit.NIGHT, 1))
     kit.disc(mut pic, x - 3, y - 12, 2, kit.tone(kit.NIGHT, 3))
-    kit.egg(mut pic, x + way * 2, y - 7, 6, 6, kit.SKIN, skin)
-    for i in 0i32..2 {
-        let ex: i32 = x + way * 2 + i * 6 - 3
-        box(mut pic, ex - 1, y - 10, 3, 4, 'W')
-        box(mut pic, ex + (if way > 0 { 0 } else { -1 }), y - 10, 2, 2, 'k')
+    // Her eyes follow the firefly that is lowest, her mouth is open with wonder.
+    let look: i32 = way
+    let low: i32 = 0
+    for f in g.flies {
+        if f.is_there == 1 && f.y > low {
+            low = f.y
+            look = kit.clamp(((f.x >> 7) - x) / 20, -2, 2)
+        }
     }
-    box(mut pic, x + way * 3 - 1, y - 4, 3, 1, if g.dying > 0 { 'k' } else { kit.tone(kit.RED, 2) })
+    let face_x: i32 = x + look
+    kit.egg(mut pic, face_x, y - 7, 6, 6, kit.SKIN, skin)
+    for i in 0i32..2 {
+        let ex: i32 = face_x + i * 6 - 3
+        box(mut pic, ex - 1, y - 11, 3, 4, 'W')
+        box(mut pic, ex + (if look > 0 { 0 } else { -1 }), y - 11, 2, 2, 'k')
+        box(mut pic, face_x + i * 8 - 5, y - 6, 2, 1, kit.tone(kit.PINK, 4))
+    }
+    if g.dying > 0 { box(mut pic, face_x - 1, y - 4, 3, 1, 'k') } else {
+        box(mut pic, face_x - 1, y - 4, 3, 2, kit.tone(kit.RED, 1))
+    }
     // Both arms go up to the stalk.
     for i in 0i32..2 {
         let side: i32 = i * 2 - 1
@@ -314,7 +468,13 @@ fn trails(mut pic: [u8], g: Game) {
     for i in 0..24 {
         let at: i32 = g.trails[i]
         let age: i32 = (i % 8).to_i32()
-        if at > 0 && age > 0 { kit.disc(mut pic, at % 1024, at / 1024, if age < 3 { 2 } else { if age < 6 { 1 } else { 0 } }, if age < 4 { 'y' } else { 'O' }) }
+        if at > 0 && age > 0 {
+            let x: i32 = at % 1024
+            let y: i32 = at / 1024
+            if age < 5 { kit.lamplight(mut pic, x, y, 9 - age, 100) }
+            kit.disc(mut pic, x, y, if age < 3 { 2 } else { if age < 6 { 1 } else { 0 } }, if age < 4 { 'y' } else { 'O' })
+            if age < 3 { box(mut pic, x, y, 1, 1, 'W') }
+        }
     }
 }
 
@@ -328,7 +488,7 @@ fn jugnu(mut pic: [u8], x: i32, y: i32, vx: i32, vy: i32, is_dim: bool, t: i32) 
     let tail_y: i32 = y - uy * 5 / 64 + 3
     let head_x: i32 = x + ux * 5 / 64
     let head_y: i32 = y + uy * 3 / 64 - 2
-    if !is_dim { kit.lamplight(mut pic, tail_x, tail_y, 20 + kit.sin(t * 5) / 128, 100) }
+    if !is_dim { kit.lamplight(mut pic, tail_x, tail_y, 23 + kit.sin(t * 5) / 40, 100) }
     let flap: i32 = kit.sin(t * 40) / 40
     for i in 0i32..2 {
         let side: i32 = i * 2 - 1
@@ -337,7 +497,7 @@ fn jugnu(mut pic: [u8], x: i32, y: i32, vx: i32, vy: i32, is_dim: bool, t: i32) 
     }
     kit.disc(mut pic, tail_x, tail_y, 7, 'k')
     if is_dim { kit.ball(mut pic, tail_x, tail_y, 6, kit.VIOLET, 3) } else {
-        kit.disc(mut pic, tail_x, tail_y, 6, 'y')
+        kit.disc(mut pic, tail_x, tail_y, 6, if kit.sin(t * 5) > 180 { 'z' } else { 'y' })
         kit.disc(mut pic, tail_x - 1, tail_y - 1, 4, 'z')
         kit.disc(mut pic, tail_x - 2, tail_y - 2, 2, 'W')
     }
