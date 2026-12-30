@@ -1,0 +1,246 @@
+// The other mole. At first only what she does is seen: in the evening a metal is gone. Then she runs through the garden
+// and carries metals to her den, where half a radio stands. When the rain comes she is stuck, and once she is out she
+// digs along.
+
+namespace mole
+
+// What she is to the mole.
+const OTHER: i32 = 0
+const STUCK: i32 = 1
+const PARTNER: i32 = 2
+
+/// At which part of a day somebody comes to the hill, in percent of the time that is left, and how long before that one
+/// hears her.
+const EVENING: i32 = 45
+const HEARD: i32 = 150
+const FREED: i32 = 200
+
+fn count_found(g: Game) -> i32 {
+    let sum: i32 = 0
+    for n in g.found { sum += n }
+    sum
+}
+
+/// In the evening one metal is gone from the hill, but not when all of them are found already.
+fn step_thief(mut g: Game) {
+    if g.was_robbed == 1 || is_all_found(g) || count_found(g) == 0 { return }
+    let when: i32 = g.day_long * EVENING / 100
+    if g.time_left == when + HEARD {
+        tell(mut g, SOMEBODY)
+        g.head.say(kit.KNOCK, 50)
+    }
+    if g.time_left > when { return }
+    g.was_robbed = 1
+    let kind: i32 = SILVER
+    if g.found[SILVER.to_u64()] == 0 { kind = COPPER }
+    if g.found[kind.to_u64()] == 0 { kind = GOLDEN }
+    if g.found[kind.to_u64()] == 0 { return }
+    if g.den >= 0 {
+        g.stolen[kind.to_u64()] += 1
+        g.thief_at = g.den
+    } else {
+        let at: i32 = hiding_place(mut g)
+        if at < 0 { return }
+        drop_metal(mut g, kind, at)
+        g.thief_at = at
+        // Her tunnel is fresh.
+        for side in 0i32..2 {
+            let by: i32 = side * 2 - 1
+            for i in 1i32..3 {
+                let to: i32 = at + by * i
+                if to / COLS == at / COLS && is_plain_earth(g, to) && is_held(g, to) && g.on[(to - COLS).to_u64()] == 0 { g.ground[to.to_u64()] = FREE } else { break }
+            }
+        }
+    }
+    g.thief_left = 100
+    g.found[kind.to_u64()] -= 1
+    g.wanted[kind.to_u64()] += 1
+    g.head.say(kit.SWISH, 72)
+    tell(mut g, IS_GONE)
+}
+
+/// Earth far from the mole that it can reach.
+fn hiding_place(mut g: Game) -> i32 {
+    for _ in 0..30 {
+        let at: i32 = find(mut g, 3, g.rows - 2, 2)
+        if at >= 0 && kit.abs(at % COLS - g.mole.at % COLS) + kit.abs(at / COLS - g.mole.at / COLS) > 5 {
+            let is_good: bool = false
+            for bit in 0u32..4 {
+                let to: i32 = beside(g, at, 1 << bit)
+                if to >= COLS && g.on[to.to_u64()] == 0 && g.ground[to.to_u64()] != ROOT { is_good = true }
+            }
+            if is_good && is_near_way(g, at) { return at }
+        }
+    }
+    -1
+}
+
+/// Whether a way leads from the hill to a square, without going through a pebble.
+fn is_near_way(g: Game, at: i32) -> bool {
+    let cost: [i32; 320] = [WALL; 320]
+    let far: [i32; 320] = [LOST; 320]
+    costs(g, WALL, mut cost)
+    far[g.mole.home.to_u64()] = 0
+    spread(g, cost, mut far)
+    far[at.to_u64()] < WALL
+}
+
+/// She goes for the nearest metal, carries it to her den, takes a rest, and comes again. As a friend she does the same, and
+/// everything that she finds counts at once.
+fn step_rival(mut g: Game) {
+    let r: Digger = g.rival
+    if g.friend == STUCK {
+        if g.plan.has(RAIN) && g.clock == 200 {
+            tell(mut g, SHE_CALLS)
+            g.head.say(kit.NOTE, 84)
+        }
+        if is_near_rival(g) { free_her(mut g) }
+        return
+    }
+    if r.dizzy > 0 {
+        g.rival.dizzy -= 1
+        return
+    }
+    if r.carries != NOTHING && is_near_rival(g) {
+        g.rival.carries = NOTHING
+        stun_rival(mut g)
+        collect(mut g, r.at, r.carries, 20)
+        if !is_all_found(g) { tell(mut g, GOT_BACK) }
+        return
+    }
+    if r.done < r.whole {
+        g.rival.done += 1
+        g.rival.steps += 1
+        if g.rival.done < r.whole { return }
+        rival_arrives(mut g)
+    }
+    if g.rival.rest > 0 {
+        g.rival.rest -= 1
+        return
+    }
+    let to: i32 = rival_way(g)
+    if to < 0 {
+        g.rival.rest = 40
+        return
+    }
+    let here: u8 = g.ground[to.to_u64()]
+    let steps: i32 = if here == EARTH || here == CRACKED { DIGS } else { if here == HARD { DIGS + CRACKS } else { WALK } }
+    // Slower than the mole. As the other one less and less so.
+    steps = steps * (if g.friend == PARTNER { 220 } else { 200 - g.plan.grown * 2 }) / 100
+    g.rival.from = g.rival.at
+    if to % COLS != g.rival.at % COLS { g.rival.side = to % COLS - g.rival.at % COLS }
+    g.rival.way = if to > g.rival.at + 1 { kit.DOWN } else { if to < g.rival.at - 1 { kit.UP } else { if to > g.rival.at { kit.RIGHT } else { kit.LEFT } } }
+    g.rival.at = to
+    g.rival.done = 0
+    g.rival.whole = steps
+}
+
+/// The turn: the one who took his silver digs along from now on.
+fn free_her(mut g: Game) {
+    g.friend = PARTNER
+    g.rival.rest = 50
+    gain(mut g, FREED)
+    g.head.say(kit.FANFARE, 72)
+    burst(mut g, g.rival.at, 14, 280, 'R')
+    tell(mut g, SHE_IS_FREE)
+}
+
+fn is_near_rival(g: Game) -> bool {
+    let a: (i32, i32) = g.mole.place()
+    let b: (i32, i32) = g.rival.place()
+    kit.abs(a.0 - b.0) + kit.abs(a.1 - b.1) < 11
+}
+
+fn rival_arrives(mut g: Game) {
+    let at: i32 = g.rival.at
+    let here: u8 = g.ground[at.to_u64()]
+    if here == EARTH || here == HARD || here == CRACKED { g.ground[at.to_u64()] = FREE }
+    if here == LOOSE { g.ground[at.to_u64()] = PARTED }
+    let i: i32 = thing_at(g, at)
+    let kind: i32 = kind_at(g, at)
+    if is_metal(kind) && g.friend == PARTNER {
+        remove(mut g, i)
+        collect(mut g, at, kind, 0)
+        g.rival.rest = 4 * SECOND
+        return
+    }
+    if is_metal(kind) && g.rival.carries == NOTHING {
+        remove(mut g, i)
+        g.rival.carries = kind
+        tell(mut g, STOLEN)
+        g.head.say(kit.SWISH, 72)
+    }
+    if kind == WORM { remove(mut g, i) }
+    if at == g.den && g.rival.carries != NOTHING {
+        g.stolen[g.rival.carries.to_u64()] += 1
+        g.rival.carries = NOTHING
+        g.rival.rest = 5 * SECOND
+        g.head.say(kit.KNOCK, 60)
+    }
+}
+
+/// The next square on her way. -1 when she has nothing to do.
+fn rival_way(g: Game) -> i32 {
+    let cost: [i32; 320] = [WALL; 320]
+    let far: [i32; 320] = [LOST; 320]
+    costs(g, WALL, mut cost)
+    if g.rival.carries != NOTHING {
+        far[g.den.to_u64()] = 0
+        // She is cunning: with something in her paws she makes a bow around the mole.
+        for bit in 0u32..4 {
+            let to: i32 = beside(g, g.mole.at, 1 << bit)
+            if to >= 0 { cost[to.to_u64()] += 40 }
+        }
+        cost[g.mole.at.to_u64()] += 80
+    } else {
+        let is_left: bool = false
+        for i in 0..g.count {
+            let t: Thing = g.things[i.to_u64()]
+            if is_metal(t.kind) && t.at != g.mole.at {
+                far[t.at.to_u64()] = 0
+                is_left = true
+            }
+        }
+        if g.friend == PARTNER && !is_left { far[g.mole.home.to_u64()] = 0 }
+    }
+    if far[g.rival.at.to_u64()] == 0 { return -1 }
+    spread(g, cost, mut far)
+    let best: i32 = -1
+    let least: i32 = WALL
+    for bit in 0u32..4 {
+        let to: i32 = beside(g, g.rival.at, 1 << bit)
+        if to >= 0 && cost[to.to_u64()] + far[to.to_u64()] < least {
+            least = cost[to.to_u64()] + far[to.to_u64()]
+            best = to
+        }
+    }
+    best
+}
+
+/// She sees stars. What she carried drops where she is.
+fn stun_rival(mut g: Game) {
+    let r: Digger = g.rival
+    g.rival.dizzy = 150
+    g.rival.rest = 60
+    burst(mut g, r.at, 10, 260, 'W')
+    if r.carries == NOTHING { return }
+    g.rival.carries = NOTHING
+    if g.on[r.at.to_u64()] == 0 && r.at >= COLS {
+        drop_metal(mut g, r.carries, r.at)
+    } else {
+        // Nowhere to put it: then it rolls to the den.
+        g.stolen[r.carries.to_u64()] += 1
+    }
+}
+
+/// Puts a metal into the garden again, in a place of the list that has become free.
+fn drop_metal(mut g: Game, kind: i32, at: i32) {
+    for i in 0..THINGS {
+        if g.things[i.to_u64()].kind == NOTHING {
+            g.things[i.to_u64()] = Thing { kind, at, from: at, done: 0, whole: 0, wait: 0, fell: 0, up: 0, look: 0 }
+            g.on[at.to_u64()] = (i + 1).to_u8()
+            g.count = kit.max(g.count, i + 1)
+            return
+        }
+    }
+}

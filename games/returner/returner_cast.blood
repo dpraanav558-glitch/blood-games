@@ -1,0 +1,360 @@
+// Everybody one sees in a house, from Francis to the parrot. People are drawn from their bones, as in the toolbox, but with
+// the big heads of a dolls' house, so that one can see what they feel.
+
+namespace returner
+
+// Hair.
+const TUFTS: i32 = 0
+const KNOT: i32 = 1
+const SHORT: i32 = 2
+const CURLY: i32 = 3
+const BRAID: i32 = 4
+
+// What else belongs to somebody. Add them up.
+const LENSES: i32 = 1
+const WHISKERS: i32 = 2
+const FLAT_CAP: i32 = 4
+const PEAKED: i32 = 8
+const HOOD: i32 = 16
+const NIGHTCAP: i32 = 32
+const WAISTCOAT: i32 = 64
+const BINDI: i32 = 128
+const RINGS: i32 = 256
+const SCARF: i32 = 512
+const BELLY: i32 = 1024
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Dress {
+    skin: i32
+    hair: i32
+    hair_hue: i32
+    hair_shade: i32
+    top_hue: i32
+    top_shade: i32
+    low_hue: i32
+    low_shade: i32
+    /// 0 for trousers, or how far a skirt or a sari goes down, in hundredths of the height.
+    skirt: i32
+    coat_hue: i32
+    coat_shade: i32
+    signs: i32
+}
+
+/// The dress of Francis: a white shirt, a green waistcoat, a red scarf, and the flat cap of his working years.
+@inline(never)
+fn dress_of_francis() -> Dress {
+    Dress {
+        skin: 4, hair: TUFTS, hair_hue: kit.STONE, hair_shade: 6, top_hue: kit.SAND, top_shade: 6, low_hue: kit.WOOD, low_shade: 3
+        skirt: 0, coat_hue: kit.LEAF, coat_shade: 3, signs: LENSES | WHISKERS | FLAT_CAP | WAISTCOAT | SCARF | BELLY
+    }
+}
+
+@inline(never)
+fn dress_of_philomena() -> Dress {
+    Dress {
+        skin: 3, hair: KNOT, hair_hue: kit.STONE, hair_shade: 5, top_hue: kit.BLUE, top_shade: 4, low_hue: kit.SAND, low_shade: 6
+        skirt: 40, coat_hue: 0, coat_shade: 0, signs: RINGS
+    }
+}
+
+/// Another nightdress and another pair of pyjamas in every house.
+@overflow(wrap)
+@inline(never)
+fn dress_of(kind: i32, salt: i32) -> Dress {
+    let pick: i32 = (kit.hash(salt * 13 + kind) % 4).to_i32()
+    let d: Dress = Dress.default()
+    d.skin = 3 + pick % 3
+    d.hair_hue = kit.NIGHT
+    d.hair_shade = 1
+    match kind {
+        NANA => {
+            d.hair = KNOT
+            d.hair_hue = kit.STONE
+            d.hair_shade = 6
+            d.top_hue = [kit.PINK, kit.VIOLET, kit.SEA, kit.GOLD][pick.to_u64()]
+            d.top_shade = 5
+            d.low_hue = kit.SAND
+            d.low_shade = 6
+            d.skirt = 40
+            d.signs = LENSES | RINGS
+        }
+        FATHER => {
+            d.hair = SHORT
+            d.top_hue = [kit.BLUE, kit.LEAF, kit.RED, kit.SEA][pick.to_u64()]
+            d.top_shade = 5
+            d.low_hue = d.top_hue
+            d.low_shade = 4
+            d.signs = WHISKERS | BELLY | NIGHTCAP
+        }
+        READER => {
+            d.hair = SHORT
+            d.top_hue = kit.SAND
+            d.top_shade = 6
+            d.low_hue = [kit.BLUE, kit.LEAF, kit.VIOLET, kit.SEA][pick.to_u64()]
+            d.low_shade = 3
+            d.signs = LENSES | WHISKERS
+        }
+        SEWER => {
+            d.hair = BRAID
+            d.top_hue = [kit.GOLD, kit.PINK, kit.LEAF, kit.RED][pick.to_u64()]
+            d.top_shade = 5
+            d.low_hue = d.top_hue
+            d.low_shade = 3
+            d.skirt = 40
+            d.signs = BINDI | RINGS
+        }
+        SLEEPER => {
+            d.hair = if pick & 1 == 0 { SHORT } else { CURLY }
+            d.top_hue = [kit.BLUE, kit.PINK, kit.LEAF, kit.GOLD][pick.to_u64()]
+            d.top_shade = 5
+            d.signs = if pick & 1 == 0 { WHISKERS | NIGHTCAP } else { 0 }
+        }
+        CHILD => {
+            d.hair = CURLY
+            d.top_hue = [kit.RED, kit.GOLD, kit.SEA, kit.PINK][pick.to_u64()]
+            d.top_shade = 5
+        }
+        GUARD => {
+            d.hair = SHORT
+            d.top_hue = kit.SAND
+            d.top_shade = 3
+            d.low_hue = kit.SAND
+            d.low_shade = 2
+            d.signs = PEAKED | WHISKERS
+        }
+        YOUNG => {
+            d.hair = SHORT
+            d.top_hue = kit.VIOLET
+            d.top_shade = 3
+            d.low_hue = kit.NIGHT
+            d.low_shade = 3
+            d.signs = HOOD
+        }
+        _ => {
+            d.hair = if pick & 1 == 0 { SHORT } else { BRAID }
+            d.top_hue = [kit.PINK, kit.GOLD, kit.SEA, kit.LEAF][pick.to_u64()]
+            d.top_shade = 5
+        }
+    }
+    d
+}
+
+// The faces.
+const AWAKE: i32 = 0
+const SLEEPING: i32 = 1
+const SHOCKED: i32 = 2
+const LOOK_DOWN: i32 = 3
+const SMILE: i32 = 4
+
+/// A head with its middle at (`x`, `y`), `r` dots to each side.
+@overflow(wrap)
+@cold
+fn head(mut pic: [u8], x: i32, y: i32, r: i32, d: Dress, way: i32, mood: i32) {
+    let hair: i32 = d.hair_shade
+    // The dark edge.
+    kit.disc(mut pic, x, y, r + 1, 'k')
+    if d.hair == KNOT { kit.disc(mut pic, x - way * (r - 1), y - r / 2 - 1, r / 2 + 1, 'k') }
+    if d.hair == CURLY { kit.disc(mut pic, x - way, y - r / 3, r + 2, 'k') }
+    if d.hair == BRAID { kit.rod(mut pic, x - way * (r - 1), y, x - way * (r + 2), y + r * 2, 3, 2, 'k') }
+    // Hair at the back.
+    if d.hair == KNOT { kit.ball(mut pic, x - way * (r - 1), y - r / 2 - 1, r / 2, d.hair_hue, hair) }
+    if d.hair == BRAID { kit.limb(mut pic, x - way * (r - 1), y, x - way * (r + 2), y + r * 2, 2, 1, d.hair_hue, hair) }
+    if d.hair == CURLY {
+        for i in 0i32..6 { kit.ball(mut pic, x + kit.cos(128 + i * 24) * r / 270, y - 1 + kit.sin(128 + i * 24) * r / 260, r / 2, d.hair_hue, hair) }
+    }
+    kit.ball(mut pic, x, y, r, d.hair_hue, hair)
+    // The face lies in front of it.
+    kit.egg(mut pic, x + way * (r / 4), y + r / 6, r * 7 / 8, r * 7 / 8, kit.SKIN, d.skin)
+    if d.hair == TUFTS { kit.egg(mut pic, x + way, y - r / 4, r * 7 / 8, r * 3 / 4, kit.SKIN, d.skin) }
+    if d.hair != TUFTS {
+        kit.egg(mut pic, x - way, y - r * 5 / 8, r - 1, r / 2, d.hair_hue, hair)
+        stroke(mut pic, x - r / 2, y - r + 1, x + 1, y - r + 1, d.hair_hue, hair + 2)
+    } else {
+        // White tufts over the ear.
+        kit.egg(mut pic, x - way * (r - 2), y + 1, 3, 4, d.hair_hue, hair)
+    }
+    // An ear.
+    kit.egg(mut pic, x - way * (r / 3), y + r / 4, 2, 2, kit.SKIN, d.skin - 1)
+    if d.signs & RINGS != 0 { kit.dot(mut pic, x - way * (r / 3), y + r / 4 + 3, t(kit.GOLD, 6)) }
+    // Eyes.
+    let ex: i32 = x + way * (r * 5 / 8)
+    let ex2: i32 = x + way * (r / 8)
+    let ey: i32 = y
+    match mood {
+        SLEEPING => {
+            kit.fill(mut pic, ex - 1, ey + 1, 3, 1, 'k')
+            kit.fill(mut pic, ex2 - 1, ey + 1, 3, 1, 'k')
+        }
+        SHOCKED => {
+            kit.fill(mut pic, ex - 1, ey - 2, 3, 4, 'W')
+            kit.fill(mut pic, ex2 - 1, ey - 2, 3, 4, 'W')
+            kit.dot(mut pic, ex, ey, 'k')
+            kit.dot(mut pic, ex2, ey, 'k')
+        }
+        LOOK_DOWN => {
+            kit.fill(mut pic, ex - 1, ey + 1, 3, 1, 'k')
+            kit.fill(mut pic, ex2 - 1, ey + 1, 3, 1, 'k')
+            kit.dot(mut pic, ex, ey + 2, 'k')
+            kit.dot(mut pic, ex2, ey + 2, 'k')
+        }
+        _ => {
+            kit.fill(mut pic, ex - (if way > 0 { 1 } else { 0 }), ey - 1, 2, 3, 'W')
+            kit.fill(mut pic, ex2 - (if way > 0 { 1 } else { 0 }), ey - 1, 2, 3, 'W')
+            kit.fill(mut pic, ex, ey - 1, 1, 3, 'k')
+            kit.fill(mut pic, ex2, ey - 1, 1, 3, 'k')
+        }
+    }
+    let brow: i32 = if mood == SHOCKED { 5 } else { 3 }
+    bar(mut pic, ex - 1, ey - brow, 3, 1, d.hair_hue, hair - 1)
+    bar(mut pic, ex2 - 1, ey - brow, 3, 1, d.hair_hue, hair - 1)
+    // The nose sticks out.
+    kit.ball(mut pic, x + way * (r + 1), y + 2, 2, kit.SKIN, d.skin + 1)
+    // Mouth and moustache.
+    let my: i32 = y + r * 5 / 8
+    if mood == SHOCKED { kit.egg(mut pic, x + way * (r / 2), my + 1, 2, 2, kit.RED, 1) } else {
+        bar(mut pic, x + way * (r / 2) - 1, my, 3, 1, kit.SKIN, d.skin - 2)
+        if mood == SMILE {
+            kit.dot(mut pic, x + way * (r / 2) - 2, my - 1, t(kit.SKIN, d.skin - 2))
+            kit.dot(mut pic, x + way * (r / 2) + 2, my - 1, t(kit.SKIN, d.skin - 2))
+        }
+    }
+    if d.signs & WHISKERS != 0 {
+        kit.egg(mut pic, x + way * (r * 3 / 4), y + r / 2, r / 2, 2, d.hair_hue, hair)
+        kit.dot(mut pic, x + way * (r / 4), y + r / 2 + 1, t(d.hair_hue, hair))
+    }
+    if d.signs & LENSES != 0 && mood != SLEEPING {
+        kit.ring(mut pic, ex, ey, 2, t(kit.GOLD, 5))
+        kit.ring(mut pic, ex2, ey, 2, t(kit.GOLD, 5))
+        stroke(mut pic, ex2 - way * 3, ey, x - way * (r / 3), ey, kit.GOLD, 4)
+    }
+    if d.signs & BINDI != 0 { bar(mut pic, x + way * (r * 3 / 8), y - 4, 1, 2, kit.RED, 4) }
+    hat(mut pic, x, y, r, d, way)
+}
+
+@overflow(wrap)
+@cold
+priv fn hat(mut pic: [u8], x: i32, y: i32, r: i32, d: Dress, way: i32) {
+    if d.signs & FLAT_CAP != 0 {
+        // A flat cap, a little to the front.
+        kit.egg(mut pic, x - way, y - r * 5 / 8, r + 2, r / 2 + 1, kit.NIGHT, 0)
+        kit.egg(mut pic, x - way, y - r * 5 / 8 - 1, r + 1, r / 2, kit.WOOD, 4)
+        bar(mut pic, if way > 0 { x + 1 } else { x - r - 4 }, y - r / 2, r + 4, 2, kit.WOOD, 2)
+        bar(mut pic, if way > 0 { x + 1 } else { x - r - 4 }, y - r / 2 - 1, r + 3, 1, kit.WOOD, 5)
+        kit.dot(mut pic, x - way, y - r - 1, t(kit.WOOD, 6))
+        stroke(mut pic, x - way * 5, y - r / 2 - 1, x - way * 3, y - r, kit.WOOD, 2)
+    }
+    if d.signs & PEAKED != 0 {
+        kit.egg(mut pic, x - way, y - r * 5 / 8, r + 1, r / 2 + 1, d.top_hue, 1)
+        kit.egg(mut pic, x - way, y - r * 5 / 8 - 1, r, r / 2, d.top_hue, d.top_shade + 1)
+        kit.fill(mut pic, if way > 0 { x } else { x - r - 4 }, y - r / 2 + 1, r + 5, 2, 'k')
+        kit.dot(mut pic, x + way * 4, y - r / 2 - 3, t(kit.GOLD, 6))
+    }
+    if d.signs & NIGHTCAP != 0 {
+        let cap: [i32; 6] = [x - r, y - r / 2, x + r, y - r / 2, x - way * (r + 6), y - r - 5]
+        kit.shape_of(mut pic, cap, t(d.top_hue, d.top_shade))
+        bar(mut pic, x - r, y - r / 2 - 1, r * 2, 3, kit.SAND, 7)
+        kit.ball(mut pic, x - way * (r + 6), y - r - 3, 2, kit.SAND, 6)
+    }
+    if d.signs & HOOD != 0 {
+        kit.egg(mut pic, x - way * 2, y - 1, r + 1, r + 2, d.top_hue, d.top_shade)
+        kit.egg(mut pic, x + way * 3, y + 1, r - 2, r - 1, kit.SKIN, d.skin)
+        kit.fill(mut pic, x + way * 5 - 1, y - 1, 2, 3, 'k')
+        kit.fill(mut pic, x + way * 1, y - 1, 2, 3, 'k')
+        kit.ball(mut pic, x + way * r, y + 3, 1, kit.SKIN, d.skin + 1)
+    }
+}
+
+/// One part of a body, or its dark edge.
+@overflow(wrap)
+@inline(never)
+priv fn part(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, hue: i32, mid: i32, is_edge: bool) {
+    if is_edge { kit.rod(mut pic, x0, y0, x1, y1, r0 + 1, r1 + 1, 'k') } else { kit.limb(mut pic, x0, y0, x1, y1, r0, r1, hue, mid) }
+}
+
+/// Somebody `high` dots high with the feet at (`x`, `y`). The answer says where the hands are.
+@overflow(wrap)
+@cold
+fn figure(mut pic: [u8], x: i32, y: i32, high: i32, d: Dress, pose: kit.Pose, way: i32, mood: i32) -> kit.Bones {
+    let b: kit.Bones = kit.bones(x, y, high, pose, way)
+    let arm: i32 = kit.max(high / 24, 1)
+    let leg: i32 = kit.max(high / 18, 2)
+    let chest: i32 = kit.max(high / 10, 3)
+    let belly: i32 = if d.signs & BELLY != 0 { chest + 1 } else { chest }
+    let shoulder: i32 = b.neck_y + high / 22
+    let shoe: i32 = if d.skirt > 0 { kit.SKIN } else { kit.WOOD }
+    for pass in 0i32..2 {
+        let e: bool = pass == 0
+        // The far arm and both legs.
+        part(mut pic, b.neck_x, shoulder, b.far_elbow_x, b.far_elbow_y, arm, arm, d.top_hue, d.top_shade - 1, e)
+        part(mut pic, b.far_elbow_x, b.far_elbow_y, b.far_hand_x, b.far_hand_y, arm, arm, d.top_hue, d.top_shade - 1, e)
+        for side in 0i32..2 {
+            let knee_x: i32 = if side == 0 { b.far_knee_x } else { b.near_knee_x }
+            let knee_y: i32 = if side == 0 { b.far_knee_y } else { b.near_knee_y }
+            let foot_x: i32 = if side == 0 { b.far_foot_x } else { b.near_foot_x }
+            let foot_y: i32 = if side == 0 { b.far_foot_y } else { b.near_foot_y }
+            if d.skirt == 0 {
+                part(mut pic, b.hip_x, b.hip_y, knee_x, knee_y, leg + 1, leg, d.low_hue, d.low_shade - 1 + side, e)
+                part(mut pic, knee_x, knee_y, foot_x, foot_y - 3, leg, leg - 1, d.low_hue, d.low_shade - 1 + side, e)
+            }
+            part(mut pic, foot_x - way, foot_y - 2, foot_x + way * high / 14, foot_y - 1, 2, 1, shoe, if d.skirt > 0 { d.skin } else { 1 + side }, e)
+        }
+        if d.skirt > 0 {
+            // Somebody who sits has it only as far as the feet.
+            let hem: i32 = kit.min(b.hip_y + high * d.skirt / 100, kit.max(b.near_foot_y, b.far_foot_y) - 4)
+            let back: i32 = kit.min(b.far_foot_x, b.near_foot_x)
+            let front: i32 = kit.max(b.far_foot_x, b.near_foot_x)
+            let grow: i32 = if e { 1 } else { 0 }
+            let cloth: [i32; 8] = [
+                b.hip_x - belly - grow, b.hip_y - 3, b.hip_x + belly + grow, b.hip_y - 3,
+                kit.max(front, b.hip_x + belly) + 2 + grow, hem + grow, kit.min(back, b.hip_x - belly) - 2 - grow, hem + grow,
+            ]
+            kit.shape_of(mut pic, cloth, if e { 'k' } else { t(d.top_hue, d.top_shade) })
+            if !e {
+                for fold in 1i32..4 {
+                    let to: i32 = cloth[6] + (cloth[4] - cloth[6]) * fold / 4
+                    stroke(mut pic, b.hip_x - belly + belly * fold / 2, b.hip_y, to, hem - 1, d.top_hue, d.top_shade - 1)
+                }
+                bar(mut pic, cloth[6], hem - 2, cloth[4] - cloth[6] + 1, 2, d.low_hue, d.low_shade)
+            }
+        }
+        // The body.
+        part(mut pic, b.neck_x, shoulder + 2, b.hip_x, b.hip_y - 2, chest, belly, d.top_hue, d.top_shade, e)
+        if !e { front_of(mut pic, b, d, way, high, chest, belly, shoulder) }
+    }
+    // The head lies over the body, and the near arm over everything.
+    let r: i32 = high / 7
+    head(mut pic, b.neck_x + kit.sin(pose.lean) * r / 256 * way + pose.nod * high / 1200 * way, b.neck_y - r + 2, r, d, way, mood)
+    if d.signs & SCARF != 0 {
+        kit.egg(mut pic, b.neck_x, b.neck_y + 2, 5, 2, kit.RED, 4)
+        bar(mut pic, b.neck_x + way * 3, b.neck_y + 3, 2, 4, kit.RED, 3)
+    }
+    for pass in 0i32..2 {
+        let e: bool = pass == 0
+        part(mut pic, b.near_elbow_x, b.near_elbow_y, b.near_hand_x, b.near_hand_y, arm, arm, d.top_hue, d.top_shade, e)
+        part(mut pic, b.neck_x, shoulder, b.near_elbow_x, b.near_elbow_y, arm + 1, arm, d.top_hue, d.top_shade, e)
+    }
+    kit.ball(mut pic, b.near_hand_x, b.near_hand_y, arm + 1, kit.SKIN, d.skin)
+    b
+}
+
+/// A waistcoat with a watch chain, the end of a sari, buttons.
+@overflow(wrap)
+@cold
+priv fn front_of(mut pic: [u8], b: kit.Bones, d: Dress, way: i32, high: i32, chest: i32, belly: i32, shoulder: i32) {
+    if d.signs & WAISTCOAT != 0 {
+        kit.limb(mut pic, b.neck_x - way, shoulder + 3, b.hip_x - way, b.hip_y - 1, chest, belly, d.coat_hue, d.coat_shade)
+        // The white of the shirt shows at the front.
+        kit.rod(mut pic, b.neck_x + way * (chest - 1), shoulder, b.hip_x + way * (belly - 1), b.hip_y - 4, 1, 0, t(d.top_hue, d.top_shade + 1))
+        for i in 0i32..3 { kit.dot(mut pic, b.hip_x + way * (belly - 3), b.hip_y - 3 - i * 4, t(kit.GOLD, 6)) }
+        stroke(mut pic, b.hip_x + way * (belly - 3), b.hip_y - 7, b.hip_x - way, b.hip_y - 4, kit.GOLD, 5)
+        return
+    }
+    if d.skirt > 0 {
+        // The end of the cloth over the shoulder.
+        kit.rod(mut pic, b.neck_x - way * 2, shoulder - 1, b.hip_x + way * (belly - 1), b.hip_y - 2, 2, 2, t(d.top_hue, d.top_shade - 2))
+        stroke(mut pic, b.neck_x - way * 2, shoulder - 2, b.hip_x + way * belly, b.hip_y - 3, d.low_hue, d.low_shade)
+        return
+    }
+    for i in 0i32..3 { kit.dot(mut pic, b.neck_x + way * (chest / 2), shoulder + 4 + i * high / 14, t(d.top_hue, d.top_shade + 2)) }
+}

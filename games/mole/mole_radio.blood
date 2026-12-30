@@ -1,182 +1,138 @@
-// The radio that the mole builds. Every garden brings one more part, and after every third one it plays, and everybody
-// comes to dance. Then the mole begins a bigger one, and after the last garden the biggest of all.
+// The radio that he builds. Every garden of the story brings one more part, and with the fortieth the antenna goes up.
+// Afterwards every garden brings a new song, and after every fifth one the village dances around it in a long spiral.
 
 namespace mole
 
-const LAST_RADIO: i32 = 33
+const PART_NAMES: [str; 10] = [
+    "A BOX", "A ROW OF TRIANGLES", "A LOUDSPEAKER", "COILS OF COPPER", "A DIAL OF GLASS", "A KNOB OF COPPER", "A SILVER HAND", "A KNOB OF GOLD"
+    "MORE COILS", "THE LAST WIRES",
+]
 
-fn paint_radio_card(g: Game, mut pic: [u8], time: i32) {
-    let wall: [u8; 3] = WALLS[(if g.phase == DANCE { 0 } else { place_of(g.garden) }).to_u64()]
-    kit.clear(mut pic, wall[0])
-    paint_straw(g, mut pic, wall)
-    let part: i32 = (g.garden - 1) % 3
-    let size: i32 = kit.min((g.garden - 1) / 3, LAST_RADIO)
-    let is_party: bool = g.phase == DANCE || part == 2
-    if g.phase == DANCE {
-        paint_finale(g, mut pic, wall, time)
+@inline(never)
+fn paint_radio_card(g: Game, mut pic: [u8], w: Wall, time: i32) {
+    if g.phase == DANCE || plays(g.garden) {
+        paint_dance(mut pic, g.garden, time, g.clock)
         paint_border(mut pic)
+        let words: str = if g.phase == DANCE {
+            if g.clock < 200 { "A HUNDRED GARDENS" } else { if g.clock < 400 { "AND EVERYBODY HEARS IT" } else { "MORE GARDENS ARE WAITING" } }
+        } else { if g.garden == LAST_PART { "THE ANTENNA GOES UP" } else { "A NEW SONG" } }
+        let half: i32 = words.len().to_i32() * 6 + 8
+        kit.panel(mut pic, 192 - half, 14, half * 2, 22, 'k', CHALK)
+        kit.text_mid(mut pic, 192, 18, words, 'Y')
         return
     }
-    if is_party { paint_spiral(g, mut pic, wall, time, 14, true, false) } else { paint_workshop(g, mut pic, wall, time) }
-    paint_radio(mut pic, 96, 106, size, part, wall, time, g.clock)
-    if is_party { paint_spiral(g, mut pic, wall, time, 14, false, false) }
+    // His workshop below the hill, warm at any hour.
+    let warm: Wall = wall_in(kit.SKIN, g.garden)
+    kit.sky(mut pic, 0, 0, kit.DOTS_WIDE, kit.DOTS_HIGH, warm.hue, warm.above, warm.below)
+    egg_flat(mut pic, 192, 150, 168, 104, warm.dim)
+    egg_flat(mut pic, 192, 152, 160, 98, warm.dark)
+    kit.fill(mut pic, 40, 212, 304, 6, warm.dim)
+    for i in 0i32..44 { kit.fill(mut pic, 192 + kit.cos(i * 6) * 168 / 256, 150 + kit.sin(i * 6) * 104 / 256, 3, 3, CHALK) }
+    // A lamp hangs on a root.
+    let sway: i32 = kit.sin(time) / 64
+    kit.line(mut pic, 192, 48, 192 + sway, 66, warm.faded)
+    kit.shine(mut pic, 192 + sway, 78, 60, 3)
+    kit.disc(mut pic, 192 + sway, 74, 7, 'O')
+    kit.disc(mut pic, 192 + sway, 75, 4, 'z')
+    let parts: i32 = kit.min(g.garden, LAST_PART)
+    // The newest part blinks for a moment.
+    let shown: i32 = if g.clock < 30 || g.clock < 66 && g.clock / 6 & 1 == 0 { parts - 1 } else { parts }
+    radio(mut pic, 196, 212, 130, kit.max(shown, 1), 0, g.garden > LAST_PART, time)
+    let is_pair: bool = g.garden > RAINS_FROM - 1
+    let hop: i32 = if time / 14 & 1 == 0 { 3 } else { 0 }
+    mole_figure(mut pic, 90, 184 - hop, 64, SITTING, 1, 0, false, if g.garden > LAST_PART { LISTENING } else { CALM }, time)
+    if is_pair { mole_figure(mut pic, 306, 186 - 3 + hop, 60, SITTING, -1, 0, true, if g.garden > LAST_PART { LISTENING } else { CALM }, time + 50) }
     paint_border(mut pic)
-    kit.fill(mut pic, 26, 9, 140, 13, wall[1])
-    kit.write_mid(mut pic, 96, 12, if part == 0 { if g.garden == 1 { "A BOX FOR A RADIO" } else { "A BIGGER BOX" } } else { if part == 1 { "COILS AND A DIAL" } else { "AN ANTENNA. IT PLAYS!" } }, 'W')
-    kit.fill(mut pic, 76, 122, 41, 13, wall[1])
-    for i in 0i32..3 {
-        // Three marks for the three parts.
-        let x: i32 = 84 + i * 12
-        kit.ring(mut pic, x, 128, 3, 'W')
-        if i <= part { kit.disc(mut pic, x, 128, 1, 'W') }
+    let words: str = if g.garden > LAST_PART { "ONE MORE SONG" } else { PART_NAMES[kit.min((g.garden - 1) / 4, 9).to_u64()] }
+    kit.text_edged_mid(mut pic, 192, 236, words, 'Y', 'k')
+    if g.garden < LAST_PART {
+        // One small triangle for every part, painted white as soon as it is there.
+        for i in 0i32..40 {
+            let x: i32 = 74 + i * 6
+            for k in 0i32..6 { kit.fill(mut pic, x - k / 2, 256 + k, k / 2 * 2 + 1, 1, if i < shown { if i == shown - 1 { 'Y' } else { CHALK } } else { warm.dim }) }
+        }
+        kit.fill(mut pic, 70, 264, 244, 2, CHALK)
     }
 }
 
-/// Small triangles all around the wall.
+/// White triangles all around the wall.
 fn paint_border(mut pic: [u8]) {
-    for x in 0i32..kit.WIDE {
-        let deep: i32 = 4 - kit.abs(x % 8 - 3)
-        kit.fill(mut pic, x, 0, 1, deep + 1, 'W')
-        kit.fill(mut pic, x, kit.HIGH - 1 - deep, 1, deep + 1, 'W')
-    }
-}
-
-/// The mole shows what it has made.
-fn paint_workshop(g: Game, mut pic: [u8], wall: [u8], time: i32) {
-    let foot: i32 = 106
-    kit.fill(mut pic, 12, foot, 168, 1, 'W')
-    for x in 6i32..90 { kit.fill(mut pic, x * 2, foot - (kit.hash(x) % 4).to_i32(), 1, (kit.hash(x) % 4).to_i32(), 'W') }
-    let hop: i32 = if time / 14 & 1 == 0 { 1 } else { 0 }
-    big_art(mut pic, 14, foot - 23 - hop, if hop == 1 { DANCER_A } else { DANCER_B }, 2, wall[1], false)
-    // What it was made of lies in the earth below.
-    let kinds: i32 = 0
-    for kind in COPPER..IRON + 1 { if had(g, kind) { kinds += 1 } }
-    let x: i32 = 96 - kinds * 8 + 2
-    for kind in COPPER..IRON + 1 {
-        if had(g, kind) {
-            kit.dyed(mut pic, x, foot + 3, METALS[(kind - 1).to_u64()], 1, 'K', 'k')
-            x += 16
-        }
-    }
-    if g.garden < 50 {
-        stand(mut pic, 'f', 46, foot, wall[0])
-        stand(mut pic, 'o', 146, foot, wall[0])
-    }
-    stand(mut pic, 't', 168, foot, wall[0])
-}
-
-/// A radio that stands at a place. `size` goes from 0 to 33, and `part` says how much of it there is.
-fn paint_radio(mut pic: [u8], x: i32, foot: i32, size: i32, part: i32, wall: [u8], time: i32, clock: i32) {
-    let wide: i32 = 52 + size * 2
-    let high: i32 = 32 + size * 2 / 3
-    let left: i32 = x - wide / 2
-    let top: i32 = foot - high - 4
-    // The newest part shows up a moment later, with a blink.
-    let is_new: bool = clock > 24 && (clock > 60 || clock / 6 & 1 == 0)
-    if part >= 1 || is_new || clock < 24 {
-        kit.fill(mut pic, left, top, wide, high, 'W')
-        kit.fill(mut pic, left + 2, top + 2, wide - 4, high - 4, wall[1])
-        // A comb along the foot, and two feet.
-        for i in 0..(wide - 6) / 3 { kit.fill(mut pic, left + 4 + i * 3, top + high - 6, 1, 3, 'W') }
-        hill(mut pic, left + 6, top + high + 3, 4, 'W')
-        hill(mut pic, left + wide - 7, top + high + 3, 4, 'W')
-    }
-    // The speaker: a ring full of dots, and a second one in a big radio.
-    let r: i32 = if size > 11 { kit.min(high / 2 - 6, (wide - 46) / 4) } else { high / 2 - 6 }
-    let mid: i32 = top + high / 2 - 2
-    if part >= 1 || is_new {
-        speaker(mut pic, left + r + 5, mid, r, wall, if part == 2 { time } else { 0 })
-        if size > 11 { speaker(mut pic, left + wide - r - 6, mid, r, wall, if part == 2 { time + 20 } else { 0 }) }
-    }
-    let from: i32 = left + r * 2 + 9
-    let to: i32 = if size > 11 { left + wide - r * 2 - 10 } else { left + wide - 5 }
-    if part > 1 || (part == 1 && is_new) {
-        // The dial is a comb, with a hand of silver, and below it are knobs of copper and gold.
-        kit.frame(mut pic, from, top + 5, kit.max(to - from, 8), 9, 'W')
-        for i in 1..(to - from) / 2 { kit.fill(mut pic, from + i * 2, top + 6, 1, if i % 4 == 0 { 5 } else { 2 }, 'W') }
-        let hand: i32 = from + 2 + (if part == 2 { (kit.sin(time) + 256) * kit.max(to - from - 5, 1) / 512 } else { 1 })
-        kit.fill(mut pic, hand, top + 6, 1, 7, 'c')
-        let row: i32 = top + 18
-        kit.disc(mut pic, from + 3, row + 1, 3, 'O')
-        kit.disc(mut pic, to - 4, row + 1, 3, 'Y')
-        kit.dot(mut pic, from + 3, row - 1, wall[1])
-        kit.dot(mut pic, to - 4, row - 1, wall[1])
-        // From time to time a radio gets a row of buttons more.
-        for i in 0..kit.min(size / 4, 4) { kit.fill(mut pic, from + 9 + i * 4, row + 5, 2, 2, 'W') }
-    }
-    if part == 2 && is_new {
-        let long: i32 = 16 + size / 6
-        kit.line(mut pic, left + wide - 8, top, left + wide - 8 + long / 2, top - long, 'c')
-        kit.line(mut pic, left + wide - 7, top, left + wide - 7 + long / 2, top - long, 'c')
-        kit.disc(mut pic, left + wide - 7 + long / 2, top - long, 2, 'Y')
-        // Notes fly up.
-        for i in 0i32..4 {
-            let up: i32 = (time + i * 22) % 88
-            let sway: i32 = kit.sin(time * 3 + i * 60) * 3 / 256
-            if up < 60 { kit.draw(mut pic, left + 4 + i * (wide - 14) / 4 + sway, top - 6 - up / 3, NOTE_ART) }
+    for i in 0i32..32 {
+        for k in 0i32..7 {
+            kit.fill(mut pic, i * 12 + k, k, 13 - k * 2, 1, CHALK)
+            kit.fill(mut pic, i * 12 + k, kit.DOTS_HIGH - 1 - k, 13 - k * 2, 1, CHALK)
         }
     }
 }
 
-fn speaker(mut pic: [u8], x: i32, y: i32, r: i32, wall: [u8], beat: i32) {
-    let by: i32 = if beat > 0 && beat / 9 % 4 == 0 { 1 } else { 0 }
-    kit.disc(mut pic, x, y, r, 'W')
-    kit.disc(mut pic, x, y, r - 2 + by, wall[0])
-    for i in 0i32..16 {
-        kit.fill(mut pic, x + kit.cos(i * 16) * (r - 4 + by) / 256, y + kit.sin(i * 16) * (r - 4 + by) / 256, 1, 1, 'W')
+/// In the evening the whole village dances in a spiral around the radio, hand in hand.
+@inline(never)
+fn paint_dance(mut pic: [u8], garden: i32, time: i32, clock: i32) {
+    kit.sky(mut pic, 0, 0, kit.DOTS_WIDE, kit.DOTS_HIGH, kit.SKIN, 26, 56)
+    for i in 0i32..160 { kit.fill(mut pic, (kit.hash(i) % 384).to_i32(), (kit.hash(i + 200) % 288).to_i32(), 4, 1, kit.tone(kit.SKIN, 1 + i % 3)) }
+    // Rays behind the radio.
+    for i in 0i32..32 {
+        let a: i32 = i * 8 + 4
+        let long: i32 = 100 + (if (time / 16 + i) & 1 == 0 { 10 } else { 0 })
+        kit.rod(mut pic, 192 + kit.cos(a) * 84 / 256, 150 + kit.sin(a) * 66 / 256, 192 + kit.cos(a) * long / 256, 150 + kit.sin(a) * long * 3 / 1024, 2, 0, kit.tone(kit.GOLD, 4))
     }
-    kit.disc(mut pic, x, y, r / 3 + by, 'W')
-}
-
-/// Dancers in a long spiral around the radio. First those behind it, and later those in front of it.
-priv fn paint_spiral(g: Game, mut pic: [u8], wall: [u8], time: i32, count: i32, is_behind: bool, is_finale: bool) {
-    let turn: i32 = if g.head.calm == 1 { time / 4 } else { time / 2 }
-    for i in 0..count {
-        let a: i32 = i * 17 - turn
-        // The end of the row is further out.
-        let r: i32 = 60 + i * 34 / count
-        let x: i32 = 96 + kit.cos(a) * r / 256
-        let y: i32 = 80 + kit.sin(a) * r * 5 / 2048 * 4 / 3
-        if (kit.sin(a) < 0) == is_behind { dancer(mut pic, x, y, i, wall, time, is_finale) }
-    }
-}
-
-fn dancer(mut pic: [u8], x: i32, y: i32, i: i32, wall: [u8], time: i32, is_finale: bool) {
-    let is_up: bool = (time / 12 + i) & 1 == 0
-    let hop: i32 = if is_up { 2 } else { 0 }
-    if is_finale && i % 5 == 2 {
-        if i % 10 == 2 { kit.draw(mut pic, x - 6, y + 4 - hop, if is_up { WORM_A } else { WORM_B }) } else {
-            edge(mut pic, x - 6, y - hop, CRICKET_A, 1, wall[0])
-            kit.dyed(mut pic, x - 6, y - hop, if is_up { CRICKET_A } else { CRICKET_B }, 1, 'K', wall[1])
+    // The places of the dancers: the same distance apart along the whole spiral, however it bends.
+    let xs: [i32; 30] = [0; 30]
+    let ys: [i32; 30] = [0; 30]
+    let turns: [i32; 30] = [0; 30]
+    let many: i32 = 0
+    let next: i32 = 16 * 8 + time * 3 % (34 * 16)
+    let along: i32 = 0
+    let lx: i32 = 0
+    let ly: i32 = 0
+    for k in 0i32..310 {
+        let a: i32 = 64 + k
+        let rx: i32 = 150 + k * 34 / 310
+        let ry: i32 = 58 + k * 42 / 310
+        let x: i32 = 192 * 16 + kit.cos(a) * rx / 16
+        let y: i32 = 170 * 16 + kit.sin(a) * ry / 16
+        if k > 0 { along += kit.root((x - lx) * (x - lx) + (y - ly) * (y - ly)) }
+        lx = x
+        ly = y
+        if along >= next && many < 30 {
+            xs[many.to_u64()] = x / 16
+            ys[many.to_u64()] = y / 16
+            turns[many.to_u64()] = a & 255
+            many += 1
+            next += 34 * 16
         }
-        return
     }
-    let art: str = if is_up { DANCER_A } else { DANCER_B }
-    let way: i32 = if i & 1 == 0 { 1 } else { -1 }
-    edge(mut pic, x - 5, y - 4 - hop, art, way, wall[0])
-    kit.dyed(mut pic, x - 5, y - 4 - hop, art, way, 'K', wall[1])
-    if is_finale && i % 7 == 4 {
-        // The one with the stripes dances too.
-        for row in 0i32..12 {
-            for col in 0i32..11 {
-                if row % 3 == 1 && kit.look(pic, x - 5 + col, y - 4 - hop + row) == 'W' { kit.dot(mut pic, x - 5 + col, y - 4 - hop + row, wall[1]) }
+    for pass in 0i32..2 {
+        // Those behind first, from the top down, then those in front.
+        for row in 0i32..300 {
+            for n in 0..many {
+                let i: u64 = n.to_u64()
+                if ys[i] != row || (turns[i] >= 128) != (pass == 0) { continue }
+                let x: i32 = xs[i]
+                let y: i32 = ys[i]
+                let way: i32 = if pass == 0 { 1 } else { -1 }
+                let c: u8 = if pass == 0 { CHALK } else { 'W' }
+                let hop: i32 = kit.max(kit.sin(time * 9 + n * 40), 0) / 60
+                let does: i32 = if n == many - 1 { PIPE } else { if n % 9 == 4 { DRUMS } else { DANCING } }
+                // Hand in hand.
+                if n + 1 < many {
+                    let j: u64 = (n + 1).to_u64()
+                    if kit.abs(xs[j] - x) < 44 && kit.abs(ys[j] - y) < 30 { kit.line(mut pic, x, y - 17 - hop, xs[j], ys[j] - 17, c) }
+                }
+                person(mut pic, x, y + 12 - hop, 30 + y / 28, way, time * 8 + n * 50, does, n % 3 == 1, c)
+            }
+        }
+        if pass == 0 {
+            kit.shadow(mut pic, 192, 200, 100, 10)
+            let is_up: bool = garden > LAST_PART || clock > 60
+            radio(mut pic, 192, 200, 104, if is_up { LAST_PART } else { LAST_PART - 1 }, 0, is_up, time)
+            let nod: i32 = if time / 15 & 1 == 0 { 2 } else { 0 }
+            mole_figure(mut pic, 116, 176 + nod, 52, SITTING, 1, 0, false, LISTENING, time)
+            mole_figure(mut pic, 270, 178 - nod, 48, SITTING, -1, 0, true, LISTENING, time)
+            for i in 0i32..5 {
+                let up: i32 = (time + i * 20) % 100
+                note_sign(mut pic, 150 + i * 22 + kit.sin(time * 3 + i * 60) / 40, 124 - up / 2, 18, if i & 1 == 0 { 'Y' } else { 'W' })
             }
         }
     }
-}
-
-/// After the last garden: the biggest radio of all, and nobody has stayed at home.
-fn paint_finale(g: Game, mut pic: [u8], wall: [u8], time: i32) {
-    let long: i32 = if g.head.calm == 1 { 60 } else { 56 + kit.abs(kit.sin(time * 4)) / 32 }
-    for i in 0i32..32 {
-        let a: i32 = i * 8 + 4
-        let from: i32 = if i & 1 == 0 { 50 } else { 54 }
-        kit.line(mut pic, 96 + kit.cos(a) * from / 256, 76 + kit.sin(a) * from * 3 / 1024, 96 + kit.cos(a) * long / 256, 76 + kit.sin(a) * long * 3 / 1024, wall[2])
-    }
-    paint_spiral(g, mut pic, wall, time, 24, true, true)
-    paint_radio(mut pic, 96, 108, LAST_RADIO, 2, wall, time, 100)
-    paint_spiral(g, mut pic, wall, time, 24, false, true)
-    let words: str = if g.clock < 170 { "THE RADIO IS FINISHED" } else { if g.clock < 350 { "AND EVERYBODY HEARS IT" } else { "MORE GARDENS ARE WAITING" } }
-    kit.fill(mut pic, 18, 8, 156, 13, wall[1])
-    kit.write_mid(mut pic, 96, 11, words, 'W')
 }
