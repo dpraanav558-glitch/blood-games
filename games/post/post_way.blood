@@ -1,0 +1,400 @@
+// What happens on the way: hops and where they end, the water, cars, people who need a hand, stamps, and the doors.
+
+namespace post
+
+fn stand(mut g: Game) {
+    g.since += 1
+    let now: i32 = g.now()
+    let r: Row = g.row(g.feet.n)
+    if g.feet.on >= 0 {
+        // Nobody rides out of the picture: he walks back on the plank as far as it goes.
+        let x: i32 = g.x()
+        let edge: i32 = (r.half - 1) * ONE
+        if x < 5 * ONE { g.feet.dx += 5 * ONE - x }
+        if x > 187 * ONE { g.feet.dx -= x - 187 * ONE }
+        if kit.abs(g.feet.dx) > edge || (r.thing == CARTON && g.since > SOFT) {
+            fall(mut g)
+            return
+        }
+    } else {
+        if g.is_flooded(g.feet.n) {
+            // The water has caught him.
+            into_water(mut g)
+            g.head.say(kit.BAD, 50)
+            return
+        }
+    }
+    if g.safe == 0 {
+        if r.is_hit(g.x(), now, 0) {
+            knock(mut g)
+            return
+        }
+        if g.wet_t == 0 && is_splashed(g.rows, g.feet, g.x(), now, 0) { splash(mut g) }
+    }
+    begin(mut g)
+}
+
+/// Begins what the player has asked for.
+priv fn begin(mut g: Game) {
+    if g.want_left == 0 { return }
+    g.want_left = 0
+    let act: i32 = g.want
+    let is_loaded: bool = g.load != 0
+    // With something in his arms he does not leap.
+    if act == LEAP_UP && (is_loaded || g.mode == WADING) { act = GO_UP }
+    g.face = if act == LEAP_UP { GO_UP } else { act }
+    let to: Feet = aim(g.rows, g.feet, act, g.now())
+    if to.x < 0 {
+        // Somebody or something stands there.
+        ask(mut g, act)
+        g.head.say(kit.TICK, 50)
+        return
+    }
+    g.from_n = g.feet.n
+    g.from_x = g.x()
+    g.to_n = to.n
+    g.to_x = to.x
+    g.act = act
+    g.long = if g.mode == WADING { HOP_LOADED + 3 } else { time_of(act, is_loaded) }
+    g.mode = HOPPING
+    g.t = 0
+    g.since = 0
+    g.head.say(if act == LEAP_UP { kit.SWISH } else { kit.KNOCK }, if act == LEAP_UP { 64 } else { 62 + (g.feet.n & 3) * 2 })
+}
+
+fn hop(mut g: Game) {
+    if g.t < g.long { return }
+    let was_wading: bool = g.from_n == g.feet.n && g.feet.on == -2
+    g.feet = Feet { n: g.to_n, x: g.to_x, on: -1, dx: 0 }
+    let r: Row = g.row(g.to_n)
+    if r.kind == HOUSE {
+        knock_at_door(mut g, r)
+        return
+    }
+    if r.kind == WALL {
+        look_into_hole(mut g, r)
+        return
+    }
+    g.mode = STANDING
+    g.t = 0
+    if g.is_flooded(g.to_n) {
+        into_water(mut g)
+        return
+    }
+    let l: Landing = land(g.rows, g.to_n, g.to_x, g.now(), 0)
+    g.feet = l.feet
+    match l.how {
+        1 => {
+            if was_wading { into_water(mut g) } else { fall(mut g) }
+            return
+        }
+        2 => {
+            // An open manhole: down to the chest, and the water spits him out again.
+            hurt(mut g, g.plan.fall)
+            back(mut g)
+            return
+        }
+        3 => {
+            if g.safe == 0 {
+                knock(mut g)
+                return
+            }
+        }
+        _ => {}
+    }
+    if g.bag == 2 { g.bag = 0 }
+    arrive(mut g, r)
+}
+
+/// He stands in a new row.
+priv fn arrive(mut g: Game, r: Row) {
+    let n: i32 = g.feet.n
+    if n > g.best {
+        g.head.score += ((n - g.best) * 10).to_u32()
+        g.best = n
+    }
+    let x: i32 = g.x()
+    if r.kind == ROAD || r.kind == RAILS || r.kind == RIVER {
+        g.head.say(kit.TICK, 40)
+        if r.kind != RIVER { g.sparks.burst(mut g.head, x / ONE, high_of_row(g, n) + 2, 4, 150, kit.tone(kit.NIGHT, 7)) }
+    }
+    if r.item != 0 {
+        let is_there: bool = if r.kind == RIVER { r.item_at == g.feet.on } else { r.item_at == column_of(x) }
+        if is_there { pick(mut g, r) }
+    }
+    // Who has promised something and went too far finds somebody else who needs it, for less.
+    if g.load != 0 && g.best > g.load_n + 2 { find_goal(mut g, g.best + 1) }
+    look_around(mut g)
+}
+
+priv fn pick(mut g: Game, r: Row) {
+    let n: i32 = g.feet.n
+    g.rows[kit.around(n, KEPT).to_u64()].item = 0
+    if r.item == BAG {
+        g.bag = 1
+        g.head.say(kit.GOOD, 72)
+        win(mut g, 50, g.x(), n)
+    } else {
+        g.chain = kit.min(g.chain + 1, 9)
+        g.head.say(kit.PICK, 70 + g.chain * 2)
+        win(mut g, 10 + g.chain * 10, g.x(), n)
+    }
+    g.sparks.burst(mut g.head, g.x() / ONE, high_of_row(g, n) - 8, 9, 260, 'y')
+}
+
+// ---------------------------------------------------------------------------------------------------------------- What goes wrong
+
+fn hurt(mut g: Game, much: i32) {
+    if g.bag == 1 {
+        // The bag keeps the water out, once.
+        g.bag = 2
+        g.head.say(kit.GOOD, 60)
+    } else {
+        if g.bag == 0 { soak(mut g, much) }
+    }
+    g.head.say(kit.BAD, 50)
+    g.wet_t = 60
+    g.chain = 0
+    let x: i32 = g.x() / ONE
+    let y: i32 = high_of_row(g, g.feet.n)
+    g.sparks.burst(mut g.head, x, y - 4, 16, 420, kit.tone(kit.NIGHT, 7))
+    g.sparks.burst(mut g.head, x, y - 2, 8, 260, 'W')
+}
+
+/// Beside everything that floats.
+fn fall(mut g: Game) {
+    let x: i32 = g.x()
+    g.feet = Feet { n: g.feet.n, x, on: -1, dx: 0 }
+    hurt(mut g, g.plan.fall)
+    into_water(mut g)
+    g.safe = 30
+}
+
+priv fn into_water(mut g: Game) {
+    g.feet = Feet { n: g.feet.n, x: kit.clamp(g.x(), 8 * ONE, 184 * ONE), on: -1, dx: 0 }
+    g.mode = WADING
+    g.t = 0
+    g.since = 0
+}
+
+fn wade(mut g: Game) {
+    let r: Row = g.row(g.feet.n)
+    if r.kind == RIVER { g.feet.x = kit.clamp(g.feet.x + r.v * 5 / 8, 8 * ONE, 184 * ONE) }
+    if g.t < 12 { return }
+    if g.want_left > 0 {
+        begin(mut g)
+        // So that one does not pay for the same water twice.
+        if g.mode == HOPPING { g.feet.on = -2 }
+    }
+}
+
+/// A car: he flies back to the last dry place.
+priv fn knock(mut g: Game) {
+    hurt(mut g, g.plan.fall * 5 / 4)
+    g.head.say(kit.THUD, 45)
+    back(mut g)
+}
+
+priv fn back(mut g: Game) {
+    let n: i32 = g.feet.n
+    let x: i32 = g.x()
+    let to: i32 = n - 1
+    while to > n - 7 && !(g.row(to).kind == GROUND || g.row(to).kind == INSIDE) { to -= 1 }
+    if g.is_flooded(to) {
+        // Behind him everything is under water. Then he flies ahead.
+        to = n + 1
+        while to < n + 7 && g.row(to).kind != GROUND { to += 1 }
+    }
+    let r: Row = g.row(to)
+    let c: i32 = column_of(x)
+    // Beside whatever stands there.
+    for i in 0i32..12 {
+        let one: i32 = c + (if i & 1 == 0 { i / 2 } else { -(i + 1) / 2 })
+        if !r.is_blocked(one) {
+            c = one
+            break
+        }
+    }
+    g.from_n = n
+    g.from_x = x
+    g.to_n = to
+    g.to_x = middle_of(c)
+    g.long = TUMBLE
+    g.mode = TUMBLING
+    g.t = 0
+    g.since = 0
+}
+
+fn tumble(mut g: Game) {
+    if g.t < g.long { return }
+    g.feet = Feet { n: g.to_n, x: g.to_x, on: -1, dx: 0 }
+    g.mode = STANDING
+    g.t = 0
+    g.since = 0
+    g.safe = 80
+    g.want_left = 0
+    if g.bag == 2 { g.bag = 0 }
+    if g.to_n > g.best { g.best = g.to_n }
+    if g.is_flooded(g.to_n) { into_water(mut g) }
+}
+
+/// The wave of a bus.
+priv fn splash(mut g: Game) {
+    hurt(mut g, g.plan.fall / 3)
+    if g.bag == 2 { g.bag = 0 }
+}
+
+// ---------------------------------------------------------------------------------------------------------- People on the way
+
+/// He turns to whoever stands in the square that he wanted to go to.
+priv fn ask(mut g: Game, act: i32) {
+    let n: i32 = g.feet.n + (if act == GO_UP || act == LEAP_UP { 1 } else { if act == GO_DOWN { -1 } else { 0 } })
+    let c: i32 = column_of(g.x()) + (if act == GO_LEFT { -1 } else { if act == GO_RIGHT { 1 } else { 0 } })
+    meet(mut g, n, c)
+}
+
+/// Somebody beside him, or in front of him.
+priv fn look_around(mut g: Game) {
+    let c: i32 = column_of(g.x())
+    if g.feet.on >= 0 { return }
+    meet(mut g, g.feet.n, c - 1)
+    meet(mut g, g.feet.n, c + 1)
+}
+
+/// What somebody at this place wants, or gets.
+priv fn meet(mut g: Game, n: i32, c: i32) {
+    let r: Row = g.row(n)
+    if r.who == 0 || r.who != c + 1 || r.kind != GROUND { return }
+    let at: u64 = kit.around(n, KEPT).to_u64()
+    if g.load != 0 && n == g.load_n {
+        // Here it belongs. They dry the letter over the stove.
+        win(mut g, g.load_pay, middle_of(c), n)
+        g.ink = kit.min(g.ink + 900, FULL)
+        g.head.say(kit.GOOD, 67)
+        g.head.say(kit.PICK, 79)
+        g.sparks.burst(mut g.head, middle_of(c) / ONE, high_of_row(g, n) - 14, 14, 300, 'Y')
+        g.load = 0
+        g.rows[at].asks = 0
+        say(mut g, THANKS, n, middle_of(c))
+        return
+    }
+    if g.load == 0 && r.asks > 0 {
+        g.load = r.asks
+        g.rows[at].asks = 0
+        g.load_pay = 300
+        find_goal(mut g, n + 6)
+        g.head.say(kit.PICK, 74)
+        g.sparks.burst(mut g.head, middle_of(c) / ONE, high_of_row(g, n) - 14, 8, 240, 'y')
+    }
+}
+
+/// Who gets what he carries: the next one from row `n` on who stands on a pavement.
+priv fn find_goal(mut g: Game, n: i32) {
+    if g.load_n > 0 && g.load_pay > 100 && g.load_n < g.best { g.load_pay -= 50 }
+    while g.maker.next < n + 18 && g.maker.next < g.feet.n + 34 { g.maker.make(mut g.rows, mut g.head) }
+    for k in n..g.maker.next {
+        if g.row(k).who != 0 {
+            g.load_n = k
+            // Somebody who is waiting for this does not ask for something else.
+            g.rows[kit.around(k, KEPT).to_u64()].asks = 0
+            return
+        }
+    }
+    g.load_n = n
+}
+
+fn say(mut g: Game, words: i32, n: i32, x: i32) {
+    g.says = words
+    g.says_t = 80
+    g.says_n = n
+    g.says_x = x
+}
+
+// ------------------------------------------------------------------------------------------------------------------------ Doors
+
+/// He stands in one of three doors.
+priv fn knock_at_door(mut g: Game, r: Row) {
+    let c: i32 = column_of(g.feet.x)
+    if c == right_column(r) {
+        g.mode = PASSING
+        g.t = 0
+        let stage: i32 = g.head.level.to_i32()
+        g.head.mark += 1
+        g.long = 3
+        g.head.score += (200 + stage * 20 + g.ink / 50).to_u32()
+        g.points.show(g.feet.x / ONE, high_of_row(g, g.feet.n) + 6, 200 + stage * 20 + g.ink / 50, 'z')
+        g.head.say(kit.GOOD, 64)
+        g.head.say(kit.NOTE, 76)
+        say(mut g, MOVED, g.feet.n, g.feet.x)
+        return
+    }
+    // Nobody of that name lives here.
+    g.asked = g.asked | (1i32 << c)
+    say(mut g, NOT_HERE, g.feet.n, g.feet.x)
+    g.head.say(kit.TICK, 45)
+    g.feet = Feet { n: g.from_n, x: g.from_x, on: -1, dx: 0 }
+    g.mode = STANDING
+    g.t = 0
+    g.want_left = 0
+}
+
+/// He looks at the name of a pigeonhole.
+priv fn look_into_hole(mut g: Game, r: Row) {
+    let c: i32 = column_of(g.feet.x)
+    if c == right_column(r) {
+        // He stays on the last step.
+        g.feet = Feet { n: g.from_n, x: g.feet.x, on: -1, dx: 0 }
+        g.mode = FOUND
+        g.t = 0
+        g.boy.mode = AWAY
+        g.boy.fades = 0
+        g.boy.age = g.now()
+        g.head.mark += 1
+        g.ink = FULL
+        win(mut g, 1500, g.feet.x, g.feet.n)
+        g.head.say(kit.FANFARE, 72)
+        return
+    }
+    g.head.say(kit.TICK, 45)
+    g.asked = g.asked | (1i32 << c)
+    g.feet = Feet { n: g.from_n, x: g.from_x, on: -1, dx: 0 }
+    g.mode = STANDING
+    g.t = 0
+    g.want_left = 0
+}
+
+/// Through the house, while somebody writes down the next address.
+fn pass(mut g: Game) {
+    if g.t == PASS_LONG / 2 {
+        g.ink = kit.min(g.ink + g.plan.dries, FULL)
+        let stage: i32 = kit.min(g.head.level.to_i32() + 1, 9999)
+        g.head.level = stage.to_u32()
+        g.plan = plan(stage)
+        g.place_t = 1
+    }
+    if g.t < PASS_LONG { return }
+    let n: i32 = g.feet.n + g.long
+    g.feet = Feet { n, x: g.feet.x, on: -1, dx: 0 }
+    let c: i32 = column_of(g.feet.x)
+    // The pavement behind the house is free where he comes out.
+    let at: u64 = kit.around(n, KEPT).to_u64()
+    g.rows[at].taken = g.rows[at].taken & ~(7i32 << kit.max(c - 1, 0))
+    if g.rows[at].who > c - 1 && g.rows[at].who < c + 3 { g.rows[at].who = 0 }
+    g.mode = STANDING
+    g.t = 0
+    g.since = 0
+    g.safe = 60
+    g.asked = 0
+    g.best = n
+    g.flood = kit.max(g.flood, (n - 5) * 256)
+}
+
+fn found(mut g: Game) {
+    let is_skipped: bool = g.t > 110 && (g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.UP) || g.head.is_pressed(kit.TOUCH))
+    if g.t == 70 { g.head.say(kit.NOTE, 79) }
+    if g.t == 90 { g.head.say(kit.NOTE, 84) }
+    if g.t < FOUND_LONG && !is_skipped { return }
+    g.mode = PASSING
+    g.long = 4
+    g.t = 0
+}
