@@ -1,0 +1,321 @@
+// The picture: a sheet of an old album. At the left, under a cusped arch, the two who sing; at the right the palace that
+// their voices fly through; around both a painted border, and in it the breath that is left.
+
+namespace scale
+
+/// The box of the palace in the picture, in dots.
+const LEFT: i32 = 122
+const RIGHT: i32 = 376
+const UPPER: i32 = 28
+const LOWER: i32 = 272
+
+/// Full boxes and columns, from here on under short names.
+@inline(never) fn box(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) { kit.fill(mut pic, x, y, w, h, c) }
+
+@overflow(wrap)
+@inline(never) fn down(mut pic: [u8], x: i32, y: i32, high: i32, c: u8) {
+    if x < 0 || x >= kit.DOTS_WIDE { return }
+    let from: i32 = kit.max(y, 0)
+    let at: i32 = from * kit.DOTS_WIDE + x
+    for _ in from..kit.min(y + high, kit.DOTS_HIGH) {
+        pic[at.to_u64()] = c
+        at += kit.DOTS_WIDE
+    }
+}
+
+fn noise(n: i32) -> i32 { (kit.hash(n) & 4095).to_i32() }
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) { paint(g, mut pic) }
+
+fn paint(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    let shift: i32 = g.way >> 7
+    pages(g, mut pic, shift, time)
+    for i in 0..g.many.to_u64() {
+        let one: Wall = g.walls[i]
+        let x: i32 = one.x * 2 - shift
+        if x < RIGHT + 8 && x + one.w * 2 > LEFT - 12 {
+            match one.kind {
+                FRAME => { page_frame(mut pic, x, FRAME_WIDE * 2, one.song) }
+                LOTUS => { lotus(mut pic, x + 12, WATER * 2 + 6, 13, g.rests == 1 && g.pair == 0, time) }
+                HIGHEST => { high_tower(mut pic, x, one, time) }
+                _ => { palace_wall(mut pic, x, one, g, time) }
+            }
+        }
+    }
+    if raga(g.page) == MEGH && g.head.calm == 0 { showers(mut pic, time) }
+    guide(g, mut pic, shift, time)
+    room(g, mut pic, time)
+    border(mut pic)
+    singers(g, mut pic, time)
+    g.sparks.paint_fine(mut pic)
+    // Only the points of clean notes, or there is too much to read.
+    g.points.paint_fine(mut pic)
+    breath_bar(g, mut pic, time)
+    hints(g, mut pic, time)
+    if g.shaking > 0 { kit.shake(mut pic, kit.sin(g.shaking * 40) * g.shaking / 900, 0) }
+}
+
+/// The paintings: the one at the left edge, and the next one behind its frame. When Meenal has the note, the morning comes
+/// in from the window.
+fn pages(g: Game, mut pic: [u8], shift: i32, time: i32) {
+    let to: i32 = RIGHT
+    let next: i32 = g.page
+    for i in 0..g.many.to_u64() {
+        if g.walls[i].kind == FRAME && g.walls[i].x * 2 - shift + 18 < to {
+            to = kit.max(g.walls[i].x * 2 - shift + 18, LEFT)
+            next = g.walls[i].song
+        }
+    }
+    let from: i32 = LEFT
+    if g.turn == SUNRISE {
+        let edge: i32 = kit.max(RIGHT - g.now * 5 / 2, LEFT)
+        page(mut pic, LALIT, from, edge, g.page_x * 2 - shift, time)
+        page(mut pic, BHAIRAV, edge, RIGHT, LEFT, time)
+        return
+    }
+    page(mut pic, g.page, from, to, g.page_x * 2 - shift, time)
+    if to < RIGHT { page(mut pic, next, to, RIGHT, to, time) }
+}
+
+/// When the breath gets short, Meenal's string shows the way: a thin silver thread to the next window.
+@overflow(wrap)
+fn guide(g: Game, mut pic: [u8], shift: i32, time: i32) {
+    if g.thread < 4 || g.pair == 1 || g.turn > CLIMBING { return }
+    for i in 0..g.many.to_u64() {
+        let one: Wall = g.walls[i]
+        let x: i32 = one.x * 2 - shift
+        if is_window(one) && x > VOICE_X * 2 {
+            let y: i32 = middle_of(one, 0, g.clock) * 2
+            let from: i32 = VOICE_X * 2 + 10
+            let far: i32 = kit.max(x + 10 - from, 1)
+            for at in 0..far * g.thread / 30 {
+                if (at - time / 2) & 7 < 5 {
+                    let part: i32 = at * 256 / far
+                    let ease: i32 = 128 - kit.cos(part / 2) / 2
+                    let to_y: i32 = (g.y >> 7) + (y - (g.y >> 7)) * ease / 256
+                    box(mut pic, from + at, to_y, 1, 2, kit.tone(kit.BLUE, 7))
+                }
+            }
+            return
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------- The two voices
+
+/// Where a ribbon is thick and light, and where it turns its back.
+@overflow(wrap)
+@inline(never) fn strand(mut pic: [u8], x: i32, y: i32, wide: i32, twist: i32, is_gold: bool) {
+    let turn: i32 = kit.sin(twist)
+    let half: i32 = 1 + (kit.abs(turn) * wide >> 8)
+    let hue: i32 = if is_gold { kit.GOLD } else { kit.BLUE }
+    let c: i32 = if is_gold { if turn > 0 { 5 } else { 3 } } else { if turn > 0 { 7 } else { 5 } }
+    down(mut pic, x, y - half - 1, half * 2 + 3, if is_gold { kit.tone(kit.RED, 1) } else { kit.tone(kit.BLUE, 1) })
+    down(mut pic, x, y - half, half * 2 + 1, kit.tone(hue, c))
+    if half > 1 { down(mut pic, x, y - half, kit.max(half * 2 / 3, 1), kit.tone(hue, c + 1)) }
+    if is_gold && turn > 180 { down(mut pic, x, y - half + 1, 1, kit.tone(kit.GOLD, 7)) }
+}
+
+/// The head of a voice: a bud that points the way.
+@overflow(wrap)
+@inline(never) fn bud(mut pic: [u8], x: i32, y: i32, tilt: i32, size: i32, is_gold: bool) {
+    let hue: i32 = if is_gold { kit.GOLD } else { kit.BLUE }
+    let light: i32 = if is_gold { 5 } else { 6 }
+    let edge: u8 = if is_gold { kit.tone(kit.RED, 1) } else { kit.tone(kit.BLUE, 1) }
+    let tip_x: i32 = x + size * 2
+    let tip_y: i32 = y + tilt
+    kit.rod(mut pic, x, y, tip_x, tip_y, size + 2, 1, edge)
+    kit.rod(mut pic, x, y, tip_x - 2, tip_y, size, 0, kit.tone(hue, light))
+    kit.rod(mut pic, x - 1, y - size / 3, tip_x - 6, tip_y - 1, size / 2, 0, kit.tone(hue, light + 2))
+    kit.rod(mut pic, x - size, y, x + size / 2, y, size / 3, 0, kit.tone(hue, 7))
+}
+
+/// One voice from the mouth to its head. The silver one is on the other side of the middle.
+@overflow(wrap)
+fn ribbon(g: Game, mut pic: [u8], from_x: i32, from_y: i32, wide: i32, is_gold: bool, time: i32) {
+    let flips: bool = !is_gold
+    let head: i32 = VOICE_X * 2
+    let shift: i32 = g.way >> 7
+    let meets: i32 = LEFT + 14
+    let falls: i32 = if g.turn == BREAKS && g.now > 46 { g.now - 46 } else { if g.ending > 8 { g.ending - 8 } else { 0 } }
+    for x in from_x..head {
+        let back: i32 = kit.min(head - x, 94)
+        let k: i32 = kit.min(back / 2, TRAIL - 2)
+        let near: i32 = g.trail[k.to_u64()]
+        let then: i32 = g.trail[(k + 1).to_u64()]
+        let y: i32 = if back & 1 == 0 { near } else { (near + then) / 2 }
+        if flips { y = BOTH * 2 - y }
+        // It leaves the mouth level, and then finds its way.
+        if x < meets {
+            let part: i32 = (x - from_x) * 128 / (meets - from_x)
+            y = from_y + (y - from_y) * (256 - kit.cos(part)) / 512
+        }
+        let twist: i32 = (x + shift) * 5 - time * 3
+        y += kit.sin((x + shift) * 4 - time * 4) * kit.min(back, 60) / 5000
+        if falls > 0 {
+            // It comes apart: every piece drops by itself.
+            let piece: i32 = noise(x / 7)
+            if piece % 90 < falls * 2 { continue }
+            y += falls * falls * (4 + (piece & 7)) / 200
+            if y > LOWER - 8 { continue }
+        }
+        strand(mut pic, x, y, wide, twist, is_gold)
+    }
+    if falls > 0 { return }
+    // Small leaves along the way, as a painter would add them.
+    let leaf: i32 = head - 24 - (shift & 31)
+    while leaf > LEFT + 8 {
+        let k: u64 = ((head - leaf) / 2).to_u64()
+        let y: i32 = if flips { BOTH * 2 - g.trail[k] } else { g.trail[k] }
+        let s: i32 = if ((leaf + shift) >> 5) & 1 == 0 { 1 } else { -1 }
+        let c: u8 = if is_gold { kit.tone(kit.GOLD, 5) } else { kit.tone(kit.BLUE, 6) }
+        kit.rod(mut pic, leaf, y + s * 3, leaf - 6, y + s * 9, 2, 1, if is_gold { kit.tone(kit.RED, 1) } else { kit.tone(kit.BLUE, 1) })
+        kit.rod(mut pic, leaf, y + s * 3, leaf - 5, y + s * 8, 1, 0, c)
+        leaf -= 32
+    }
+    let tilt: i32 = g.vy / 60
+    let y: i32 = g.y >> 7
+    if flips {
+        bud(mut pic, head, BOTH * 2 - y, -tilt, 4, is_gold)
+    } else {
+        if g.safe == 0 || (g.safe / 4) & 1 == 0 { bud(mut pic, head, y, tilt, if is_gold { 5 } else { 4 }, is_gold) }
+    }
+}
+
+/// The golden voice, as long as it is there.
+fn golden(g: Game, mut pic: [u8], x: i32, y: i32, time: i32) {
+    if g.turn >= SILENT && g.turn < TURNED { return }
+    if g.wait == 0 || g.wait < WAITS - 30 { ribbon(g, mut pic, x, y, 4, true, time) }
+}
+
+/// Meenal alone, from behind: thin, and straight to the window.
+@overflow(wrap)
+fn silver(g: Game, mut pic: [u8], x: i32, y: i32, time: i32) {
+    if g.turn < SILENT { return }
+    if g.turn == SILENT {
+        // The note is there. It only has to be sung.
+        if g.now > 20 {
+            kit.shine(mut pic, x + 4, y, 10 + kit.abs(kit.sin(g.now * 3)) / 24, 2)
+            bud(mut pic, x + 4, y, 0, 3, false)
+        }
+        return
+    }
+    let goal_x: i32 = (to_highest(g) + VOICE_X) * 2 + 34
+    let goal_y: i32 = 46
+    let far: i32 = goal_x - x
+    let end: i32 = x + far * (if g.turn == SHE_SINGS { g.rise } else { 256 }) / 256
+    let last: i32 = y
+    for at in x..end {
+        let u: i32 = (at - x) * 256 / far
+        last = y + (goal_y - y) * (256 - kit.cos(u / 2)) / 512 + kit.sin(u * 3 - time * 3) * (256 - u) * 10 / 65536
+        strand(mut pic, at, last, 3, at * 5 - time * 3, false)
+    }
+    bud(mut pic, end, last, -4, 4, false)
+}
+
+// ---------------------------------------------------------------------------------------------------- Border and signs
+
+/// A flower and a leaf of the painted border.
+const BLOOM: str = """
+    ..r.r..
+    .rprpr.
+    .rpypr.
+    ..ryr..
+    ...v...
+    """
+const LEAFLET: str = """
+    ..jj.
+    .jhh.
+    jhhv.
+    .vv..
+    """
+
+/// The painted paper around the two pictures. A running plant below, plain paper with gold lines above.
+@overflow(wrap)
+fn border(mut pic: [u8]) {
+    let paper: u8 = kit.tone(kit.RED, 2)
+    let deep: u8 = kit.tone(kit.RED, 1)
+    let gold: u8 = kit.tone(kit.GOLD, 5)
+    let dark: u8 = kit.tone(kit.GOLD, 2)
+    box(mut pic, 0, 0, kit.DOTS_WIDE, 24, paper)
+    box(mut pic, 0, 276, kit.DOTS_WIDE, 12, paper)
+    box(mut pic, 0, 24, 4, 252, paper)
+    box(mut pic, 380, 24, 4, 252, paper)
+    box(mut pic, 0, 0, kit.DOTS_WIDE, 2, deep)
+    box(mut pic, 0, 286, kit.DOTS_WIDE, 2, deep)
+    // The gold lines around both pictures, with a dark one inside.
+    kit.frame(mut pic, 4, 24, 376, 252, gold)
+    kit.frame(mut pic, 5, 25, 374, 250, dark)
+    kit.frame(mut pic, 6, 26, 372, 248, kit.tone(kit.SAND, 7))
+    kit.frame(mut pic, 7, 27, 370, 246, 'k')
+    box(mut pic, 113, 26, 9, 248, paper)
+    box(mut pic, 113, 28, 1, 244, 'k')
+    box(mut pic, 114, 26, 1, 248, gold)
+    box(mut pic, 120, 26, 1, 248, gold)
+    box(mut pic, 121, 28, 1, 244, 'k')
+    let y: i32 = 34
+    while y < 270 {
+        box(mut pic, 116, y, 3, 3, gold)
+        box(mut pic, 117, y + 8, 1, 3, kit.tone(kit.RED, 4))
+        y += 14
+    }
+    for x in 0i32..kit.DOTS_WIDE { down(mut pic, x, 281 + kit.sin(x * 8) * 2 / 256, 1, kit.tone(kit.LEAF, 4)) }
+    for i in 0i32..12 {
+        kit.draw(mut pic, i * 32 + 5, 277, BLOOM)
+        kit.draw(mut pic, i * 32 + 21, 281, LEAFLET)
+    }
+}
+
+/// The breath: a golden bar that gets shorter in the night, with its frame.
+@overflow(wrap)
+fn breath_bar(g: Game, mut pic: [u8], time: i32) {
+    let long: i32 = kit.min(g.full() * 170 / 4000, 200)
+    let part: i32 = kit.clamp(g.breath * long / g.full(), 0, long)
+    let is_weak: bool = g.breath * 3 < g.full() && g.turn != BREAKS && g.turn != SILENT
+    let y: i32 = 7
+    let x: i32 = 68
+    kit.tiny(mut pic, 8, 7, "BREATH", kit.tone(kit.SAND, 7))
+    box(mut pic, x - 2, y - 2, long + 4, 14, 'k')
+    box(mut pic, x - 1, y - 1, long + 2, 12, kit.tone(kit.GOLD, 2))
+    box(mut pic, x, y, long, 10, kit.tone(kit.RED, 0))
+    let blinks: bool = is_weak && (time / 8) & 1 == 0
+    for i in 0..part {
+        // While she breathes, a light runs through it.
+        let shade: i32 = if g.rests == 1 && kit.around(i - time * 2, 40) < 12 { 6 } else { 4 }
+        let hue: i32 = if blinks { kit.RED } else { if g.pair == 1 && i * 2 > long { kit.BLUE } else { kit.GOLD } }
+        down(mut pic, x + i, y, 10, kit.tone(hue, shade))
+        down(mut pic, x + i, y + 1, 2, kit.tone(hue, shade + 2))
+        down(mut pic, x + i, y + 8, 2, kit.tone(hue, shade - 1))
+    }
+    // A knob at each end, as on a scroll.
+    for end in 0i32..2 { kit.ball(mut pic, x - 2 + end * (long + 3), y + 5, 6, kit.GOLD, 4) }
+    if g.praise > 0 {
+        kit.text(mut pic, 318, 6, if (g.best / 6) & 1 == 1 { "WAH!" } else { "AHA!" }, kit.tone(kit.GOLD, 6))
+    } else {
+        if g.chain > 1 && (g.turn < BREAKS || g.pair == 1) {
+            kit.text(mut pic, 374 - kit.long(g.chain) * kit.TEXT - 14, 6, "X", kit.tone(kit.GOLD, 5))
+            kit.count(mut pic, 374, 6, g.chain, 1, kit.tone(kit.SAND, 7))
+        }
+    }
+}
+
+/// One or two words, as long as somebody may not know what to do.
+fn hints(g: Game, mut pic: [u8], time: i32) {
+    let light: u8 = kit.tone(kit.SAND, 7)
+    if g.turn == SILENT {
+        if g.now > 50 && (time / 20) % 4 != 3 { kit.text_edged_mid(mut pic, 200, 214, "HOLD TO SING", kit.tone(kit.BLUE, 7), 'k') }
+        return
+    }
+    if g.wait > 0 {
+        if (time / 24) % 4 != 3 { kit.text_edged_mid(mut pic, 200, 214, "HOLD TO SING", light, 'k') }
+        return
+    }
+    if g.head.time > 1500 || g.turn > 0 || g.ending > 0 { return }
+    let words: str = if g.rests == 1 { "BREATHE" } else {
+        let want: i32 = wanted_height(g) * 2 - (g.y >> 7)
+        if want < -14 { "HOLD" } else { if want > 14 { "LET GO" } else { "" } }
+    }
+    let y: i32 = g.y >> 7
+    if words.len() > 0 { kit.text_edged_mid(mut pic, VOICE_X * 2 + 6, if y > 110 { y - 34 } else { y + 18 }, words, light, 'k') }
+}

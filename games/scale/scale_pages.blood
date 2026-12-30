@@ -1,0 +1,305 @@
+// The paintings behind the voice. Each raga has its own page of the album, with its hour, its colours and its weather, and
+// they stand next to each other like the leaves of a book. Everything here paints only between two sides, because two
+// pages can be seen at once.
+
+namespace scale
+
+/// The colours of a page: six for the sky, then hue and shade of the hills, of the trees, of the walls, of the tiles on
+/// them, and of the water.
+const COLOURS: [[u8; 16]; 8] = [
+    // Yaman: the first lamps, and the last red of the evening.
+    [177, 178, 187, 188, 189, 190, 6, 1, 3, 1, 11, 6, 5, 3, 6, 3],
+    // Deepak: a dark night, and every lamp burns.
+    [208, 168, 169, 177, 178, 185, 5, 1, 4, 0, 8, 5, 1, 4, 5, 1],
+    // Malkauns: midnight and moonlight.
+    [168, 168, 169, 169, 170, 162, 5, 2, 4, 1, 10, 6, 5, 3, 4, 2],
+    // Lalit: the last dark hour.
+    [176, 176, 176, 177, 178, 186, 6, 1, 10, 0, 6, 4, 7, 3, 6, 1],
+    // Bhairav: the sun is there.
+    [181, 189, 190, 142, 143, 223, 7, 4, 3, 3, 11, 7, 1, 4, 7, 5],
+    // Bilawal: a clear morning.
+    [172, 173, 173, 174, 175, 167, 3, 4, 3, 3, 1, 4, 4, 5, 4, 4],
+    // Megh: the rain.
+    [210, 211, 212, 212, 213, 214, 3, 2, 3, 3, 11, 6, 5, 3, 10, 4],
+    // Bhimpalasi: a green afternoon.
+    [156, 157, 157, 158, 158, 159, 3, 3, 3, 2, 11, 7, 5, 4, 5, 5],
+]
+
+/// One of the colours of a page as a tone, `by` shades lighter: 6 hills, 8 trees, 10 walls, 12 tiles, 14 water.
+fn of_page(song: i32, at: u64, by: i32) -> u8 {
+    let r: u64 = raga(song).to_u64()
+    kit.tone(COLOURS[r][at].to_i32(), COLOURS[r][at + 1].to_i32() + by)
+}
+
+fn is_night(song: i32) -> bool { raga(song) <= LALIT }
+
+/// Where the far bank ends and the water begins.
+const BANK: i32 = 212
+
+/// A page between two sides. `origin` is where it began, so that its things move with it, only slower.
+@overflow(wrap)
+fn page(mut pic: [u8], song: i32, from: i32, to: i32, origin: i32, time: i32) {
+    if to <= from { return }
+    let r: i32 = raga(song)
+    let w: i32 = to - from
+    let gone: i32 = from - origin
+    if r == MEGH {
+        kit.bands(mut pic, from, UPPER, w, 150, COLOURS[MEGH.to_u64()][0..6])
+    } else {
+        kit.bands(mut pic, from, UPPER, w, 160, COLOURS[r.to_u64()][0..6])
+    }
+    if r == DEEPAK || r == MALKAUNS || r == LALIT { few_stars(mut pic, from, to, time) }
+    // The moon wanders over the pages, and later the sun does.
+    let high_x: i32 = 330 - gone / 7
+    let whole: bool = high_x - 40 > from && high_x < RIGHT + 20
+    if whole {
+        match r {
+            YAMAN => { kit.moon(mut pic, high_x, 66, 13, 2) }
+            DEEPAK => { kit.moon(mut pic, high_x, 60, 14, 4) }
+            MALKAUNS => { kit.moon(mut pic, high_x, 72, 24, 8) }
+            LALIT => { kit.moon(mut pic, high_x, 120, 14, 6) }
+            BHAIRAV => { painted_sun(mut pic, high_x, 138, 24, time) }
+            BILAWAL => { painted_sun(mut pic, high_x, 74, 18, time) }
+            BHIMPALASI => { painted_sun(mut pic, high_x, 104, 20, time) }
+            _ => {}
+        }
+    }
+    if r == MEGH { rolls(mut pic, from, to, gone, time) }
+    fort(mut pic, song, from, to, gone / 5)
+    trees(mut pic, song, from, to, gone / 2, time)
+    pond(mut pic, song, from, to, gone, time)
+}
+
+@overflow(wrap)
+fn few_stars(mut pic: [u8], from: i32, to: i32, time: i32) {
+    for i in 0i32..34 {
+        let n: i32 = noise(i * 7 + 3)
+        let x: i32 = LEFT + n % 254
+        if x > from && x < to && (n + time / 16) % 9 != 0 { kit.dot(mut pic, x, UPPER + 4 + (n >> 4) % 110, if n & 3 == 0 { 'l' } else { kit.tone(kit.BLUE, 5) }) }
+    }
+}
+
+/// A sun as the painters of the albums made it: a face of gold with pointed rays, and a red ring.
+@overflow(wrap)
+fn painted_sun(mut pic: [u8], x: i32, y: i32, r: i32, time: i32) {
+    for i in 0i32..16 {
+        let a: i32 = i * 16 + time / 12
+        let long: i32 = if i & 1 == 0 { r + 11 } else { r + 6 }
+        kit.rod(mut pic, x + kit.cos(a) * r / 256, y + kit.sin(a) * r / 256, x + kit.cos(a) * long / 256, y + kit.sin(a) * long / 256, 3, 0, kit.tone(kit.GOLD, if i & 1 == 0 { 6 } else { 4 }))
+    }
+    kit.disc(mut pic, x, y, r + 1, kit.tone(kit.RED, 3))
+    kit.ball(mut pic, x, y, r - 1, kit.GOLD, 6)
+}
+
+/// Clouds of the rain, in curls like in the old pictures, and white cranes in front of them.
+@overflow(wrap)
+fn rolls(mut pic: [u8], from: i32, to: i32, gone: i32, time: i32) {
+    for x in from..to {
+        let u: i32 = x + gone / 8 + time / 10
+        let bow: i32 = kit.abs(kit.sin(u * 3)) * 16 / 256 + kit.abs(kit.sin(u * 7 / 4 + 60)) * 14 / 256
+        down(mut pic, x, UPPER, 20 + bow, kit.tone(kit.NIGHT, 1))
+        down(mut pic, x, UPPER + 17 + bow, 3, kit.tone(kit.NIGHT, 3))
+        let far: i32 = kit.abs(kit.sin(u * 2 + 90)) * 12 / 256
+        down(mut pic, x, UPPER, 10 + far, kit.tone(kit.NIGHT, 0))
+        down(mut pic, x, UPPER + 9 + far, 2, kit.tone(kit.NIGHT, 2))
+    }
+    for i in 0i32..5 {
+        let x: i32 = LEFT + kit.around(i * 17 + 200 - (time + gone) / 4 + (i & 1) * 9, 330)
+        if x > from + 8 && x < to - 8 {
+            let y: i32 = 92 + i * 6 - (i & 1) * 10
+            let wing: i32 = kit.sin(time * 6 + i * 40) * 5 / 256
+            kit.line(mut pic, x - 6, y - wing, x, y, 'w')
+            kit.line(mut pic, x, y, x + 6, y - wing, 'w')
+            box(mut pic, x - 4, y, 9, 2, 'w')
+        }
+    }
+}
+
+/// The rock of Gwalior and the fort on it, far away: a long flat hill with walls, towers and domes.
+@overflow(wrap)
+fn fort(mut pic: [u8], song: i32, from: i32, to: i32, gone: i32) {
+    let c: u8 = of_page(song, 6, 0)
+    let light: u8 = of_page(song, 6, 1)
+    let back: u8 = of_page(song, 6, 2)
+    for x in from..to {
+        let u: i32 = kit.around(x + gone + raga(song) * 61, 420)
+        // Low hills behind.
+        let far: i32 = 164 + kit.sin(u * 256 / 210) * 9 / 256 + kit.sin(u * 256 / 84 + 30) * 4 / 256
+        down(mut pic, x, far, 186 - far, back)
+        // The rock: steep at both ends and flat on top.
+        let rock: i32 = if u < 70 || u > 330 { 0 } else { kit.min(kit.min((u - 70) * 2, (330 - u) * 2), 34) }
+        if rock > 0 {
+            let top: i32 = 186 - rock
+            if rock >= 34 {
+                top -= if u % 6 < 4 { 7 } else { 5 }
+                // Round towers with domes, and in the middle the tall temple.
+                let v: i32 = u % 52 - 26
+                if u > 100 && u < 300 && kit.abs(v) < 9 {
+                    top -= 8
+                    if kit.abs(v) < 7 { top -= kit.root(49 - v * v) }
+                }
+                if kit.abs(u - 218) < 13 { top = 186 - 34 - 30 + kit.abs(u - 218) * 5 / 4 }
+            }
+            down(mut pic, x, top, 188 - top, c)
+            down(mut pic, x, top, 1, light)
+            if rock >= 34 && u % 9 == 4 { down(mut pic, x, 162, 3, if is_night(song) { kit.tone(kit.GOLD, 4) } else { light }) }
+            if (u * 5) % 23 < 3 { down(mut pic, x, 172, 10, light) }
+        }
+    }
+}
+
+/// The garden on the far bank: hedges, cypresses, plantains, round trees, and peacocks asleep on the wall.
+@overflow(wrap)
+fn trees(mut pic: [u8], song: i32, from: i32, to: i32, gone: i32, time: i32) {
+    let dark: u8 = of_page(song, 8, 0)
+    let mid: u8 = of_page(song, 8, 1)
+    let light: u8 = of_page(song, 8, 2)
+    let first: i32 = (from + gone) / 36 - 1
+    for x in from..to {
+        let u: i32 = x + gone
+        let bow: i32 = kit.abs(kit.sin(u * 9)) * 5 / 256
+        down(mut pic, x, 186 - bow, 26, dark)
+        down(mut pic, x, 186 - bow, 2, mid)
+    }
+    for i in first..first + 10 {
+        let n: i32 = noise(i * 3 + raga(song) * 100)
+        let x: i32 = i * 36 - gone + (n & 7)
+        if x > from + 2 && x < to + 14 {
+            match n % 4 {
+                0 => {
+                    // A cypress like a flame.
+                    kit.egg(mut pic, x, 174, 6, 24, kit.LEAF, 0)
+                    kit.egg(mut pic, x, 172, 5, 23, COLOURS[raga(song).to_u64()][8].to_i32(), COLOURS[raga(song).to_u64()][9].to_i32() + 1)
+                }
+                1 => {
+                    // A plantain with torn leaves.
+                    box(mut pic, x - 1, 172, 3, 18, mid)
+                    for k in 0i32..5 {
+                        let a: i32 = 150 + k * 21
+                        kit.rod(mut pic, x, 172, x + kit.cos(a) * 14 / 256, 172 + kit.sin(a) * 15 / 256 + kit.abs(k - 2) * 4, 3, 1, if k & 1 == 0 { mid } else { light })
+                    }
+                }
+                2 => {
+                    kit.disc(mut pic, x, 176, 12, dark)
+                    kit.disc(mut pic, x - 1, 174, 10, mid)
+                    for k in 0i32..9 { box(mut pic, x - 8 + (noise(n + k) & 15), 167 + (noise(n + k * 5) & 15), 3, 2, if k % 3 == 0 && !is_night(song) { kit.tone(kit.PINK, 5) } else { light }) }
+                }
+                _ => { if n & 16 == 0 { peacock(mut pic, x, 186, is_night(song), time + n) } }
+            }
+        }
+    }
+    // The wall of the bank, with a row of holes in it.
+    let wall: u8 = of_page(song, 10, -1)
+    box(mut pic, from, 196, to - from, 16, wall)
+    box(mut pic, from, 196, to - from, 2, of_page(song, 10, 1))
+    box(mut pic, from, 209, to - from, 3, of_page(song, 10, -3))
+    let u: i32 = (from + gone) / 10 * 10 - gone
+    while u < to {
+        if u > from {
+            box(mut pic, u, 200, 6, 7, of_page(song, 10, -3))
+            box(mut pic, u + 2, 199, 2, 9, of_page(song, 10, -3))
+        }
+        u += 10
+    }
+}
+
+/// A peacock on the wall: with its head under the wing at night, and awake by day.
+@overflow(wrap)
+fn peacock(mut pic: [u8], x: i32, y: i32, sleeps: bool, time: i32) {
+    let blue: u8 = kit.tone(kit.BLUE, if sleeps { 2 } else { 4 })
+    // The long tail hangs over the wall.
+    kit.rod(mut pic, x - 2, y - 4, x - 12, y + 16, 4, 6, kit.tone(kit.LEAF, if sleeps { 1 } else { 3 }))
+    for k in 0i32..4 { box(mut pic, x - 7 - k * 2, y + 2 + k * 4, 3, 2, kit.tone(if k & 1 == 0 { kit.GOLD } else { kit.SEA }, if sleeps { 3 } else { 5 })) }
+    kit.egg(mut pic, x, y - 5, 6, 5, kit.BLUE, if sleeps { 2 } else { 4 })
+    if sleeps {
+        kit.disc(mut pic, x + 1, y - 10 + kit.sin(time) / 200, 3, blue)
+    } else {
+        let nod: i32 = kit.sin(time * 2) / 180
+        kit.rod(mut pic, x + 3, y - 6, x + 5 + nod, y - 18, 2, 1, blue)
+        kit.disc(mut pic, x + 6 + nod, y - 19, 2, blue)
+        kit.line(mut pic, x + 5 + nod, y - 22, x + 3 + nod, y - 25, kit.tone(kit.SEA, 5))
+        kit.line(mut pic, x + 6 + nod, y - 22, x + 7 + nod, y - 26, kit.tone(kit.SEA, 5))
+        box(mut pic, x + 9 + nod, y - 19, 2, 1, 'y')
+    }
+}
+
+/// The water in front: broken lines of light, small waves in curls, and leaves of lotus.
+@overflow(wrap)
+fn pond(mut pic: [u8], song: i32, from: i32, to: i32, gone: i32, time: i32) {
+    let w: i32 = to - from
+    kit.blend(mut pic, from, BANK, w, 22, of_page(song, 14, -1), of_page(song, 14, 0))
+    kit.blend(mut pic, from, BANK + 22, w, LOWER - BANK - 22, of_page(song, 14, 0), of_page(song, 14, -1))
+    let light: u8 = of_page(song, 14, 2)
+    for i in 0i32..46 {
+        let n: i32 = noise(i * 13 + 1)
+        let y: i32 = BANK + 4 + n % 54
+        let x: i32 = LEFT - 20 + kit.around(n * 3 - gone * (y - 150) / 90 + kit.sin(time + n) * 3 / 256, 290)
+        let long: i32 = 6 + (n & 7)
+        if x > from && x + long < to { box(mut pic, x, y, long, 1, light) }
+    }
+    for i in 0i32..5 {
+        let x: i32 = LEFT - 30 + kit.around(i * 71 - gone, 330)
+        let y: i32 = 256 + (i & 1) * 9
+        if x > from + 10 && x < to - 10 {
+            for dy in -3i32..4 { box(mut pic, x - 10 + kit.abs(dy) * kit.abs(dy) * 2 / 3, y + dy, 20 - kit.abs(dy) * kit.abs(dy) * 4 / 3, 1, kit.tone(kit.LEAF, if is_night(song) { 1 } else { 3 } + (if dy < 0 { 1 } else { 0 }))) }
+            if i % 2 == 0 { small_lotus(mut pic, x, y - 3, !is_night(song)) }
+        }
+    }
+}
+
+fn small_lotus(mut pic: [u8], x: i32, y: i32, is_open: bool) {
+    let wide: i32 = if is_open { 6 } else { 2 }
+    for i in 0i32..5 {
+        kit.rod(mut pic, x, y, x + (i - 2) * wide / 2, y - 8 + kit.abs(i - 2) * 2, 2, 0, kit.tone(kit.PINK, 4 + (i & 1) * 2))
+    }
+}
+
+/// The big lotus on which the voice can lie down.
+@overflow(wrap)
+fn lotus(mut pic: [u8], x: i32, y: i32, size: i32, is_lit: bool, time: i32) {
+    let up: i32 = kit.sin(time * 2) / 200
+    for dy in -5i32..6 { box(mut pic, x - 24 + dy * dy / 2, y + 3 + dy, 48 - dy * dy, 1, kit.tone(kit.LEAF, if dy < -2 { 5 } else { 3 })) }
+    for ring in 0i32..2 {
+        let many: i32 = 7 - ring * 2
+        for i in 0..many {
+            let s: i32 = i * 2 - many + 1
+            let to_x: i32 = x + s * (size - ring * 4) / 5
+            let to_y: i32 = y + up - size + kit.abs(s) * 2 + ring * 3
+            kit.rod(mut pic, x + s, y + up, to_x, to_y, 4, 1, kit.tone(kit.PINK, 2))
+            kit.rod(mut pic, x + s, y + up, to_x, to_y + 1, 3, 0, kit.tone(kit.PINK, if is_lit { 7 } else { 5 + ring }))
+        }
+    }
+    box(mut pic, x - 3, y + up - 6, 7, 3, kit.tone(kit.GOLD, 6))
+}
+
+/// Rain over the palace.
+@overflow(wrap)
+fn showers(mut pic: [u8], time: i32) {
+    for i in 0i32..60 {
+        let n: i32 = noise(i * 11 + 5)
+        let y: i32 = UPPER + kit.around(n * 5 + time * 7, 210)
+        let x: i32 = LEFT + kit.around(n - time * 2, 250)
+        kit.line(mut pic, x, y, x - 2, y + 7, kit.tone(kit.NIGHT, 6))
+    }
+}
+
+/// The frame between two pages: painted paper with a running plant, gold lines, and the red of the next song.
+@overflow(wrap)
+fn page_frame(mut pic: [u8], x: i32, wide: i32, song: i32) {
+    let hue: i32 = COLOURS[raga(song).to_u64()][12].to_i32()
+    box(mut pic, x, UPPER, wide, LOWER - UPPER, 'k')
+    box(mut pic, x + 1, UPPER, wide - 2, LOWER - UPPER, kit.tone(kit.GOLD, 5))
+    box(mut pic, x + 3, UPPER, wide - 6, LOWER - UPPER, kit.tone(hue, 1))
+    box(mut pic, x + 4, UPPER, wide - 8, LOWER - UPPER, kit.tone(hue, 2))
+    for y in UPPER..LOWER {
+        let u: i32 = x + wide / 2 + kit.sin(y * 6) * 5 / 256
+        box(mut pic, u, y, 2, 1, kit.tone(kit.GOLD, 4))
+    }
+    for i in 0i32..12 {
+        let y: i32 = UPPER + 6 + i * 21
+        let s: i32 = if i & 1 == 0 { 6 } else { -6 }
+        kit.disc(mut pic, x + wide / 2 + s, y, 3, kit.tone(kit.SAND, 7))
+        kit.disc(mut pic, x + wide / 2 + s, y, 1, kit.tone(kit.RED, 4))
+        kit.disc(mut pic, x + wide / 2 - s, y + 9, 2, kit.tone(kit.LEAF, 5))
+    }
+}
