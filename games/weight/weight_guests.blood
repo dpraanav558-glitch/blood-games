@@ -1,0 +1,315 @@
+// Who comes into the shop, what they want, and what the notebook says they are owed.
+
+namespace weight
+
+/// How many people come to this shop, and the one who always knew.
+const PEOPLE: i32 = 10
+const ZUBEIDA: i32 = 0
+/// Who has less patience than this looks at the watch.
+const HURRIED: i32 = 75
+/// How fast the patience of somebody runs who is not at the counter yet, in percent.
+const WAITS: i32 = 20
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Guest {
+    /// Which of the people it is. -1 is nobody.
+    who: i32
+    spice: i32
+    grams: i32
+    /// A second order after the first one. 0 grams is none.
+    spice2: i32
+    grams2: i32
+    /// Patience in 1/100 of a step, and what it was in the beginning.
+    wait: i32
+    full: i32
+    /// Where they are in the queue, in 1/256 of a place, and for how many steps they have been here.
+    place: i32
+    since: i32
+    /// The word about their packet.
+    mood: i32
+    /// How patient they are today, in percent. Below HURRIED one sees it: they look at the watch.
+    calm: i32
+}
+
+fn no_guest() -> Guest {
+    let one: Guest = Guest.default()
+    one.who = -1
+    one
+}
+
+/// A name in the notebook.
+@derive(Copy, Default)
+@repr(C)
+pub struct Entry {
+    who: i32
+    /// How many grams belong on top of every order, and for how many orders more.
+    owed: i32
+    left: i32
+    /// 1 when they have been here since the page was opened, so the slip does not come again.
+    seen: i32
+    /// When they came last, as a number of customers.
+    came: i32
+}
+
+fn no_entry() -> Entry {
+    let one: Entry = Entry.default()
+    one.who = -1
+    one
+}
+
+fn name_of(who: i32) -> str {
+    match who {
+        0 => "ZUBEIDA"
+        1 => "RAFIQ"
+        2 => "MEERA"
+        3 => "JOSEPH"
+        4 => "LATA"
+        5 => "GURPREET"
+        6 => "SHANTI"
+        7 => "PINKY"
+        8 => "DINSHAW"
+        _ => "ANJALI"
+    }
+}
+
+/// The line of somebody in the notebook, or -1.
+fn entry_of(g: Game, who: i32) -> i32 {
+    for i in 0..g.names { if g.book[i.to_u64()].who == who { return i } }
+    -1
+}
+
+/// How much more than the order somebody should get now.
+fn owed_now(g: Game, guest: Guest) -> i32 {
+    let at: i32 = entry_of(g, guest.who)
+    if at < 0 || guest.grams2 > 0 { return 0 }
+    let line: Entry = g.book[at.to_u64()]
+    if line.left > 0 { line.owed } else { 0 }
+}
+
+/// A pinch is given back. Gives the points for it.
+fn pay(mut g: Game, who: i32) -> i32 {
+    let at: i32 = entry_of(g, who)
+    if at < 0 { return 0 }
+    let i: u64 = at.to_u64()
+    g.book[i].left -= 1
+    g.paid += 1
+    g.head.mark = g.paid.to_u32()
+    if g.book[i].left > 0 {
+        tell(mut g, PAID)
+        g.head.say(kit.GOOD, 67)
+        return 300
+    }
+    tell(mut g, CROSSED)
+    g.head.say(kit.FANFARE, 67)
+    if who == ZUBEIDA && g.brings == -1 {
+        g.brings = 2
+        g.gift = g.book[i].owed
+    }
+    600
+}
+
+fn is_page_done(g: Game) -> bool {
+    for i in 0..g.names { if g.book[i.to_u64()].left > 0 { return false } }
+    true
+}
+
+fn is_here(g: Game, who: i32) -> bool {
+    for one in g.guests { if one.who == who { return true } }
+    g.leaving > 0 && g.leaver.who == who
+}
+
+/// Opens the notebook on its next page. The first one has the people who got the light half-kilo, and Zubeida.
+fn new_page(mut g: Game) {
+    g.page += 1
+    g.phase = PAGE
+    g.now = 0
+    g.look = 0
+    // Three names, then four, and slowly more: a page should be done in about a minute.
+    g.names = if g.page == 1 { 3 } else { kit.min(4 + (g.page - 1) / 4, 6) }
+    clean_pans(mut g)
+    // Everybody in another order each time.
+    let order: [i32; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    g.head.mix(mut order)
+    let grams: [i32; 6] = if g.page < 3 { [10, 20, 30, 20, 10, 30] } else { [10, 20, 30, 40, 20, 40] }
+    if g.page < 2 {
+        let three: [i32; 3] = [10, 20, 30]
+        g.head.mix(mut three)
+        for i in 0..3 { grams[i] = three[i] }
+    } else {
+        g.head.mix(mut grams)
+    }
+    for one in mut g.book { one = no_entry() }
+    let filled: i32 = 0
+    if g.page == 1 {
+        g.book[0].who = ZUBEIDA
+        filled = 1
+        for who in g.owed_to {
+            if who > 0 && filled < g.names && entry_of(g, who) < 0 {
+                g.book[filled.to_u64()].who = who
+                filled += 1
+            }
+        }
+    }
+    for who in order {
+        let is_free: bool = entry_of(g, who) < 0 && (who != ZUBEIDA || g.page == 1)
+        if is_free && filled < g.names {
+            g.book[filled.to_u64()].who = who
+            filled += 1
+        }
+    }
+    for i in 0..g.names {
+        let at: u64 = i.to_u64()
+        g.book[at].owed = grams[at]
+        g.book[at].left = 2
+    }
+    // When it opens for the first time, everybody holds their breath.
+    if g.page == 1 { for one in mut g.guests { if one.who >= 0 { one.wait = one.full } } }
+    g.head.say(kit.SWISH, 55)
+}
+
+/// How much more patience people have than at first, in percent: a little for every page that is paid back.
+fn trust(g: Game) -> i32 { kit.min(kit.max(g.page - 1, 0), 5) * 5 }
+
+/// Somebody comes in and stands at the end of the queue.
+fn enter(mut g: Game) {
+    if g.many >= ROOM { return }
+    let guest: Guest = no_guest()
+    let who: i32 = -1
+    if g.page > 0 && g.head.chance(68, 100) {
+        // Whoever is owed something and has not been here for the longest time.
+        let first: i32 = 100000
+        for i in 0..g.names {
+            let line: Entry = g.book[i.to_u64()]
+            if line.left > 0 && !is_here(g, line.who) && line.who != g.last {
+                let long: i32 = line.came * 4 + g.head.below(12)
+                if long < first {
+                    first = long
+                    who = line.who
+                }
+            }
+        }
+    }
+    if who < 0 {
+        // Anybody. The third one in every game gets the light half-kilo, and she is the one who knows.
+        if g.came == 2 { who = ZUBEIDA }
+        for _ in 0..40 {
+            if who >= 0 { break }
+            let one: i32 = g.head.below(PEOPLE)
+            let is_owed: bool = entry_of(g, one) >= 0 && g.book[entry_of(g, one).to_u64()].left > 0
+            // She comes third, and nobody meets her while she is at home with her own scale.
+            let is_soon: bool = one == ZUBEIDA && (g.came < 2 || g.brings >= 0)
+            if !is_here(g, one) && one != g.last && !is_owed && !is_soon { who = one }
+        }
+        if who < 0 { who = 1 + g.came % (PEOPLE - 1) }
+    }
+    guest.who = who
+    g.came += 1
+    g.last = who
+    let at: i32 = entry_of(g, who)
+    if at >= 0 { g.book[at.to_u64()].came = g.came }
+    order_for(mut g, mut guest)
+    // More patience for a big order, and for two of them.
+    let wait: i32 = g.plan.wait + (guest.grams - 200) + (if guest.grams2 > 0 { g.plan.wait / 2 } else { 0 })
+    // Some have all day and some have a train to catch. In the first minute nobody is in a hurry.
+    guest.calm = if g.came < 9 { 100 } else { g.head.between(g.plan.calm, 135) }
+    // Nobody is in such a hurry that a good hand could not do it.
+    wait = kit.max(wait * guest.calm / 100, 340 + guest.grams * 2 / 5)
+    // It gets around that this shop gives back what it owes: people wait longer for it.
+    wait = wait * (100 + trust(g)) / 100
+    // After seven minutes the evening rush begins, and it never ends.
+    wait = wait * (100 - kit.clamp((g.clock / STAGE - 90) / 2, 0, 50)) / 100
+    // The first ones have time, and so have those who come for the first time after the notebook was opened.
+    wait += kit.max(7 - g.came, 0) * 220
+    if g.page == 1 && at >= 0 && g.book[at.to_u64()].seen == 0 { wait = wait * 5 / 4 }
+    if g.head.help == 1 { wait = wait * 6 / 5 }
+    guest.wait = wait * 100
+    guest.full = wait * 100
+    guest.place = kit.max(g.many, 1) * 256 + 256
+    g.guests[g.many.to_u64()] = guest
+    g.many += 1
+    // Whoever wants much keeps the next one away for a while.
+    g.next = g.plan.gap + g.head.between(-60, 60) + (guest.grams - 200) / 4 + (if guest.grams2 > 0 { 170 } else { 0 })
+}
+
+/// What somebody wants. The first orders are always the same ones: they teach.
+fn order_for(mut g: Game, mut guest: Guest) {
+    let stage: i32 = g.stage()
+    if g.page == 0 && stage < TURN && g.came <= 7 {
+        guest.spice = [TURMERIC, CUMIN, TURMERIC, CORIANDER, CUMIN, CHILLI, TURMERIC][(g.came - 1).to_u64()]
+        guest.grams = [100i32, 200, 500, 120, 500, 100, 500][(g.came - 1).to_u64()]
+        return
+    }
+    let is_owed: bool = entry_of(g, guest.who) >= 0 && g.book[entry_of(g, guest.who).to_u64()].left > 0
+    guest.spice = any_spice(mut g, stage)
+    guest.grams = any_grams(mut g)
+    // Now and then an order that needs the little weights. Not together with a pinch on the first pages.
+    if stage >= TENS && g.head.chance(35, 100) && (!is_owed || g.page > 2) { guest.grams += g.head.between(1, 3) * LITTLE }
+    if guest.grams > 500 { guest.grams = 500 }
+    if !is_owed && g.plan.two > 0 && g.head.chance(g.plan.two, 100) {
+        guest.grams = kit.min(guest.grams, 200)
+        guest.spice2 = (guest.spice + g.head.between(1, 4)) % 5
+        guest.grams2 = [50i32, 100, 150][g.head.below(3).to_u64()]
+    }
+}
+
+fn any_spice(mut g: Game, stage: i32) -> i32 {
+    let n: i32 = g.head.below(100)
+    if stage >= PODS && n < 22 { return CARDAMOM }
+    if stage >= HOT && n < 46 { return CHILLI }
+    if n < 64 { return TURMERIC }
+    if n < 83 { CUMIN } else { CORIANDER }
+}
+
+fn any_grams(mut g: Game) -> i32 {
+    [50i32, 100, 100, 150, 200, 200, 250, 250, 300, 350, 500][g.head.below(11).to_u64()]
+}
+
+/// Takes somebody out of the queue, and the others move up.
+fn drop_guest(mut g: Game, i: i32) {
+    for k in i..ROOM - 1 { g.guests[k.to_u64()] = g.guests[(k + 1).to_u64()] }
+    g.guests[(ROOM - 1).to_u64()] = no_guest()
+    g.many -= 1
+}
+
+/// Empty pans.
+fn clean_pans(mut g: Game) {
+    g.spice = 0
+    g.big = 0
+    g.little = 0
+    for one in mut g.air { one = 0 }
+    g.falling = 0
+    g.flow = 0
+    g.pouring = 0
+    g.poured = 0
+    g.pours = 0
+    g.pinches = 0
+    g.pinch = 0
+    g.still = 0
+    g.sung = 0
+    g.refused = 0
+    g.pod = 0
+    g.sticks_in = 40
+    g.stuck = 0
+    g.sneeze_in = 0
+    g.sneeze = 0
+    g.slip = 0
+}
+
+/// The big weights for the first customer go onto the pan.
+fn begin_order(mut g: Game) {
+    clean_pans(mut g)
+    if g.many == 0 { return }
+    let guest: Guest = g.guests[0]
+    g.big = guest.grams / 50 * 50
+    g.sticks_in = g.head.between(35, 70)
+    if guest.spice == CHILLI { g.sneeze_in = g.head.between(45, 45 + kit.min(guest.grams / 2, 130)) }
+    let at: i32 = entry_of(g, guest.who)
+    if g.page > 0 && at >= 0 && guest.grams2 == 0 && g.book[at.to_u64()].left > 0 && g.book[at.to_u64()].seen == 0 {
+        g.book[at.to_u64()].seen = 1
+        g.slip = SLIPS
+    }
+}
+
+/// How long the slip with the grams lies there.
+const SLIPS: i32 = 260

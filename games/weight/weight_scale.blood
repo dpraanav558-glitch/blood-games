@@ -1,0 +1,133 @@
+// How spice falls, and how a beam tips.
+
+namespace weight
+
+/// What the first step of pouring lets out, and what a pinch takes off the pan.
+const TRICKLE: i32 = 16
+const PINCH: i32 = 3 * GRAM
+const PINCHES: i32 = 18
+/// A pod of cardamom. Every order can be made of whole ones.
+const POD: i32 = 5 * GRAM
+/// Steps from the first tickle to the sneeze, and to the end of it.
+const TICKLES: i32 = 42
+const SNEEZES: i32 = 80
+/// Steps from the first flutter of the calendar until the draught pushes, and until it is over.
+const FLUTTERS: i32 = 50
+const BLOWS: i32 = 118
+
+/// One step of the scale. `pours` is whether the hand tips the scoop.
+fn scale_step(mut g: Game, pours: bool) {
+    let kind: i32 = g.guests[0].spice
+    let time: i32 = g.head.time.to_i32()
+    let out: i32 = 0
+    // The scoop.
+    if pours && g.phase == WEIGHING {
+        if g.pouring == 0 {
+            g.pours += 1
+            g.flow = TRICKLE
+        }
+        g.pouring += 1
+        g.poured += 1
+        let rush: i32 = if kind == CUMIN { g.plan.rush * 5 / 4 } else { g.plan.rush }
+        g.flow = kit.min(TRICKLE + g.pouring * rush / 16, g.plan.most)
+        // Powder hisses once, and seeds rattle.
+        if g.pouring == 1 { g.head.say(kit.SWISH, 74) }
+        if g.pouring % 9 == 5 && (kind == CUMIN || kind == CORIANDER) { g.head.say(kit.TICK, 60) }
+    } else {
+        g.pouring = 0
+        g.flow = kit.max(g.flow - 1 - g.plan.most / 7, 0)
+    }
+    out = g.flow
+    if g.flow > 0 && g.plan.is_damp == 1 && g.phase == WEIGHING { out = stick(mut g) }
+    if kind == CARDAMOM {
+        // Only whole pods.
+        g.pod += out
+        out = g.pod / POD * POD
+        g.pod %= POD
+    }
+    if g.phase == WEIGHING { sneeze_step(mut g, mut out) }
+    if g.phase == WEIGHING || g.gust > 0 { gust_step(mut g) }
+    // In a draught a third of what falls lands on his shirt.
+    if g.gust > FLUTTERS && time % 3 == 0 { out = 0 }
+
+    // What left the scoop some steps ago lands now.
+    let slot: u64 = (time & 31).to_u64()
+    let lands_at: u64 = ((time - falls(kind)) & 31).to_u64()
+    let lands: i32 = g.air[lands_at]
+    g.air[lands_at] = 0
+    g.air[slot] = out
+    g.falling += out - lands
+    g.spice += lands
+    if kind == CARDAMOM && lands > 0 && time % 3 == 0 { g.head.say(kit.KNOCK, 64) }
+
+    // The beam.
+    let goal: i32 = hangs(g.spice - g.brass())
+    if g.gust > FLUTTERS && g.gust <= BLOWS { goal += kit.sin((g.gust - FLUTTERS) * 7) * g.plan.gust / 2 }
+    g.spin += (goal - g.tip) * 3 / 256
+    g.spin -= g.spin * g.plan.rest / 256
+    g.tip += g.spin
+}
+
+/// How far down the right end of the beam goes for so much more on its pan. Near the middle one gram is half a step of the
+/// grid, and further out it takes much more, so that one sees the balance coming.
+fn hangs(more: i32) -> i32 {
+    let far: i32 = kit.abs(more)
+    let down: i32 = if far <= 12 * GRAM { far * 2 } else { kit.min(24 * GRAM + (far - 12 * GRAM) / 4, 3328) }
+    if more < 0 { -down } else { down }
+}
+
+/// Whether nothing moves any more and the beam is level.
+fn is_settled(g: Game) -> bool {
+    let is_quiet: bool = g.flow == 0 && g.falling == 0 && g.pinch == 0 && g.look == 0 && (g.sneeze == 0 || g.sneeze > TICKLES)
+    is_quiet && g.spice > 0 && kit.abs(g.spice - g.brass()) <= g.plan.close && kit.abs(g.spin) < 40 && kit.abs(g.tip) < g.plan.close * 2 + 160
+}
+
+/// In damp weather spice sticks in the scoop, and then a lump comes down.
+fn stick(mut g: Game) -> i32 {
+    if g.stuck > 0 {
+        g.stuck -= 1
+        if g.stuck > 0 { return 0 }
+        g.sticks_in = g.head.between(35, 70)
+        g.head.say(kit.THUD, 60)
+        return g.flow * 9
+    }
+    g.sticks_in -= 1
+    if g.sticks_in <= 0 { g.stuck = 13 }
+    g.flow
+}
+
+/// Chilli gets into everybody's nose. One sees it coming, and whoever goes on pouring spills a whole spoon.
+fn sneeze_step(mut g: Game, mut out: i32) {
+    if g.sneeze > 0 {
+        g.sneeze += 1
+        if g.sneeze == TICKLES {
+            g.spin += 260
+            g.shaking = 14
+            if g.flow > 0 { out += 14 * GRAM }
+            g.head.say(kit.THUD, 50)
+            g.sparks.burst(mut g.head, 139, 58, 14, 300, spice_colour(CHILLI))
+        }
+        if g.sneeze > SNEEZES { g.sneeze = 0 }
+        return
+    }
+    if g.sneeze_in > 0 && g.poured >= g.sneeze_in {
+        g.sneeze_in = 0
+        g.sneeze = 1
+        g.head.say(kit.SWISH, 76)
+    }
+}
+
+/// The draught from the door. The calendar flutters first.
+fn gust_step(mut g: Game) {
+    if g.gust > 0 {
+        g.gust = if g.gust >= BLOWS { 0 } else { g.gust + 1 }
+        return
+    }
+    if g.plan.gust == 0 { return }
+    g.gust_in -= 1
+    if g.gust_in <= 0 {
+        g.gust = 1
+        g.gust_in = g.head.between(520, 900)
+        g.head.say(kit.SWISH, 48)
+    }
+}
