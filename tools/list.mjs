@@ -24,8 +24,9 @@ import { readStory } from "./story.mjs";
  */
 const ORDER = [
   "source", "taxi", "lunch", "chai", "train", "windows", "overs", "candle",
-  "birds", "landing", "flowers", "month", "ledges", "mole", "scale", "roots",
-  "books", "primes", "cloth", "pins",
+  "letters", "whale", "weight", "stunt", "kite", "returner", "drums", "post",
+  "calls", "clock", "show", "tiger", "birds", "mole", "landing", "flowers",
+  "month", "roots", "ledges", "scale", "cloth", "pins", "books", "primes",
 ];
 
 /** A cover is a piece of the picture, half as wide and half as high. In about.json its corner is a place in the grid. */
