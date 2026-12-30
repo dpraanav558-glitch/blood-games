@@ -1,0 +1,244 @@
+// Tests of The Letter Writer: whether the letters are as they should be, and whether the game keeps its promises.
+
+namespace letters
+
+/// Goes through all lines of a table and counts what is wrong with them.
+priv fn faults_in(number: i32) -> i32 {
+    let faults: i32 = 0
+    let at: i32 = number << 16
+    while !is_over(at) {
+        let tag: u8 = sign_at(at)
+        if tag == '#' && long_row(at + 4) > 13 { faults += 1 }
+        if tag == ':' || tag == ';' || tag == '.' || tag == '?' { faults += faults_of(at + (if tag == '?' { 4 } else { 1 })) }
+        at = next_row(at)
+    }
+    faults
+}
+
+/// A line needs a gap, room for each of its words, words that differ, and a picture that exists.
+priv fn faults_of(text: i32) -> i32 {
+    let faults: i32 = 0
+    if sign_at(text + gap_of(text)) != '*' { return 1 }
+    let at: i32 = text
+    while sign_at(at) != '|' { at += 1 }
+    at += 1
+    let kind: u8 = sign_at(at)
+    if kind == '@' { return if gap_of(text) + tail_of(text) + 8 > 26 { 1 } else { 0 } }
+    let wanted: i32 = match kind {
+        '?' => 2
+        '+' => 3
+        '~' => 3
+        _ => 5
+    }
+    if kind == '?' { at += 4 }
+    if kind == '+' || kind == '~' { at += 1 }
+    let words: i32 = at
+    if sign_at(at + long_of(at)) == '=' { words = at + long_of(at) + 1 }
+    if kind != '?' && sign_at(at) != '-' && icon_of(at) < 0 { faults += 1 }
+    if kind == '~' && icon_of(word_in(words, 1)) < 0 { faults += 1 }
+    if kind == '+' && long_of(words) >= long_of(word_in(words, 1)) { faults += 1 }
+    for i in 0..wanted {
+        let one: i32 = word_in(words, i)
+        let long: i32 = long_of(one)
+        if long < 1 || long > 9 || gap_of(text) + tail_of(text) + long > 26 { faults += 1 }
+        for k in 0..i { if is_same(one, word_in(words, k)) { faults += 1 } }
+        // After the last word the line ends.
+        if (sign_at(one + long) == '\n') != (i == wanted - 1) { faults += 1 }
+    }
+    faults
+}
+
+test "every line has room for its words, and one of them fits" {
+    for number in T_ONE..T_BOTH + 1 { assert faults_in(number) == 0 }
+    assert count_letters(T_ONE) == 20 && count_letters(T_TWO) == 21 && count_letters(T_LAST) == 4
+}
+
+test "every picture has a list of shapes" {
+    let names: i32 = 1
+    for i in 0..THINGS.len() { if THINGS.byte(i) == '/' { names += 1 } }
+    let ends: i32 = 0
+    let at: i32 = 0
+    while at < SHAPES.len().to_i32() {
+        let kind: i32 = SHAPES[at.to_u64()].to_i32()
+        assert kind <= MOVES
+        if kind == 0 { ends += 1 }
+        at += if kind == 0 { 1 } else { numbers_of(kind) + 1 }
+    }
+    assert ends == names && names > THING_COUNT
+}
+
+test "every sheet can be written" (seed: u64) {
+    let g: Game = Game.default()
+    for level in 1i32..121 {
+        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
+        assert g.count >= 3 && g.count <= MOST
+        for i in 0..g.count {
+            let l: Line = g.lines[i.to_u64()]
+            assert l.word(l.fits) != 0
+            if l.kind == CHOICE {
+                assert l.up == 0 && l.left != 0 && l.right != 0 && l.slot >= -1
+            } else {
+                assert !is_same(l.left, l.up) && !is_same(l.up, l.right) && !is_same(l.left, l.right)
+            }
+            assert !g.plan.has(SIGNS) || l.icon >= 0
+        }
+        // Every client has a face, and the last line can be reached.
+        assert g.client >= 0 && g.client < 26 && long_row(g.title) <= 13
+    }
+}
+
+test "letters get harder and never easier" {
+    for level in 1i32..100 {
+        let now: Plan = plan(level)
+        let next: Plan = plan(level + 1)
+        assert next.slack <= now.slack && next.pace <= now.pace && next.base <= now.base && next.close >= now.close
+        assert next.blots <= now.blots
+    }
+    assert plan(100).lines > plan(41).lines && plan(101).slack == plan(100).slack && plan(100).slack < plan(30).slack
+}
+
+test "something new comes in every eighth letter" {
+    for chapter in 6i32..13 { assert plan(chapter * 8 + 1).what == 1 << chapter.to_u32() }
+    // The noise comes one letter later, after Dilip's own one.
+    assert plan(33).has(WORN) && plan(41).what == 0 && plan(42).has(NOISE)
+}
+
+/// Plays a level: with the soft words, the hard ones, or nothing at all.
+priv fn play_level(mut g: Game, is_hard: bool) {
+    let level: i32 = g.level()
+    let steps: i32 = 0
+    while g.level() == level && steps < 9000 {
+        let press: u32 = careful(g)
+        if press != 0 && g.phase == ASKS && g.line().kind == CHOICE {
+            let bar: i32 = if is_hard { 2 - g.line().fits } else { g.line().fits }
+            press = if bar == 0 { kit.LEFT } else { kit.RIGHT }
+        }
+        go_on(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+}
+
+test "the game remembers, and brings the same for both words" (seed: u64) {
+    let soft: Game = Game.default()
+    let hard: Game = Game.default()
+    g_new(mut soft, seed.to_u32(), 9 * 256)
+    g_new(mut hard, seed.to_u32(), 9 * 256)
+    for _ in 0..8 {
+        play_level(mut soft, false)
+        play_level(mut hard, true)
+    }
+    assert soft.level() == 17 && hard.level() == 17
+    // Nothing says which word was right.
+    assert soft.head.score == hard.head.score
+    let slot: u64 = slot_of('A').to_u64()
+    assert soft.chosen[slot] == 1 && hard.chosen[slot] == 2
+    // The son writes another letter.
+    assert soft.lines[0].text != hard.lines[0].text
+    play_level(mut soft, false)
+    play_level(mut hard, true)
+    play_level(mut soft, false)
+    play_level(mut hard, true)
+    // Letter 19: the couple is back.
+    assert soft.tells != 0 && hard.tells != 0 && soft.tells != hard.tells
+    assert soft.old_text == hard.old_text && soft.old_word != hard.old_word
+}
+
+test "the copy says the same as the letter" (seed: u64) {
+    for third in 0u32..12 {
+        let level: u32 = 4 + third * 3 + (seed % 3).to_u32()
+        let g: Game = Game.default()
+        g_new(mut g, seed.to_u32() + level, level * 256)
+        let steps: i32 = 0
+        while g.phase != SHOWS && steps < 6000 {
+            go_on(mut g, careful(g) & 255, 0, 0)
+            steps += 1
+        }
+        assert g.words >= 3 && g.words <= g.plan.copied && g.words <= 16
+        for i in 0..g.words {
+            let w: Word = g.list[i.to_u64()]
+            let l: Line = g.lines[w.line.to_u64()]
+            // Each word stands where the list says, and they come in the order of the letter.
+            for k in 0..long_of(w.place) { assert sign_at(w.place + k) == sign_at(place_in(l, w.col + k)) }
+            if i > 0 {
+                let before: Word = g.list[(i - 1).to_u64()]
+                assert before.line * 100 + before.col < w.line * 100 + w.col
+            }
+        }
+        // Three different words are on the bars, each time.
+        while g.phase != SENDS && steps < 9000 {
+            go_on(mut g, careful(g) & 255, 0, 0)
+            if g.phase == ASKS && g.clock == 5 {
+                assert g.asked.left != 0 && g.asked.up != 0 && g.asked.right != 0
+                assert !is_same(g.asked.left, g.asked.up) && !is_same(g.asked.up, g.asked.right) && !is_same(g.asked.left, g.asked.right)
+            }
+            steps += 1
+        }
+        assert g.phase == SENDS && g.blots == 0
+    }
+}
+
+test "nobody loses in the first ten seconds" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 256)
+    for step in 0u32..600 {
+        // Somebody who strikes one key after the other, as fast as possible.
+        g_step(mut g, if step % 2 == 0 { 0 } else { [kit.LEFT, kit.UP, kit.RIGHT][(step / 2 % 3).to_u64()] }, 0, 0)
+        assert g.head.over == 0
+    }
+}
+
+test "three blots spoil a sheet, later two, and a hand gives one more" {
+    for help in 0u32..2 {
+        let g: Game = Game.default()
+        g_new(mut g, 5, 10 * 256 + help * 2)
+        let steps: i32 = 0
+        while g.head.over == 0 && steps < 9000 {
+            g_step(mut g, 0, 0, 0)
+            steps += 1
+        }
+        assert g.head.over == 1 && g.blots == 3 + help.to_i32()
+    }
+    assert plan(17).blots == 2
+}
+
+test "his own letter waits as long as he needs" {
+    let g: Game = Game.default()
+    g_new(mut g, 3, 41 * 256)
+    for _ in 0..9000 { g_step(mut g, 0, 0, 0) }
+    assert g.phase == ASKS && g.row == 0 && g.head.over == 0 && g.head.score == 0
+    play_level(mut g, true)
+    // It brings nothing.
+    assert g.level() == 42 && g.head.score == 0
+}
+
+test "the robot writes every letter" (seed: u64) {
+    let g: Game = Game.default()
+    // Every third one with each seed. tools/play.mjs plays all of them.
+    for third in 0u32..33 {
+        let level: u32 = 1 + third * 3 + (seed % 3).to_u32()
+        g_new(mut g, seed.to_u32() + level, level * 256)
+        play_level(mut g, level % 2 == 0)
+        assert g.level() == level.to_i32() + 1
+    }
+}
+
+test "a wrong word can be painted in each of its steps" {
+    let pic: Vec<u8> = Vec.filled<u8>(110592, 0)
+    // The bars are stuck for longer in the first letter than in all others.
+    for level in 1u32..3 {
+        let g: Game = Game.default()
+        g_new(mut g, 7, level * 256)
+        while g.blots == 0 {
+            let press: u32 = careful(g) & 255
+            // Always another word than the right one.
+            if press != 0 && g.phase == ASKS { press = if press == kit.UP { kit.LEFT } else { kit.UP } }
+            go_on(mut g, press, 0, 0)
+        }
+        for _ in 0..56 {
+            g_paint(g, mut pic)
+            go_on(mut g, 0, 0, 0)
+        }
+        // The bars are free again, and the right word is still there.
+        assert g.jam == 0 && g.line().word(g.line().fits) != 0
+    }
+}

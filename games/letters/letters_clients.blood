@@ -1,0 +1,243 @@
+// Who sits on the other side of the table: the client, the picture in the client's mind, and what the words have done.
+
+namespace letters
+
+/// Where the client sits, and how big the face is.
+const CLIENT_X: i32 = 96
+const CLIENT_Y: i32 = 65
+const CLIENT_R: i32 = 37
+
+/// The one or two people at the table.
+@overflow(wrap) @inline(never) fn clients(g: Game, mut pic: [u8], time: i32) {
+    if g.is_own() { return empty_chair(mut pic) }
+    let l: Line = g.line()
+    let is_pair: bool = g.other >= 0
+    if is_pair {
+        // Two at once: the one whose line it is speaks and looks up.
+        client(g, mut pic, 62 - coming(g), g.client, 31, l.side == 0, 2, time)
+        client(g, mut pic, 322 + coming(g), g.other, 31, l.side == 1, -2, time)
+    } else {
+        client(g, mut pic, CLIENT_X - coming(g), g.client, CLIENT_R, true, 2, time)
+    }
+    if g.phase == ARRIVES {
+        if g.tells != 0 && g.clock > 30 { news(g, mut pic) }
+        return
+    }
+    if g.phase == MINDS {
+        balloon(mut pic, 166, 46, 100, 40, false, true)
+        write_mid(mut pic, 216, 59, "NO, NO!", kit.tone(kit.RED, 3))
+        return
+    }
+    if g.phase != ASKS || l.icon < 0 { return }
+    if is_pair {
+        // Each of them thinks of something else.
+        balloon(mut pic, 106, 34, 76, 64, false, false)
+        balloon(mut pic, 202, 34, 76, 64, true, false)
+        paint_icon(mut pic, 112, 40, if l.side == 0 { l.icon } else { l.icon_then }, time)
+        paint_icon(mut pic, 208, 40, if l.side == 1 { l.icon } else { l.icon_then }, time)
+        shade(mut pic, if l.side == 0 { 198 } else { 90 }, 32, 96, 70, 2)
+        return
+    }
+    balloon(mut pic, 174, 30, 80, 66, false, false)
+    paint_icon(mut pic, 182, 37, l.icon, time)
+    if g.plan.has(SIGNS) { drawn_in_the_air(g, mut pic) }
+}
+
+/// How far somebody still is from the table who has just come.
+@inline(never) fn coming(g: Game) -> i32 { if g.phase == ARRIVES { kit.max(30 - g.clock, 0) * 6 } else { 0 } }
+
+/// Somebody with folded hands behind the table.
+@overflow(wrap) @inline(never) fn client(g: Game, mut pic: [u8], x: i32, who: i32, size: i32, is_speaking: bool, turn: i32, time: i32) {
+    let k: kit.Look = look_of(who)
+    let l: Line = g.line()
+    let low: i32 = (if is_child(who) { 13 } else { 0 }) + (if coming(g) > 0 { kit.abs(kit.sin(g.clock * 16)) * 4 / 256 } else { 0 })
+    let r: i32 = if is_child(who) { size - 5 } else { size }
+    let breath: i32 = if g.head.calm == 1 { 0 } else { kit.sin(time * 2) / 200 }
+    let mood: i32 = g.mood
+    if g.phase == ARRIVES && g.tells != 0 { mood = if g.clock > 34 && g.clock < 110 && g.clock / 8 & 1 == 0 { kit.TALKING } else { g.face } }
+    if g.phase == ASKS && mood == kit.CALM {
+        // Says the line, and then waits. With two true words the face says the rest.
+        if l.kind == CHOICE { mood = l.face } else { if g.clock < 56 && g.clock / 8 & 1 == 0 && !g.plan.has(SIGNS) { mood = kit.TALKING } }
+    }
+    if !is_speaking { mood = kit.CALM }
+    // Some people smile while they wait.
+    let smiles: bool = who == 17 || who == 12 || who == 11 || who == 6
+    if smiles && mood == kit.CALM && g.clock % 170 > 60 && g.clock % 170 < 130 { mood = kit.HAPPY }
+    let coughs: bool = is_coughing(g)
+    let jolt: i32 = if coughs && g.head.calm == 0 { kit.abs(kit.sin(g.clock * 20)) * 4 / 256 } else { 0 }
+    let y: i32 = CLIENT_Y + low + breath + jolt
+    kit.portrait(mut pic, x, y, r, k, if coughs { kit.ASLEEP } else { mood }, if !is_speaking { turn * 3 } else { if mood == kit.SAD && (who == 18 || who == 1 || who == 8 || who == 20) { 5 } else { turn } }, time + who * 37)
+}
+
+/// The mother in the ninth letter: she says that all is well, and coughs.
+@inline(never) fn is_coughing(g: Game) -> bool {
+    let l: Line = g.line()
+    g.phase == ASKS && l.kind == CHOICE && l.slot == 0 && g.clock % 100 > 34 && g.clock % 100 < 74
+}
+
+/// The hands of whoever sits there: everybody does something else with them, and a struck word changes it.
+@overflow(wrap) @inline(never) fn client_hands(g: Game, mut pic: [u8]) {
+    if g.is_own() { return }
+    let t: i32 = if g.head.calm == 1 { 0 } else { g.head.time.to_i32() }
+    let mood: i32 = if g.phase == ARRIVES { kit.CALM } else { g.mood }
+    if g.other >= 0 {
+        hands(mut pic, 62 - coming(g), g.client, 31, mood, false, t)
+        hands(mut pic, 322 + coming(g), g.other, 31, kit.CALM, false, t + 40)
+    } else {
+        hands(mut pic, CLIENT_X - coming(g), g.client, CLIENT_R, mood, is_coughing(g), t)
+    }
+}
+
+/// What somebody does with the hands: 0 the chin on a fist, 1 a handkerchief, 3 a photo, 4 a letter, 5 palms together,
+/// 6 folded, 7 a hand that helps the words.
+@inline(never) fn habit(who: i32) -> i32 {
+    match who {
+        8 => 0
+        17 => 0
+        21 => 0
+        18 => 1
+        20 => 1
+        5 => 3
+        10 => 3
+        0 => 4
+        7 => 4
+        13 => 4
+        1 => 5
+        19 => 5
+        6 => 7
+        11 => 7
+        _ => 6
+    }
+}
+
+@overflow(wrap) @inline(never) fn hands(mut pic: [u8], x: i32, who: i32, size: i32, mood: i32, coughs: bool, time: i32) {
+    let k: kit.Look = look_of(who)
+    let r: i32 = if is_child(who) { size - 5 } else { size }
+    let has_sleeves: bool = k.wear != kit.SARI && k.wear != kit.VEST
+    let hue: i32 = if has_sleeves { k.top_hue } else { kit.SKIN }
+    let shade: i32 = if has_sleeves { k.top_shade } else { k.skin }
+    let y: i32 = TABLE_Y + 2
+    let h: i32 = r / 4
+    let mouth: i32 = CLIENT_Y + r * 5 / 8
+    // A word that is wrong: the hand flies to the mouth.
+    let shocked: bool = mood == kit.AMAZED || mood == kit.CROSS
+    let does: i32 = if coughs || shocked { 2 } else { if mood == kit.SAD && who != 8 { 1 } else { habit(who) } }
+    for side in 0..times(pic, 2) {
+        let way: i32 = side * 2 - 1
+        let elbow: i32 = x + way * r * 5 / 4
+        if does == 6 || (side == 1 && (does == 2 || does == 0 || does == 7)) || (side == 0 && does == 2 && coughs) {
+            if !(coughs && side == 0) { tube(mut pic, elbow, y - 3, x + way * 12, y + 1, 7, 5, hue, shade) }
+        }
+    }
+    match does {
+        0 => {
+            kit.hand(mut pic, x - r / 4, CLIENT_Y + r + 9, h + 1, 200, kit.FIST, k, -1)
+            tube(mut pic, x + 14, y, x - r / 2, y + 2, 6, 6, kit.SKIN, k.skin)
+        }
+        1 => {
+            let wring: i32 = kit.sin(time * 5) * 3 / 256
+            kit.hand(mut pic, x - 15, y - 13 + wring, h, 236, kit.GRIP, k, 1)
+            kit.hand(mut pic, x + 15, y - 13 - wring, h, 148, kit.GRIP, k, -1)
+            let cloth: [i32; 16] = [x - 15, y - 21 + wring, x - 4, y - 15, x + 5, y - 19, x + 17, y - 18 - wring, x + 12, y - 7, x + 3, y - 10, x + 1, y + 5, x - 7, y - 8]
+            shape_of(mut pic, cloth, kit.tone(kit.SEA, 6))
+            for i in 0..times(pic, 4) { stroke(mut pic, x - 10 + i * 6, y - 17 + i % 2 * 3, x - 6 + i * 4, y - 8, kit.tone(kit.SEA, 3)) }
+        }
+        2 => {
+            let up: i32 = if coughs { 4 } else { 0 }
+            kit.hand(mut pic, x - 7, mouth + 9 - up, h + 1, 232, if coughs { kit.GRIP } else { kit.OPEN }, k, 1)
+            if coughs { tube(mut pic, x - 4, mouth + 1, x + 10, mouth + 4, 7, 6, k.low_hue, k.low_shade + 1) }
+        }
+        3 => {
+            // An old photograph in brown, of somebody with black hair and a white collar.
+            slab(mut pic, x - 14, y - 34, 28, 32, kit.SAND, 7)
+            fill(mut pic, x - 11, y - 31, 22, 26, kit.tone(kit.WOOD, 5))
+            disc(mut pic, x, y - 23, 6, kit.tone(kit.NIGHT, 1))
+            egg(mut pic, x, y - 20, 4, 5, kit.SKIN, 4)
+            fill(mut pic, x - 3, y - 21, 2, 1, 'k')
+            fill(mut pic, x + 2, y - 21, 2, 1, 'k')
+            shape_of(mut pic, [x - 10, y - 6, x - 5, y - 13, x + 5, y - 13, x + 10, y - 6], kit.tone(kit.SAND, 6))
+            kit.hand(mut pic, x - 18, y - 9, h, 236, kit.PINCH, k, 1)
+            kit.hand(mut pic, x + 18, y - 9, h, 148, kit.PINCH, k, -1)
+        }
+        4 => {
+            shape_of(mut pic, [x - 19, y - 23, x + 17, y - 27, x + 21, y - 4, x - 15, y], 'k')
+            shape_of(mut pic, [x - 18, y - 22, x + 16, y - 26, x + 20, y - 5, x - 14, y - 1], kit.tone(kit.BLUE, 7))
+            for i in 0..times(pic, 4) { stroke(mut pic, x - 12 + i / 2, y - 18 + i * 4, x + 11 - i % 2 * 5 + i / 2, y - 21 + i * 4, kit.tone(kit.BLUE, 3)) }
+            kit.hand(mut pic, x - 20, y - 8, h, 240, kit.PINCH, k, 1)
+            kit.hand(mut pic, x + 22, y - 10, h, 144, kit.PINCH, k, -1)
+        }
+        5 => {
+            let beg: i32 = kit.sin(time * 4) * 2 / 256
+            kit.hand(mut pic, x - 5, y - 17 + beg, h, 200, kit.OPEN, k, -1)
+            kit.hand(mut pic, x + 5, y - 17 + beg, h, 184, kit.OPEN, k, 1)
+        }
+        7 => {
+            let beat: i32 = if mood == kit.HAPPY || time % 120 < 50 { kit.sin(time * 6) * 4 / 256 } else { 0 }
+            kit.hand(mut pic, x - r - 2, y - 24 + beat, h, 172 + beat, kit.OPEN, k, -1)
+        }
+        _ => {
+            // The fingers lie in each other.
+            tube(mut pic, x - 7, y + 1, x + 7, y + 1, 7, 7, kit.SKIN, k.skin)
+            for i in 0..times(pic, 4) { stroke(mut pic, x - 6 + i * 4, y - 4, x - 4 + i * 4, y + 3, hued(kit.SKIN, k.skin - 2)) }
+        }
+    }
+}
+
+/// A balloon for a thought, with two small ones on the way to the head, or with a point to the mouth when it `is_said`.
+/// `is_right` when the head is on the right.
+@overflow(wrap) @inline(never) priv fn balloon(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, is_right: bool, is_said: bool) {
+    for pass in 0..times(pic, 2) {
+        let c: u8 = if pass == 0 { 'k' } else { kit.tone(kit.SAND, 7) }
+        let r: i32 = 12 - pass
+        fill(mut pic, x + pass, y + 12, w - pass * 2, h - 24, c)
+        fill(mut pic, x + 12, y + pass, w - 24, h - pass * 2, c)
+        for i in 0..times(pic, 4) { disc(mut pic, x + 12 + (i & 1) * (w - 25), y + 12 + (i >> 1) * (h - 25), r, c) }
+        let side: i32 = if is_right { x + w + 5 } else { x - 6 }
+        let way: i32 = if is_right { 1 } else { -1 }
+        if is_said {
+            // Words that are said come from the mouth.
+            shape_of(mut pic, [x + 6, y + h - 32 + pass, x + 6, y + h - 12 - pass, x - 16 + pass * 2, y + h - 14], c)
+        } else {
+            disc(mut pic, side, y + h - 14, 6 - pass, c)
+            disc(mut pic, side + way * 10, y + h - 5, 4 - pass, c)
+        }
+    }
+    fill(mut pic, x + 12, y + h - 4, w - 24, 2, kit.tone(kit.SAND, 6))
+}
+
+/// What the words have done, in up to three rows.
+@overflow(wrap) @inline(never) fn news(g: Game, mut pic: [u8]) {
+    let open: i32 = kit.min((g.clock - 30) * 26, 206)
+    balloon(mut pic, 168, 24, kit.max(open, 30), 76, false, true)
+    if open < 206 { return }
+    let at: i32 = g.tells
+    // The letters come one after the other, as somebody speaks.
+    let left: i32 = (g.clock - 38) * 2 / 3
+    for row in 0..times(pic, 3) {
+        let n: i32 = long_of(at)
+        put(mut pic, 178, 34 + row * 20, at, kit.clamp(left, 0, n), kit.tone(kit.NIGHT, 1), 0)
+        left -= n
+        if sign_at(at + n) != '/' { return }
+        at += n + 1
+    }
+}
+
+/// The picture comes stroke by stroke, and a finger draws it.
+@overflow(wrap) @inline(never) fn drawn_in_the_air(g: Game, mut pic: [u8]) {
+    let k: kit.Look = look_of(g.client)
+    let done: i32 = kit.min(g.clock * 2 / 3, 70)
+    if done < 70 {
+        fill(mut pic, 180 + done, 34, 70 - done, 56, kit.tone(kit.SAND, 7))
+        let y: i32 = 62 + kit.sin(g.clock * 11) * 20 / 256
+        tube(mut pic, 128, 118, 172 + done, y + 14, 7, 4, k.top_hue, k.top_shade)
+        tube(mut pic, 172 + done, y + 14, 180 + done, y, 4, 2, kit.SKIN, k.skin)
+    }
+}
+
+/// Nobody is waiting.
+@overflow(wrap) @inline(never) fn empty_chair(mut pic: [u8]) {
+    for side in 0..times(pic, 2) { kit.limb(mut pic, 70 + side * 56, 134, 72 + side * 52, 62, 3, 3, kit.WOOD, 4 - side) }
+    kit.limb(mut pic, 71, 66, 125, 66, 5, 5, kit.WOOD, 4)
+    for i in 0..times(pic, 4) { kit.limb(mut pic, 80 + i * 12, 70, 80 + i * 12, 128, 1, 1, kit.WOOD, 4) }
+    kit.limb(mut pic, 71, 104, 126, 104, 2, 2, kit.WOOD, 3)
+}

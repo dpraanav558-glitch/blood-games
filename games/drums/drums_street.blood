@@ -1,0 +1,336 @@
+// The lanes of Girgaon, as one sees them when one walks backwards in front of the drummers: old houses with balconies on
+// both sides, and strings of light from house to house. Everything runs towards one point in the middle, and the houses
+// come into the picture at its sides and go away into it.
+//
+// A place beside the street is `off` dots from the middle. There, one unit of the houses is off/192 dots big, and the wall
+// is 38400/off units away. A floor is 110 units high, a house 300 wide, and a window has 100 for itself.
+
+namespace drums
+
+pub const MIDDLE: i32 = 192
+/// The height of the eyes in the picture, and above the road.
+pub const EYES: i32 = 96
+pub const EYE_UNITS: i32 = 104
+const DEEP: i32 = 38400
+/// Where the street ends.
+const END: i32 = 40
+
+/// From where one looks: `eyes` is the row of the picture that is as high as the eyes, `units` how high they are above the road,
+/// and `end` how far from the middle the street ends.
+@derive(Copy, Default)
+@repr(C)
+pub struct View {
+    pub eyes: i32
+    pub units: i32
+    pub end: i32
+}
+
+/// The row of something that is `high` units above the road, at a place beside the street.
+fn View.row(v: View, high: i32, off: i32) -> i32 { v.eyes - (high - v.units) * off / 192 }
+
+/// The light of a place.
+@derive(Copy, Default)
+@repr(C)
+struct Air {
+    /// The sky above and at the end of the street, each as a hue and sixteenths of its shades.
+    top_hue: i32
+    top: i32
+    top_end: i32
+    low_hue: i32
+    low: i32
+    low_end: i32
+    /// How much darker the walls are, and how many of eight windows have light.
+    dark: i32
+    lamps: i32
+    stars: i32
+}
+
+fn air_of(place: i32, year: i32) -> Air {
+    if place == LANE && year % 2 == 1 {
+        return Air { top_hue: kit.BLUE, top: 44, top_end: 90, low_hue: kit.PINK, low: 88, low_end: 112, dark: -1, lamps: 2, stars: 0 }
+    }
+    match place {
+        0 => Air { top_hue: kit.VIOLET, top: 28, top_end: 62, low_hue: kit.PINK, low: 60, low_end: 104, dark: 0, lamps: 4, stars: 0 }
+        1 => Air { top_hue: kit.VIOLET, top: 14, top_end: 50, low_hue: kit.PINK, low: 40, low_end: 80, dark: 0, lamps: 5, stars: 8 }
+        2 => Air { top_hue: kit.NIGHT, top: 8, top_end: 34, low_hue: kit.VIOLET, low: 28, low_end: 58, dark: 1, lamps: 6, stars: 22 }
+        3 => Air { top_hue: kit.NIGHT, top: 18, top_end: 40, low_hue: kit.NIGHT, low: 40, low_end: 62, dark: 1, lamps: 5, stars: 0 }
+        _ => Air { top_hue: kit.BLUE, top: 0, top_end: 18, low_hue: kit.VIOLET, low: 14, low_end: 40, dark: 1, lamps: 7, stars: 16 }
+    }
+}
+
+/// A piece of a column.
+@overflow(wrap)
+@inline(never) fn post(mut pic: [u8], x: i32, y0: i32, y1: i32, c: u8) {
+    let from: i32 = if y0 < 0 { 0 } else { y0 }
+    let to: i32 = if y1 > 287 { 287 } else { y1 }
+    if from > to { return }
+    let at: u64 = (from * 384 + x).to_u64()
+    for _ in from..to + 1 {
+        pic[at] = c
+        at += 384
+    }
+}
+
+/// How far the procession has come, in the units of the houses.
+pub fn way_of(now: i32) -> i32 { now / 70 }
+
+/// The whole street behind the drummers. `now` is the clock of the game, or something like it.
+@overflow(wrap)
+pub fn street(mut pic: [u8], place: i32, year: i32, now: i32, time: i32, is_calm: bool) {
+    let a: Air = air_of(place, year)
+    // Only the middle: at the sides the houses are higher than the picture.
+    sky(mut pic, 116, 0, 152, 48, a.top_hue, a.top, a.top_end)
+    sky(mut pic, 116, 48, 152, 76, a.low_hue, a.low, a.low_end)
+    for i in 0..a.stars {
+        let x: i32 = 100 + (kit.hash(i * 7 + 1) % 184).to_i32()
+        let y: i32 = (kit.hash(i * 7 + 2) % 60).to_i32()
+        dot(mut pic, x, y, if (time / 20 + i) % 9 == 0 { 'W' } else { kit.tone(kit.SAND, 5) })
+    }
+    if place == GAP || place == NARROW { half_moon(mut pic, 226, 22) }
+    street_end(mut pic, a)
+    houses(mut pic, View { eyes: EYES, units: EYE_UNITS, end: END }, way_of(now), a, time, is_calm)
+}
+
+/// Both sides of the street, with everybody on the balconies, and the strings between them.
+@overflow(wrap)
+fn houses(mut pic: [u8], v: View, way: i32, a: Air, time: i32, is_calm: bool) {
+    for x in 0..MIDDLE - v.end + 1 {
+        wall_column(mut pic, v, x, MIDDLE - x, 0, way, a, time, is_calm)
+        wall_column(mut pic, v, 383 - x, MIDDLE - x, 1, way, a, time, is_calm)
+    }
+    for side in 0i32..2 { watchers(mut pic, v, side, way, time) }
+    strings(mut pic, v, way, time, is_calm)
+}
+
+@overflow(wrap)
+fn half_moon(mut pic: [u8], x: i32, y: i32) {
+    disc(mut pic, x, y, 8, kit.tone(kit.SAND, 7))
+    disc(mut pic, x + 1, y + 1, 6, kit.tone(kit.SAND, 6))
+    disc(mut pic, x - 2, y + 2, 1, kit.tone(kit.SAND, 5))
+    disc(mut pic, x + 3, y - 2, 1, kit.tone(kit.SAND, 5))
+}
+
+/// Far houses, where the street turns.
+@overflow(wrap)
+fn street_end(mut pic: [u8], a: Air) {
+    let c: u8 = kit.tone(a.low_hue, a.low / 16 - 1)
+    let d: u8 = kit.tone(a.low_hue, a.low / 16)
+    for i in 0i32..9 {
+        let high: i32 = 24 + (kit.hash(i + 40) % 30).to_i32()
+        let x: i32 = 146 + i * 11
+        fill(mut pic, x, 112 - high, 12, high + 12, if i % 2 == 0 { c } else { d })
+        for k in 0i32..3 { if kit.hash(i * 5 + k) % 3 != 0 { fill(mut pic, x + 2 + k * 3, 118 - high + (kit.hash(i + k * 9) % 14).to_i32(), 2, 2, kit.tone(kit.GOLD, 5)) } }
+    }
+}
+
+const HOUSES: [i32; 8] = [kit.PINK, kit.SAND, kit.SEA, kit.GOLD, kit.LEAF, kit.RED, kit.BLUE, kit.SAND]
+
+/// One column of the houses on a side: the wall first, and then what is on it, floor by floor.
+@overflow(wrap)
+fn wall_column(mut pic: [u8], v: View, x: i32, off: i32, side: i32, way: i32, a: Air, time: i32, is_calm: bool) {
+    let far: i32 = DEEP / off
+    let along: i32 = far - way + 6_000_000 + side * 700
+    let house: i32 = along / 300
+    let bay: i32 = along / 100
+    let hx: i32 = along % 100
+    let own: i32 = kit.hash(house * 3 + side).to_i32()
+    let hue: i32 = HOUSES[(own & 7).to_u64()]
+    let floors: i32 = 2 + (own >> 4) % 2
+    // The right side of the street gets the light. Far away everything goes into the haze.
+    let away: i32 = far / 330
+    let shade: i32 = kit.clamp(3 + side - a.dark - away, 1, 6)
+    let wall: u8 = kit.tone(hue, shade)
+    let deep: u8 = kit.tone(hue, shade - 1)
+    let pale: u8 = kit.tone(hue, shade + 1)
+    let top: i32 = 150 + floors * 110
+    let y_top: i32 = v.row(top, off)
+    let y_foot: i32 = v.row(0, off)
+    let is_gap: bool = along % 300 < 8
+    post(mut pic, x, y_top, y_foot, if is_gap { kit.tone(kit.VIOLET, 0) } else { wall })
+    if is_gap { return }
+    // The roof stands out and throws a shadow.
+    post(mut pic, x, v.row(top + 14, off), y_top, pale)
+    post(mut pic, x, y_top + 1, v.row(top - 10, off), deep)
+    for f in 0..floors {
+        let base: i32 = 150 + f * 110
+        let y0: i32 = v.row(base, off)
+        if y0 < 0 { break }
+        let kind: i32 = kit.hash(bay * 11 + f * 5 + side).to_i32()
+        let is_lit: bool = kind % 8 < a.lamps
+        if hx > 20 && hx < 80 {
+            // A door to the balcony with an arch, a frame and two shutters.
+            let from_mid: i32 = kit.abs(hx - 50)
+            let arch: i32 = base + 88 - (if from_mid > 20 { (from_mid - 20) * 7 / 5 } else { 0 })
+            let y1: i32 = v.row(arch, off)
+            if from_mid > 25 {
+                post(mut pic, x, y1, y0, pale)
+            } else {
+                if from_mid > 17 {
+                    post(mut pic, x, y1, y0, kit.tone(if own & 64 == 0 { kit.LEAF } else { kit.WOOD }, kit.clamp(3 - away, 1, 4)))
+                } else {
+                    post(mut pic, x, y1, y0, if is_lit { kit.tone(kit.GOLD, kit.max(6 - away, 4)) } else { kit.tone(kit.VIOLET, 0) })
+                    if is_lit { post(mut pic, x, y1, y1 + 14 * off / 192, kit.tone(kit.GOLD, kit.max(5 - away, 3))) }
+                    if from_mid < 2 { post(mut pic, x, y1, y0, deep) }
+                }
+            }
+        }
+        // The balcony: a rail, its bars or a cloth over it, and the floor below.
+        let rail: i32 = v.row(base + 36, off)
+        let has_cloth: bool = kind / 8 % 3 == 0 && hx > 14 && hx < 58
+        if has_cloth {
+            let cloth_hue: i32 = [kit.RED, kit.PINK, kit.GOLD, kit.SEA][(kind / 32 % 4).to_u64()]
+            post(mut pic, x, rail, y0 - 3 * off / 192, kit.tone(cloth_hue, kit.clamp(4 + (if hx % 14 < 5 { 1 } else { 0 }) - away, 2, 6)))
+            post(mut pic, x, y0 - 9 * off / 192, y0 - 5 * off / 192, kit.tone(kit.GOLD, 5))
+        } else {
+            if hx % 11 < 4 { post(mut pic, x, rail, y0, kit.tone(kit.WOOD, kit.clamp(2 - a.dark + side, 1, 4))) }
+        }
+        post(mut pic, x, rail - 3 * off / 192, rail, kit.tone(kit.WOOD, kit.clamp(4 - away + side, 2, 5)))
+        post(mut pic, x, y0, y0 + 7 * off / 192, pale)
+        post(mut pic, x, y0 + 7 * off / 192 + 1, y0 + 13 * off / 192, deep)
+        // Marigolds along the rail.
+        let to_mid: i32 = hx % 50 - 25
+        let sag: i32 = 13 - to_mid * to_mid * 13 / 625
+        let y_flower: i32 = rail + sag * off / 192
+        post(mut pic, x, y_flower, y_flower + kit.max(6 * off / 192, 1), kit.tone(kit.GOLD, if hx / 5 % 2 == 0 { 4 } else { 5 }))
+        // Small lamps under the floor.
+        if hx % 16 < 5 {
+            let y_lamp: i32 = y0 + 15 * off / 192
+            let is_on: bool = is_calm || (hx / 16 + bay + time / 24) % 3 != 0
+            let lamp: u8 = [148u8, 'P', 'C', 'Y'][(hx / 16 % 4).to_u64()]
+            post(mut pic, x, y_lamp, y_lamp + kit.max(4 * off / 192, 1), if is_on { lamp } else { deep })
+        }
+    }
+    // The shops: light from inside, a striped awning and a board.
+    let sill: i32 = v.row(108, off)
+    if hx > 8 && hx < 92 { post(mut pic, x, sill, y_foot, kit.tone(kit.GOLD, kit.clamp(4 - away + (if hx % 30 < 4 { -2 } else { 0 }), 1, 5))) }
+    let y_board: i32 = v.row(146, off)
+    let y_awning: i32 = v.row(128, off)
+    post(mut pic, x, y_board, y_awning, kit.tone([kit.RED, kit.SEA, kit.BLUE, kit.LEAF][(own / 128 % 4).to_u64()], kit.clamp(3 - away + side, 1, 4)))
+    post(mut pic, x, y_awning, sill + 4 * off / 192, if hx / 9 % 2 == 0 { kit.tone(kit.SAND, kit.clamp(5 - away, 2, 6)) } else { kit.tone(kit.RED, kit.clamp(4 - away, 1, 4)) })
+}
+
+/// The people on the balconies: they lean over the rail and throw flowers.
+@overflow(wrap)
+fn watchers(mut pic: [u8], v: View, side: i32, way: i32, time: i32) {
+    let first: i32 = (DEEP / 192 - way + 6_000_000 + side * 700) / 100
+    for i in 0i32..8 {
+        let bay: i32 = first + 7 - i
+        let far: i32 = bay * 100 + 50 + way - 6_000_000 - side * 700
+        if far < 190 { continue }
+        let off: i32 = DEEP / far
+        if off < v.end + 8 { continue }
+        let house: i32 = (bay * 100 + 50) / 300
+        let floors: i32 = 2 + (kit.hash(house * 3 + side).to_i32() >> 4) % 2
+        for f in 0..floors {
+            let base: i32 = 150 + f * 110
+            let rail: i32 = v.row(base + 38, off)
+            if rail < -10 { continue }
+            for k in 0i32..2 {
+                let own: i32 = kit.hash(bay * 17 + f * 3 + k * 7 + side).to_i32()
+                if own % 4 == 0 { continue }
+                let x: i32 = MIDDLE + (off + (k * 2 - 1) * off * off * 20 / DEEP) * (side * 2 - 1)
+                watcher(mut pic, x, rail, off, own, time)
+            }
+        }
+    }
+}
+
+const CLOTHES: [i32; 8] = [kit.PINK, kit.GOLD, kit.SEA, kit.RED, kit.SAND, kit.BLUE, kit.LEAF, kit.VIOLET]
+
+/// Somebody on a balcony, above a rail at `y`: men and women and children, who wave, clap, throw petals or only look.
+@overflow(wrap)
+fn watcher(mut pic: [u8], x: i32, y: i32, off: i32, own: i32, time: i32) {
+    let kind: i32 = own / 128 % 6
+    let is_woman: bool = own / 768 % 2 == 0
+    let is_child: bool = own / 1536 % 5 == 0
+    let r: i32 = off * 10 / 192 * (if is_child { 7 } else { 10 }) / 10
+    let wave: i32 = kit.sin(time * 5 + own) * r / 512
+    let hue: i32 = CLOTHES[(own / 16 % 8).to_u64()]
+    let shirt: u8 = kit.tone(hue, 3 + own / 3 % 2)
+    let skin: u8 = kit.tone(kit.SKIN, 2 + own / 7 % 4)
+    let hair: u8 = kit.tone(kit.NIGHT, 0)
+    if r < 3 {
+        fill(mut pic, x - 1, y - 3, 3, 3, shirt)
+        fill(mut pic, x - 1, y - 5, 2, 2, skin)
+        return
+    }
+    let lean: i32 = own % 3 - 1
+    let neck: i32 = y - r * 3 / 2 + (if is_child { r / 2 } else { 0 })
+    let cx: i32 = x + lean * r / 3
+    let head: i32 = neck - r + 1
+    rod(mut pic, cx, neck + r / 2, cx, y - r / 2, r + 1, r + 2, EDGE)
+    rod(mut pic, cx, neck + r / 2, cx, y - r / 2, r, r + 1, shirt)
+    flat_egg(mut pic, cx, head, r + 1, r + 1, EDGE)
+    flat_egg(mut pic, cx, head - 1, r, r, hair)
+    flat_egg(mut pic, cx + lean, head + r / 4, r * 3 / 4, r * 3 / 4, skin)
+    if r > 4 {
+        fill(mut pic, cx + lean - r / 3, head + r / 5, 2, 2, hair)
+        fill(mut pic, cx + lean + r / 3, head + r / 5, 2, 2, hair)
+        span(mut pic, cx + lean - r / 4, cx + lean + r / 4, head + r * 2 / 3, kit.tone(if own % 2 == 0 { kit.SAND } else { kit.RED }, if own % 2 == 0 { 7 } else { 2 }))
+    }
+    if is_woman {
+        disc(mut pic, cx - r, head + r / 4, r / 2, hair)
+        disc(mut pic, cx - r, head, r / 5, kit.tone(kit.SAND, 7))
+        fill(mut pic, cx, head - r / 3, 1 + r / 8, 1 + r / 8, kit.tone(kit.RED, 5))
+        rod(mut pic, cx + r / 2, neck, cx - r / 2, y - 2, r / 5, r / 4, kit.tone(kit.GOLD, 5))
+    } else if own % 5 < 2 {
+        flat_egg(mut pic, cx, head - r * 3 / 4, r * 3 / 4, r / 3, kit.tone(if own % 2 == 0 { kit.SAND } else { kit.GOLD }, 6))
+    }
+    let arm: i32 = r / 5
+    for side in 0i32..2 {
+        let w: i32 = side * 2 - 1
+        let goes_up: bool = kind == 1 && side == 1 || kind == 2 || kind == 3 && side == 0
+        if goes_up {
+            let hx: i32 = cx + w * r * 3 / 2 + wave
+            let hy: i32 = head - r + (if kind == 3 { r } else { 0 })
+            rod(mut pic, cx + w * r, neck + r / 2, hx, hy, arm, arm, skin)
+            disc(mut pic, hx, hy - 1, arm + 1, skin)
+            if kind == 3 { for p in 0i32..4 { fill(mut pic, hx - p * r / 2 + wave, hy - 3 + (time / 2 + p * 9 + own % 40) % (r * 4), 2, 2, kit.tone(if p % 2 == 0 { kit.GOLD } else { kit.PINK }, 6)) } }
+        } else if kind == 4 {
+            let hx: i32 = cx + w * (1 + kit.abs(wave) / 2)
+            rod(mut pic, cx + w * r, neck + r / 2, hx, neck + r / 2, arm, arm, skin)
+        } else {
+            rod(mut pic, cx + w * r, neck + r / 2, cx + w * r / 3, y - 2, arm, arm, skin)
+        }
+    }
+    // The rail in front, with a cloth or a garland over it.
+    fill(mut pic, x - r - 3, y - 1, r * 2 + 7, 2, kit.tone(kit.WOOD, 4))
+    if own % 4 == 1 { fill(mut pic, x - r / 2, y, r + 2, r, kit.tone(CLOTHES[((own + 3) % 8).to_u64()], 5)) }
+}
+
+/// Strings of light and small flags from house to house. They go away with the houses.
+@overflow(wrap)
+fn strings(mut pic: [u8], v: View, way: i32, time: i32, is_calm: bool) {
+    for i in 0i32..5 {
+        // One every 340 units, and far enough away to be below the top of the picture.
+        let first: i32 = (460 - way + 6_000_000) / 340 + 1
+        let far: i32 = (first + 4 - i) * 340 + way - 6_000_000
+        if far < 200 { continue }
+        let off: i32 = DEEP / far
+        if off < 30 { continue }
+        let y: i32 = v.row(320, off)
+        let sag: i32 = off * 46 / 192
+        let number: i32 = first + 4 - i
+        let many: i32 = 14
+        let old_x: i32 = MIDDLE - off
+        let old_y: i32 = y
+        for k in 1..many + 1 {
+            let t: i32 = k * 2 - many
+            let x: i32 = MIDDLE + t * off / many
+            let at: i32 = y + sag - t * t * sag / (many * many)
+            line(mut pic, old_x, old_y, x, at, kit.tone(kit.VIOLET, 0))
+            old_x = x
+            old_y = at
+            if k == many { break }
+            let r: i32 = kit.max(off / 34, 1)
+            if number % 2 == 0 {
+                let is_on: bool = is_calm || (k + time / 20) % 4 != 0
+                if is_on && r > 1 { kit.glow(mut pic, x, at + r, r + 3) }
+                disc(mut pic, x, at + r, r - 1, if is_on { [151u8, 'P', 'C'][(k % 3).to_u64()] } else { kit.tone(kit.GOLD, 3) })
+            } else {
+                let c: u8 = kit.tone([kit.GOLD, kit.PINK, kit.LEAF, kit.RED][(k % 4).to_u64()], 5)
+                for row in 0..r * 3 { span(mut pic, x - (r * 3 - row) / 2, x + (r * 3 - row) / 2, at + row, c) }
+            }
+        }
+    }
+}
