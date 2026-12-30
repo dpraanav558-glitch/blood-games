@@ -6,6 +6,7 @@ namespace windows
     let t: i32 = g.head.time.to_i32()
     let calm: bool = g.head.calm == 1
     if g.painted == g.house.level + 1 { for i in 0..110592 { pic[i] = g.back[i] } } else { paint_house(g.house, mut pic) }
+    twinkle(mut pic, t)
     pools(mut pic, g)
     windows_of(mut pic, g, t, calm)
     if g.house.wire >= 0 { wire(mut pic, g, t) }
@@ -18,12 +19,45 @@ namespace windows
     trails(mut pic, g)
     for f in g.flies { if f.is_there == 1 { jugnu(mut pic, f.x >> 7, f.y >> 7, f.vx, f.vy, g.dim > 0, t) } }
     if g.sitting > 0 && g.dying == 0 { jugnu(mut pic, (g.leaf >> 7) + seat(g) * 2, LAND_Y * 2 + 1, kit.cos(g.seat_from + g.sitting * 2), -60, false, t) }
+    if g.shine > 0 && !calm { feast(mut pic, g) }
     g.sparks.paint_fine(mut pic)
     g.points.paint_fine(mut pic)
     front_leaves(mut pic, g.house.level, t)
     signs(mut pic, g)
     if g.hush > 0 { hush(mut pic, g) }
     card(mut pic, g)
+}
+
+/// Some stars that twinkle, and far away in the lane a few fireflies that have not made up their minds.
+fn twinkle(mut pic: [u8], t: i32) {
+    for i in 0i32..9 {
+        let x: i32 = some(i * 5 + 2, 384)
+        let y: i32 = 26 + some(i * 3, 60)
+        if (t + i * 47) % 190 < 14 && pic[(y * 384 + x).to_u64()] < 224 && kit.hue_of(pic[(y * 384 + x).to_u64()]) == kit.NIGHT {
+            box(mut pic, x - 1, y, 3, 1, 'W')
+            box(mut pic, x, y - 1, 1, 3, 'W')
+        }
+    }
+    for i in 0i32..5 {
+        let x: i32 = 30 + i * 80 + kit.sin(t / 2 + i * 60) / 12
+        let y: i32 = 196 + some(i, 24) + kit.sin(t + i * 90) / 24
+        if (t + i * 61) % 170 < 110 {
+            box(mut pic, x - 1, y, 3, 1, 'O')
+            box(mut pic, x, y - 1, 1, 3, 'O')
+            box(mut pic, x, y, 1, 1, 'z')
+        }
+    }
+}
+
+/// Golden lights rise from a house that is lit.
+fn feast(mut pic: [u8], g: Game) {
+    for i in 0i32..22 {
+        let up: i32 = g.shine * (2 + i % 3) / 2 - some(i, 60)
+        if up > 0 && up < 170 {
+            let x: i32 = 40 + some(i * 7 + g.house.level, 304) + kit.sin(up * 3 + i * 30) / 26
+            kit.disc(mut pic, x, 176 - up, if up < 60 { 2 } else { 1 }, if i % 3 == 0 { 'z' } else { 'y' })
+        }
+    }
 }
 
 /// The light of the lower windows on the stones.
@@ -177,7 +211,9 @@ fn girl(mut pic: [u8], g: Game, t: i32) {
     let way: i32 = g.way
     let stride: i32 = if is_running { kit.sin(g.ran) / 28 } else { 0 }
     let hop: i32 = if is_running { kit.abs(kit.cos(g.ran)) / 100 } else { -kit.min(g.bend, 6) / 3 }
-    let y: i32 = 264 - hop
+    // She jumps when a house is lit.
+    let joy: i32 = if g.shine > 0 { kit.abs(kit.sin(g.shine * 6)) / 40 } else { 0 }
+    let y: i32 = 264 - hop - joy
     let skin: i32 = 4
     kit.shadow(mut pic, x, 284, 16, 3)
     // Two plaits with ribbons fly behind her.
@@ -195,10 +231,10 @@ fn girl(mut pic: [u8], g: Game, t: i32) {
         let up: i32 = if is_running && far < 0 { 5 } else { 0 }
         let kx: i32 = (x + fx) / 2 + way * 2
         kit.rod(mut pic, x + i * 4 - 2, y + 10, kx, y + 14, 3, 2, 'k')
-        kit.rod(mut pic, kx, y + 14, fx, 282 - up, 2, 2, 'k')
+        kit.rod(mut pic, kx, y + 14, fx, 282 - up - joy, 2, 2, 'k')
         kit.limb(mut pic, x + i * 4 - 2, y + 10, kx, y + 14, 2, 1, kit.SKIN, skin - i)
-        kit.limb(mut pic, kx, y + 14, fx, 282 - up, 1, 1, kit.SKIN, skin - i)
-        box(mut pic, fx - 1 + way, 282 - up, 4, 2, kit.tone(kit.SKIN, skin - i))
+        kit.limb(mut pic, kx, y + 14, fx, 282 - up - joy, 1, 1, kit.SKIN, skin - i)
+        box(mut pic, fx - 1 + way, 282 - up - joy, 4, 2, kit.tone(kit.SKIN, skin - i))
     }
     // A red frock with a white collar and a hem that swings.
     let swing: i32 = if is_running { -way * 2 } else { 0 }
@@ -229,11 +265,11 @@ fn girl(mut pic: [u8], g: Game, t: i32) {
             let r: i32 = if pass == 0 { 3 } else { 2 }
             if pass == 0 {
                 kit.rod(mut pic, x + side * 5, y + 3, x + side * 14, y - 3, r, r - 1, 'k')
-                kit.rod(mut pic, x + side * 14, y - 3, x + side * 12, y - 16 + give, r - 1, r - 1, 'k')
+                kit.rod(mut pic, x + side * 14, y - 3, x + side * 12, 246 + give, r - 1, r - 1, 'k')
             } else {
                 kit.limb(mut pic, x + side * 5, y + 3, x + side * 9, y, r, r, kit.RED, 4 - i)
                 kit.limb(mut pic, x + side * 9, y, x + side * 14, y - 3, 1, 1, kit.SKIN, skin - i)
-                kit.limb(mut pic, x + side * 14, y - 3, x + side * 12, y - 16 + give, 1, 1, kit.SKIN, skin - i)
+                kit.limb(mut pic, x + side * 14, y - 3, x + side * 12, 246 + give, 1, 1, kit.SKIN, skin - i)
             }
         }
     }
