@@ -1,0 +1,468 @@
+// What Last Kite looks like: the sky full of kites, the city below it, and Hetal's terrace in front.
+
+namespace kite
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    let time: i32 = if g.head.calm == 1 { g.head.time.to_i32() / 2 } else { g.head.time.to_i32() }
+    let hour: i32 = hour_of(g)
+    let lamps: i32 = lamps_of(hour)
+    heaven(mut pic, HORIZON, hour)
+    sun(mut pic, hour)
+    clouds(mut pic, time, hour)
+    specks(mut pic, time, hour, g.wind)
+    if lamps > 0 { stars(mut pic, time, lamps) }
+    // The ground at noon, and then the light of the hour over it.
+    keep_sky(mut pic)
+    far_bank(mut pic)
+    sink_into(mut pic, SKYLINE, HORIZON, hour)
+    river(mut pic, time, sun_place(hour).0, hour)
+    his_house(mut pic, lamps)
+    old_town(mut pic, time, g.wind + (if g.gust < 0 { 130 * kit.sign(g.wind) } else { 0 }), lamps, g.cheer)
+    fighters_below(g, mut pic)
+    pol(mut pic, lamps)
+    terrace(g, mut pic, time)
+    sink_into(mut pic, HORIZON, 288, hour)
+    if lamps > 0 { night_lamps(g, mut pic, time, lamps) }
+    in_the_air(g, mut pic, time)
+    signs(g, mut pic, time)
+    if g.shaking > 0 && g.head.calm == 0 { kit.shake(mut pic, (g.shaking & 3) - 1, (g.shaking >> 1 & 1) * 2 - 1) }
+}
+
+@overflow(wrap) fn sun(mut pic: [u8], hour: i32) {
+    if hour > 880 {
+        // The moon comes up on the left while the last light goes.
+        let y: i32 = 60 + (1024 - hour) / 2
+        halo(mut pic, 300, y, 34)
+        kit.disc(mut pic, 300, y, 14, kit.tone(kit.SAND, 5))
+        kit.disc(mut pic, 299, y - 1, 13, kit.tone(kit.SAND, 7))
+        kit.disc(mut pic, 304, y - 4, 3, kit.tone(kit.SAND, 6))
+        kit.disc(mut pic, 296, y + 5, 2, kit.tone(kit.SAND, 6))
+        kit.disc(mut pic, 294, y - 5, 2, kit.tone(kit.SAND, 6))
+        return
+    }
+    let place: (i32, i32) = sun_place(hour)
+    halo(mut pic, place.0, place.1, 46)
+    let r: i32 = if hour > 640 { 15 } else { 12 }
+    if hour > 560 || hour < 130 {
+        kit.disc(mut pic, place.0, place.1, r + 1, hued(kit.GOLD, if hour > 700 { 5 } else { 6 }))
+        kit.disc(mut pic, place.0 - 1, place.1 - 1, r - 1, kit.tone(kit.GOLD, 7))
+    } else {
+        kit.disc(mut pic, place.0, place.1, r, kit.tone(kit.GOLD, 7))
+        kit.disc(mut pic, place.0 - 1, place.1 - 1, r - 2, 'W')
+    }
+}
+
+/// Light around the sun, the moon or a lamp: more and more dots are one or two shades lighter towards the middle. It never
+/// turns into a white disc.
+@overflow(wrap) fn halo(mut pic: [u8], x: i32, y: i32, r: i32) {
+    let all: i32 = r * r
+    for row in kit.max(y - r, 0)..kit.min(y + r + 1, 288) {
+        let half: i32 = kit.root(all - (row - y) * (row - y))
+        for col in kit.max(x - half, 0)..kit.min(x + half + 1, 384) {
+            let away: i32 = (row - y) * (row - y) + (col - x) * (col - x)
+            let much: i32 = (all - away) * 30 / all - EARLY_DOTS[((row & 3) * 4 + (col & 3)).to_u64()].to_i32()
+            if much > 0 {
+                let at: u64 = (row * 384 + col).to_u64()
+                let c: u8 = pic[at]
+                if c >= 128 && c & 7 != 7 { pic[at] = if much > 16 && c & 7 < 6 { c + 2 } else { c + 1 } }
+            }
+        }
+    }
+}
+
+@overflow(wrap) fn clouds(mut pic: [u8], time: i32, hour: i32) {
+    let is_late: bool = hour > 640
+    let hue: i32 = if hour > 900 { kit.BLUE } else { if is_late { kit.PINK } else { kit.BLUE } }
+    let mid: i32 = if hour > 960 { 2 } else { if hour > 860 { 3 } else { if hour > 760 { 4 } else { if is_late { 6 } else { 7 } } } }
+    for i in 0i32..4 {
+        let x: i32 = kit.around(some(i * 3 + 1, 480) + time * (i + 2) / 60, 520) - 70
+        cloud(mut pic, x, 44 + some(i + 20, 76), 9 + some(i + 5, 7), i, hue, mid)
+    }
+}
+
+/// A small cloud with a flat belly, lit from the left and from above.
+@overflow(wrap) fn cloud(mut pic: [u8], x: i32, y: i32, size: i32, seed: i32, hue: i32, mid: i32) {
+    for pass in 0i32..3 {
+        for k in 0i32..6 {
+            // Big in the middle, small at the ends.
+            let r: i32 = size * (6 - kit.abs(k * 2 - 5)) / 6 + some(seed * 7 + k, 4) - pass * 2
+            let px: i32 = x + (k * 2 - 5) * size * 5 / 8 - pass
+            let py: i32 = y - r / 3 - pass
+            let c: u8 = hued(hue, mid - 2 + pass)
+            for dy in -r..kit.min(r + 1, y - py - pass) {
+                let half: i32 = kit.root(kit.max(r * r + r / 2 - dy * dy, 0))
+                if r > 0 { box(mut pic, px - half, py + dy, half * 2 + 1, 1, c) }
+            }
+        }
+    }
+}
+
+@overflow(wrap) fn stars(mut pic: [u8], time: i32, lamps: i32) {
+    for i in 0..lamps * 5 {
+        let x: i32 = some(i * 7 + 900, 384)
+        let y: i32 = some(i * 11 + 901, 130)
+        let shine: i32 = kit.sin(time * 2 + i * 61)
+        kit.dot(mut pic, x, y, hued(kit.BLUE, if shine > 60 { 7 } else { 5 }))
+        if i % 9 == 0 && shine > 0 {
+            for k in 0i32..4 { kit.dot(mut pic, x + [1i32, -1, 0, 0][k.to_u64()], y + [0i32, 0, 1, -1][k.to_u64()], kit.tone(kit.BLUE, 4)) }
+        }
+    }
+}
+
+/// Hundreds of other people's kites, as small as grains of rice, and some that are nearer.
+@overflow(wrap) fn specks(mut pic: [u8], time: i32, hour: i32, wind: i32) {
+    // At dusk they are taken in one by one.
+    let many: i32 = if hour > 760 { kit.max(150 - (hour - 760), 0) } else { 150 }
+    for i in 0..many {
+        let x: i32 = some(i * 3 + 7, 384) + kit.sin(time + i * 37) * 5 / 256 + wind / 30
+        let y: i32 = 8 + some(i * 5 + 1, 142) + kit.sin(time * 2 + i * 91) * 4 / 256
+        let hue: i32 = [kit.RED, kit.GOLD, kit.PINK, kit.VIOLET, kit.LEAF, kit.BLUE, kit.RED, kit.SEA][(i & 7).to_u64()]
+        let c: u8 = hued(hue, 5)
+        kit.dot(mut pic, x, y, c)
+        box(mut pic, x - 1, y + 1, 3, 1, c)
+        kit.dot(mut pic, x, y + 2, c)
+        if i % 6 == 0 {
+            box(mut pic, x - 1, y, 3, 1, c)
+            box(mut pic, x - 2, y + 1, 5, 1, c)
+            box(mut pic, x - 1, y + 2, 3, 1, hued(hue, 4))
+            kit.dot(mut pic, x, y - 1, c)
+            kit.dot(mut pic, x, y + 3, hued(hue, 4))
+        }
+    }
+}
+
+/// Whoever holds the other lines, on the roofs of the old town. The wall in front hides the legs, so nobody paints them.
+@overflow(wrap) fn fighters_below(g: Game, mut pic: [u8]) {
+    for i in 0..5 {
+        let f: Foe = g.foes[i]
+        if f.state == COMES || f.state == IN_AIR || f.state == GOES_HOME {
+            fighter(mut pic, f.home_x * 2 + f.side * 4, f.home_y * 2 + 2, PAPERS[(f.paper * 2).to_u64()], i.to_i32(), f.does == PULLS, f.time, -f.side)
+        }
+    }
+}
+
+/// Head, shirt and two busy arms. (`x`, `y`) is the middle of the chest.
+@overflow(wrap) fn fighter(mut pic: [u8], x: i32, y: i32, hue: i32, who: i32, is_pulling: bool, time: i32, way: i32) {
+    let haul: i32 = if is_pulling { kit.sin(time * 14) * 5 / 256 } else { kit.sin(time * 3) / 200 }
+    let lean: i32 = if is_pulling { -way * 3 } else { way }
+    let hx: i32 = x + lean
+    let skin: i32 = 3 + who % 3
+    // Both hands, one after the other when he hauls the line in.
+    let near_x: i32 = x + way * (if is_pulling { 9 } else { 8 })
+    let near_y: i32 = y - (if is_pulling { 10 } else { 17 }) + haul
+    let far_x: i32 = x + way * (if is_pulling { 11 } else { 10 })
+    let far_y: i32 = y - (if is_pulling { 12 } else { 14 }) - haul
+    kit.rod(mut pic, x + lean / 2, y - 6, far_x, far_y, 3, 2, 'k')
+    kit.limb(mut pic, x + lean / 2, y - 6, far_x, far_y, 2, 1, kit.SKIN, skin - 1)
+    box(mut pic, x - 7 + lean / 2, y - 9, 14, 30, 'k')
+    box(mut pic, x - 6 + lean / 2, y - 8, 12, 30, hued(hue, 4))
+    box(mut pic, x - 6 + lean / 2, y - 8, 4, 30, hued(hue, 5))
+    box(mut pic, x + 3 + lean / 2, y - 8, 3, 30, hued(hue, 3))
+    kit.disc(mut pic, hx, y - 15, 7, 'k')
+    kit.disc(mut pic, hx, y - 15, 6, kit.tone(kit.NIGHT, 1))
+    box(mut pic, hx - 4, y - 20, 4, 2, kit.tone(kit.NIGHT, 3))
+    if who & 1 == 1 {
+        // A cap.
+        box(mut pic, hx - 6, y - 21, 13, 4, kit.tone(kit.SAND, 6))
+        box(mut pic, hx + (if way > 0 { 2 } else { -9 }), y - 18, 8, 2, kit.tone(kit.SAND, 4))
+    }
+    kit.egg(mut pic, hx + way * 2, y - 13, 4, 5, kit.SKIN, skin)
+    box(mut pic, hx + way * 4, y - 14, 1, 2, 'k')
+    box(mut pic, hx + way, y - 14, 1, 2, 'k')
+    kit.rod(mut pic, x, y - 5, near_x, near_y, 3, 3, 'k')
+    kit.limb(mut pic, x, y - 5, near_x, near_y, 2, 1, kit.SKIN, skin)
+    kit.rod(mut pic, x, y - 5, x + (near_x - x) / 3, y - 5 + (near_y - y + 5) / 3, 2, 2, hued(hue, 5))
+}
+
+/// A chain of little lamps along the wall of the terrace. Whoever stands in front hides them.
+@overflow(wrap) fn night_lamps(g: Game, mut pic: [u8], time: i32, lamps: i32) {
+    let boy_x: i32 = kanu_place(g).0
+    for i in 0i32..11 {
+        let x: i32 = 124 + i * 18
+        let y: i32 = 243 + (i & 1) * 2
+        let is_hidden: bool = kit.abs(x - hetal_x(g)) < 17 || kit.abs(x - boy_x) < 13 || kit.abs(x - 253) < 13 || x > 266
+        if i < lamps && !is_hidden {
+            warm(mut pic, x, y, 10 + kit.sin(time * 3 + i * 70) / 200)
+            kit.disc(mut pic, x, y, 1, kit.tone(kit.GOLD, 7))
+        }
+    }
+}
+
+/// The warm light of a candle on the dark around it.
+@overflow(wrap) fn warm(mut pic: [u8], x: i32, y: i32, r: i32) {
+    let all: i32 = r * r
+    for row in kit.max(y - r, 0)..kit.min(y + r + 1, 288) {
+        let half: i32 = kit.root(all - (row - y) * (row - y))
+        for col in kit.max(x - half, 0)..kit.min(x + half + 1, 384) {
+            let away: i32 = (row - y) * (row - y) + (col - x) * (col - x)
+            let much: i32 = (all - away) * 36 / all - EARLY_DOTS[((row & 3) * 4 + (col & 3)).to_u64()].to_i32()
+            if much > 0 {
+                let at: u64 = (row * 384 + col).to_u64()
+                let shade: i32 = if pic[at] < 128 { 1 } else { pic[at].to_i32() & 7 }
+                pic[at] = if much > 24 { hued(kit.GOLD, kit.min(shade + 2, 6)) } else { hued(if much > 12 { kit.SKIN } else { kit.PINK }, kit.min(shade + (if much > 12 { 1 } else { 0 }), 6)) }
+            }
+        }
+    }
+}
+
+/// Everything that flies.
+@overflow(wrap) fn in_the_air(g: Game, mut pic: [u8], time: i32) {
+    if g.act == LANTERNS && g.brother.is_lit == 1 {
+        // More and more other people let lanterns rise, far away.
+        for i in 0..kit.clamp((g.act_time - 240) / 6, 0, 34) {
+            let up: i32 = kit.min((g.act_time - 240 - i * 6) / 3, 150)
+            let x: i32 = some(i * 13 + 400, 384) + kit.sin(time + i * 50) / 80
+            let y: i32 = 172 - up * (60 + some(i + 410, 90)) / 150
+            box(mut pic, x - 1, y - 1, 3, 4, kit.tone(kit.GOLD, 5))
+            box(mut pic, x, y, 1, 2, kit.tone(kit.GOLD, 7))
+            kit.dot(mut pic, x, y - 2, kit.tone(kit.RED, 4))
+        }
+        // A lantern climbs up each line, first hers and then his.
+        let mine: i32 = kit.clamp((g.act_time - 40) * 2, 0, 200)
+        let his: i32 = kit.clamp((g.act_time - 130) * 2, 0, 200)
+        if mine > 0 { lantern_on(mut pic, HAND_X * 2, HAND_Y * 2 - 14, g.x >> 7, g.y >> 7, mine, time) }
+        if his > 0 { lantern_on(mut pic, HIS_X * 2, HIS_Y * 2, g.brother.x >> 7, g.brother.y >> 7, his, time + 77) }
+    }
+    for i in 0..5 {
+        let f: Foe = g.foes[i]
+        if f.state == COMES || f.state == IN_AIR || f.state == GOES_HOME { his_line(g, mut pic, i) }
+    }
+    if g.brother.state > 0 {
+        let b: Brother = g.brother
+        if b.state != 2 {
+            let long: i32 = kit.length(HIS_X * 2 - (b.x >> 7), HIS_Y * 2 - (b.y >> 7))
+            let sag: i32 = sag_of(b.tension, long)
+            thread(mut pic, HIS_X * 2, HIS_Y * 2, b.x >> 7, b.y >> 7, sag, line_colour(b.tension / 2), true)
+            lamps_on(mut pic, HIS_X * 2, HIS_Y * 2, b.x >> 7, b.y >> 7, sag, b.lamps, time)
+        }
+        g.his_tail.paint(mut pic, b.x, b.y, b.nose)
+        patang(mut pic, b.x >> 7, b.y >> 7, 15, b.nose, PLAIN, HIS_KITE, 4 + kit.sin(time * 5) / 64)
+        knot(mut pic, b.x >> 7, (b.y >> 7) + 3, 1)
+    }
+    my_line(g, mut pic, time)
+    for i in 0..5 {
+        let f: Foe = g.foes[i]
+        if f.state != NOT_THERE {
+            let x: i32 = f.x >> 7
+            let y: i32 = f.y >> 7
+            if f.state == DRIFTS {
+                // A piece of its line still hangs from it.
+                thread(mut pic, x, y, x - g.wind / 8 + kit.sin(f.time * 5) / 30, y + 34, 0, kit.tone(kit.SAND, 7), false)
+            }
+            patang(mut pic, x, y, if f.kind == BIG { 19 } else { 13 }, f.nose, f.kind, f.paper, (if f.state == DRIFTS { 14 } else { 4 }) + kit.sin(time * 6 + i.to_i32() * 50) / 64)
+        }
+    }
+    if g.state != IS_LOST || g.state_time < 90 {
+        if g.state != IS_THROWN || g.state_time > 4 { g.tail.paint(mut pic, g.x, g.y, g.nose) }
+        patang(mut pic, g.x >> 7, g.y >> 7, 15, g.nose, PLAIN, RED_KITE, 4 + kit.sin(time * 7) / 64)
+        knot(mut pic, g.x >> 7, (g.y >> 7) + 3, 1)
+    }
+    for b in g.birds {
+        if b.state > 0 { heron(mut pic, b.x >> 7, b.y >> 7, b.beat * 2, kit.sign(b.vx), true) }
+    }
+    g.sparks.paint_fine(mut pic)
+}
+
+/// A place on a line that hangs through, `on` from 0 to 256.
+@overflow(wrap) fn on_line(x0: i32, y0: i32, x1: i32, y1: i32, sag: i32, on: i32) -> (i32, i32) {
+    (x0 + (x1 - x0) * on / 256, y0 + (y1 - y0) * on / 256 + sag * 4 * on / 256 * (256 - on) / 256)
+}
+
+/// The little lamps that light up when two kites stay together.
+@overflow(wrap) fn lamps_on(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, sag: i32, many: i32, time: i32) {
+    for i in 0..many {
+        let at: (i32, i32) = on_line(x0, y0, x1, y1, sag, 232 - i * 20)
+        warm(mut pic, at.0, at.1 + 3, 9 + kit.sin(time * 4 + i * 40) / 200)
+        box(mut pic, at.0 - 2, at.1 + 1, 5, 5, kit.tone(kit.RED, 3))
+        box(mut pic, at.0 - 1, at.1 + 1, 3, 5, kit.tone(kit.GOLD, 6))
+        box(mut pic, at.0, at.1 + 2, 1, 3, kit.tone(kit.GOLD, 7))
+    }
+}
+
+@overflow(wrap) fn lantern_on(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, on: i32, time: i32) {
+    let at: (i32, i32) = on_line(x0, y0, x1, y1, 8, on)
+    lantern(mut pic, at.0, at.1 + 11, 11, time)
+}
+
+@overflow(wrap) fn his_line(g: Game, mut pic: [u8], i: u64) {
+    let f: Foe = g.foes[i]
+    // It begins at his hand.
+    let hx: i32 = f.home_x * 2 - f.side * 5
+    let hy: i32 = f.home_y * 2 - 11
+    let x: i32 = f.x >> 7
+    let y: i32 = f.y >> 7
+    let sag: i32 = sag_of(f.tension, kit.length(x - hx, y - hy))
+    let is_tight: bool = f.does == PULLS
+    let c: u8 = if is_tight { if g.head.time & 4 == 0 { 'R' } else { 'O' } } else { kit.tone(kit.STONE, 7) }
+    // Just before he pulls, his line trembles.
+    let shiver: i32 = if f.does == RESTS && f.left < WARNS && f.crosses > 0 { (g.head.time.to_i32() & 2) * 2 - 2 } else { 0 }
+    if f.crosses == 0 {
+        thread(mut pic, hx, hy, x, y, sag, c, is_tight)
+        return
+    }
+    let place: (i32, i32) = cross_place(g, i)
+    let px: i32 = place.0 >> 7
+    let py: i32 = place.1 >> 7
+    thread(mut pic, hx, hy, px, py, sag / 2 + shiver, c, is_tight)
+    thread(mut pic, px, py, x, y, sag / 2 - shiver, c, is_tight)
+}
+
+@overflow(wrap) fn my_line(g: Game, mut pic: [u8], time: i32) {
+    if g.state == IS_LOST { return }
+    let from: (i32, i32) = hand_place(g, time)
+    let x: i32 = g.x >> 7
+    let y: i32 = g.y >> 7
+    let long: i32 = kit.length(x - from.0, y - from.1)
+    let sag: i32 = sag_of(g.tension, long)
+    // Near the end of its strength it trembles.
+    if g.strain > 0 { sag += (g.head.time.to_i32() & 2) * 2 - 2 }
+    thread(mut pic, from.0, from.1, x, y, sag, line_colour(g.tension), true)
+    if g.run > 0 {
+        // The thread runs: bright pieces fly along it towards the kite.
+        for i in 0i32..9 {
+            let far: i32 = (i * 28 + g.head.time.to_i32() * 9) % 252
+            let one: (i32, i32) = on_line(from.0, from.1, x, y, sag, far)
+            let two: (i32, i32) = on_line(from.0, from.1, x, y, sag, kit.min(far + 13, 256))
+            for k in 0i32..3 { kit.line(mut pic, one.0 + k - 1, one.1 + (k & 1), two.0 + k - 1, two.1 + (k & 1), if k == 1 { 'W' } else { if g.gives_long == 1 { 'Y' } else { kit.tone(kit.BLUE, 7) } }) }
+        }
+    }
+    // A line that has been sawn shows its fibres.
+    let worn: i32 = 8 - g.line * 9 / WHOLE
+    for i in 0..worn {
+        let at: (i32, i32) = on_line(from.0, from.1, x, y, sag, 30 + some(i + 7, 190))
+        kit.line(mut pic, at.0, at.1, at.0 + 3 - (i & 1) * 6, at.1 - 3, kit.tone(kit.SAND, 7))
+        kit.line(mut pic, at.0, at.1, at.0 - 2 + (i & 1) * 5, at.1 - 4, kit.tone(kit.SAND, 5))
+    }
+    if g.act == DUSK || (g.act == LANTERNS && g.brother.is_lit == 1) { lamps_on(mut pic, from.0, from.1, x, y, sag, g.brother.lamps, time) }
+}
+
+fn words_of(n: i32) -> str {
+    match n {
+        1 => "CUT!"
+        2 => "TWO AT ONCE!"
+        3 => "THE LINE SNAPPED"
+        4 => "CUT DOWN"
+        5 => "THE LONG GIVE"
+        6 => "THE BIRDS ARE HOME"
+        7 => "MIND THE BIRDS"
+        8 => "CAUGHT!"
+        9 => "TANGLED"
+        10 => "HE CUTS IN!"
+        11 => "THREE AT ONCE!"
+        12 => "IT RAINS KITES!"
+        _ => ""
+    }
+}
+
+@overflow(wrap) fn signs(g: Game, mut pic: [u8], time: i32) {
+    if g.act == LANTERNS {
+        g.points.paint_fine(mut pic)
+        return
+    }
+    // The lines in reserve, and what this one can still take.
+    kit.panel(mut pic, 5, 5, 74, 11, kit.tone(kit.NIGHT, 1), 'k')
+    let is_low: bool = g.line < WHOLE / 3 && time & 16 == 0
+    kit.bar(mut pic, 7, 7, 70, 7, g.line, WHOLE, hued(if g.line < WHOLE / 3 { kit.RED } else { kit.GOLD }, if is_low { 7 } else { 5 }), kit.tone(kit.NIGHT, 2))
+    box(mut pic, 7, 7, 70 * g.line / WHOLE, 2, hued(if g.line < WHOLE / 3 { kit.RED } else { kit.GOLD }, 7))
+    for i in 0..g.lines { reel(mut pic, 17 + i * 27, 27, 5, 0) }
+
+    // Under the kite: how tight the line is.
+    if g.state == FLIES {
+        let x: i32 = kit.clamp((g.x >> 7) - 16, 2, 350)
+        let y: i32 = (g.y >> 7) + 24
+        kit.panel(mut pic, x, y, 33, 7, kit.tone(kit.NIGHT, 1), 'k')
+        kit.bar(mut pic, x + 2, y + 2, 29, 3, g.tension, FULL, line_colour(g.tension), kit.tone(kit.NIGHT, 2))
+    }
+    for i in 0..5 {
+        let f: Foe = g.foes[i]
+        if f.state == IN_AIR && f.crosses > 0 { fight_signs(g, mut pic, i, time) }
+    }
+    if g.words_left > 0 && g.words != NO_WORDS {
+        let is_bad: bool = g.words == SNAPPED || g.words == LOST || g.words == BIRD_HIT || g.words == TANGLED
+        kit.text_edged_mid(mut pic, 226, 8 + kit.max(g.words_left - 60, 0) / 9, words_of(g.words), if is_bad { kit.tone(kit.RED, 6) } else { kit.tone(kit.GOLD, 7) }, 'k')
+    }
+    g.points.paint_fine(mut pic)
+    birds_sign(g, mut pic, time)
+    shout(g, mut pic)
+}
+
+/// What one has to see in a fight: his strength, and the moment in which he pulls.
+@overflow(wrap) fn fight_signs(g: Game, mut pic: [u8], i: u64, time: i32) {
+    let f: Foe = g.foes[i]
+    let x: i32 = f.x >> 7
+    let y: i32 = f.y >> 7
+    let r: i32 = if f.kind == BIG { 19 } else { 13 }
+    kit.panel(mut pic, x - 13, y + r + 7, 27, 6, kit.tone(kit.NIGHT, 1), 'k')
+    kit.bar(mut pic, x - 11, y + r + 9, 23, 2, f.line, f.whole, 'R', kit.tone(kit.NIGHT, 2))
+    let place: (i32, i32) = cross_place(g, i)
+    let px: i32 = place.0 >> 7
+    let py: i32 = place.1 >> 7
+    if f.does == PULLS {
+        // Now!
+        kit.ring(mut pic, px, py, 5 + (time >> 1 & 3), 'W')
+        kit.ring(mut pic, px, py, 6 + (time >> 1 & 3), 'R')
+        let top: i32 = kit.max(y - r - 21, 2)
+        kit.disc(mut pic, x, top + 8, 9, 'k')
+        kit.disc(mut pic, x, top + 8, 8, 'R')
+        box(mut pic, x - 1, top + 3, 3, 6, 'W')
+        box(mut pic, x - 1, top + 11, 3, 3, 'W')
+    } else {
+        kit.ring(mut pic, px, py, 3, 'W')
+        kit.ring(mut pic, px, py, 4, 'k')
+    }
+}
+
+/// Birds are on their way: a sign at the side where they come from.
+@overflow(wrap) fn birds_sign(g: Game, mut pic: [u8], time: i32) {
+    if g.plan.birds == 0 || g.birds_left > 0 || g.birds_next > 60 || g.act != PLAYING { return }
+    let way: i32 = g.birds_way()
+    let x: i32 = if way > 0 { 18 } else { 366 }
+    kit.disc(mut pic, x, 88, 15, 'k')
+    kit.disc(mut pic, x, 88, 13, kit.tone(kit.BLUE, 2))
+    heron(mut pic, x, 88, time * 8, way, true)
+}
+
+/// The boy next door shouts what to do, as long as it is new.
+@overflow(wrap) fn shout(g: Game, mut pic: [u8]) {
+    let words: str = shouted(g)
+    if words.len() == 0 { return }
+    let long: i32 = words.len().to_i32() * kit.TINY + 9
+    let x: i32 = 134 - long
+    kit.panel(mut pic, x, 200, long, 17, 'W', 'k')
+    box(mut pic, x + long - 16, 216, 6, 1, 'W')
+    for i in 0i32..5 {
+        box(mut pic, x + long - 15 + i, 216 + i, 6 - i, 1, 'W')
+        kit.dot(mut pic, x + long - 16 + i, 216 + i, 'k')
+        kit.dot(mut pic, x + long - 9, 216 + i, 'k')
+    }
+    kit.tiny(mut pic, x + 5, 204, words, kit.tone(kit.RED, 3))
+}
+
+@overflow(wrap) fn shouted(g: Game) -> str {
+    if g.state != FLIES { return "" }
+    if g.act == LESSON {
+        if g.act_time < 150 { return "THE SAME KNOT!" }
+        if g.gives_long == 1 { return "" }
+        return if he_pulls(g.brother.time) { "PULL WITH HIM" } else { "GIVE WITH HIM" }
+    }
+    if g.act == DUSK {
+        if g.brother.state != 1 { return "" }
+        if g.act_time < 170 { return "IT IS HIM AGAIN!" }
+        if g.act_time < 330 { return "HIS LINE IS OPEN" }
+        return ""
+    }
+    // Until she has cut a few, and again when she lost a line early in the day.
+    if g.head.mark > 3 || g.clock > 3000 { return "" }
+    if g.strain > 25 { return "LET GO!" }
+    let is_touching: bool = false
+    for f in g.foes {
+        if f.state == IN_AIR && f.crosses > 0 {
+            is_touching = true
+            if f.does == PULLS { return if g.is_pulling == 1 || g.run > 0 { "LET GO!" } else { "WAIT" } }
+        }
+    }
+    if is_touching { return if g.is_pulling == 1 { "WAIT..." } else { "PULL!" } }
+    if g.clock < 500 { return if g.is_pulling == 1 { "UP, UP!" } else { "PULL!" } }
+    for f in g.foes { if f.state == IN_AIR { return "CROSS HIS LINE" } }
+    ""
+}

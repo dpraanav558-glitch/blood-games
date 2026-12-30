@@ -1,0 +1,530 @@
+// The other kites: how hard the sky is, what habits they have, and what happens where two lines cross.
+//
+// Every fighter has a habit, and wears it as a pattern on the paper. A plain kite pulls slowly and long. The one with two
+// eyes pulls twice. The moon only twitches before it pulls. The big one hardly moves, and its line is as thick as a string.
+// The striped one never rests.
+
+namespace kite
+
+const PLAIN: i32 = 0
+const EYES: i32 = 1
+const MOON: i32 = 2
+const BIG: i32 = 3
+const STRIPES: i32 = 4
+
+// What another kite does.
+const NOT_THERE: i32 = 0
+const COMES: i32 = 1
+const IN_AIR: i32 = 2
+/// It is cut and sails down with the wind.
+const DRIFTS: i32 = 3
+/// It hangs on the line of the player and slides down to the terrace.
+const SLIDES: i32 = 4
+const GOES_HOME: i32 = 5
+
+// What a fighter does with the line.
+const RESTS: i32 = 0
+const PULLS: i32 = 1
+const TWITCHES: i32 = 2
+
+/// Steps of one stage. There are a hundred of them.
+const STAGE: i32 = 300
+/// Steps before a pull in which the line of a fighter trembles.
+const WARNS: i32 = 16
+const SLIDE_TIME: i32 = 46
+/// Steps that two tight lines can lie on each other before the cotton gets hot.
+const COOL: i32 = 18
+/// How long it rains kites, and steps from one to the next.
+const RAIN: i32 = 620
+const RAIN_GAP: i32 = 44
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Foe {
+    state: i32
+    time: i32
+    kind: i32
+    paper: i32
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    nose: i32
+    /// The roof where somebody holds the line, in steps of the grid, and on which side of the player it lies.
+    home_x: i32
+    home_y: i32
+    side: i32
+    /// Steps until it comes for the line of the player, and where it wants to be then.
+    keen: i32
+    wants_x: i32
+    wants_y: i32
+    /// Where it is in its habit, what it does there, and for how many steps.
+    beat: i32
+    does: i32
+    left: i32
+    tension: i32
+    run: i32
+    power: i32
+    line: i32
+    whole: i32
+    /// Steps since its line crosses that of the player, and where: in 1/256 of the player's line from the hand.
+    crosses: i32
+    cross_at: i32
+    /// How much it was sawn in this step.
+    sawn: i32
+    /// Steps that both lines have been tight.
+    both: i32
+}
+
+fn no_foe() -> Foe { Foe.default() }
+
+/// Everything that makes the sky hard, in one place.
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    /// How many fighters are in the air at once, and steps until the next one comes.
+    most: i32
+    gap: i32
+    /// How many of them come for the line of the player at the same time.
+    at_once: i32
+    /// Their pulls and rests, in percent of their habit.
+    pull: i32
+    rest: i32
+    /// Steps that a fighter rests at least after two lines have met.
+    ready: i32
+    /// What their lines can take, and how deep they saw, in percent.
+    strong: i32
+    bite: i32
+    /// What it costs to let go too late: how much more the line loses with every step in which both lines are tight.
+    rub: i32
+    /// How fast they fly, and how long they wait before they come.
+    fast: i32
+    keen: i32
+    /// Extra wind in a gust, and steps between two of them. No gusts when it is 0.
+    gust: i32
+    gust_gap: i32
+    /// Steps that a line can be too tight.
+    strain: i32
+    /// Which kinds there are: this one and all before it.
+    kinds: i32
+    birds: i32
+}
+
+fn stage_of(clock: i32) -> i32 { kit.clamp(clock / STAGE + 1, 1, 100) }
+
+/// The plan of this moment. With a helping hand everybody pulls longer, saws less deep, and the line holds longer.
+fn plan_now(g: Game) -> Plan {
+    let p: Plan = plan(stage_of(g.clock))
+    if g.head.help == 1 {
+        p.pull += 20
+        p.strain += 25
+        p.bite = p.bite * 3 / 4
+    }
+    p
+}
+
+fn plan(stage: i32) -> Plan {
+    let far: i32 = kit.ramp(stage, 0, 1000)
+    // Most of it comes in the first minute and a half. After that it only gets a little harder all the time.
+    let soon: i32 = kit.min((stage - 1) * 1000 / 14, 1000)
+    let p: Plan = Plan.default()
+    p.most = if stage < 6 { 1 } else { if stage < 20 { 2 } else { 3 } }
+    p.at_once = if stage < 11 { 1 } else { if stage < 75 { 2 } else { 3 } }
+    p.gap = 130 - soon * 80 / 1000
+    p.pull = 106 - soon * 36 / 1000 - far * 16 / 1000
+    p.rest = 100 - soon * 28 / 1000 - far * 12 / 1000
+    p.ready = 64 - soon * 26 / 1000
+    p.strong = 100 + soon * 40 / 1000 + far * 60 / 1000
+    p.bite = 50 + soon * 70 / 1000 + far * 50 / 1000
+    p.rub = kit.clamp((stage - 5) * 1000 / 16, 0, 1000) * 36 / 1000 + far * 8 / 1000
+    p.fast = 120 + soon * 60 / 1000 + far * 50 / 1000
+    p.keen = 230 - soon * 160 / 1000
+    p.gust = if stage < 10 { 0 } else { 60 + far * 100 / 1000 }
+    p.gust_gap = 1300 - far * 700 / 1000
+    p.strain = 100 - soon * 20 / 1000 - far * 20 / 1000
+    p.kinds = if stage < 6 { PLAIN } else { if stage < 18 { EYES } else { if stage < 24 { MOON } else { if stage < 32 { BIG } else { STRIPES } } } }
+    p.birds = if stage < 13 { 0 } else { 3 + far * 2 / 1000 }
+    p
+}
+
+/// The habits: what a fighter of a kind does at a beat, and for how many steps.
+fn habit(kind: i32, beat: i32) -> (i32, i32) {
+    match kind {
+        1 => match beat & 3 {
+            0 => (RESTS, 84)
+            1 => (PULLS, 34)
+            2 => (RESTS, 30)
+            _ => (PULLS, 52)
+        }
+        2 => match beat & 3 {
+            0 => (RESTS, 72)
+            1 => (TWITCHES, 16)
+            2 => (RESTS, 22)
+            _ => (PULLS, 50)
+        }
+        3 => if beat & 1 == 0 { (RESTS, 88) } else { (PULLS, 92) }
+        4 => if beat & 1 == 0 { (RESTS, 52) } else { (PULLS, 40) }
+        _ => if beat & 1 == 0 { (RESTS, 90) } else { (PULLS, 72) }
+    }
+}
+
+/// Starts a beat of the habit.
+fn begin(mut g: Game, i: u64, beat: i32) {
+    let f: Foe = g.foes[i]
+    let next: (i32, i32) = habit(f.kind, beat)
+    let part: i32 = if next.0 == RESTS { g.plan.rest } else { g.plan.pull }
+    // Nobody is a clock.
+    let steps: i32 = next.1 * part * g.head.between(92, 108) / 10000
+    g.foes[i].beat = beat
+    g.foes[i].does = next.0
+    g.foes[i].left = kit.max(steps, if next.0 == RESTS { WARNS + 2 } else { 12 })
+}
+
+/// Whether two ways cross: from a to b and from c to d. The answer is how far on the first one that is, in 1/256, or -1.
+fn crossing(ax: i32, ay: i32, bx: i32, by: i32, cx: i32, cy: i32, dx: i32, dy: i32) -> i32 {
+    let under: i32 = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx)
+    if under == 0 { return -1 }
+    let one: i32 = (cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)
+    let two: i32 = (cx - ax) * (by - ay) - (cy - ay) * (bx - ax)
+    let along: i32 = one * 256 / under
+    let other: i32 = two * 256 / under
+    if (one ^ under) < 0 || (two ^ under) < 0 || along > 256 || other > 256 { -1 } else { along }
+}
+
+/// How far a place is from the line of the player, in 1/256 of a step.
+fn beside_line(g: Game, x: i32, y: i32) -> (i32, i32) {
+    let dx: i32 = (g.x >> 6) - HAND_X * 4
+    let dy: i32 = (g.y >> 6) - HAND_Y * 4
+    let all: i32 = kit.max(dx * dx + dy * dy, 1)
+    let px: i32 = (x >> 6) - HAND_X * 4
+    let py: i32 = (y >> 6) - HAND_Y * 4
+    let on: i32 = kit.clamp((px * dx + py * dy) / kit.max(all / 256, 1), 0, 256)
+    (kit.length(px - dx * on / 256, py - dy * on / 256) * 64, on)
+}
+
+/// A free place in the list, or -1.
+fn free_foe(g: Game) -> i32 {
+    for i in 0i32..5 { if g.foes[i.to_u64()].state == NOT_THERE { return i } }
+    -1
+}
+
+/// A new fighter rises from a roof to the left or to the right.
+fn new_foe(mut g: Game, kind: i32) {
+    let i: i32 = free_foe(g)
+    if i < 0 { return }
+    // From the side where nobody is.
+    let left: i32 = 0
+    for f in g.foes { if f.state == COMES || f.state == IN_AIR { left += f.side } }
+    let side: i32 = if left > 0 { -1 } else { if left < 0 { 1 } else { if g.head.chance(1, 2) { -1 } else { 1 } } }
+    let f: Foe = Foe.default()
+    f.state = COMES
+    f.kind = kind
+    f.side = side
+    f.paper = g.head.below(8)
+    f.home_x = if side < 0 { g.head.between(10, 36) } else { g.head.between(157, 182) }
+    f.home_y = g.head.between(100, 104)
+    f.x = f.home_x * 256
+    f.y = f.home_y * 256
+    f.nose = 192
+    f.whole = 1150 * g.plan.strong / 100 * (if kind == BIG { 200 } else { 100 }) / 100
+    f.line = f.whole
+    // The first one of all comes at once.
+    f.keen = if g.foes_seen == 0 { 100 } else { g.plan.keen + g.head.below(80) }
+    f.wants_x = g.head.between(50, 142)
+    f.wants_y = g.head.between(26, 60)
+    g.foes[i.to_u64()] = f
+    g.foes_seen += 1
+    begin(mut g, i.to_u64(), 0)
+}
+
+/// Which kind comes next. A new one comes at once, and the older ones stay.
+fn next_kind(mut g: Game) -> i32 {
+    if g.foes_seen < 2 { return PLAIN }
+    let pick: i32 = g.head.below(g.plan.kinds * 3 + 2)
+    kit.min((pick + 1) / 3 + (if g.head.chance(1, 4) { 1 } else { 0 }), g.plan.kinds)
+}
+
+fn foes_step(mut g: Game) {
+    let here: i32 = 0
+    for i in 0..5 {
+        match g.foes[i].state {
+            1 | 2 => {
+                here += 1
+                foe_step(mut g, i)
+            }
+            3 => drift_step(mut g, i)
+            4 => slide_step(mut g, i)
+            5 => home_step(mut g, i)
+            _ => {}
+        }
+    }
+    if g.act != PLAYING || g.state != FLIES { return }
+    if g.rain > 0 {
+        rain_step(mut g)
+        return
+    }
+    if here >= g.plan.most { return }
+    g.next_foe -= 1
+    if g.next_foe > 0 { return }
+    g.next_foe = g.plan.gap + g.head.below(40)
+    let kind: i32 = next_kind(mut g)
+    new_foe(mut g, kind)
+}
+
+fn foe_step(mut g: Game, i: u64) {
+    let f: Foe = g.foes[i]
+    f.time += 1
+    f.sawn = 0
+    if g.state != FLIES { f.crosses = 0 }
+    f.run = kit.max(f.run - 1, 0)
+    f.left -= 1
+    // The line.
+    match f.does {
+        1 => f.tension = kit.min(f.tension + 42, FULL)
+        2 => f.tension = kit.min(f.tension + 28, 420)
+        _ => f.tension = kit.max(f.tension - 45, 0)
+    }
+    g.foes[i] = f
+    if f.left <= 0 {
+        if f.does == PULLS {
+            // Now it gives line, and its thread runs.
+            g.foes[i].run = RUNS
+            g.foes[i].power = f.tension
+            if f.crosses > 0 { g.head.say(kit.SWISH, 40) }
+        }
+        begin(mut g, i, f.beat + 1)
+        if g.foes[i].does == PULLS && f.crosses > 0 { g.head.say(kit.KNOCK, 58) }
+        f = g.foes[i]
+    }
+
+    // Where to: up from its roof first, then around in its part of the sky, and then across the line of the player.
+    let is_shy: bool = f.keen > 0 || g.state != FLIES || (f.crosses == 0 && is_busy(g, i))
+    if f.state == COMES && f.time > 70 { f.state = IN_AIR }
+    if is_shy {
+        f.keen = kit.max(f.keen - 1, 0)
+        if f.time % 170 == 0 {
+            f.wants_x = kit.clamp(f.home_x - f.side * g.head.between(40, 110), 20, 172)
+            f.wants_y = g.head.between(22, 66)
+        }
+    } else {
+        // To the other side of the line of the player, so that the two lines cross, and then it stays with her. Only a long
+        // pull to the side shakes it off.
+        let n: i32 = i.to_i32()
+        f.wants_x = kit.clamp((g.x >> 8) - f.side * (32 + n % 3 * 8), 10, 182)
+        f.wants_y = kit.clamp((g.y >> 8) + 2 + n * 3, 18, 84)
+    }
+    let fast: i32 = if f.kind == BIG { g.plan.fast * 3 / 5 } else { if f.kind == STRIPES { g.plan.fast * 5 / 4 } else { g.plan.fast } }
+    if f.crosses > 0 { fast = fast * 3 / 4 }
+    let dx: i32 = f.wants_x * 256 - f.x
+    let dy: i32 = f.wants_y * 256 - f.y
+    let far: i32 = kit.max(kit.length(dx >> 6, dy >> 6), 1)
+    let go_x: i32 = if far > 12 { (dx >> 6) * fast / far } else { 0 }
+    let go_y: i32 = if far > 12 { (dy >> 6) * fast / far } else { 0 }
+    // It climbs while it pulls, and sinks when it gives.
+    let lift: i32 = if f.does == PULLS { -70 } else { if f.run > 0 { 90 } else { 10 } }
+    f.vx += (go_x - f.vx) / 10
+    f.vy += (go_y + lift - f.vy) / 10
+    f.x = kit.clamp(f.x + f.vx, 6 * 256, 186 * 256)
+    f.y = kit.clamp(f.y + f.vy, 12 * 256, 104 * 256)
+    let lean: i32 = kit.clamp(f.vx / 7, -30, 30) + kit.sin(f.time * 3 + i.to_i32() * 60) / 40
+    f.nose = turned(f.nose, 192 + lean, 4)
+    g.foes[i] = f
+}
+
+/// Whether enough others are after the player already.
+fn is_busy(g: Game, but: u64) -> bool {
+    let many: i32 = 0
+    for i in 0..5 {
+        let f: Foe = g.foes[i]
+        if i != but && f.state == IN_AIR && (f.crosses > 0 || (f.keen <= 0 && i < but)) { many += 1 }
+    }
+    many >= g.plan.at_once
+}
+
+/// A kite that is cut goes with the wind, from side to side like a leaf.
+fn drift_step(mut g: Game, i: u64) {
+    let f: Foe = g.foes[i]
+    f.time += 1
+    f.x += g.wind + kit.sin(f.time * 4) * 2 / 3
+    f.y += 72 + kit.cos(f.time * 8) / 4
+    f.nose = kit.around(192 + kit.sin(f.time * 4) / 5, 256)
+    if f.y > 106 * 256 || f.x > 200 * 256 || f.x < -8 * 256 { f.state = NOT_THERE }
+    g.foes[i] = f
+}
+
+/// On the big roofs behind the temple everybody has cut everybody, and for some seconds it rains kites.
+fn rain_step(mut g: Game) {
+    g.rain -= 1
+    if g.rain % RAIN_GAP != 0 { return }
+    let i: i32 = free_foe(g)
+    if i < 0 { return }
+    let f: Foe = Foe.default()
+    f.state = DRIFTS
+    f.kind = g.head.below(3)
+    f.paper = g.head.below(8)
+    f.x = (if g.wind > 0 { g.head.between(6, 140) } else { g.head.between(52, 186) }) * 256
+    f.y = -8 * 256
+    f.nose = 192
+    f.time = g.head.below(64)
+    g.foes[i.to_u64()] = f
+}
+
+/// Down the line to the terrace.
+fn slide_step(mut g: Game, i: u64) {
+    let f: Foe = g.foes[i]
+    f.time += 1
+    let on: i32 = f.cross_at * (SLIDE_TIME - f.time) / SLIDE_TIME
+    f.x = HAND_X * 256 + (g.x - HAND_X * 256) / 256 * on
+    f.y = HAND_Y * 256 + (g.y - HAND_Y * 256) / 256 * on
+    f.nose = kit.around(f.nose + 9, 256)
+    if f.time >= SLIDE_TIME {
+        f.state = NOT_THERE
+        g.caught += 1
+    }
+    g.foes[i] = f
+}
+
+/// Somebody takes the kite in.
+fn home_step(mut g: Game, i: u64) {
+    let f: Foe = g.foes[i]
+    f.time += 1
+    f.tension = 200
+    f.x += kit.sign(f.home_x * 256 - f.x) * kit.min(230, kit.abs(f.home_x * 256 - f.x))
+    f.y += 200
+    if f.y >= f.home_y * 256 { f.state = NOT_THERE }
+    g.foes[i] = f
+}
+
+/// The lines that cross, and what they do to each other.
+fn fights(mut g: Game) {
+    for i in 0..5 {
+        let f: Foe = g.foes[i]
+        if f.state != IN_AIR {
+            g.foes[i].crosses = 0
+        } else {
+            let at: i32 = crossing(HAND_X * 4, HAND_Y * 4, g.x >> 6, g.y >> 6, f.home_x * 4, f.home_y * 4, f.x >> 6, f.y >> 6)
+            if at < 0 {
+                if f.crosses > 0 { g.foes[i].keen = 40 + g.head.below(60) }
+                g.foes[i].crosses = 0
+            } else {
+                if f.crosses == 0 { meet(mut g, i) }
+                g.foes[i].crosses += 1
+                g.foes[i].cross_at = at
+                saw(mut g, i)
+                if g.state != FLIES { return }
+            }
+        }
+    }
+}
+
+/// Two lines touch. The fighter begins its habit anew, so that everybody has a moment to look.
+fn meet(mut g: Game, i: u64) {
+    begin(mut g, i, 0)
+    g.foes[i].left = kit.max(g.foes[i].left / 2, g.plan.ready)
+    g.foes[i].keen = 0
+    g.foes[i].run = 0
+    g.head.say(kit.TICK, 72)
+}
+
+/// Where the lines touch.
+fn cross_place(g: Game, i: u64) -> (i32, i32) {
+    let on: i32 = g.foes[i].cross_at
+    (HAND_X * 256 + (g.x - HAND_X * 256) / 256 * on, HAND_Y * 256 + (g.y - HAND_Y * 256) / 256 * on)
+}
+
+/// How much a running thread takes off a tight one in a step.
+fn bite(power: i32, tension: i32) -> i32 { if tension < LOOSE { 0 } else { (power / 10) * (tension / 10) / 125 } }
+
+fn saw(mut g: Game, i: u64) {
+    let f: Foe = g.foes[i]
+    let place: (i32, i32) = cross_place(g, i)
+    if g.run > 0 {
+        let much: i32 = bite(g.power, f.tension)
+        if much > 0 {
+            g.foes[i].line -= much
+            g.foes[i].sawn = much
+            if g.run % 5 == 0 { g.head.say(kit.KNOCK, 72 + (RUNS_LONG - g.run) / 3) }
+            if g.run % 3 == 0 { g.sparks.burst(mut g.head, place.0 >> 8, place.1 >> 8, 1, 260, 'Y') }
+            if g.foes[i].line <= 0 {
+                cut(mut g, i)
+                return
+            }
+        }
+    }
+    if f.does == PULLS && g.is_pulling == 1 && g.act == PLAYING {
+        // Both pull. For a moment that does no harm, and then the thread gets hotter with every step.
+        g.foes[i].both += 1
+        if f.both > COOL {
+            if f.both & 3 == 0 {
+                g.head.say(kit.KNOCK, 44 + f.both / 2)
+                g.sparks.burst(mut g.head, place.0 >> 8, place.1 >> 8, 1, 200, 'O')
+            }
+            wear(mut g, g.plan.rub * (f.both - COOL))
+            if g.state != FLIES { return }
+        }
+    } else {
+        g.foes[i].both = 0
+    }
+    if f.run > 0 && g.act == PLAYING && g.head.time > GRACE {
+        let much: i32 = bite(f.power, g.tension) * g.plan.bite / 100 * (if f.kind == BIG { 140 } else { 100 }) / 100
+        if much > 0 {
+            if f.run % 6 == 0 { g.head.say(if f.run > RUNS - 6 { kit.BAD } else { kit.KNOCK }, 48) }
+            if f.run % 3 == 0 { g.sparks.burst(mut g.head, place.0 >> 8, place.1 >> 8, 1, 260, 'R') }
+            g.shaking = kit.max(g.shaking, 3)
+            wear(mut g, much)
+        }
+    }
+}
+
+/// The line of the player gets thinner, and may go.
+fn wear(mut g: Game, much: i32) {
+    g.line -= much
+    if g.line <= 0 {
+        g.line = 0
+        lose_line(mut g, LOST)
+    }
+}
+
+/// The other line is through.
+fn cut(mut g: Game, i: u64) {
+    let f: Foe = g.foes[i]
+    g.foes[i].state = DRIFTS
+    g.foes[i].time = 0
+    g.foes[i].crosses = 0
+    g.row += 1
+    g.with_this += 1
+    g.head.mark += 1
+    g.stop = if g.with_this > 1 { 9 } else { 6 }
+    g.cheer = 100
+    g.line = kit.min(g.line + 250, WHOLE)
+    let points: i32 = 100 + 20 * kit.min(g.row - 1, 10) + (if f.kind == BIG { 100 } else { 0 })
+    if g.with_this == 2 { points += 200 }
+    if g.with_this > 2 { points += 500 }
+    win(mut g, points, f.x, f.y, 'Y')
+    tell(mut g, if g.with_this == 1 { CUT } else { if g.with_this == 2 { TWO } else { THREE } }, 70)
+    g.head.say(if g.with_this > 1 { kit.FANFARE } else { kit.GOOD }, 60 + kit.min(g.row, 12))
+    g.sparks.burst(mut g.head, f.x >> 8, f.y >> 8, 14, 420, 'Y')
+    g.next_foe = kit.max(g.next_foe, 50)
+}
+
+/// Whoever leads the line under a falling kite brings it home.
+fn catch_falling(mut g: Game) {
+    if g.state != FLIES { return }
+    for i in 0..5 {
+        let f: Foe = g.foes[i]
+        if f.state == DRIFTS && (f.time > 24 || g.rain > 0) && f.y > 0 {
+            let near: (i32, i32) = beside_line(g, f.x, f.y)
+            if near.0 < 7 * 256 && near.1 > 20 {
+                g.foes[i].state = SLIDES
+                g.foes[i].time = 0
+                g.foes[i].cross_at = near.1
+                g.line = kit.min(g.line + 250, WHOLE)
+                // In the rain each one is worth more than the one before.
+                g.basket = if g.rain > 0 { g.basket + 1 } else { 1 }
+                win(mut g, 40 + 10 * kit.min(g.basket, 16), f.x, f.y, 'C')
+                g.head.say(kit.PICK, 67 + kit.min(g.basket, 14))
+                if g.words_left == 0 { tell(mut g, CAUGHT, 50) }
+            }
+        }
+    }
+}

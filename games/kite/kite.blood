@@ -1,0 +1,371 @@
+// Last Kite: the rooftops of old Ahmedabad on the day of the kites. Hetal flies the patched red kite of her brother, with
+// plain cotton thread.
+//
+// Holding the button pulls the line: the kite goes where its nose points, and the line gets tight. Letting go gives line:
+// the kite sinks and drifts, and for a moment the thread runs. A running thread saws through a tight one that it crosses.
+// So whoever gives line while the other one pulls wins, and that is the whole art of it.
+//
+// A run is made of days. Every day goes from the morning to the dusk, and in the first one two things happen that have
+// nothing to do with winning: see kite_day.blood.
+//
+// Places are in 1/256 of a step of the grid. Tension goes from 0 to 1000. The rules of flying are here. kite_foes.blood has
+// the other kites and the fights, kite_day.blood the hours, the birds, the wind and the brother.
+
+namespace kite
+
+/// Where Hetal's hands are.
+const HAND_X: i32 = 84
+const HAND_Y: i32 = 112
+/// The sky that a kite can reach.
+const SKY_LEFT: i32 = 8
+const SKY_RIGHT: i32 = 184
+const SKY_TOP: i32 = 13
+const ROOFS: i32 = 96
+
+const FULL: i32 = 1000
+/// Lines that wait on the terrace, besides the one in the air.
+const RESERVE: i32 = 3
+/// How much a new line can take.
+const WHOLE: i32 = 3000
+/// Steps that the thread runs after one lets go, and how many after one has learnt to give long.
+const RUNS: i32 = 26
+const RUNS_LONG: i32 = 42
+/// Below this a line neither saws nor can be sawn.
+const LOOSE: i32 = 280
+/// Steps between the loss of a line and the next kite in the air.
+const FALLS: i32 = 150
+const RISES: i32 = 60
+/// Nobody loses a line before this step.
+const GRACE: u32 = 660
+
+// What the kite of the player does.
+const FLIES: i32 = 0
+/// It is cut or torn off, and somebody brings it back.
+const IS_LOST: i32 = 1
+/// The boy next door has thrown it into the wind.
+const IS_THROWN: i32 = 2
+
+// What the big words say.
+const NO_WORDS: i32 = 0
+const CUT: i32 = 1
+const TWO: i32 = 2
+const SNAPPED: i32 = 3
+const LOST: i32 = 4
+const LEARNT: i32 = 5
+const BIRDS_SAFE: i32 = 6
+const BIRD_HIT: i32 = 7
+const CAUGHT: i32 = 8
+const TANGLED: i32 = 9
+const HELPED: i32 = 10
+const THREE: i32 = 11
+const RAINING: i32 = 12
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+    /// Steps of the whole run, which make it harder, and of this day, which move the sun.
+    clock: i32
+    hour: i32
+    day: i32
+    /// What is going on, see kite_day.blood, and since how many steps.
+    act: i32
+    act_time: i32
+
+    /// The kite of the player.
+    state: i32
+    state_time: i32
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    nose: i32
+    is_pulling: i32
+    tension: i32
+    /// Steps that the thread still runs, and with how much tension it was let go.
+    run: i32
+    power: i32
+    /// What the line can still take, and how long it has been too tight.
+    line: i32
+    strain: i32
+    /// Steps on the roofs.
+    lying: i32
+    lines: i32
+    /// Kites cut one after the other without a loss, and with the thread that runs now.
+    row: i32
+    with_this: i32
+    /// 1 after the lesson.
+    gives_long: i32
+
+    foes: [Foe; 5] = [no_foe(); 5]
+    next_foe: i32
+    foes_seen: i32
+    /// Kites that lie on the terrace, and those of this rain.
+    caught: i32
+    basket: i32
+    /// Steps that it still rains kites.
+    rain: i32
+
+    /// Birds: where the first one is, which way they fly, and how many steps until the next ones come.
+    birds: [Bird; 5] = [no_bird(); 5]
+    birds_left: i32
+    birds_next: i32
+    birds_hurt: i32
+
+    /// The wind in 1/256 of a step, and the steps that a gust still blows. Below 0 it only announces itself.
+    wind: i32
+    gust: i32
+    gust_next: i32
+
+    brother: Brother
+    tail: Tail
+    his_tail: Tail
+    /// Where Hetal looks: 1 to the right, -1 to the left.
+    faces: i32
+
+    words: i32
+    words_left: i32
+    /// Steps that everything stands still after a cut, that people cheer, and that the picture shakes.
+    stop: i32
+    cheer: i32
+    shaking: i32
+    /// Steps since the button changed, for the arms.
+    since: i32
+}
+
+fn tell(mut g: Game, words: i32, steps: i32) {
+    g.words = words
+    g.words_left = steps
+}
+
+fn win(mut g: Game, points: i32, x: i32, y: i32, colour: u8) {
+    g.head.score += points.to_u32()
+    g.points.show(x >> 8, (y >> 8) - 6, points, colour)
+}
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) { new_game(mut g, seed, wish) }
+
+fn new_game(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(8)
+    g.points.start()
+    // The page always begins at the beginning. The checks may begin later.
+    g.clock = (g.head.level.to_i32() - 1) * STAGE
+    g.hour = g.clock % DAY
+    g.day = g.clock / DAY
+    g.plan = plan_now(g)
+    g.act = PLAYING
+    g.act_time = 0
+    g.state = IS_THROWN
+    g.state_time = 0
+    g.lines = RESERVE + g.head.help.to_i32()
+    g.row = 0
+    g.with_this = 0
+    g.gives_long = if g.day > 0 || g.hour > LESSON_AT { 1 } else { 0 }
+    g.next_foe = 90
+    g.foes_seen = 0
+    g.caught = 0
+    g.basket = 0
+    g.rain = 0
+    for f in mut g.foes { f = no_foe() }
+    for b in mut g.birds { b = no_bird() }
+    g.birds_left = 0
+    g.birds_next = 300
+    g.birds_hurt = 0
+    g.wind = 50
+    g.gust = 0
+    g.gust_next = 240
+    g.brother = Brother.default()
+    g.words = NO_WORDS
+    g.words_left = 0
+    g.stop = 0
+    g.cheer = 0
+    g.shaking = 0
+    g.since = 0
+    g.faces = 1
+    new_line(mut g)
+    g.his_tail.start(HIS_X * 256, HIS_Y * 256)
+}
+
+/// A fresh line, and the kite in the hands of the boy next door.
+fn new_line(mut g: Game) {
+    g.x = (HAND_X + 14) * 256
+    g.y = 102 * 256
+    g.vx = 0
+    g.vy = 0
+    g.nose = 192
+    g.is_pulling = 0
+    g.tension = 0
+    g.run = 0
+    g.power = 0
+    g.line = WHOLE
+    g.strain = 0
+    g.lying = 0
+    g.tail.start(g.x, g.y)
+}
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { one_step(mut g, buttons, x, y) }
+
+fn one_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    if g.head.over == 1 { return }
+    g.points.step()
+    g.words_left = kit.max(g.words_left - 1, 0)
+    g.cheer = kit.max(g.cheer - 1, 0)
+    g.shaking = kit.max(g.shaking - 1, 0)
+    if g.stop > 0 {
+        g.stop -= 1
+        return
+    }
+    g.sparks.step()
+    day_step(mut g)
+    g.tail.step(g.x, g.y, g.nose, g.wind)
+    if g.brother.state > 0 { g.his_tail.step(g.brother.x, g.brother.y, g.brother.nose, g.wind) }
+    if g.act == LANTERNS { return }
+    wind_step(mut g)
+    match g.state {
+        1 => lost_step(mut g)
+        2 => thrown_step(mut g)
+        _ => fly(mut g)
+    }
+    birds_step(mut g)
+    foes_step(mut g)
+    if g.state == FLIES { fights(mut g) }
+    catch_falling(mut g)
+    g.head.tempo = if g.state == FLIES && (g.line < WHOLE / 3 || g.strain > 20) { 112 } else { 100 }
+}
+
+/// The kite that was cut sails away over the roofs, and after a while the boy next door brings it back.
+fn lost_step(mut g: Game) {
+    g.state_time += 1
+    g.x += g.wind + kit.sin(g.state_time * 5) / 2
+    g.y += 90 + kit.sin(g.state_time * 9) / 4
+    if g.state_time < FALLS { return }
+    if g.lines == 0 {
+        g.head.over = 1
+        g.head.say(kit.END, 0)
+        return
+    }
+    g.lines -= 1
+    g.state = IS_THROWN
+    g.state_time = 0
+    new_line(mut g)
+    g.head.say(kit.SWISH, 60)
+}
+
+/// Up it goes, out of the hands of the boy.
+fn thrown_step(mut g: Game) {
+    g.state_time += 1
+    g.y -= 200 - g.state_time
+    g.x += kit.sin(g.state_time * 6) / 3
+    if g.state_time < RISES { return }
+    g.state = FLIES
+    g.state_time = 0
+}
+
+/// Where the arrows want the nose to point, or -1 for nowhere. 0 is to the right, 64 down, 128 to the left and 192 up.
+fn wanted_nose(g: Game) -> i32 {
+    if g.head.is_held(kit.TOUCH) {
+        let dx: i32 = g.head.x - (g.x >> 8)
+        let dy: i32 = g.head.y - (g.y >> 8)
+        return if kit.length(dx, dy) > 3 { kit.direction(dx, dy) } else { -1 }
+    }
+    let dx: i32 = g.head.across()
+    let dy: i32 = g.head.along()
+    if dx == 0 && dy == 0 { return -1 }
+    // To the side is a little upwards as well, because a kite sinks whenever the line is loose.
+    if dy == 0 { return if dx > 0 { 240 } else { 144 } }
+    if dy < 0 { return 192 + dx * 30 }
+    64 - dx * 26
+}
+
+fn turned(from: i32, to: i32, by: i32) -> i32 {
+    let way: i32 = kit.around(to - from + 128, 256) - 128
+    kit.around(from + kit.clamp(way, -by, by), 256)
+}
+
+fn fly(mut g: Game) {
+    g.state_time += 1
+    let wants: i32 = wanted_nose(g)
+    if wants >= 0 { g.nose = turned(g.nose, wants, 8) } else { g.nose = turned(g.nose, 192, if g.is_pulling == 1 { 1 } else { 3 }) }
+
+    let pulls: i32 = if g.head.is_held(kit.FIRE) || g.head.is_held(kit.TOUCH) { 1 } else { 0 }
+    g.since += 1
+    if pulls != g.is_pulling {
+        g.is_pulling = pulls
+        g.since = 0
+        if pulls == 0 && g.tension > LOOSE {
+            // The thread begins to run.
+            g.run = if g.gives_long == 1 { RUNS_LONG } else { RUNS }
+            g.power = g.tension
+            g.with_this = 0
+            g.head.say(kit.SWISH, 52 + g.tension / 60)
+        }
+        if pulls == 1 { g.head.say(kit.TICK, 60) }
+    }
+    g.run = if pulls == 1 { 0 } else { kit.max(g.run - 1, 0) }
+
+    // The line.
+    let is_gust: bool = g.gust > 0
+    if pulls == 1 {
+        g.tension = kit.min(g.tension + 13 + (if is_gust { 6 } else { 0 }), FULL)
+    } else {
+        g.tension = kit.max(g.tension - 45, if is_gust { 160 } else { 0 })
+    }
+    if g.tension == FULL && g.head.time > GRACE && g.act == PLAYING {
+        g.strain += 1
+        if g.strain & 15 == 1 { g.head.say(kit.TICK, 76 + g.strain / 8) }
+        if g.strain > g.plan.strain {
+            lose_line(mut g, SNAPPED)
+            return
+        }
+    } else {
+        g.strain = kit.max(g.strain - 3, 0)
+    }
+
+    // The kite. The tighter the line, the more it only stands and trembles.
+    let to_x: i32 = g.wind
+    let to_y: i32 = if g.run > 0 { 175 } else { 120 }
+    if pulls == 1 {
+        let fast: i32 = 290 * (1250 - g.tension) / 1250
+        if g.head.is_held(kit.TOUCH) {
+            // It comes to rest at the finger.
+            let far: i32 = kit.length(g.head.x - (g.x >> 8), g.head.y - (g.y >> 8))
+            fast = kit.min(fast * 5 / 4, far * 24)
+        }
+        to_x = kit.cos(g.nose) * fast / 256 + g.wind / 4
+        to_y = kit.sin(g.nose) * fast / 256
+    }
+    g.vx += (to_x - g.vx) / 7
+    g.vy += (to_y - g.vy) / 7
+    g.x = kit.clamp(g.x + g.vx, SKY_LEFT * 256, SKY_RIGHT * 256)
+    g.y = kit.clamp(g.y + g.vy, SKY_TOP * 256, ROOFS * 256)
+
+    if g.x < (HAND_X - 10) * 256 { g.faces = -1 }
+    if g.x > (HAND_X + 10) * 256 { g.faces = 1 }
+
+    // On the roofs a kite gets caught in the wires of somebody's aerial.
+    if g.y >= ROOFS * 256 && pulls == 0 { g.lying += 1 } else { g.lying = kit.max(g.lying - 4, 0) }
+    if g.lying > 200 && g.head.time > GRACE { lose_line(mut g, TANGLED) }
+}
+
+fn lose_line(mut g: Game, why: i32) {
+    g.state = IS_LOST
+    g.state_time = 0
+    g.row = 0
+    g.run = 0
+    g.tension = 0
+    g.is_pulling = 0
+    g.shaking = 14
+    g.stop = 6
+    g.head.say(kit.BAD, 55)
+    g.sparks.burst(mut g.head, g.x >> 8, g.y >> 8, 12, 340, 'R')
+    tell(mut g, why, 110)
+    // Whoever was in a fight goes away for a moment, so that the next line has a fair start.
+    for f in mut g.foes { if f.state == IN_AIR { f.keen = kit.max(f.keen, 150) } }
+}
