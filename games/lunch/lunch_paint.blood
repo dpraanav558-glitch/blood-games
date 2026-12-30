@@ -1,0 +1,211 @@
+// The picture of a day: the map, and on it everything that lives.
+
+namespace lunch
+
+/// Sakshi: nineteen, a white cap, a white kurta and a plait.
+fn sakshi() -> kit.Look { kit.looks(4, kit.PLAIT, kit.KURTA, kit.SAND, 7, kit.STONE, 5, kit.TOPI) }
+
+/// Her uncle Namdev, with a grey moustache.
+fn namdev() -> kit.Look { kit.looks(3, kit.SHORT_HAIR, kit.KURTA, kit.SAND, 6, kit.SAND, 5, kit.TOPI | kit.MOUSTACHE | kit.OLD) }
+
+/// He who lives behind the blue door.
+fn rohan() -> kit.Look { kit.looks(4, kit.SHORT_HAIR, kit.SHIRT, kit.SEA, 5, kit.NIGHT, 2, 0) }
+
+fn neighbour(n: i32) -> kit.Look {
+    let hair: i32 = [kit.BUN, kit.SHORT_HAIR, kit.LONG_HAIR, kit.THIN, kit.CURLS, kit.BUN][(n % 6).to_u64()]
+    let wear: i32 = [kit.SARI, kit.SHIRT, kit.SALWAR, kit.KURTA, kit.SKIRT, kit.SARI][(n % 6).to_u64()]
+    let hue: i32 = [kit.RED, kit.GOLD, kit.LEAF, kit.PINK, kit.SKIN, kit.VIOLET][(n % 6).to_u64()]
+    kit.looks(3 + n % 3, hair, wear, hue, 4, kit.GOLD, 5, 0)
+}
+
+@overflow(wrap)
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    for i in 0u64..PICTURE { pic[i] = g.town[i] }
+    paint_stands(g, mut pic)
+    paint_doors(g, mut pic, time)
+    paint_tree(g, mut pic, time)
+    // From the back of the town to the front.
+    for row in 0i32..ROWS {
+        paint_walkers(g, mut pic, row, time)
+        paint_things(g, mut pic, row, time)
+    }
+    if g.lost_at >= 0 && g.crow == 0 { paint_lost(g, mut pic, time) }
+    paint_crow(g, mut pic, time)
+    if g.plan.has(RAIN) {
+        kit.rain(mut pic, 3, 3, time)
+        kit.splashes(mut pic, 0, 60, 384, 220, 2, time)
+    }
+    g.sparks.paint_fine(mut pic)
+    if g.prize_left > 0 {
+        let up: i32 = (50 - g.prize_left) / 2
+        kit.count_edged(mut pic, g.prize_x * 2 - kit.long(g.prize) * 6, g.prize_y * 2 - 26 - up, g.prize, 0, if g.prize == 0 { kit.tone(kit.BLUE, 6) } else { 'Y' }, 'k')
+    }
+    if g.phase == RIDE { paint_words(g, mut pic) }
+    if g.phase == CARD { paint_card(g, mut pic) }
+    if g.phase == BELL || g.phase == COUNT { paint_end(g, mut pic) }
+    if g.phase == TABLE { scene_table(mut pic, time) }
+    paint_strip(g, mut pic)
+}
+
+/// The boxes that wait at the station.
+@overflow(wrap)
+fn paint_stands(g: Game, mut pic: [u8]) {
+    for i in 0..3 {
+        if g.ready[i] >= 0 {
+            let x: i32 = mid_x(g.stands[i]) * 2
+            let y: i32 = mid_y(g.stands[i]) * 2 - 21
+            paint_tin(mut pic, x, y, 18, 15, Box { kind: FULL, sign: g.ready[i], heat: 0 })
+            paint_sign(mut pic, x, y - 8, 8, g.ready[i])
+        }
+    }
+}
+
+fn is_aboard(g: Game, sign: i32) -> bool {
+    for b in g.boxes { if (b.kind == FULL || b.kind == BLUE) && b.sign == sign { return true } }
+    false
+}
+
+/// The signs over the doors. Where a box on the bicycle belongs, the sign hops and an arrow points at the door.
+@overflow(wrap)
+fn paint_doors(g: Game, mut pic: [u8], time: i32) {
+    for i in 0i32..7 {
+        let d: Door = g.doors[i.to_u64()]
+        if i < g.plan.doors || (i == 6 && g.plan.has(BLUE_BOX)) {
+            let x: i32 = mid_x(d.house) * 2
+            let foot: i32 = mid_y(d.house) * 2 + 16
+            let is_next: bool = is_aboard(g, i)
+            if d.happy > 0 { paint_guest(g, mut pic, i, x, foot, d.happy, time) }
+            let hop: i32 = if is_next { kit.abs(kit.sin(time * 5)) / 64 } else { 0 }
+            // Under the strip there is less room.
+            let y: i32 = (if d.house < COLS { foot - 18 } else { foot - 30 }) - hop
+            if is_next {
+                disc(mut pic, x, y, 13, 'W')
+                kit.ring(mut pic, x, y, 14, 'k')
+            }
+            if i < 6 && d.left == 0 && d.happy == 0 {
+                // Everybody has eaten here: the door is shut, and the chalk says so.
+                bx(mut pic, x - 7, foot - 19, 14, 19, 'k')
+                bx(mut pic, x - 6, foot - 18, 12, 18, kit.tone(kit.WOOD, 2))
+                for k in 0i32..4 { bx(mut pic, x - 6, foot - 15 + k * 4, 12, 1, kit.tone(kit.WOOD, 4)) }
+                for k in 0i32..3 { rod(mut pic, x - 3 + k * 3, foot - 14, x - 4 + k * 3, foot - 7, 0, 0, 'w') }
+                rod(mut pic, x - 5, foot - 8, x + 5, foot - 13, 0, 0, 'w')
+            } else { paint_sign(mut pic, x, y, 9, i) }
+            if is_next && time / 14 & 1 == 0 {
+                kit.shape_of(mut pic, [x - 7, foot + 1, x + 7, foot + 1, x, foot - 9], 'k')
+                kit.shape_of(mut pic, [x - 4, foot - 1, x + 4, foot - 1, x, foot - 7], 'W')
+            }
+            if d.closes > 0 && d.left > 0 {
+                // The bell of the school, and how long it is still quiet.
+                let left: i32 = kit.max(d.closes - g.time, 0)
+                bx(mut pic, x - 15, foot - 15, 30, 5, 'k')
+                bx(mut pic, x - 14, foot - 14, 28 * left / kit.max(d.closes, 1), 3, if left < 300 && time / 8 & 1 == 0 { 'W' } else { 'R' })
+            }
+        }
+    }
+}
+
+/// Somebody opens and waves. Behind the blue door there is only a hand at first.
+@overflow(wrap)
+fn paint_guest(g: Game, mut pic: [u8], i: i32, x: i32, foot: i32, happy: i32, time: i32) {
+    bx(mut pic, x - 6, foot - 18, 12, 18, kit.tone(kit.WOOD, 0))
+    if i == 6 && g.day <= WASHED {
+        bx(mut pic, x - 6, foot - 18, 8, 18, kit.tone(kit.BLUE, 3))
+        let out: i32 = kit.min((150 - happy) / 4, 7)
+        rod(mut pic, x + 3, foot - 9, x + 3 + out, foot - 7, 2, 2, kit.tone(kit.SKIN, 4))
+        return
+    }
+    let pose: kit.Pose = kit.cheering(time)
+    let _ = kit.person(mut pic, x, foot + 3, 27, if i == 6 { rohan() } else { neighbour(i + g.day) }, pose, 1)
+}
+
+/// The tree, with Namdev and the blue box in its shade.
+@overflow(wrap)
+fn paint_tree(g: Game, mut pic: [u8], time: i32) {
+    let x: i32 = mid_x(g.bench) * 2 - 16
+    let foot: i32 = mid_y(g.bench) * 2 - 16
+    let sway: i32 = kit.sin(time) / 128
+    disc(mut pic, x + 7 + sway, foot - 32, 11, INK)
+    disc(mut pic, x + 24 + sway, foot - 34, 10, INK)
+    kit.ball(mut pic, x + 7 + sway, foot - 32, 10, kit.LEAF, 3)
+    kit.ball(mut pic, x + 24 + sway, foot - 34, 9, kit.LEAF, 4)
+    if g.uncle.kind == 0 {
+        let pose: kit.Pose = kit.sitting()
+        let holds: bool = g.blue == WAITS && apart(g.at, g.bench) < 4
+        if holds {
+            pose.near_arm = 60
+            pose.near_hand = 70
+        }
+        let bones: kit.Bones = kit.person(mut pic, x + 12, foot + 3, 34, namdev(), pose, 1)
+        if g.blue == WAITS {
+            let b: Box = Box { kind: BLUE, sign: 6, heat: 0 }
+            let hop: i32 = if holds { kit.abs(kit.sin(time * 6)) / 90 } else { 0 }
+            if holds { paint_tin(mut pic, bones.near_hand_x + 4, bones.near_hand_y + 7 - hop, 10, 11, b) } else { paint_tin(mut pic, x + 25, foot - 9, 10, 11, b) }
+        }
+    }
+}
+
+/// Everything on one row of the map.
+@overflow(wrap)
+fn paint_things(g: Game, mut pic: [u8], row: i32, time: i32) {
+    if row == g.rail { paint_train(g, mut pic, time) }
+    for i in 0..STALLS {
+        let at: i32 = g.stalls[i]
+        if at >= 0 && at / COLS == row { paint_stall(mut pic, mid_x(at) * 2, mid_y(at) * 2, i.to_i32()) }
+        let to: i32 = g.next_stalls[i]
+        if at >= 0 && to >= 0 && to != at && to / COLS == row && g.stall_time > STALL_STEPS - STALL_SIGN && time / 10 & 1 == 0 {
+            kit.frame(mut pic, mid_x(to) * 2 - 13, mid_y(to) * 2 - 10, 26, 20, kit.tone(kit.RED, 4))
+            kit.frame(mut pic, mid_x(to) * 2 - 12, mid_y(to) * 2 - 9, 24, 18, 'w')
+        }
+    }
+    for i in 0..MOVERS {
+        let m: Mover = g.movers[i]
+        if m.kind > 0 {
+            let p: Place = place_of(m.at, m.way, m.gone)
+            if (p.y - TOP) / DOTS == row { paint_mover(mut pic, m, p.x * 2, p.y * 2, i.to_i32(), time) }
+        }
+    }
+    if g.uncle.kind > 0 {
+        let p: Place = place_of(g.uncle.at, g.uncle.way, g.uncle.gone)
+        if (p.y - TOP) / DOTS == row {
+            // He puts his weight on the good leg.
+            let pose: kit.Pose = kit.walking(g.time * 256 / 80, 16)
+            pose.lean = 10 + (if g.time / 20 & 1 == 0 { 8 } else { 0 })
+            pose.near_arm = 4
+            pose.near_hand = 6
+            kit.shadow(mut pic, p.x * 2, p.y * 2 + 9, 10, 3)
+            let bones: kit.Bones = kit.person(mut pic, p.x * 2, p.y * 2 + 10, 36, namdev(), pose, if g.uncle.way == kit.LEFT { -1 } else { 1 })
+            if g.blue == WALKS || g.blue == WALKED { paint_tin(mut pic, bones.near_hand_x, bones.near_hand_y + 12, 10, 10, Box { kind: BLUE, sign: 6, heat: 0 }) }
+        }
+    }
+    let me: Place = g.place()
+    if (me.y - TOP) / DOTS == row { paint_rider(g, mut pic, me.x * 2, me.y * 2 + 9, time) }
+}
+
+/// The local, from one edge of the map to the other, and the gates.
+@overflow(wrap)
+fn paint_train(g: Game, mut pic: [u8], time: i32) {
+    let foot: i32 = g.rail * 32 + 60
+    for pass in 0i32..2 {
+        if pass == 1 && g.train > OPEN + 40 {
+            let gone: i32 = (g.train - OPEN - 40) * 4
+            train(mut pic, 384 - gone, foot, 30, 4, time)
+        }
+        for col in 0..COLS {
+            if g.grid[(g.rail * COLS + col).to_u64()] == 'x' {
+                let x: i32 = col * 32
+                let y: i32 = g.rail * 32 + 34 + pass * 30
+                let is_red: bool = is_blinking(g) && time / 10 & 1 == 0
+                bx(mut pic, x - 1, y - 14, 3, 15, 'k')
+                disc(mut pic, x, y - 15, 4, 'k')
+                disc(mut pic, x, y - 15, 2, if is_red { 'R' } else { kit.tone(kit.RED, 1) })
+                if is_barred(g) {
+                    for k in 0i32..8 { bx(mut pic, x + k * 4, y - 6, 4, 4, if k & 1 == 0 { 'R' } else { 'W' }) }
+                    bx(mut pic, x, y - 2, 32, 1, 'k')
+                } else {
+                    for k in 0i32..5 { bx(mut pic, x + 2 + k, y - 10 - k * 4, 3, 4, if k & 1 == 0 { 'R' } else { 'W' }) }
+                }
+            }
+        }
+    }
+}

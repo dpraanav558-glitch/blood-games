@@ -1,0 +1,124 @@
+// What a careful operator would do. The hint in the first evenings comes from here too.
+
+namespace calls
+
+/// What to do next: at which jack, and whether to put the loose end down instead.
+@derive(Copy, Default)
+@repr(C)
+pub struct Task { cell: i32, puts_down: i32, worth: i32 }
+
+fn task(cell: i32, worth: i32) -> Task { Task { cell, puts_down: 0, worth } }
+
+fn Game.next_task(g: Game) -> Task {
+    if g.hand >= 0 { return g.task_with(g.cords[g.hand.to_u64()]) }
+    let best: Task = task(-1, -100000)
+    let free: i32 = 0
+    for i in 0i32..g.plan.cords { if g.cords[i.to_u64()].state == REST { free += 1 } }
+    for i in 0i32..g.plan.cells() {
+        let l: Line = g.lines[i.to_u64()]
+        let worth: i32 = -100000
+        if l.state == CALLS && free > 0 {
+            worth = 700 + 900 * (l.full - l.left) / kit.max(l.full, 1)
+            if l.left < 300 { worth += 700 }
+            if l.kind == URGENT || l.kind == FAR_END { worth += 500 }
+            if l.kind == BAKER { worth += 300 }
+            // Whoever wants a line that is busy may as well wait at the lamp.
+            if l.known == 1 && !g.is_open(l.wish, l.asks) { worth = -100000 }
+        }
+        if l.state == PLUGGED && l.cord >= 0 {
+            let c: Cord = g.cords[l.cord.to_u64()]
+            if c.state == DONE {
+                worth = 500 + kit.min(c.age, 300)
+                if free == 0 { worth += 900 }
+                if g.is_wanted(i) { worth += 700 }
+                // Before the light of the inspector comes to it.
+                let ahead: i32 = g.plan.jack(i).x - g.beam_x()
+                if g.beam >= 0 && ahead > -30 && ahead < 240 { worth += if ahead < 110 { 2600 } else { 1500 } }
+            }
+            if c.state == FELL || c.state == MIXED { worth = if c.left < 300 { 2900 } else { 1700 } }
+            if c.state == HOOK && c.a == i && g.is_open(c.to, c.from) { worth = if c.kind == BAKER { 6000 } else { if c.left < 300 { 2600 } else { 1400 } } }
+        }
+        if worth > -100000 {
+            let col: i32 = i % g.plan.cols - g.at % g.plan.cols
+            let row: i32 = i / g.plan.cols - g.at / g.plan.cols
+            worth -= (kit.abs(col) + kit.abs(row)) * 40
+            if worth > best.worth { best = task(i, worth) }
+        }
+    }
+    best
+}
+
+/// Whether one could plug somebody through to a line now.
+fn Game.is_open(g: Game, wish: i32, from: i32) -> bool {
+    let cell: i32 = g.cell_of(wish)
+    if cell < 0 { return false }
+    // On the night of the storm nobody is in, except when she rings herself.
+    let l: Line = g.lines[cell.to_u64()]
+    if g.is_storm() && from == BAKERY && wish == HOME { return l.state == CALLS && l.wish == BAKERY }
+    l.state == QUIET || l.state == GONE || (l.state == CALLS && l.wish == from)
+}
+
+fn Game.task_with(g: Game, c: Cord) -> Task {
+    let cell: i32 = g.cell_of(c.to)
+    if cell < 0 { return Task { cell: -1, puts_down: 1, worth: 0 } }
+    if g.is_open(c.to, c.from) { return task(cell, 1000) }
+    let l: Line = g.lines[cell.to_u64()]
+    if l.state == PLUGGED && l.cord >= 0 {
+        let o: Cord = g.cords[l.cord.to_u64()]
+        if o.state == HOOK && o.a == cell && o.to == c.from { return task(cell, 1000) }
+        // They have nearly said everything.
+        if o.state == TALK && o.talk < 90 && o.kind != WIRE { return Task { cell, puts_down: -1, worth: 0 } }
+    }
+    Task { cell: -1, puts_down: 1, worth: 0 }
+}
+
+/// The jack at which an arrow shows what to do, or -1. Only in the first evenings, and later for those who do not get on.
+/// In the storm it shows nothing on the first evening.
+fn Game.hint(g: Game) -> i32 {
+    if g.card > 0 || g.bell > 0 || g.dying > 0 || g.hello > 0 { return -1 }
+    let level: i32 = g.level()
+    if g.is_storm() {
+        if g.again == 0 { return -1 }
+        let home: i32 = g.cell_of(HOME)
+        for i in 0i32..CORDS {
+            let c: Cord = g.cords[i.to_u64()]
+            if c.kind == BAKER && c.state == HOOK && g.lines[home.to_u64()].state == CALLS { return c.a }
+            if c.kind == BAKER && c.state == HAND { return if g.lines[home.to_u64()].state == CALLS { home } else { DESK } }
+        }
+        return -1
+    }
+    if g.since < (if level == 1 && g.head.mark < 3 { 40 } else { if level < 4 { 200 } else { 420 } }) || level > 16 { return -1 }
+    let t: Task = g.next_task()
+    if t.puts_down == 1 { DESK } else { if t.puts_down < 0 { -1 } else { t.cell } }
+}
+
+/// Instead of a jack: the hooks on the desk.
+const DESK: i32 = 99
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { g.robot() }
+
+fn Game.robot(g: Game) -> u32 {
+    if g.head.over == 1 || g.dying > 0 || g.card > 0 || g.bell > 0 || g.hello > 0 { return 0 }
+    let here: Spot = g.plan.jack(g.at)
+    // The finger goes up again before it does anything else.
+    if g.head.is_held(kit.TOUCH) || g.head.is_held(kit.ALT) { return kit.touch(here.x / 2, here.y / 2, false) }
+    // First it looks, and then it moves.
+    if g.since < (if g.hand >= 0 { 40 + g.plan.cells() } else { 32 }) { return kit.touch(here.x / 2, here.y / 2, false) }
+    let t: Task = g.next_task()
+    if t.puts_down == 1 {
+        return kit.touch(here.x / 2, here.y / 2, false) | (if g.since > 30 { kit.ALT } else { 0 })
+    }
+    if t.cell < 0 { return kit.touch(here.x / 2, here.y / 2, false) }
+    let to: Spot = g.plan.jack(t.cell)
+    // A finger comes down on the jack at once, and only a mouse has to get there first.
+    let is_near: bool = kit.abs(g.hand_x / 16 - to.x) < 5 && kit.abs(g.hand_y / 16 - to.y) < 5
+    let is_there: bool = is_near || !g.head.is_held(kit.NEAR)
+    kit.touch(to.x / 2, to.y / 2, t.puts_down == 0 && is_there && g.since > g.pace(t.cell))
+}
+
+/// How many steps somebody needs who reads a sign and looks for it on the board, or who sees a lamp and reaches for it.
+fn Game.pace(g: Game, cell: i32) -> i32 {
+    if g.hand >= 0 { return 56 + g.plan.cells() * 5 / 4 + (if g.cords[g.hand.to_u64()].veil > 0 { 16 } else { 0 }) }
+    let cols: i32 = g.plan.cols
+    44 + (if g.dark > 0 { 24 } else { 0 }) + (kit.abs(cell % cols - g.at % cols) + kit.abs(cell / cols - g.at / cols)) * 5
+}

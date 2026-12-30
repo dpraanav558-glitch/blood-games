@@ -1,1420 +1,247 @@
-// What Slow Local looks like: 13 vintage steam-era railway travel posters from dawn to midnight.
-//
-// Big flat planes with hard edges, stepped skies, a low sun, long diagonal shadows, no outlines and no dithering.
+// The picture: the old train from the side like on a railway poster, and below it the desk of the cab.
 
 namespace train
 
-const TOP: i32 = 16
-const NOSE_X: i32 = 124
-const RAIL_Y: i32 = 111
-const PLAT_TOP: i32 = 85
-const PLAT_EDGE: i32 = 100
+/// Where the nose of the train is in the picture, and how many cm one dot is.
+const NOSE: i32 = 168
+const SCALE: i32 = 7
+/// The rails, the edge of the platform, and where the desk begins.
+const RAILS: i32 = 184
+const EDGE: i32 = 174
+const DESK: i32 = 204
 
-/// 13 chapter poster palettes: [sky1, sky2, sky3, sun, lit, shade, deck, accent, bar].
-const PALETTES: [[u8; 9]; 13] = [
-    b"NNwYvfwYf", //  0: Chalk Downs  (morning mint, green, chalk white, yellow sun)
-    b"OzzOhfzOf", //  1: Tea Hills    (high morning cream, layered tea green, orange sun)
-    b"idcWIicWi", //  2: Monsoon Bay  (storm noon slate, wet teal, diagonal rain)
-    b"UINOIUwOU", //  3: Lake View    (afternoon teal, mirror lake, orange sun)
-    b"HzwHHEzHE", //  4: Palm Coast   (golden afternoon ochre, cobalt sea, 5-stroke palms)
-    b"aozYEFzOF", //  5: Red Quarry   (late afternoon apricot, terracotta mesas)
-    b"csbwvfwcb", //  6: Pine Ridge   (mountain pass blue, snow peaks, pine ridges)
-    b"JPZWWkWPk", //  7: Salt Pans    (rose sunset lavender/pink, white salt mounds)
-    b"egdwNdwNU", //  8: Misty Marsh  (pale fog dusk, reeds, deep teal marsh)
-    b"yozyEFzOu", //  9: Amber Valley (autumn dusk amber/rust, golden leaf drifts)
-    b"VAPYQAwYQ", // 10: Viaduct Yard (violet twilight arches, warm gold lamps)
-    b"mrFOFQzOF", // 11: Cinder Pass  (crimson deep dusk, glowing brake sparks)
-    b"knQYCknYk", // 12: Night Mail   (midnight indigo/violet, crescent moon, cyan beams)
-]
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    let air: i32 = air_of(g)
+    // The world first, up to the desk.
+    let here: i32 = station_of(g.run, g.stop)
+    let shift: i32 = g.way / 4 / SCALE
+    backdrop(mut pic, here, shift, air, time)
+    ground(mut pic, shift, air, here == 10 || here == 11 || here >= 24 && here <= 26, time)
+    if air == kit.IN_MIST { kit.haze(mut pic, 96, 80, kit.tone(kit.STONE, 7)) }
+    if g.plan.has(LEAVES) && g.phase == DRIVE {
+        leaves(mut pic, at_x(g, g.leaf_a), at_x(g, g.leaf_a + g.leaf_long))
+        leaves(mut pic, at_x(g, g.leaf_b), at_x(g, g.leaf_b + g.leaf_long))
+    }
+    if g.phase != RIDE && g.signal != NO_SIGNAL {
+        if g.plan.has(AHEAD) {
+            let tail: i32 = at_x(g, g.signal_at)
+            if tail < 390 { other_train(mut pic, tail, g, air, time) }
+        } else {
+            signal_post(mut pic, at_x(g, g.signal_at), g.signal, air)
+        }
+    }
+    // The cab of the kit's train throws a wide faint shine that turns the stones muddy. What lies ahead of it is kept.
+    let kept: [u8; 5368] = [0; 5368]
+    for i in 0i32..5368 { kept[i.to_u64()] = kit.look(pic, NOSE - 38 + i % 122, 156 + i / 122) }
+    k_local_train(mut pic, NOSE - 2 * 214, RAILS, 60, 2, 1, if g.plan.has(HEAVY) { 9 } else { 4 }, g.way / 10, air, time)
+    if kit.is_dark(air) { for i in 0i32..5368 { if i % 122 >= 32 || i / 122 > 28 { kit.dot(mut pic, NOSE - 38 + i % 122, 156 + i / 122, kept[i.to_u64()]) } } }
+    if air == kit.AT_NIGHT || air == kit.IN_MIST { headlamp(mut pic) }
+    // The platform that lies behind, and the one that comes.
+    if g.phase == RIDE || g.phase == DRIVE {
+        let from: i32 = NOSE + ((g.gone_start - g.gone) >> 10) / SCALE
+        let to: i32 = NOSE + ((g.gone_end - g.gone) >> 10) / SCALE
+        if g.gone_end != 0 && to > 0 { platform(mut pic, from, to, to - 90, STATIONS[g.gone_name.to_u64()], true, air, time) }
+    }
+    if g.phase != RIDE {
+        let from: i32 = at_x(g, g.start)
+        if from < 384 {
+            platform(mut pic, from, at_x(g, g.end), at_x(g, g.board), STATIONS[here.to_u64()], g.phase != PARADE, air, time)
+            stop_mark(mut pic, g, air)
+        }
+    }
+    walkers(mut pic, g, here, air, time)
+    if boy_x(g) > -30 {
+        let y: i32 = 198 - (if g.horn > 0 { kit.abs(k_sin(g.horn * 9)) / 24 } else { 0 })
+        meet(mut pic, boy_x(g), y, 56, SCHOOLBOY, time, -1)
+    }
+    if g.phase == PARADE { band(mut pic, g, time) }
+    if g.plan.has(WET) { k_rain(mut pic, 3, 3, time) }
+    line_plan(mut pic, g, time)
+    desk(mut pic, g, air, time)
+    words(mut pic, g, time)
+    g.sparks.paint_fine(mut pic)
+    g.points.paint_fine(mut pic)
+    if g.shaking > 0 && g.head.calm == 0 { kit.shake(mut pic, (g.shaking & 2) - 1, (g.shaking & 1) * 2) }
+}
 
-const HEART_MINI: str = """
-    .R.R.
-    RRRRR
-    RRRRR
-    .RRR.
-    ..R..
-    """
+/// A place on the way as a place in the picture.
+fn at_x(g: Game, pos: i32) -> i32 { NOSE + ((pos - g.pos) >> 10) / SCALE }
+
+/// The hour and the weather of a run.
+pub fn air_of(g: Game) -> i32 {
+    if g.plan.has(WET) { return kit.IN_RAIN }
+    if g.plan.has(NIGHT) { return kit.AT_NIGHT }
+    if g.plan.has(MIST) { return kit.IN_MIST }
+    if g.run == LAST_RUN || g.run == kit.LEVELS { return kit.AT_DUSK }
+    [kit.AT_DAWN, kit.BY_DAY, kit.BY_DAY, kit.AT_DUSK, kit.BY_DAY, kit.AT_DAWN, kit.AT_DUSK][((g.run - 1) / 3 % 7).to_u64()]
+}
+
+/// The doors open to both sides, and the others walk.
+fn walkers(mut pic: [u8], g: Game, here: i32, air: i32, time: i32) {
+    if g.phase == DOORS {
+        // Some get in at the two doors.
+        for i in 0i32..4 {
+            let door: i32 = [70i32, 70, 128, 128][i.to_u64()]
+            let from: i32 = door + [-60i32, 48, -34, 70][i.to_u64()]
+            let gone: i32 = kit.clamp((g.now - 8 - i * 7) * 5, 0, 256)
+            if gone >= 256 { continue }
+            let x: i32 = from + (door - from) * gone / 256
+            let y: i32 = 196 - gone * 14 / 256
+            let look: kit.Look = known([4i32, 3, 2, 5][((i + here) % 4).to_u64()])
+            let _ = k_person(mut pic, x, y, 46 - gone * 6 / 256, look, kit.walking(time * 7 + i * 60, 40), if door > from { 1 } else { -1 })
+        }
+    }
+    if g.runner == NOBODY || g.runner == IS_IN { return }
+    if g.runner == RUNS {
+        let gone: i32 = kit.min(g.now, JUMPS)
+        boy_with_bag(mut pic, -24 + gone * 94 / JUMPS, 197 - kit.max(gone - JUMPS + 20, 0) * 14 / 20, 40, kit.running(time * 12), 1)
+    } else {
+        let _ = air
+        let x: i32 = if g.phase == DOORS { 52 } else { NOSE + ((g.pos - g.board) >> 10) / SCALE - 116 }
+        boy_with_bag(mut pic, x, 197, 40, k_standing(time), 1)
+    }
+}
+
+/// The plan of the way: the train, its board, what lies before it, and an arrow where the train would come to stand.
+fn line_plan(mut pic: [u8], g: Game, time: i32) {
+    kit.panel(mut pic, 6, 4, 372, 30, kit.tone(kit.NIGHT, 1), kit.tone(kit.GOLD, 4))
+    let y: i32 = 18
+    box(mut pic, 14, y, 356, 3, kit.tone(kit.STONE, 4))
+    for i in 0i32..30 { box(mut pic, 16 + i * 12, y - 1, 2, 5, kit.tone(kit.STONE, 2)) }
+    if g.phase == RIDE || g.phase == PARADE { return }
+    let long: i32 = (g.end >> 10) + 200
+    let to: i32 = 340
+    let board: i32 = 16 + (g.board >> 10) * to / long
+    let is_seen: bool = !g.plan.has(MIST) || g.board - g.pos < (4200 << 10)
+    if g.plan.has(LEAVES) {
+        let w: i32 = kit.max((g.leaf_long >> 10) * to / long, 4)
+        box(mut pic, 16 + (g.leaf_a >> 10) * to / long, y - 1, w, 4, kit.tone(kit.LEAF, 4))
+        box(mut pic, 16 + (g.leaf_b >> 10) * to / long, y - 1, w, 4, kit.tone(kit.LEAF, 4))
+    }
+    if is_seen {
+        box(mut pic, 16 + (g.start >> 10) * to / long, y + 2, ((g.end - g.start) >> 10) * to / long, 3, kit.tone(kit.SAND, 5))
+        let half: i32 = kit.max(g.plan.margin * to / long, 2)
+        box(mut pic, board - half, y - 2, half * 2 + 1, 5, kit.tone(kit.LEAF, 5))
+        box(mut pic, board, y - 11, 1, 13, kit.tone(kit.SAND, 7))
+        box(mut pic, board - 5, y - 12, 11, 7, kit.tone(kit.GOLD, 5))
+    }
+    if g.signal != NO_SIGNAL {
+        let x: i32 = kit.min(16 + (g.signal_at >> 10) * to / long, 366)
+        if g.plan.has(AHEAD) { box(mut pic, x, y - 5, kit.min(24, 370 - x), 6, kit.tone(kit.STONE, 5)) }
+        k_disc(mut pic, x, y - 5, 4, 'k')
+        k_disc(mut pic, x, y - 5, 3, if g.signal == GREEN && !g.plan.has(AHEAD) { kit.tone(kit.LEAF, 6) } else { kit.tone(kit.RED, 5) })
+    }
+    let at: i32 = 16 + (g.pos >> 10) * to / long
+    box(mut pic, at - 17, y - 6, 18, 8, 'k')
+    box(mut pic, at - 16, y - 5, 16, 3, kit.tone(kit.SAND, 7))
+    box(mut pic, at - 16, y - 2, 16, 3, kit.tone(kit.VIOLET, 4))
+    let stand: i32 = would_stand(g)
+    if g.phase == DRIVE && g.brake > 0 && (stand < 0 || time % 60 < g.plan.arrow) {
+        let x: i32 = if stand < 0 { 372 } else { kit.min(16 + (stand >> 10) * to / long, 372) }
+        for i in 0i32..8 { box(mut pic, x - i, 23 + i, i * 2 + 1, 1, if i == 7 { 'O' } else { 'Y' }) }
+    }
+}
 
 const NEW_NAMES: [str; 13] = [
-    "", "DOWNHILL", "WET RAILS", "HEAVY TRAIN", "TIMETABLE", "RED SIGNAL", "UPHILL",
-    "SHORT PLAT", "DENSE FOG", "LEAF PATCHES", "COUPLING", "OLD BRAKE", "NIGHT MAIL",
+    "", "DOWN A SLOPE", "WET RAILS", "RUSH HOUR", "RED SIGNAL", "RUNNING LATE", "UP A SLOPE", "SHORT PLATFORM", "MORNING MIST",
+    "WET LEAVES", "TRAIN AHEAD", "HOT BRAKE", "LAST TRAIN",
 ]
-
 const NEW_HINTS: [str; 13] = [
-    "", "THE TRAIN PUSHES FORWARD", "BRAKE GRIPS LATER", "15 COACHES, LONG STOP",
-    "BEAT THE CLOCK FOR BONUS", "STOP AND WAIT FOR GREEN", "HOLD BRAKE OR ROLL BACK",
-    "BOARD RIGHT AT THE END", "TRUST THE TOP STRIP", "NO GRIP ON LEAVES",
-    "TOUCH COACHES SOFTLY", "BRAKE IN SHORT TURNS", "DARK BOARD, ALL HAZARDS",
+    "", "IT PUSHES. BRAKE EARLIER", "STAY BELOW THE BLUE LINE", "15 CARS STOP AT BOARD 15", "STAND BEFORE IT, THEN ROLL ON",
+    "NO TIME TO CREEP", "HOLD ON UNTIL IT IS PARKED", "NO ROOM BEHIND THE BOARD", "THE BOARD COMES LATE",
+    "ON GREEN THE BRAKE IS WEAK", "LET IT LEAVE FIRST", "LET IT COOL IN BETWEEN", "GOOD NIGHT, MUMBAI",
 ]
-
-fn world_x(g: Game, w: i32) -> i32 {
-    NOSE_X + ((w - g.pos) >> 10) / 12
-}
-
-fn station_name(id: i32) -> str {
-    match id {
-        0 => "CHALK HILL"
-        1 => "WINDY RIDGE"
-        2 => "TEA TERRACE"
-        3 => "OLD MILL"
-        4 => "MONSOON BAY"
-        5 => "CEDAR CREEK"
-        6 => "LAKE VIEW"
-        7 => "REED BAY"
-        8 => "PALM BEND"
-        9 => "MANGO POINT"
-        10 => "RED QUARRY"
-        11 => "OCHRE CUT"
-        12 => "PINE PASS"
-        13 => "SNOW CREST"
-        14 => "SALT PAN ROAD"
-        15 => "WHITE FLATS"
-        16 => "MISTY MARSH"
-        17 => "FOGGY BEND"
-        18 => "AMBER VALE"
-        19 => "LEAF CROSS"
-        20 => "VIADUCT YARD"
-        21 => "ARCH JUNCTION"
-        22 => "CINDER PASS"
-        23 => "EMBER RIDGE"
-        24 => "BANYAN CROSS"
-        _ => "COPPER GATE"
-    }
-}
-
-fn main_hazard_label(p: Plan) -> str {
-    if p.has_flag(NEW_NIGHT_MAIL) { return "NIGHT MAIL" }
-    if p.has_flag(NEW_COUPLE) { return "COUPLE SOFTLY" }
-    if p.has_flag(NEW_OLD_BRAKE) { return "OLD BRAKE" }
-    if p.has_flag(NEW_LEAVES) { return "LEAF PATCHES" }
-    if p.has_flag(NEW_FOG) { return "DENSE FOG" }
-    if p.has_flag(NEW_SIGNAL) { return "SIGNAL AHEAD" }
-    if p.has_flag(NEW_SHORT) { return "SHORT PLAT" }
-    if p.has_flag(NEW_WET) { return "WET RAILS" }
-    if p.has_flag(NEW_DOWNHILL) { return "DOWNHILL" }
-    if p.has_flag(NEW_UPHILL) { return "UPHILL" }
-    if p.has_flag(NEW_HEAVY) { return "HEAVY TRAIN" }
-    if p.has_flag(NEW_TIMETABLE) { return "TIMETABLE" }
-    "DRY RAILS"
-}
-
-// ---- Geometric poster primitives (flat planes, hard edges, zero dithering) ----
-
-fn slant_band(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, dx_per_4: i32, c: u8) {
-    if h <= 0 || w <= 0 { return }
-    for row in 0i32..h {
-        let shift: i32 = row * dx_per_4 / 4
-        kit.fill(mut pic, x + shift, y + row, w, 1, c)
-    }
-}
-
-fn poster_hill(mut pic: [u8], cx: i32, base_y: i32, rx: i32, ry: i32, lit: u8, shade: u8) {
-    if rx <= 0 || ry <= 0 { return }
-    for dy in 0i32..ry {
-        let t: i32 = ry - dy
-        let half: i32 = rx * kit.root(dy * 1024 / ry) / 32
-        let y: i32 = base_y - t
-        if y >= TOP && y < RAIL_Y {
-            let split: i32 = cx + dy * rx / (ry * 4) - rx / 8
-            let left: i32 = cx - half
-            let right: i32 = cx + half
-            let mid: i32 = kit.clamp(split, left, right)
-            if mid > left { kit.fill(mut pic, left, y, mid - left, 1, lit) }
-            if right > mid { kit.fill(mut pic, mid, y, right - mid, 1, shade) }
-        }
-    }
-}
-
-fn poster_palm(mut pic: [u8], x: i32, base_y: i32, h: i32, c: u8) {
-    for row in 0i32..h {
-        let bend: i32 = row * row / kit.max(h * 3, 1)
-        kit.fill(mut pic, x + bend, base_y - row, if row < h / 3 { 3 } else { 2 }, 1, c)
-    }
-    let tx: i32 = x + h / 3
-    let ty: i32 = base_y - h
-    for i in 0i32..14 {
-        let droop: i32 = i * i / 28
-        kit.fill(mut pic, tx - i, ty - 2 + droop, 2, 2, c)
-        kit.fill(mut pic, tx + i, ty - 1 + droop, 2, 2, c)
-        if i < 11 {
-            kit.fill(mut pic, tx - i, ty - 5 + i * i / 36, 2, 2, c)
-            kit.fill(mut pic, tx + i, ty - 5 + i * i / 36, 2, 2, c)
-        }
-    }
-}
-
-fn salt_mound(mut pic: [u8], cx: i32, base_y: i32, half_w: i32, h: i32, lit: u8, shade: u8) {
-    for row in 0i32..h {
-        let span: i32 = half_w * (row + 1) / h
-        let y: i32 = base_y - h + row
-        if y >= TOP && y < RAIL_Y {
-            kit.fill(mut pic, cx - span, y, span, 1, lit)
-            kit.fill(mut pic, cx, y, span + 1, 1, shade)
-        }
-    }
-}
-
-fn poster_house(mut pic: [u8], x: i32, base_y: i32, lit: u8, shade: u8, roof: u8) {
-    slant_band(mut pic, x - 2, base_y, 20, 5, -6, shade)
-    kit.fill(mut pic, x, base_y - 12, 12, 12, lit)
-    kit.fill(mut pic, x + 12, base_y - 12, 6, 12, shade)
-    for row in 0i32..7 {
-        kit.fill(mut pic, x - 1 + row, base_y - 12 - row, 14 - row * 2, 1, roof)
-        kit.fill(mut pic, x + 12 - row, base_y - 12 - row, 7, 1, shade)
-    }
-    kit.fill(mut pic, x + 4, base_y - 7, 3, 7, shade)
-}
-
-// ---- Main paint entry ----
-
-/// The old picture of 192 by 144 dots, twice as big. TODO: draw it anew.
-@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
-    paint_old(g, mut pic[0..kit.OLD_SIZE])
-    kit.grow(mut pic)
-}
-
-fn paint_old(g: Game, mut pic: [u8]) {
-    if g.scene > 0 {
-        paint_finale_scene(g, mut pic)
-        return
-    }
-    let ch: i32 = scenery_chapter(g.shown_level)
-    let pal: [u8; 9] = PALETTES[kit.clamp(ch, 0, 12).to_u64()]
-    let is_dark: bool = ch == 12 || g.plan.has_flag(NEW_NIGHT_MAIL)
-
-    paint_sky_and_land(g, mut pic, ch, pal)
-    paint_countryside(g, mut pic, pal)
-
-    if g.phase != PHASE_RIDE && g.phase != PHASE_READY {
-        paint_platform(g, mut pic, pal, is_dark)
-        if g.sig_state != SIG_NONE { paint_signal(g, mut pic, pal) }
-    }
-
-    paint_tracks(g, mut pic, pal)
-    if g.phase != PHASE_RIDE && g.phase != PHASE_READY && g.plan.has_flag(NEW_LEAVES) {
-        paint_leaves(g, mut pic)
-    }
-    if g.phase != PHASE_RIDE && g.phase != PHASE_READY && g.plan.has_flag(NEW_COUPLE) {
-        paint_waiting_coaches(g, mut pic, pal)
-    }
-
-    paint_train(g, mut pic, pal, is_dark)
-
-    // Fog rolls thickly across the mid-ground, obscuring the platform until close range.
-    if g.phase != PHASE_RIDE && g.phase != PHASE_READY && g.plan.has_flag(NEW_FOG) {
-        paint_fog(g, mut pic, pal)
-    }
-
-    if g.phase != PHASE_RIDE && g.phase != PHASE_READY {
-        paint_rail_target(g, mut pic)
-    }
-    if ch == 2 || g.plan.has_flag(NEW_WET) { paint_rain(g, mut pic) }
-    if g.steam_left > 0 { paint_steam(g, mut pic) }
-
-    g.sparks.paint(mut pic)
-    g.points.paint(mut pic)
-
-    if g.shaking > 0 && g.head.calm == 0 {
-        let t: i32 = g.head.time.to_i32()
-        kit.shake(mut pic, kit.cos(t * 85) / 110, kit.sin(t * 70) / 140)
-    }
-
-    paint_top_strip(g, mut pic, pal, is_dark)
-    paint_bottom_band(g, mut pic, pal, is_dark)
-    paint_live_hints(g, mut pic, pal)
-    paint_stop_overlay(g, mut pic, pal)
-    if g.phase == PHASE_READY && g.plan.intro > 0 { paint_new_card(g, mut pic, pal) }
-    if g.extra_banner > 0 { paint_extra_banner(mut pic, pal) }
-}
-
-// ---- 13 chapter poster landscapes ----
-
-fn paint_sky_and_land(g: Game, mut pic: [u8], ch: i32, pal: [u8; 9]) {
-    kit.fill(mut pic, 0, TOP, kit.WIDE, 17, pal[0])
-    kit.fill(mut pic, 0, TOP + 17, kit.WIDE, 18, pal[1])
-    kit.fill(mut pic, 0, TOP + 35, kit.WIDE, 36, pal[2])
-
-    let far_x: i32 = (g.scroll >> 11) % 192
-    let mid_x: i32 = (g.scroll >> 10) % 192
-
-    // Low sun or moon (absent only during heavy monsoon noon).
-    if ch != 2 && ch != 8 {
-        let sun_x: i32 = if ch == 12 { 154 } else { 146 }
-        let sun_y: i32 = match ch {
-            0 => 48
-            4 => 57
-            7 => 58
-            3 => 58
-            _ => 53
-        }
-        let sun_r: i32 = if ch == 12 { 15 } else { if ch == 4 { 18 } else { 21 } }
-        kit.disc(mut pic, sun_x, sun_y, sun_r, pal[3])
-        if ch == 12 { kit.disc(mut pic, sun_x + 6, sun_y - 3, 13, pal[1]) }
-    }
-
-    match ch {
-        0 => {
-            // Chalk Downs (morning).
-            poster_hill(mut pic, 54 - far_x / 2, 86, 82, 42, 'v', 'f')
-            poster_hill(mut pic, 246 - far_x / 2, 86, 82, 42, 'v', 'f')
-            poster_hill(mut pic, 142 - far_x / 2, 86, 64, 34, 'v', 'f')
-            for k in 0i32..2 {
-                let cx: i32 = kit.around(48 + k * 108 - far_x / 2, 220) - 16
-                for row in 0i32..26 {
-                    let span: i32 = row + 4
-                    kit.fill(mut pic, cx + row / 2, 60 + row, span, 1, 'w')
-                    kit.fill(mut pic, cx + row / 2 + span, 60 + row, 5, 1, 'N')
-                }
-            }
-        }
-        1 => {
-            // Tea Hills (high morning, terraced downhill slopes).
-            poster_hill(mut pic, 42 - far_x / 3, 82, 78, 36, 'h', 'v')
-            poster_hill(mut pic, 234 - far_x / 3, 82, 78, 36, 'h', 'v')
-            poster_hill(mut pic, 134 - far_x / 2, 86, 84, 34, 'v', 'f')
-            poster_hill(mut pic, 326 - far_x / 2, 86, 84, 34, 'v', 'f')
-            kit.fill(mut pic, 0, 68, kit.WIDE, 2, 'h')
-            kit.fill(mut pic, 0, 75, kit.WIDE, 2, 'h')
-            kit.fill(mut pic, 0, 82, kit.WIDE, 3, 'f')
-        }
-        2 => {
-            // Monsoon Bay (stormy noon).
-            kit.fill(mut pic, 0, TOP + 10, kit.WIDE, 12, 'd')
-            poster_hill(mut pic, 48 - far_x / 2, 86, 86, 36, 'I', 'i')
-            poster_hill(mut pic, 240 - far_x / 2, 86, 86, 36, 'I', 'i')
-            poster_hill(mut pic, 146 - far_x / 2, 88, 66, 26, 'd', 'i')
-        }
-        3 => {
-            // Lake View (bright afternoon).
-            poster_hill(mut pic, 36 - far_x / 2, 68, 68, 28, 'I', 'U')
-            poster_hill(mut pic, 228 - far_x / 2, 68, 68, 28, 'I', 'U')
-            poster_hill(mut pic, 114 - far_x / 3, 68, 44, 18, 'I', 'U')
-            kit.fill(mut pic, 0, 67, kit.WIDE, 19, 'U')
-            kit.fill(mut pic, 0, 67, kit.WIDE, 2, 'I')
-            kit.fill(mut pic, 130, 69, 32, 3, 'O')
-            kit.fill(mut pic, 134, 73, 24, 2, 'O')
-            kit.fill(mut pic, 138, 77, 16, 2, 'w')
-            kit.fill(mut pic, 141, 80, 10, 2, 'O')
-            for k in 0i32..2 {
-                let bx: i32 = kit.around(62 + k * 96 - mid_x / 2, 220) - 14
-                for row in 0i32..11 { kit.fill(mut pic, bx, 69 - row, 1 + (10 - row) / 2, 1, 'w') }
-                kit.fill(mut pic, bx - 2, 70, 9, 2, 'U')
-            }
-        }
-        4 => {
-            // Palm Coast (golden afternoon).
-            kit.fill(mut pic, 0, 61, kit.WIDE, 17, 'B')
-            kit.fill(mut pic, 0, 74, kit.WIDE, 2, 'w')
-            poster_hill(mut pic, 46 - far_x / 2, 75, 58, 17, 'H', 'E')
-            poster_hill(mut pic, 238 - far_x / 2, 75, 58, 17, 'H', 'E')
-            kit.fill(mut pic, 0, 76, kit.WIDE, 14, 'H')
-            for k in 0i32..4 {
-                let px: i32 = kit.around(26 + k * 56 - mid_x, 224) - 16
-                poster_palm(mut pic, px, 84, 26 + (k & 1) * 6, 'E')
-            }
-        }
-        5 => {
-            // Red Quarry (flat-topped terracotta mesas & canyon bluffs).
-            for k in 0i32..3 {
-                let mx: i32 = kit.around(16 + k * 76 - far_x / 2, 228) - 24
-                let mh: i32 = 24 + (k & 1) * 10
-                kit.fill(mut pic, mx, 86 - mh, 40, mh, 'E')
-                kit.fill(mut pic, mx + 26, 86 - mh, 24, mh, 'F')
-                kit.fill(mut pic, mx - 4, 86 - mh + 10, 14, mh - 10, 'o')
-            }
-        }
-        6 => {
-            // Pine Ridge (mountain pass with crisp white snow peaks & dark pine foothills).
-            for k in 0i32..3 {
-                let px: i32 = kit.around(34 + k * 72 - far_x / 2, 216) - 18
-                salt_mound(mut pic, px, 86, 42, 42, 's', 'b')
-                salt_mound(mut pic, px, 58, 14, 14, 'w', 'c')
-            }
-            poster_hill(mut pic, 76 - mid_x / 3, 86, 76, 26, 'v', 'f')
-            poster_hill(mut pic, 268 - mid_x / 3, 86, 76, 26, 'v', 'f')
-        }
-        7 => {
-            // Salt Pans (rose sunset).
-            kit.fill(mut pic, 0, 62, kit.WIDE, 27, 'Z')
-            kit.fill(mut pic, 0, 65, kit.WIDE, 5, 'P')
-            kit.fill(mut pic, 0, 73, kit.WIDE, 4, 'W')
-            kit.fill(mut pic, 0, 79, kit.WIDE, 3, 'P')
-            kit.fill(mut pic, 0, 84, kit.WIDE, 3, 'J')
-            for k in 0i32..4 {
-                let mx: i32 = kit.around(30 + k * 54 - mid_x / 2, 216) - 12
-                let mh: i32 = 14 + (k & 1) * 7
-                salt_mound(mut pic, mx, 79, mh + 4, mh, 'W', 'J')
-                slant_band(mut pic, mx, 79, mh + 6, 6, -7, 'k')
-            }
-        }
-        8 => {
-            // Misty Marsh (pale fog dusk & tall reeds).
-            poster_hill(mut pic, 60 - far_x / 2, 84, 84, 30, 'g', 'd')
-            poster_hill(mut pic, 252 - far_x / 2, 84, 84, 30, 'g', 'd')
-            kit.fill(mut pic, 0, 72, kit.WIDE, 14, 'U')
-            kit.fill(mut pic, 0, 75, kit.WIDE, 3, 'N')
-            for k in 0i32..7 {
-                let rx: i32 = kit.around(14 + k * 30 - mid_x, 210) - 8
-                kit.fill(mut pic, rx, 62, 2, 24, 'd')
-                kit.fill(mut pic, rx + 5, 68, 2, 18, 'U')
-            }
-        }
-        9 => {
-            // Amber Valley (autumn dusk).
-            poster_hill(mut pic, 50 - far_x / 2, 86, 86, 38, 'o', 'E')
-            poster_hill(mut pic, 242 - far_x / 2, 86, 86, 38, 'o', 'E')
-            poster_hill(mut pic, 146 - mid_x / 3, 86, 68, 28, 'E', 'F')
-            for k in 0i32..4 {
-                let tx: i32 = kit.around(24 + k * 54 - mid_x, 216) - 10
-                kit.fill(mut pic, tx + 3, 74, 2, 12, 'u')
-                kit.disc(mut pic, tx + 4, 70, 7, 'y')
-                kit.fill(mut pic, tx + 4, 63, 7, 14, 'o')
-            }
-        }
-        10 => {
-            // Viaduct Yard (violet twilight with sweeping stone viaduct arches).
-            poster_hill(mut pic, 56 - far_x / 2, 86, 90, 32, 'V', 'Q')
-            poster_hill(mut pic, 248 - far_x / 2, 86, 90, 32, 'V', 'Q')
-            kit.fill(mut pic, 0, 56, kit.WIDE, 5, 'Q')
-            kit.fill(mut pic, 0, 56, kit.WIDE, 1, 'A')
-            let off: i32 = kit.around(mid_x / 2, 32)
-            for k in -1i32..8 {
-                let ax: i32 = k * 32 - off
-                kit.fill(mut pic, ax, 61, 7, 26, 'Q')
-                kit.fill(mut pic, ax + 7, 61, 3, 6, 'Q')
-                kit.fill(mut pic, ax + 29, 61, 3, 6, 'Q')
-            }
-        }
-        11 => {
-            // Cinder Pass (crimson deep dusk with jagged dark volcanic ridges).
-            for k in 0i32..3 {
-                let rx: i32 = kit.around(30 + k * 74 - far_x / 2, 222) - 18
-                salt_mound(mut pic, rx, 86, 48, 36, 'r', 'F')
-            }
-            poster_hill(mut pic, 118 - mid_x / 3, 86, 82, 24, 'm', 'Q')
-        }
-        _ => {
-            // Night Mail (starry midnight sky, silhouetted hills).
-            for s in 0i32..10 {
-                let sx: i32 = (kit.hash(s * 53 + 7) % 184).to_i32() + 4
-                let sy: i32 = TOP + 3 + (kit.hash(s * 97 + 13) % 28).to_i32()
-                kit.dot(mut pic, sx, sy, if s & 1 == 0 { 'Y' } else { 'C' })
-            }
-            poster_hill(mut pic, 52 - far_x / 2, 86, 80, 32, 'n', 'k')
-            poster_hill(mut pic, 244 - far_x / 2, 86, 80, 32, 'n', 'k')
-            poster_hill(mut pic, 148 - far_x / 2, 86, 68, 24, 'Q', 'k')
-            kit.fill(mut pic, 0, 84, kit.WIDE, 2, 'n')
-        }
-    }
-}
-
-// ---- Countryside fields, houses, telegraph poles & whistle post ----
-
-fn paint_countryside(g: Game, mut pic: [u8], pal: [u8; 9]) {
-    let scroll: i32 = g.scroll >> 8
-    kit.fill(mut pic, 0, 86, kit.WIDE, 25, pal[4])
-    let stripe_off: i32 = kit.around(scroll / 2, 48)
-    for k in -1i32..6 {
-        slant_band(mut pic, k * 48 - stripe_off, 86, 20, 22, -6, pal[5])
-    }
-
-    let plat_l: i32 = if g.phase != PHASE_RIDE && g.phase != PHASE_READY { world_x(g, g.plat_start) } else { 9999 }
-    let plat_r: i32 = if g.phase != PHASE_RIDE && g.phase != PHASE_READY { world_x(g, g.plat_end) } else { -9999 }
-
-    let house_off: i32 = kit.around(scroll / 2, 140)
-    for k in 0i32..2 {
-        let hx: i32 = k * 140 + 50 - house_off
-        if hx < plat_l - 24 && hx > -24 && hx < kit.WIDE + 10 {
-            poster_house(mut pic, hx, 89, pal[6], pal[5], pal[7])
-        }
-    }
-
-    let pole_gap: i32 = 88
-    let pole_off: i32 = kit.around(scroll, pole_gap)
-    let prev_px: i32 = -pole_off - pole_gap
-    for k in 0i32..4 {
-        let px: i32 = k * pole_gap - pole_off
-        if k > 0 {
-            for s in 0i32..22 {
-                let wx: i32 = prev_px + s * 4
-                let sag: i32 = s * (22 - s) / 28
-                let in_plat: bool = wx >= plat_l - 8 && wx <= plat_r + 8
-                if !in_plat && wx >= 0 && wx < kit.WIDE {
-                    kit.fill(mut pic, wx, 46 + sag, 4, 1, pal[5])
-                }
-            }
-        }
-        let on_plat: bool = px >= plat_l - 10 && px <= plat_r + 10
-        if !on_plat && px > -8 && px < kit.WIDE + 8 {
-            kit.fill(mut pic, px, 42, 2, 48, pal[5])
-            kit.fill(mut pic, px - 3, 45, 8, 2, pal[5])
-        }
-        prev_px = px
-    }
-
-    // Whistle salute post 'W' during the scenic ride.
-    if g.phase == PHASE_RIDE && g.whistle_x > -20 && g.whistle_x < kit.WIDE + 20 {
-        let wx: i32 = g.whistle_x
-        let hit: bool = g.whistle_got == 1
-        slant_band(mut pic, wx - 2, 90, 5, 14, -5, pal[5])
-        kit.fill(mut pic, wx + 6, 70, 14, 18, pal[6])
-        kit.fill(mut pic, wx + 5, 68, 16, 3, pal[7])
-        kit.fill(mut pic, wx + 8, 73, 10, 5, pal[5])
-        if hit {
-            kit.fill(mut pic, wx + 4, 62, 1, 9, 'k')
-            kit.fill(mut pic, wx - 1, 62, 5, 4, 'G')
-        }
-        kit.fill(mut pic, wx, 42, 3, 50, pal[5])
-        kit.fill(mut pic, wx - 7, 36, 17, 15, if hit { 'G' } else { 'Y' })
-        kit.write_mid(mut pic, wx + 1, 40, "W", 'k')
-        if !hit && wx >= 64 && wx <= 176 { kit.small_mid(mut pic, wx + 1, 28, "WHISTLE!", 'w') }
-    }
-}
-
-// ---- Station platform, red signal, buffer stop, leaves, waiting coaches, fog ----
-
-fn paint_signal(g: Game, mut pic: [u8], pal: [u8; 9]) {
-    let sx: i32 = world_x(g, g.sig_pos)
-    if sx < -20 || sx > kit.WIDE + 24 { return }
-    let is_green: bool = g.sig_state == SIG_GREEN
-    // Diagonal post shadow.
-    slant_band(mut pic, sx - 2, 92, 5, 14, -5, pal[5])
-    // Tall iron gantry mast.
-    kit.fill(mut pic, sx - 1, 30, 4, RAIL_Y - 31, 'k')
-    kit.fill(mut pic, sx, 30, 1, RAIL_Y - 31, 'g')
-    // Semaphore arm: horizontal red when stop, raised green when clear!
-    if is_green {
-        slant_band(mut pic, sx + 3, 30, 14, 4, -2, 'G')
-    } else {
-        kit.fill(mut pic, sx + 3, 36, 16, 4, 'R')
-        kit.fill(mut pic, sx + 14, 36, 2, 4, 'W')
-    }
-    // Signal lamp box.
-    kit.fill(mut pic, sx - 6, 32, 12, 18, 'k')
-    kit.disc(mut pic, sx, 37, 3, if is_green { 'd' } else { 'R' })
-    kit.disc(mut pic, sx, 45, 3, if is_green { 'G' } else { 'd' })
-    // Glow highlight on active lens.
-    kit.dot(mut pic, sx, if is_green { 45 } else { 37 }, 'W')
-    // Red stop bar across rail bed while red.
-    if !is_green { kit.fill(mut pic, sx - 2, RAIL_Y - 2, 5, 5, 'R') }
-}
-
-fn paint_leaves(g: Game, mut pic: [u8]) {
-    let pairs: [(i32, i32); 2] = [(g.leaf1_start, g.leaf1_end), (g.leaf2_start, g.leaf2_end)]
-    for p in pairs {
-        if p.1 > p.0 {
-            let x0: i32 = kit.max(world_x(g, p.0), 0)
-            let x1: i32 = kit.min(world_x(g, p.1), kit.WIDE)
-            if x1 > x0 {
-                kit.fill(mut pic, x0, RAIL_Y - 2, x1 - x0, 4, 'O')
-                let step: i32 = x0
-                while step < x1 {
-                    kit.fill(mut pic, step, RAIL_Y - 3, 4, 2, 'y')
-                    kit.fill(mut pic, step + 3, RAIL_Y + 1, 3, 2, 'E')
-                    step += 9
-                }
-            }
-        }
-    }
-}
-
-/// Waiting streamlined coaches parked right at the board for soft coupling (Lv 81+).
-fn paint_waiting_coaches(g: Game, mut pic: [u8], pal: [u8; 9]) {
-    let cx: i32 = world_x(g, g.target) + 2
-    if cx > kit.WIDE + 10 || cx + 96 < -10 { return }
-    let y0: i32 = 66
-    // Hard diagonal shadow under waiting coaches.
-    slant_band(mut pic, cx, RAIL_Y + 1, 90, 8, -8, 'k')
-    // Sleek waiting coach body (cream & teal/blue livery distinct from player's red/blue engine).
-    kit.fill(mut pic, cx + 2, y0, 90, 2, 'i')
-    kit.fill(mut pic, cx + 2, y0 + 1, 90, 2, 'w')
-    kit.fill(mut pic, cx, y0 + 3, 92, 16, 'i')
-    kit.fill(mut pic, cx, y0 + 19, 92, 7, 'w')
-    kit.fill(mut pic, cx, y0 + 26, 92, 12, 'U')
-    // Windows.
-    for k in 0i32..4 {
-        let wx: i32 = cx + 8 + k * 20
-        kit.fill(mut pic, wx, y0 + 7, 12, 10, 'z')
-        kit.fill(mut pic, wx + 1, y0 + 7, 2, 10, 'W')
-    }
-    // Undercarriage & wheels.
-    kit.fill(mut pic, cx + 2, y0 + 38, 88, 5, 'k')
-    paint_wheel(mut pic, cx + 16, y0 + 41, 0)
-    paint_wheel(mut pic, cx + 52, y0 + 41, 0)
-    // Gleaming gold coupler & buffer sticking out to meet the player's nose!
-    kit.fill(mut pic, cx - 5, y0 + 27, 6, 6, 'Y')
-    kit.fill(mut pic, cx - 6, y0 + 28, 2, 4, 'W')
-    // Small downward target arrow above coupler.
-    for row in 0i32..4 {
-        kit.fill(mut pic, cx - 5 + row, y0 - 7 + row, 7 - row * 2, 1, 'Y')
-    }
-    let _unused: u8 = pal[0]
-}
-
-/// Layered flat Art Deco fog ribbons that hide the board until close range (Lv 65+).
-fn paint_fog(g: Game, mut pic: [u8], pal: [u8; 9]) {
-    let rem_m: i32 = kit.max((g.target - g.pos) >> 10, 0) / 100
-    let vis: i32 = kit.max(g.plan.fog_vis_m, 10)
-    if rem_m <= vis / 2 { return }
-    let base: i32 = if rem_m > vis { NOSE_X + 6 } else { NOSE_X + 6 + (vis - rem_m) * 62 / kit.max(vis / 2, 1) }
-    if base < kit.WIDE {
-        let dark: bool = g.plan.has_flag(NEW_NIGHT_MAIL)
-        let m1: u8 = if dark { 'd' } else { 'e' }
-        let m2: u8 = if dark { 'g' } else { 'w' }
-        let m3: u8 = if dark { 'n' } else { 'N' }
-        // Stepped diagonal poster fog banks drifting across the platform ahead.
-        slant_band(mut pic, base + 14, 24, kit.WIDE - base, 20, -4, m3)
-        slant_band(mut pic, base + 4, 40, kit.WIDE - base, 24, -3, m1)
-        slant_band(mut pic, kit.max(base - 6, NOSE_X + 2), 58, kit.WIDE - base + 14, 26, -3, m2)
-        slant_band(mut pic, base + 2, 82, kit.WIDE - base + 6, 26, -4, m1)
-    }
-    let _unused: u8 = pal[0]
-}
-
-fn paint_platform(g: Game, mut pic: [u8], pal: [u8; 9], is_dark: bool) {
-    let left_x: i32 = world_x(g, g.plat_start)
-    let right_x: i32 = world_x(g, g.plat_end)
-    if right_x < -20 || left_x > kit.WIDE + 20 { return }
-
-    let x0: i32 = kit.max(left_x, 0)
-    let x1: i32 = kit.min(right_x, kit.WIDE)
-    let w: i32 = x1 - x0
-    if w > 0 {
-        kit.fill(mut pic, x0, PLAT_TOP, w, PLAT_EDGE - PLAT_TOP, pal[6])
-        kit.fill(mut pic, x0, PLAT_EDGE, w, RAIL_Y - PLAT_EDGE, pal[5])
-        if g.plan.has_flag(NEW_WET) {
-            kit.fill(mut pic, x0, PLAT_TOP + 4, w, 2, 'W')
-            kit.fill(mut pic, x0, PLAT_TOP + 10, w, 1, 'W')
-        }
-        kit.fill(mut pic, x0, PLAT_EDGE - 2, w, 2, 'Y')
-    }
-
-    let can_l: i32 = kit.max(left_x + 24, -10)
-    let can_r: i32 = kit.min(right_x - 24, kit.WIDE + 10)
-    if can_r > can_l {
-        let span: i32 = right_x - left_x
-        let p: i32 = 36
-        while p < span - 30 {
-            let px: i32 = left_x + p
-            if px > -16 && px < kit.WIDE + 16 {
-                if is_dark {
-                    for row in 0i32..40 {
-                        let spread: i32 = 4 + row / 2
-                        kit.fill(mut pic, px - spread, 56 + row, spread * 2 + 2, 1, if row < 12 { 'Y' } else { 'C' })
-                    }
-                    kit.fill(mut pic, px - 2, 54, 6, 3, 'Y')
-                } else {
-                    slant_band(mut pic, px, PLAT_TOP, 4, PLAT_EDGE - PLAT_TOP - 2, -6, pal[5])
-                }
-                kit.fill(mut pic, px, 54, 3, PLAT_TOP + 10 - 54, pal[5])
-            }
-            p += 54
-        }
-        let cx0: i32 = kit.max(can_l, 0)
-        let cx1: i32 = kit.min(can_r, kit.WIDE)
-        if cx1 > cx0 {
-            kit.fill(mut pic, cx0, 48, cx1 - cx0, 6, pal[5])
-            kit.fill(mut pic, cx0, 52, cx1 - cx0, 2, pal[7])
-        }
-    }
-
-    // Commuters behind the yellow line.
-    let t: i32 = g.head.time.to_i32()
-    for i in 0..8 {
-        let r: Rider = g.riders[i]
-        if r.state != 3 {
-            let rx: i32 = world_x(g, g.plat_start + (r.cm << 10))
-            if rx > -10 && rx < kit.WIDE + 10 {
-                let walk: i32 = if r.state == 1 || r.state == 2 { (t / 6) & 1 } else { 0 }
-                paint_rider(mut pic, rx, PLAT_EDGE - 4, r.look, walk, pal)
-            }
-        }
-    }
-
-    // Station Master by the target board (behind yellow line).
-    let sm_x: i32 = world_x(g, g.target) + 12
-    if sm_x > -10 && sm_x < kit.WIDE + 10 && !g.plan.has_flag(NEW_COUPLE) {
-        let happy: bool = g.phase == PHASE_BOARDING && (g.stop_grade == GRADE_MARK || g.stop_grade == GRADE_COUPLE)
-        let hop: i32 = if happy && g.head.calm == 0 { (t / 5 & 1) * 2 } else { 0 }
-        let sy: i32 = PLAT_EDGE - 4 - hop
-        slant_band(mut pic, sm_x - 3, PLAT_EDGE - 4, 6, 3, -5, pal[5])
-        kit.fill(mut pic, sm_x - 2, sy - 10, 5, 7, 'w')
-        kit.fill(mut pic, sm_x - 2, sy - 3, 2, 3, 'k')
-        kit.fill(mut pic, sm_x + 1, sy - 3, 2, 3, 'k')
-        kit.fill(mut pic, sm_x - 1, sy - 14, 3, 4, 'T')
-        kit.fill(mut pic, sm_x - 2, sy - 15, 6, 2, 'i')
-        let fy: i32 = if happy { sy - 19 } else { sy - 11 }
-        kit.fill(mut pic, sm_x + 3, fy, 1, 8, 'k')
-        kit.fill(mut pic, sm_x + 4, fy, 5, 4, 'G')
-    }
-
-    // Short platform: bold red-and-white timber & steel BUFFER STOP right past the board!
-    if g.plan.has_flag(NEW_SHORT) {
-        let bx: i32 = world_x(g, g.target + (over_limit_cm(g) << 10)) + 4
-        if bx > -16 && bx < kit.WIDE + 16 {
-            slant_band(mut pic, bx + 2, 92, 6, 19, 3, 'k')
-            kit.fill(mut pic, bx, 92, 4, 19, 'k')
-            kit.fill(mut pic, bx - 4, 94, 10, 6, 'R')
-            kit.fill(mut pic, bx - 2, 95, 2, 4, 'W')
-            kit.fill(mut pic, bx + 2, 95, 2, 4, 'W')
-        }
-    }
-
-    // Boards 12 and 15 (Night Mail removes the lamp on the board!).
-    let no_lamp: bool = g.plan.has_flag(NEW_NIGHT_MAIL)
-    paint_board(mut pic, world_x(g, g.board12), "12", g.coaches == 12, no_lamp, t, pal)
-    paint_board(mut pic, world_x(g, g.board15), "15", g.coaches == 15, no_lamp, t, pal)
-}
-
-fn paint_rider(mut pic: [u8], x: i32, foot_y: i32, look: i32, walk: i32, pal: [u8; 9]) {
-    let coat: u8 = match look {
-        0 => pal[7]
-        1 => pal[4]
-        2 => 'i'
-        _ => 'r'
-    }
-    kit.fill(mut pic, x - 5, foot_y - 1, 6, 2, pal[5])
-    kit.fill(mut pic, x - 1 - walk, foot_y - 4, 2, 4, pal[5])
-    kit.fill(mut pic, x + 1 + walk, foot_y - 4, 2, 4, pal[5])
-    kit.fill(mut pic, x - 2, foot_y - 11, 5, 7, coat)
-    kit.fill(mut pic, x - 1, foot_y - 12, 3, 1, coat)
-    kit.fill(mut pic, x - 1, foot_y - 15, 3, 3, pal[5])
-}
-
-priv fn paint_board(mut pic: [u8], x: i32, label: str, active: bool, no_lamp: bool, time: i32, pal: [u8; 9]) {
-    if x < -20 || x > kit.WIDE + 20 { return }
-    kit.fill(mut pic, x - 1, 34, 3, PLAT_EDGE - 35, if active { 'k' } else { pal[5] })
-
-    if active && no_lamp {
-        // Night Mail: dark unlit board that only brightens when close to the train's headlamp!
-        let near: bool = x < NOSE_X + 46
-        let plate: u8 = if near { 'e' } else { 'n' }
-        let ink: u8 = if near { 'k' } else { 'd' }
-        kit.fill(mut pic, x - 8, 35, 17, 14, plate)
-        kit.fill(mut pic, x + 9, 36, 2, 13, 'k')
-        kit.write_mid(mut pic, x + 1, 39, label, ink)
-        kit.fill(mut pic, x - 2, 32, 5, 3, 'k')
-        return
-    }
-
-    if active {
-        kit.fill(mut pic, x - 8, 35, 17, 3, 'R')
-        kit.fill(mut pic, x - 8, 38, 17, 11, 'W')
-        kit.fill(mut pic, x + 9, 36, 2, 13, 'k')
-        kit.write_mid(mut pic, x + 1, 40, label, 'k')
-        kit.fill(mut pic, x - 3, 32, 7, 3, 'k')
-        let glow: u8 = if (time / 12 & 1) == 0 { 'W' } else { 'Y' }
-        kit.disc(mut pic, x, 29, 3, 'R')
-        kit.fill(mut pic, x - 2, 28, 5, 3, 'Y')
-        kit.fill(mut pic, x - 1, 28, 3, 2, glow)
-        kit.fill(mut pic, x - 7, 29, 3, 1, 'R')
-        kit.fill(mut pic, x + 5, 29, 3, 1, 'R')
-        kit.fill(mut pic, x, 23, 1, 3, 'R')
-        for row in 0i32..4 { kit.fill(mut pic, x - 3 + row, 51 + row, 7 - row * 2, 1, 'R') }
-    } else {
-        kit.fill(mut pic, x - 8, 35, 17, 14, pal[6])
-        kit.fill(mut pic, x + 8, 36, 2, 13, pal[5])
-        kit.write_mid(mut pic, x + 1, 39, label, pal[5])
-        kit.fill(mut pic, x - 2, 32, 5, 3, pal[5])
-    }
-}
-
-fn paint_rail_target(g: Game, mut pic: [u8]) {
-    if g.plan.has_flag(NEW_FOG) && ((g.target - g.pos) >> 10) / 100 > g.plan.fog_vis_m { return }
-    let tx: i32 = world_x(g, g.target)
-    if tx < -8 || tx > kit.WIDE + 8 { return }
-    for row in 0i32..5 {
-        kit.fill(mut pic, tx - row, RAIL_Y + 2 + row, row * 2 + 1, 1, 'Y')
-    }
-    kit.fill(mut pic, tx, RAIL_Y - 2, 1, 4, 'W')
-}
-
-// ---- Tracks & streamlined hero train ----
-
-fn paint_tracks(g: Game, mut pic: [u8], pal: [u8; 9]) {
-    kit.fill(mut pic, 0, RAIL_Y - 1, kit.WIDE, 12, pal[5])
-    kit.fill(mut pic, 0, RAIL_Y, kit.WIDE, 2, 'w')
-    let off: i32 = kit.around(g.scroll >> 8, 12)
-    for k in -1i32..18 { slant_band(mut pic, k * 12 - off, RAIL_Y + 2, 5, 4, -4, 'k') }
-    kit.fill(mut pic, 0, RAIL_Y + 5, kit.WIDE, 1, pal[6])
-}
-
-fn paint_train(g: Game, mut pic: [u8], pal: [u8; 9], is_dark: bool) {
-    let y0: i32 = 65 + g.dip
-    slant_band(mut pic, 0, RAIL_Y + 1, NOSE_X - 2, 8, -8, 'k')
-
-    if is_dark || g.plan.has_flag(NEW_WET) || g.plan.has_flag(NEW_FOG) {
-        let beam_c: u8 = if is_dark { 'Y' } else { 'W' }
-        let reach: i32 = if g.plan.has_flag(NEW_FOG) { 36 } else { 68 }
-        for dx in 0i32..reach {
-            let spread: i32 = 2 + dx / 6
-            let bx: i32 = NOSE_X + 1 + dx
-            if bx < kit.WIDE { kit.fill(mut pic, bx, y0 + 27 - spread / 2, 1, spread, beam_c) }
-        }
-    }
-
-    kit.fill(mut pic, 22, y0 - 2, 18, 2, 'r')
-    kit.fill(mut pic, 70, y0 - 2, 22, 2, 'r')
-    kit.fill(mut pic, 0, y0, 102, 2, 'r')
-    kit.fill(mut pic, 0, y0 + 1, 106, 2, 'w')
-    kit.fill(mut pic, 0, y0 + 3, 110, 2, 'R')
-
-    for row in 0i32..14 {
-        let right: i32 = 110 + row * 10 / 13
-        kit.fill(mut pic, 0, y0 + 5 + row, right, 1, 'R')
-        kit.fill(mut pic, right - 3, y0 + 5 + row, 3, 1, 'w')
-    }
-    for row in 0i32..7 {
-        kit.fill(mut pic, 0, y0 + 19 + row, 121 + row / 2, 1, 'w')
-    }
-    kit.fill(mut pic, 0, y0 + 24, 122, 1, 'Y')
-
-    for row in 0i32..13 {
-        let right: i32 = if row < 6 { 124 } else { 124 - (row - 5) / 2 }
-        kit.fill(mut pic, 0, y0 + 26 + row, right, 1, if row > 9 { 'i' } else { 'B' })
-    }
-    kit.fill(mut pic, 0, y0 + 28, 118, 1, 'C')
-    kit.fill(mut pic, 121, y0 + 27, 4, 5, 'Y')
-    kit.fill(mut pic, 123, y0 + 28, 2, 3, 'W')
-    kit.small(mut pic, 105, y0 + 29, if g.coaches == 12 { "12" } else { "15" }, 'w')
-    kit.fill(mut pic, 54, y0 + 2, 3, 37, 'k')
-
-    let win_bg: u8 = if is_dark { 'Y' } else { 'z' }
-    let sil_c: u8 = if is_dark { 'n' } else { pal[5] }
-    let wins: [i32; 4] = [4, 40, 60, 92]
-    for i in 0..4 {
-        let wx: i32 = wins[i]
-        kit.fill(mut pic, wx, y0 + 8, 12, 10, win_bg)
-        kit.fill(mut pic, wx + 1, y0 + 8, 2, 10, 'W')
-        kit.fill(mut pic, wx + 4, y0 + 11, 3, 3, sil_c)
-        kit.fill(mut pic, wx + 3, y0 + 14, 6, 4, sil_c)
-        if i != 1 {
-            kit.fill(mut pic, wx + 8, y0 + 12, 3, 3, sil_c)
-            kit.fill(mut pic, wx + 8, y0 + 15, 4, 3, sil_c)
-        }
-    }
-    for row in 0i32..9 {
-        kit.fill(mut pic, 107, y0 + 8 + row, 6 + row * 6 / 8, 1, win_bg)
-    }
-    kit.fill(mut pic, 109, y0 + 11, 4, 2, 'k')
-    kit.fill(mut pic, 110, y0 + 13, 3, 4, 'n')
-
-    paint_door(mut pic, 20, y0 + 7, g.door_open, win_bg)
-    paint_door(mut pic, 76, y0 + 7, g.door_open, win_bg)
-    kit.fill(mut pic, 0, y0 + 39, 118, 5, 'k')
-
-    let wheel_xs: [i32; 4] = [14, 42, 68, 102]
-    let ang: i32 = (g.wheel * 4) & 255
-    for i in 0..4 {
-        paint_wheel(mut pic, wheel_xs[i], y0 + 42, ang)
-        if g.brake > 40 && g.vel != 0 {
-            let glow: u8 = if g.heat >= 70 { 'R' } else { if g.brake > 90 { 'O' } else { 'Y' } }
-            kit.fill(mut pic, wheel_xs[i] - 5, y0 + 41, 2, 3, glow)
-        }
-    }
-}
-
-fn paint_door(mut pic: [u8], x: i32, y: i32, open: i32, glow: u8) {
-    let gap: i32 = open / 2
-    if gap > 0 {
-        kit.fill(mut pic, x + 7 - gap, y + 1, gap * 2, 29, glow)
-        kit.fill(mut pic, x + 7 - gap, y + 25, gap * 2, 5, 'k')
-    }
-    let leaf_w: i32 = 7 - gap
-    if leaf_w > 0 {
-        kit.fill(mut pic, x, y, leaf_w, 12, 'r')
-        kit.fill(mut pic, x, y + 12, leaf_w, 7, 'w')
-        kit.fill(mut pic, x, y + 19, leaf_w, 12, 'i')
-        if leaf_w > 3 { kit.fill(mut pic, x + 2, y + 2, leaf_w - 3, 8, glow) }
-        let rx: i32 = x + 14 - leaf_w
-        kit.fill(mut pic, rx, y, leaf_w, 12, 'r')
-        kit.fill(mut pic, rx, y + 12, leaf_w, 7, 'w')
-        kit.fill(mut pic, rx, y + 19, leaf_w, 12, 'i')
-        if leaf_w > 3 { kit.fill(mut pic, rx + 1, y + 2, leaf_w - 3, 8, glow) }
-    }
-    if gap == 0 { kit.fill(mut pic, x + 7, y, 1, 31, 'k') }
-}
-
-fn paint_wheel(mut pic: [u8], cx: i32, cy: i32, angle: i32) {
-    kit.disc(mut pic, cx, cy, 4, 'k')
-    kit.disc(mut pic, cx, cy, 3, 'g')
-    kit.disc(mut pic, cx, cy, 2, 'k')
-    let dx: i32 = kit.cos(angle) * 3 / 256
-    let dy: i32 = kit.sin(angle) * 3 / 256
-    kit.line(mut pic, cx - dx, cy - dy, cx + dx, cy + dy, 'w')
-    kit.dot(mut pic, cx, cy, 'R')
-}
-
-fn paint_rain(g: Game, mut pic: [u8]) {
-    let t: i32 = g.head.time.to_i32()
-    for i in 0i32..14 {
-        let rx: i32 = kit.around(i * 19 + t * 3 + (i & 3) * 7, kit.WIDE + 24) - 12
-        let ry: i32 = TOP + kit.around(i * 29 + t * 5, 96)
-        if ry < RAIL_Y - 8 { kit.line(mut pic, rx, ry, rx - 5, ry + 11, 'W') }
-    }
-}
-
-fn paint_steam(g: Game, mut pic: [u8]) {
-    let age: i32 = 42 - g.steam_left
-    for i in 0i32..4 {
-        let a: i32 = age - i * 5
-        if a > 0 && a < 30 {
-            kit.disc(mut pic, 108 - a * 3, 62 - a / 2 - (i & 1) * 2, kit.max(6 - a / 5, 2), 'W')
-        }
-    }
-}
-
-// ---- Top line-plan strip (y = 0..16) with clear "STATION" label ----
-
-fn paint_top_strip(g: Game, mut pic: [u8], pal: [u8; 9], is_dark: bool) {
-    kit.fill(mut pic, 0, 0, kit.WIDE, TOP - 1, pal[8])
-    kit.fill(mut pic, 0, TOP - 1, kit.WIDE, 1, pal[7])
-
-    // Hearts.
-    let max_h: i32 = if g.extra_got == 1 { MAX_HEARTS } else { START_HEARTS }
-    for i in 0i32..max_h {
-        let hx: i32 = 3 + i * 7
-        if i < g.hearts { kit.draw(mut pic, hx, 5, HEART_MINI) } else { kit.shape(mut pic, hx, 5, HEART_MINI, 1, pal[5]) }
-    }
-
-    // Coach badge (12 or 15).
-    let bx: i32 = 32
-    kit.fill(mut pic, bx + 1, 3, 12, 9, 'Y')
-    kit.fill(mut pic, bx, 4, 14, 7, 'Y')
-    kit.small_mid(mut pic, bx + 7, 5, if g.coaches == 12 { "12" } else { "15" }, 'k')
-
-    // Railway line plan strip (x = 50..154, width 104).
-    let strip_l: i32 = 50
-    let strip_w: i32 = 104
-    let strip_y: i32 = 8
-    let total_world: i32 = kit.max(g.plat_end + (800 << 10), 1000 << 10)
-    let total_cm: i32 = kit.max(total_world >> 10, 1)
-
-    kit.fill(mut pic, strip_l, strip_y, strip_w, 2, pal[4])
-
-    if g.phase != PHASE_RIDE {
-        let p0: i32 = strip_l + kit.clamp(strip_w * (g.plat_start >> 10) / total_cm, 0, strip_w)
-        let p1: i32 = strip_l + kit.clamp(strip_w * (g.plat_end >> 10) / total_cm, 0, strip_w)
-        kit.fill(mut pic, p0, strip_y - 1, kit.max(p1 - p0, 4), 4, if is_dark { 'C' } else { pal[6] })
-
-        // Slippery leaf segments marked in amber along the line plan.
-        if g.plan.has_flag(NEW_LEAVES) {
-            let pairs: [(i32, i32); 2] = [(g.leaf1_start, g.leaf1_end), (g.leaf2_start, g.leaf2_end)]
-            for lp in pairs {
-                if lp.1 > lp.0 {
-                    let lx0: i32 = strip_l + kit.clamp(strip_w * (lp.0 >> 10) / total_cm, 0, strip_w)
-                    let lx1: i32 = strip_l + kit.clamp(strip_w * (lp.1 >> 10) / total_cm, 0, strip_w)
-                    kit.fill(mut pic, lx0, strip_y, kit.max(lx1 - lx0, 2), 2, 'O')
-                }
-            }
-        }
-
-        // Red/green approach signal dot on the line plan.
-        if g.sig_state != SIG_NONE {
-            let sx: i32 = strip_l + kit.clamp(strip_w * (g.sig_pos >> 10) / total_cm, 2, strip_w - 2)
-            let sc: u8 = if g.sig_state == SIG_GREEN { 'G' } else { 'R' }
-            kit.fill(mut pic, sx, 3, 1, 6, 'W')
-            kit.disc(mut pic, sx, 3, 2, sc)
-        }
-
-        // Round marks for boards 12 and 15.
-        let x12: i32 = strip_l + kit.clamp(strip_w * (g.board12 >> 10) / total_cm, 2, strip_w - 2)
-        let x15: i32 = strip_l + kit.clamp(strip_w * (g.board15 >> 10) / total_cm, 2, strip_w - 2)
-        paint_plan_mark(mut pic, x12, strip_y, g.coaches == 12, pal)
-        paint_plan_mark(mut pic, x15, strip_y, g.coaches == 15, pal)
-
-        // Short platform buffer tick right past target on strip.
-        if g.plan.has_flag(NEW_SHORT) {
-            let bfx: i32 = strip_l + kit.clamp(strip_w * ((g.target + (over_limit_cm(g) << 10)) >> 10) / total_cm, 2, strip_w)
-            kit.fill(mut pic, bfx, strip_y - 2, 2, 6, 'R')
-        }
-
-        // Train position bar on the line plan.
-        let tx: i32 = strip_l + kit.clamp(strip_w * (g.pos >> 10) / total_cm, 0, strip_w)
-        kit.fill(mut pic, kit.max(tx - 5, strip_l), strip_y - 1, kit.min(6, tx - strip_l + 1), 3, 'R')
-        kit.fill(mut pic, tx, strip_y - 1, 2, 3, 'W')
-
-        // Stopping prediction arrow below the line pointing up (pulses on late stations per strip_duty).
-        let duty: i32 = g.plan.strip_duty
-        let show_pred: bool = duty >= 60 || (g.head.time.to_i32() % 60 < duty)
-        if show_pred && (g.phase == PHASE_APPROACH || g.phase == PHASE_CREEP) {
-            let pred: i32 = pred_stop(g)
-            let active_goal: i32 = if g.sig_state == SIG_RED { g.sig_pos } else { g.target }
-            if pred < 0 || pred > total_world {
-                kit.fill(mut pic, strip_l + strip_w - 3, 10, 1, 5, 'R')
-                kit.fill(mut pic, strip_l + strip_w - 2, 11, 1, 3, 'R')
-                kit.dot(mut pic, strip_l + strip_w - 1, 12, 'R')
-            } else {
-                let px: i32 = strip_l + kit.clamp(strip_w * (pred >> 10) / total_cm, 0, strip_w)
-                let diff_cm: i32 = (pred - active_goal) >> 10
-                let ac: u8 = if kit.abs(diff_cm) <= 50 { 'G' } else { if diff_cm > over_limit_cm(g) { 'R' } else { 'Y' } }
-                kit.dot(mut pic, px, 11, ac)
-                kit.fill(mut pic, px - 1, 12, 3, 1, ac)
-                kit.fill(mut pic, px - 2, 13, 5, 1, ac)
-                kit.fill(mut pic, px - 3, 14, 7, 1, ac)
-            }
-        }
-    } else {
-        let rx: i32 = strip_l + strip_w * (RIDE_STEPS - g.phase_left) / RIDE_STEPS
-        kit.fill(mut pic, strip_l, strip_y, rx - strip_l, 2, 'Y')
-        kit.disc(mut pic, rx, strip_y, 2, 'W')
-    }
-
-    // Clear "STATION" label in small letters with station number right underneath!
-    kit.small(mut pic, 160, 2, "STATION", pal[7])
-    kit.small_number_mid(mut pic, 174, 9, g.shown_level, 'W')
-}
-
-priv fn paint_plan_mark(mut pic: [u8], x: i32, y: i32, active: bool, pal: [u8; 9]) {
-    if active {
-        kit.disc(mut pic, x, y, 3, 'Y')
-        kit.dot(mut pic, x, y, 'k')
-        kit.fill(mut pic, x, 2, 1, 6, 'W')
-        kit.fill(mut pic, x + 1, 2, 4, 3, 'R')
-    } else {
-        kit.disc(mut pic, x, y, 2, pal[5])
-        kit.dot(mut pic, x, y, pal[6])
-    }
-}
-
-// ---- Bottom band (arrival poster banner, clean result line, or instruments) ----
-
-fn paint_bottom_band(g: Game, mut pic: [u8], pal: [u8; 9], is_dark: bool) {
-    // Arrival / Ride / Ready poster station name band.
-    if g.phase == PHASE_READY || g.phase == PHASE_RIDE || (g.phase == PHASE_APPROACH && g.banner_left > 0) {
-        kit.fill(mut pic, 0, 113, kit.WIDE, 2, pal[7])
-        kit.fill(mut pic, 0, 115, kit.WIDE, 29, pal[8])
-        let title_c: u8 = if is_dark { 'Y' } else { 'w' }
-        kit.huge_mid(mut pic, 96, 117, station_name(g.name_id), title_c, pal[5])
-
-        if g.phase == PHASE_READY {
-            kit.small_mid(mut pic, 96, 136, if g.coaches == 12 { "GET READY  STOP AT 12" } else { "GET READY  STOP AT 15" }, pal[7])
-        } else {
-            if g.phase == PHASE_RIDE {
-                let msg: str = if g.whistle_got == 0 && g.whistle_x >= 64 && g.whistle_x <= 176 {
-                    "TAP TO BLOW WHISTLE!"
-                } else {
-                    if g.coaches == 12 { "NEXT STATION  12 COACHES" } else { "NEXT STATION  15 COACHES" }
-                }
-                kit.small_mid(mut pic, 96, 136, msg, 'Y')
-            } else {
-                kit.small_mid(mut pic, 96, 136, main_hazard_label(g.plan), pal[7])
-                paint_slope_arrow(mut pic, 152, 136, g.plan)
-            }
+const GRADES: [str; 9] = ["", "NOBODY NOTICED", "AT THE BOARD", "GOOD ENOUGH", "THE TEA IS SPILLED", "PAST THE BOARD", "PAST THE RED LAMP", "TOO LATE", "TOO NEAR"]
+
+/// One sign at a time, always at the same place.
+fn words(mut pic: [u8], g: Game, time: i32) {
+    if g.phase == RIDE && g.now > 14 {
+        let is_new: bool = g.plan.intro > 0 && g.stop == 0 && g.takes == RIDES_NEW
+        let name: str = STATIONS[station_of(g.run, g.stop).to_u64()]
+        let h: i32 = if is_new { 58 } else { 26 }
+        let w: i32 = if is_new { 268 } else { name.len().to_i32() * 12 + 30 }
+        let x: i32 = 192 - w / 2
+        kit.panel(mut pic, x, 40, w, h, kit.tone(kit.GOLD, 5), kit.tone(kit.NIGHT, 0))
+        kit.frame(mut pic, x + 3, 43, w - 6, h - 6, kit.tone(kit.NIGHT, 1))
+        kit.text_mid(mut pic, 192, 47, name, kit.tone(kit.NIGHT, 0))
+        if is_new {
+            kit.text_mid(mut pic, 192, 64, NEW_NAMES[g.plan.intro.to_u64()], kit.tone(kit.RED, 3))
+            k_tiny(mut pic, 192, 82, NEW_HINTS[g.plan.intro.to_u64()], kit.tone(kit.NIGHT, 1))
         }
         return
     }
-
-    kit.fill(mut pic, 0, 121, kit.WIDE, 2, pal[7])
-    kit.fill(mut pic, 0, 123, kit.WIDE, 21, pal[8])
-    let sub_c: u8 = if is_dark { 'C' } else { pal[6] }
-
-    // Clean, uncluttered result footer: at most ONE concise summary line!
-    if g.phase == PHASE_BOARDING {
-        if g.crept == 1 && g.stop_grade != GRADE_COUPLE {
-            kit.write(mut pic, 36, 129, "HALF POINTS  +", 'O')
-            kit.number(mut pic, 122, 129, g.tally_added, 'W')
-        } else {
-            if g.was_on_time == 1 && g.plan.has_flag(NEW_TIMETABLE) {
-                kit.write(mut pic, 42, 129, "ON TIME  +", 'G')
-                kit.number(mut pic, 108, 129, g.tally_added, 'W')
-            } else {
-                if g.chain > 1 {
-                    kit.write(mut pic, 38, 129, "CHAIN X", 'Y')
-                    kit.number(mut pic, 82, 129, g.chain, 'Y')
-                    kit.write(mut pic, 106, 129, "+", 'W')
-                    kit.number(mut pic, 114, 129, g.tally_added, 'W')
-                } else {
-                    kit.write(mut pic, 68, 129, "POINTS +", 'Y')
-                    kit.number(mut pic, 118, 129, g.tally_added, 'W')
-                }
-            }
-        }
-        return
+    if (g.phase == DOORS && g.now < 80) || (g.phase == SPILL && g.now > 6) {
+        let is_bad: bool = g.grade >= JOLT
+        let word: str = GRADES[g.grade.to_u64()]
+        let w: i32 = word.len().to_i32() * 12 + 22
+        let drop: i32 = kit.max(6 - g.now, 0) * 3
+        kit.panel(mut pic, 192 - w / 2, 40 - drop, w, 24, if is_bad { kit.tone(kit.RED, 3) } else { kit.tone(kit.SAND, 7) }, kit.tone(kit.NIGHT, 0))
+        kit.text_mid(mut pic, 192, 45 - drop, word, if is_bad { kit.tone(kit.SAND, 7) } else { kit.tone(kit.LEAF, 2) })
     }
-
-    if g.phase == PHASE_OVER_FAIL || g.phase == PHASE_DYING {
-        let msg: str = match g.stop_grade {
-            GRADE_SIGNAL => "PASSED RED SIGNAL"
-            GRADE_BUMP => "COUPLED TOO HARD"
-            GRADE_ROLLBACK => "ROLLED BACK DOWNHILL"
-            GRADE_LATE => "OUT OF TIME"
-            _ => if g.phase == PHASE_DYING { "END OF THE LINE" } else { "OVERSHOT THE BOARD" }
-        }
-        kit.write_mid(mut pic, 96, 129, msg, 'R')
-        return
-    }
-
-    // Active instruments: BRAKE bar (+ HEAT gauge on Old Brake stations), hazard/clock, and speed.
-    kit.small(mut pic, 5, 125, "BRAKE", 'w')
-    let bc: u8 = if g.brake > 96 { 'R' } else { if g.brake > 48 { 'O' } else { 'Y' } }
-    let bw: i32 = if g.plan.has_flag(NEW_OLD_BRAKE) { 36 } else { 52 }
-    kit.bar(mut pic, 5, 132, bw, 7, g.brake, BRAKE_MAX, bc, pal[5])
-    if g.plan.has_flag(NEW_OLD_BRAKE) {
-        kit.small(mut pic, 44, 125, "HEAT", if g.heat >= 65 { 'R' } else { 'Y' })
-        kit.bar(mut pic, 44, 132, 22, 7, g.heat, 100, if g.heat >= 65 { 'R' } else { 'O' }, 'k')
-    } else {
-        for n in 1i32..4 { kit.fill(mut pic, 5 + n * 13, 132, 1, 7, pal[8]) }
-    }
-
-    // Center info: active condition, signal, leaves, creep, or timetable clock.
-    if g.sig_state == SIG_WAIT {
-        kit.small_mid(mut pic, 108, 127, "RED SIGNAL", 'R')
-        kit.small_mid(mut pic, 108, 135, "WAIT FOR GREEN", 'Y')
-    } else {
-        if g.slope_lock > 0 {
-            kit.small_mid(mut pic, 108, 125, "HOLD BRAKE!", 'Y')
-            kit.bar(mut pic, 82, 133, 52, 6, g.slope_lock, HOLD_LOCK_STEPS, 'G', pal[5])
-        } else {
-            if g.vel < 0 {
-                kit.small_mid(mut pic, 108, 127, "ROLLING BACK!", 'R')
-                kit.small_mid(mut pic, 108, 135, "HOLD BRAKE NOW", 'Y')
-            } else {
-                if on_leaves(g) {
-                    kit.small_mid(mut pic, 108, 127, "LEAVES! NO GRIP", 'O')
-                    kit.small_mid(mut pic, 108, 135, "WAIT FOR CLEAN RAIL", 'w')
-                } else {
-                    if g.phase == PHASE_CREEP {
-                        kit.small_mid(mut pic, 108, 127, if g.plan.has_flag(NEW_COUPLE) { "ROLL TO COUPLE" } else { "STOPPED SHORT" }, 'Y')
-                        kit.small_mid(mut pic, 108, 135, "LET GO TO ROLL ON", 'w')
-                    } else {
-                        let haz_c: u8 = if pal[8] == 'E' || pal[8] == 'F' || pal[8] == 'u' { 'z' } else { pal[7] }
-                        kit.small_mid(mut pic, 106, 126, main_hazard_label(g.plan), haz_c)
-                        paint_slope_arrow(mut pic, 140, 126, g.plan)
-                        if g.plan.has_flag(NEW_TIMETABLE) {
-                            let left_s: i32 = kit.max(g.par_time - g.station_time, 0) / 60
-                            paint_clock(mut pic, 82, 136, g.station_time, g.par_time)
-                            kit.small(mut pic, 92, 134, "CLOCK", sub_c)
-                            kit.small_number(mut pic, 116, 134, left_s, if left_s < 4 { 'R' } else { 'G' })
-                            kit.small(mut pic, 118 + kit.long(left_s) * 4, 134, "S", sub_c)
-                        } else {
-                            let rem_m: i32 = kit.max((g.target - g.pos) >> 10, 0) / 100
-                            kit.small(mut pic, 84, 135, "BOARD", sub_c)
-                            kit.small_number(mut pic, 108, 135, rem_m, 'w')
-                            kit.small(mut pic, 110 + kit.long(rem_m) * 4, 135, "M", sub_c)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Live speed on bottom right.
-    let ms: i32 = cms_from_vel(kit.abs(g.vel)) / 100
-    kit.number_end(mut pic, 170, 128, ms, 'W')
-    kit.small(mut pic, 173, 130, "M/S", sub_c)
-}
-
-fn paint_clock(mut pic: [u8], cx: i32, cy: i32, now: i32, par: i32) {
-    let is_late: bool = now > par
-    kit.disc(mut pic, cx, cy, 4, if is_late { 'R' } else { 'W' })
-    kit.disc(mut pic, cx, cy, 3, 'k')
-    let ang: i32 = (kit.clamp(now, 0, kit.max(par, 1)) * 256 / kit.max(par, 1) - 64) & 255
-    kit.line(mut pic, cx, cy, cx + kit.cos(ang) * 3 / 256, cy + kit.sin(ang) * 3 / 256, if is_late { 'R' } else { 'Y' })
-}
-
-fn paint_slope_arrow(mut pic: [u8], x: i32, y: i32, p: Plan) {
-    if p.has_flag(NEW_UPHILL) {
-        kit.line(mut pic, x, y + 4, x + 6, y, 'G')
-        kit.fill(mut pic, x + 4, y, 3, 1, 'G')
-        kit.fill(mut pic, x + 6, y, 1, 3, 'G')
-    }
-    if p.has_flag(NEW_DOWNHILL) {
-        kit.line(mut pic, x, y, x + 6, y + 4, 'R')
-        kit.fill(mut pic, x + 4, y + 4, 3, 1, 'R')
-        kit.fill(mut pic, x + 6, y + 2, 1, 3, 'R')
+    if g.phase == DOORS && g.now > 80 && g.takes == HOLDS && time / 12 % 3 != 0 {
+        let word: str = if g.runner == IS_IN { "PRESS TO LEAVE" } else { "SOMEBODY IS RUNNING" }
+        kit.text_edged_mid(mut pic, 192, 48, word, kit.tone(kit.SAND, 7), 'k')
     }
 }
 
-// ---- Station 1 "HOLD TO BRAKE" cue and live tactical prompts ----
+// The brushes of the kit that are used everywhere, each only once in the file.
+@inline(never) pub fn box(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) { kit.fill(mut pic, x, y, w, h, c) }
 
-fn paint_live_hints(g: Game, mut pic: [u8], pal: [u8; 9]) {
-    if g.phase != PHASE_APPROACH && g.phase != PHASE_CREEP { return }
+@inline(never) pub fn lit(hue: i32, shade: i32, air: i32) -> u8 { kit.lit(hue, shade, air) }
 
-    // Station 1: unmistakable HOLD TO BRAKE prompt right when it is time to brake!
-    if g.shown_level == 1 && g.phase == PHASE_APPROACH && g.brake < 40 {
-        let rem_cm: i32 = (g.target - g.pos) >> 10
-        if rem_cm <= 7800 && rem_cm > 0 {
-            let pulse: bool = g.head.calm == 1 || (g.head.time / 12 & 1) == 0
-            kit.fill(mut pic, 36, 22, 120, 16, pal[8])
-            kit.fill(mut pic, 36, 22, 120, 2, if pulse { 'Y' } else { 'R' })
-            kit.write_mid(mut pic, 96, 27, "HOLD TO BRAKE", if pulse { 'Y' } else { 'W' })
-            return
-        }
-    }
+@inline(never) pub fn k_person(mut pic: [u8], x: i32, y: i32, high: i32, look: kit.Look, pose: kit.Pose, way: i32) -> kit.Bones { kit.person(mut pic, x, y, high, look, pose, way) }
 
-    // Red signal: clear STOP AT RED while there is still ample time to brake, then WAIT FOR GREEN / GREEN! GO.
-    if g.sig_state == SIG_RED {
-        let sig_rem: i32 = (g.sig_pos - g.pos) >> 10
-        if sig_rem <= 11000 && sig_rem > -100 {
-            kit.fill(mut pic, 38, 21, 116, 15, pal[8])
-            kit.fill(mut pic, 38, 21, 116, 2, 'R')
-            kit.write_mid(mut pic, 96, 26, "STOP AT RED", 'Y')
-            return
-        }
-    }
-    if g.sig_state == SIG_WAIT {
-        kit.fill(mut pic, 36, 21, 120, 15, pal[8])
-        kit.fill(mut pic, 36, 21, 120, 2, 'Y')
-        kit.write_mid(mut pic, 96, 26, "WAIT FOR GREEN", 'Y')
-        return
-    }
-    if g.sig_state == SIG_GREEN && g.pos < g.sig_pos + (1200 << 10) {
-        kit.fill(mut pic, 44, 21, 104, 15, pal[8])
-        kit.fill(mut pic, 44, 21, 104, 2, 'G')
-        kit.write_mid(mut pic, 96, 26, "GREEN! ROLL IN", 'G')
-        return
-    }
+@inline(never) pub fn k_hand(mut pic: [u8], x: i32, y: i32, r: i32, angle: i32, kind: i32, look: kit.Look, way: i32) { kit.hand(mut pic, x, y, r, angle, kind, look, way) }
 
-    // Coupling: clear TOUCH SOFTLY prompt while there is still plenty of time to brake!
-    if g.plan.has_flag(NEW_COUPLE) {
-        let rem_cm: i32 = (g.target - g.pos) >> 10
-        if rem_cm <= 9600 && rem_cm > 0 {
-            let safe: bool = cms_from_vel(g.vel) <= 240
-            kit.fill(mut pic, 36, 21, 120, 15, pal[8])
-            kit.fill(mut pic, 36, 21, 120, 2, if safe { 'G' } else { 'Y' })
-            kit.write_mid(mut pic, 96, 26, "TOUCH SOFTLY", if safe { 'G' } else { 'Y' })
-        }
-    }
-}
+@inline(never) pub fn k_portrait(mut pic: [u8], x: i32, y: i32, r: i32, k: kit.Look, mood: i32, turn: i32, time: i32) { kit.portrait(mut pic, x, y, r, k, mood, turn, time) }
 
-// ---- Clean result plaque (big number + one crisp verdict line) ----
+@inline(never) pub fn k_skyline(mut pic: [u8], y: i32, h: i32, far: i32, seed: i32, shift: i32, air: i32) { kit.skyline(mut pic, y, h, far, seed, shift, air) }
 
-fn paint_stop_overlay(g: Game, mut pic: [u8], pal: [u8; 9]) {
-    if g.phase != PHASE_BOARDING && g.phase != PHASE_OVER_FAIL && g.phase != PHASE_DYING { return }
+@inline(never) pub fn k_sky(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, a: i32, b: i32) { kit.sky(mut pic, x, y, w, h, hue, a, b) }
 
-    let px: i32 = 34
-    let py: i32 = 20
-    let pw: i32 = 124
-    let ph: i32 = 36
-    kit.fill(mut pic, px + 3, py + 3, pw, ph, pal[5])
-    kit.fill(mut pic, px, py, pw, ph, pal[8])
-    let trim: u8 = match g.stop_grade {
-        GRADE_MARK => 'Y'
-        GRADE_COUPLE => 'Y'
-        GRADE_VERY => 'G'
-        GRADE_GOOD => 'w'
-        _ => 'R'
-    }
-    kit.fill(mut pic, px, py, pw, 3, trim)
+@inline(never) pub fn k_sea(mut pic: [u8], y: i32, h: i32, air: i32, time: i32) { kit.sea(mut pic, y, h, air, time) }
 
-    if g.stop_grade == GRADE_COUPLE {
-        kit.huge_mid(mut pic, 96, py + 6, "COUPLED!", 'Y', pal[5])
-        kit.write_mid(mut pic, 96, py + 25, "SOFT AS AN EGG", 'W')
-        return
-    }
+@inline(never) pub fn k_palm(mut pic: [u8], x: i32, y: i32, size: i32, lean: i32, air: i32, time: i32) { kit.palm(mut pic, x, y, size, lean, air, time) }
 
-    if g.stop_grade == GRADE_SIGNAL || g.stop_grade == GRADE_BUMP || g.stop_grade == GRADE_ROLLBACK {
-        let big: str = match g.stop_grade {
-            GRADE_SIGNAL => "RED!"
-            GRADE_BUMP => "BUMP!"
-            _ => "SLIP!"
-        }
-        kit.huge_mid(mut pic, 96, py + 6, big, 'R', pal[5])
-        kit.write_mid(mut pic, 96, py + 25, "LOST A HEART", 'W')
-        return
-    }
+@inline(never) pub fn k_local_train(mut pic: [u8], x: i32, y: i32, size: i32, cars: i32, way: i32, full: i32, turn: i32, air: i32, time: i32) { kit.local_train(mut pic, x, y, size, cars, way, full, turn, air, time) }
 
-    let abs_err: i32 = kit.abs(g.stop_err)
-    kit.huge_number_mid(mut pic, 86, py + 6, abs_err, 'W', pal[5])
-    kit.write(mut pic, 86 + kit.long(abs_err) * 6 + 4, py + 12, "CM", pal[7])
+@inline(never) pub fn k_disc(mut pic: [u8], x: i32, y: i32, r: i32, c: u8) { kit.disc(mut pic, x, y, r, c) }
 
-    let verdict: str = match g.stop_grade {
-        GRADE_MARK => "ON THE MARK!"
-        GRADE_VERY => "VERY GOOD!"
-        GRADE_GOOD => "GOOD STOP"
-        GRADE_LATE => "TOO LATE!"
-        _ => "OVERSHOT!"
-    }
-    kit.write_mid(mut pic, 96, py + 25, verdict, trim)
-}
+@inline(never) pub fn k_rod(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, a: i32, b: i32, c: u8) { kit.rod(mut pic, x0, y0, x1, y1, a, b, c) }
 
-// ---- NEW card shown on stations 9, 17, 25 ... 97 ----
+@inline(never) pub fn k_egg(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, h: i32, s: i32) { kit.egg(mut pic, x, y, rx, ry, h, s) }
 
-fn paint_new_card(g: Game, mut pic: [u8], pal: [u8; 9]) {
-    let what: i32 = kit.clamp(g.plan.intro, 1, 12)
-    let cx: i32 = 16
-    let cy: i32 = 22
-    let cw: i32 = 160
-    let ch_h: i32 = 34
-    // Crisp flat poster card with hard shadow (no outlines).
-    kit.fill(mut pic, cx + 3, cy + 3, cw, ch_h, pal[5])
-    kit.fill(mut pic, cx, cy, cw, ch_h, pal[8])
-    kit.fill(mut pic, cx, cy, cw, 3, pal[7])
+@inline(never) pub fn k_limb(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, a: i32, b: i32, h: i32, s: i32) { kit.limb(mut pic, x0, y0, x1, y1, a, b, h, s) }
 
-    paint_new_icon(mut pic, cx + 6, cy + 7, what, pal)
-    kit.fill(mut pic, cx + 34, cy + 6, 17, 7, 'R')
-    kit.small(mut pic, cx + 36, cy + 7, "NEW", 'W')
-    kit.write(mut pic, cx + 54, cy + 6, NEW_NAMES[what.to_u64()], 'W')
-    kit.small(mut pic, cx + 34, cy + 20, NEW_HINTS[what.to_u64()], 'Y')
-}
+@inline(never) pub fn k_lamplight(mut pic: [u8], x: i32, y: i32, r: i32, flat: i32) { kit.lamplight(mut pic, x, y, r, flat) }
 
-/// Custom 24x20 flat poster emblem for each of the 12 new things.
-fn paint_new_icon(mut pic: [u8], x: i32, y: i32, what: i32, pal: [u8; 9]) {
-    kit.fill(mut pic, x, y, 24, 20, pal[6])
-    match what {
-        NEW_DOWNHILL => {
-            slant_band(mut pic, x + 2, y + 6, 12, 8, 4, 'R')
-            kit.fill(mut pic, x + 15, y + 11, 6, 2, 'R')
-            kit.fill(mut pic, x + 19, y + 9, 2, 6, 'R')
-        }
-        NEW_WET => {
-            kit.fill(mut pic, x, y, 24, 20, 'i')
-            kit.line(mut pic, x + 7, y + 3, x + 3, y + 13, 'W')
-            kit.line(mut pic, x + 14, y + 2, x + 10, y + 12, 'W')
-            kit.line(mut pic, x + 20, y + 4, x + 16, y + 14, 'W')
-            kit.fill(mut pic, x + 2, y + 16, 20, 2, 'C')
-        }
-        NEW_HEAVY => {
-            kit.fill(mut pic, x + 2, y + 4, 20, 12, 'R')
-            kit.fill(mut pic, x + 2, y + 10, 20, 3, 'w')
-            kit.write_mid(mut pic, x + 12, y + 6, "15", 'k')
-        }
-        NEW_TIMETABLE => {
-            kit.disc(mut pic, x + 12, y + 10, 7, 'k')
-            kit.disc(mut pic, x + 12, y + 10, 5, 'W')
-            kit.line(mut pic, x + 12, y + 10, x + 12, y + 6, 'k')
-            kit.line(mut pic, x + 12, y + 10, x + 16, y + 10, 'R')
-        }
-        NEW_SIGNAL => {
-            kit.fill(mut pic, x + 10, y + 3, 4, 15, 'k')
-            kit.fill(mut pic, x + 7, y + 2, 10, 12, 'k')
-            kit.disc(mut pic, x + 12, y + 5, 2, 'R')
-            kit.disc(mut pic, x + 12, y + 11, 2, 'G')
-        }
-        NEW_UPHILL => {
-            slant_band(mut pic, x + 4, y + 12, 12, 6, -4, 'f')
-            kit.line(mut pic, x + 4, y + 13, x + 18, y + 4, 'G')
-            kit.fill(mut pic, x + 14, y + 4, 5, 2, 'G')
-            kit.fill(mut pic, x + 17, y + 4, 2, 5, 'G')
-        }
-        NEW_SHORT => {
-            kit.fill(mut pic, x + 2, y + 14, 20, 3, 'k')
-            kit.fill(mut pic, x + 14, y + 5, 4, 10, 'k')
-            kit.fill(mut pic, x + 10, y + 6, 9, 5, 'R')
-            kit.fill(mut pic, x + 13, y + 7, 3, 3, 'W')
-        }
-        NEW_FOG => {
-            kit.fill(mut pic, x, y, 24, 20, 'd')
-            kit.fill(mut pic, x + 2, y + 4, 18, 3, 'w')
-            kit.fill(mut pic, x + 5, y + 9, 17, 3, 'e')
-            kit.fill(mut pic, x + 1, y + 14, 19, 3, 'w')
-        }
-        NEW_LEAVES => {
-            kit.fill(mut pic, x + 2, y + 14, 20, 3, 'k')
-            kit.disc(mut pic, x + 8, y + 10, 4, 'O')
-            kit.disc(mut pic, x + 15, y + 11, 4, 'y')
-            kit.disc(mut pic, x + 12, y + 7, 3, 'E')
-        }
-        NEW_COUPLE => {
-            kit.fill(mut pic, x + 1, y + 6, 8, 8, 'R')
-            kit.fill(mut pic, x + 15, y + 6, 8, 8, 'i')
-            kit.fill(mut pic, x + 9, y + 8, 6, 4, 'Y')
-        }
-        NEW_OLD_BRAKE => {
-            kit.fill(mut pic, x + 4, y + 14, 16, 4, 'k')
-            kit.fill(mut pic, x + 10, y + 4, 4, 11, 'R')
-            kit.disc(mut pic, x + 12, y + 4, 3, 'O')
-            kit.fill(mut pic, x + 18, y + 5, 2, 7, 'Y')
-        }
-        _ => {
-            kit.fill(mut pic, x, y, 24, 20, 'k')
-            kit.disc(mut pic, x + 7, y + 7, 4, 'Y')
-            kit.disc(mut pic, x + 9, y + 6, 3, 'k')
-            kit.fill(mut pic, x + 13, y + 7, 9, 9, 'n')
-            kit.small(mut pic, x + 14, y + 9, "15", 'C')
-        }
-    }
-}
+@inline(never) pub fn k_shadow(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32) { kit.shadow(mut pic, x, y, rx, ry) }
 
-fn paint_extra_banner(mut pic: [u8], pal: [u8; 9]) {
-    kit.fill(mut pic, 46, 58, 100, 12, pal[8])
-    kit.fill(mut pic, 46, 58, 100, 2, 'Y')
-    kit.write_mid(mut pic, 96, 61, "EXTRA HEART!", 'Y')
-}
+@inline(never) pub fn k_shape_of(mut pic: [u8], at: [i32], c: u8) { kit.shape_of(mut pic, at, c) }
 
-// ---- Level 100 Finale: the whole town with a band, and a gold medal for the old brake! ----
+@inline(never) pub fn k_standing(t: i32) -> kit.Pose { kit.standing(t) }
 
-fn paint_finale_scene(g: Game, mut pic: [u8]) {
-    let t: i32 = g.scene
-    // Golden celebratory poster sky.
-    kit.fill(mut pic, 0, 0, kit.WIDE, 22, 'O')
-    kit.fill(mut pic, 0, 22, kit.WIDE, 24, 'y')
-    kit.fill(mut pic, 0, 46, kit.WIDE, 42, 'z')
-    kit.disc(mut pic, 96, 52, 24, 'w')
+@inline(never) pub fn k_sin(a: i32) -> i32 { kit.sin(a) }
 
-    // Grand terminus canopy with cheerful festival bunting flags.
-    kit.fill(mut pic, 0, 16, kit.WIDE, 6, 'U')
-    kit.fill(mut pic, 0, 22, kit.WIDE, 2, 'Y')
-    let flag_cs: [u8; 4] = b"RYGB"
-    for i in 0i32..16 {
-        let fx: i32 = 4 + i * 12
-        let fc: u8 = flag_cs[(i & 3).to_u64()]
-        for row in 0i32..6 { kit.fill(mut pic, fx + row / 2, 24 + row, 7 - row, 1, fc) }
-    }
+@inline(never) pub fn k_holding(t: i32) -> kit.Pose { kit.holding(t) }
 
-    // Sunlit terminus platform with crisp yellow safety line.
-    kit.fill(mut pic, 0, 82, kit.WIDE, 26, 'w')
-    kit.fill(mut pic, 0, 100, kit.WIDE, 2, 'Y')
-    kit.fill(mut pic, 0, 102, kit.WIDE, 10, 'U')
+@inline(never) pub fn k_ball(mut pic: [u8], x: i32, y: i32, r: i32, h: i32, s: i32) { kit.ball(mut pic, x, y, r, h, s) }
 
-    // The hero train parked proudly on the left!
-    kit.fill(mut pic, 0, 68, 72, 2, 'w')
-    kit.fill(mut pic, 0, 70, 76, 12, 'R')
-    kit.fill(mut pic, 0, 82, 80, 6, 'w')
-    kit.fill(mut pic, 0, 88, 82, 10, 'B')
-    kit.fill(mut pic, 79, 89, 4, 4, 'Y')
-    for k in 0i32..3 { kit.fill(mut pic, 8 + k * 20, 72, 12, 8, 'z') }
-    paint_wheel(mut pic, 18, 101, 0)
-    paint_wheel(mut pic, 58, 101, 0)
+@inline(never) pub fn k_tiny(mut pic: [u8], x: i32, y: i32, w: str, c: u8) { kit.tiny_mid(mut pic, x, y, w, c) }
 
-    // The town crowd & a 4-piece brass band cheering and bouncing behind the yellow line!
-    let band_cs: [u8; 4] = b"RBUO"
-    for i in 0i32..4 {
-        let bx: i32 = 94 + i * 16
-        let hop: i32 = if g.head.calm == 0 { ((t / 6 + i) & 1) * 2 } else { 0 }
-        let by: i32 = 97 - hop
-        kit.fill(mut pic, bx - 3, 97, 8, 2, 'U')
-        kit.fill(mut pic, bx - 2, by - 4, 2, 4, 'k')
-        kit.fill(mut pic, bx + 1, by - 4, 2, 4, 'k')
-        kit.fill(mut pic, bx - 3, by - 12, 7, 8, band_cs[i.to_u64()])
-        kit.fill(mut pic, bx - 1, by - 16, 4, 4, 'T')
-        kit.fill(mut pic, bx - 2, by - 18, 6, 2, 'Y')
-        // Gleaming brass trumpet or drum.
-        if i == 1 {
-            kit.disc(mut pic, bx + 2, by - 8, 4, 'W')
-            kit.ring(mut pic, bx + 2, by - 8, 4, 'R')
-        } else {
-            kit.fill(mut pic, bx + 3, by - 14, 6, 2, 'Y')
-            kit.fill(mut pic, bx + 8, by - 16, 2, 5, 'Y')
-        }
-    }
+@inline(never) pub fn k_rain(mut pic: [u8], s: i32, t: i32, time: i32) { kit.rain(mut pic, s, t, time) }
 
-    // Pedestal on the right holding the OLD BRAKE LEVER receiving a giant gleaming GOLD MEDAL!
-    let px: i32 = 166
-    kit.fill(mut pic, px - 10, 86, 20, 12, 'U')
-    kit.fill(mut pic, px - 12, 84, 24, 3, 'O')
-    // The trusty old brake lever on its cushion.
-    kit.fill(mut pic, px - 2, 70, 4, 14, 'k')
-    kit.disc(mut pic, px, 68, 4, 'R')
-    // Giant gold medal descending & pinned to the brake lever!
-    let my: i32 = if t < 100 { 44 + t * 28 / 100 } else { 72 }
-    kit.fill(mut pic, px - 4, my - 8, 3, 8, 'R')
-    kit.fill(mut pic, px + 1, my - 8, 3, 8, 'R')
-    kit.disc(mut pic, px, my + 2, 6, 'Y')
-    kit.disc(mut pic, px, my + 2, 4, 'O')
-    kit.disc(mut pic, px, my + 2, 2, 'W')
+@inline(never) pub fn k_evening_sky(mut pic: [u8], y: i32, h: i32) { kit.evening_sky(mut pic, y, h) }
 
-    g.sparks.paint(mut pic)
+@inline(never) pub fn k_garland(mut pic: [u8], a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32, i: i32) { kit.garland(mut pic, a, b, c, d, e, f, g, h, i) }
 
-    // Grand poster caption band across the bottom.
-    kit.fill(mut pic, 0, 110, kit.WIDE, 2, 'Y')
-    kit.fill(mut pic, 0, 112, kit.WIDE, 32, 'U')
-    kit.huge_mid(mut pic, 96, 114, "END OF LINE", 'Y', 'k')
-    if t > 50 {
-        kit.small_mid(mut pic, 96, 131, if t > 180 { "A GOLD MEDAL FOR THE OLD BRAKE!" } else { "THE WHOLE TOWN CHEERS WITH A BAND" }, 'w')
-    }
-    if t > 260 {
-        kit.small_mid(mut pic, 96, 138, "AND NOW... STATION 101", 'O')
-    }
-}
+@inline(never) pub fn k_edges(mut pic: [u8], a: i32, b: i32, c: i32, d: i32, e: i32) { kit.edges(mut pic, a, b, c, d, e) }
+
+@inline(never) pub fn k_sahyadri(mut pic: [u8], a: i32, b: i32, c: i32, d: i32) { kit.sahyadri(mut pic, a, b, c, d) }
+
+@inline(never) pub fn k_fields(mut pic: [u8], a: i32, b: i32, c: i32, d: i32) { kit.fields(mut pic, a, b, c, d) }
+
+@inline(never) pub fn k_noon_sky(mut pic: [u8], a: i32, b: i32) { kit.noon_sky(mut pic, a, b) }
+
+@inline(never) pub fn k_dawn_sky(mut pic: [u8], a: i32, b: i32) { kit.dawn_sky(mut pic, a, b) }
