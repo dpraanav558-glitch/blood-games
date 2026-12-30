@@ -1,32 +1,48 @@
-// What a careful rider would do: load three boxes, take the shortest round, and ride around whatever is in the way.
+// What a careful rider would do: fetch the blue box first, load what else there is place for, take the shortest round, and
+// ride around whatever is in the way.
 
 namespace lunch
 
-/// How much further the way to a square seems, because of what stands on it, in squares.
+/// How much further the way to a square seems, because of what stands on it, in quarters of a square.
 fn trouble(g: Game, to: i32) -> i32 {
     let more: i32 = 0
-    let c: u8 = square(g, to)
-    if c == 'b' && is_lifted(g, to) { more += 6 }
-    if c == 'G' && !is_gate_open(g) { more += 1 + (GATE_STEPS - g.time % GATE_STEPS) / 14 }
-    if g.plan.has(HILLS) && to < SIDE && height(g, to) > 14 { more += 1 }
+    if g.rail >= 0 && square(g, to) == 'x' {
+        // Shut now, or shut when one gets there.
+        let there: i32 = apart(g.at, to) * SQUARE / g.plan.speed
+        let then: i32 = g.train + there
+        if g.train >= OPEN {
+            more += kit.max(ROUND_STEPS - then, 0) * g.plan.speed * 4 / SQUARE
+        } else {
+            if then >= OPEN && then < ROUND_STEPS { more += (ROUND_STEPS - then) * g.plan.speed * 4 / SQUARE }
+        }
+    }
     for m in g.movers {
-        if m.kind > 0 && m.aside == 0 && (m.at == to || (m.to == to && m.gone > 0)) { more += if m.wait > 0 { 9 } else { 11 } }
+        if m.kind > 0 && m.aside == 0 && (m.at == to || (m.to == to && m.gone > 0)) {
+            more += if m.kind == GUEST { 44 } else { if m.wait > 0 { 24 } else { 34 } }
+        }
     }
     more
 }
 
-@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { wish_of(g) }
+
+fn wish_of(g: Game) -> u32 {
     if g.phase != RIDE || g.head.over == 1 { return 0 }
     // Between two crossings it rides on, and looks at the map only now and then.
-    if g.gone > 0 && SQUARE - g.gone > 3 * 256 && g.head.time & 7 != 0 { return g.way }
+    if g.gone > 0 && SQUARE - g.gone > 6 * 256 && g.head.time & 15 > 1 { return g.way }
     let from: i32 = if g.gone == 0 { g.at } else { g.to }
+    // Crows come to those who stand. So it does not wait long at a gate.
+    if g.plan.has(CROWS) && g.still > CROW_WAITS - 25 && count_of(g, FULL) > 0 && apart(g.at, g.stands[1]) > 2 {
+        for bit in 0u32..4 { if 1 << bit != g.way && next_square(g, 1 << bit) >= 0 && g.gone == 0 { return 1 << bit } }
+        return back(g.way)
+    }
     let goal: i32 = goal_from(g, from)
-    let far: [u8; 320] = [0; 320]
+    let far: [u8; 96] = [0; 96]
     paths(g, goal, CAREFULLY, mut far)
     if g.gone > 0 {
         // The other way around may be shorter, but it does not change its mind at every step.
-        let on: i32 = (far[g.to.to_u64()].to_i32() + trouble(g, g.to)) * SQUARE + SQUARE - g.gone
-        let around: i32 = far[g.at.to_u64()].to_i32() * SQUARE + g.gone
+        let on: i32 = (far[g.to.to_u64()].to_i32() + trouble(g, g.to)) * SQUARE / 4 + SQUARE - g.gone
+        let around: i32 = far[g.at.to_u64()].to_i32() * SQUARE / 4 + g.gone
         if around + SQUARE < on && (g.rolled > 2 * SQUARE || g.still > 10) { return back(g.way) }
     }
     if from == goal { return if g.gone == 0 { 0 } else { g.way } }
@@ -36,97 +52,86 @@ fn trouble(g: Game, to: i32) -> i32 {
 
 /// The square where it wants to go next when it is at a square.
 fn goal_from(g: Game, from: i32) -> i32 {
-    let kitchen: i32 = g.hatches[1]
-    let home: [u8; 320] = [0; 320]
-    paths(g, kitchen, CAREFULLY, mut home)
     let full: i32 = count_of(g, FULL)
     let is_free: bool = free_slot(g) < 3
-    let near: i32 = home[from.to_u64()].to_i32()
-    if !fetches_empties(g, full, near) {
-        // At the kitchen it loads as much as there is.
-        let hatch: i32 = best_hatch(g, from)
-        if hatch >= 0 && (near < 5 || full == 0) && is_free { return hatch }
-        if full == 0 && (g.next != g.end || count_of(g, EMPTY) == 3) { return kitchen }
-    }
-    let goal: i32 = if full > 0 { best_round(g, from, home) } else { nearest_empty(g, from) }
-    if goal >= 0 { goal } else { kitchen }
+    let near: i32 = far_to(g, from, STATION)
+    let has_blue: bool = has_kind(g, BLUE)
+    // The blue box comes before the others, so that there is a place for it.
+    if g.blue == WAITS && full == 0 && is_free { return g.bench }
+    // At the station it loads as much as there is.
+    let stand: i32 = best_stand(g, from)
+    if stand >= 0 && is_free && (near < 13 || (full == 0 && !has_blue)) { return stand }
+    if full > 0 || has_blue { return best_round(g, from) }
+    if g.lost_at >= 0 && g.next == g.end && stand < 0 { return g.lost_at }
+    g.stands[1]
 }
 
-/// Whether it fetches empty boxes before it goes home: when the kitchen has nothing, or when it is out in the town.
-fn fetches_empties(g: Game, full: i32, near: i32) -> bool {
-    if full > 0 || free_slot(g) > 2 { return false }
-    let is_there: bool = false
-    for d in g.doors { if d.empty == 1 { is_there = true } }
-    let is_quiet: bool = g.next == g.end && g.ready[0] < 0 && g.ready[1] < 0 && g.ready[2] < 0
-    is_there && (is_quiet || near > 6)
-}
-
-fn nearest_empty(g: Game, from: i32) -> i32 {
+/// The stand with a box that is nearest, or -1. The box for the school comes before the others.
+fn best_stand(g: Game, from: i32) -> i32 {
     let best: i32 = -1
     let least: i32 = 999
-    if free_slot(g) > 2 { return best }
-    let far: [u8; 320] = [0; 320]
-    paths(g, from, OUTWARDS, mut far)
-    for i in 0i32..g.plan.doors {
-        let d: Door = g.doors[i.to_u64()]
-        let long: i32 = far[d.street.to_u64()].to_i32()
-        if d.empty == 1 && long < least {
-            best = d.street
-            least = long
-        }
-    }
-    best
-}
-
-/// The nearest hatch with a box in it, or -1.
-fn best_hatch(g: Game, from: i32) -> i32 {
-    let best: i32 = -1
     for i in 0..3 {
-        if g.ready[i] >= 0 && (best < 0 || apart(g.hatches[i], from) < apart(best, from)) { best = g.hatches[i] }
-    }
-    best
-}
-
-/// The first door on the shortest way past all doors that it has a box for, and home again.
-fn best_round(g: Game, from: i32, home: [u8]) -> i32 {
-    let far: [u8; 9] = [0; 9]
-    let start: [u8; 3] = [0; 3]
-    let field: [u8; 320] = [0; 320]
-    for to in 0i32..3 {
-        let b: Box = g.boxes[to.to_u64()]
-        if b.kind == FULL {
-            paths(g, g.doors[b.sign.to_u64()].street, CAREFULLY, mut field)
-            // Rather a little further than back again, or it would never make up its mind.
-            let is_behind: bool = g.gone > 0 && field[g.at.to_u64()] < field[from.to_u64()]
-            start[to.to_u64()] = kit.min(field[from.to_u64()].to_i32() + (if is_behind { 4 } else { 0 }), 250).to_u8()
-            for other in 0i32..3 {
-                let a: Box = g.boxes[other.to_u64()]
-                if a.kind == FULL { far[(other * 3 + to).to_u64()] = field[g.doors[a.sign.to_u64()].street.to_u64()] }
+        if g.ready[i] >= 0 {
+            let door: Door = g.doors[g.ready[i].to_u64()]
+            let far: i32 = apart(g.stands[i], from) - (if door.closes > 0 { 9 } else { 0 })
+            if far < least {
+                best = g.stands[i]
+                least = far
             }
         }
     }
+    best
+}
+
+/// The first stop on the shortest way past all doors that it has a box for, and home again. A box that the crow has dropped
+/// is a stop too.
+@overflow(wrap)
+fn best_round(g: Game, from: i32) -> i32 {
+    let stops: [i32; 3] = [-1; 3]
+    let ends: [i32; 3] = [0; 3]
+    for i in 0..3 {
+        let b: Box = g.boxes[i]
+        if b.kind == FULL || b.kind == BLUE {
+            stops[i] = g.doors[b.sign.to_u64()].street
+            ends[i] = g.doors[b.sign.to_u64()].closes
+        }
+    }
+    let field: [u8; 96] = [0; 96]
+    let slot: u64 = free_slot(g)
+    if g.lost_at >= 0 && slot < 3 {
+        stops[slot] = g.lost_at
+        paths(g, g.lost_at, PLAINLY, mut field)
+    }
     let best: i32 = -1
-    let least: i32 = 9999
+    let least: i32 = 99999
     for order in 0i32..6 {
         let at: i32 = -1
         let first: i32 = -1
         let long: i32 = 0
         for i in 0i32..3 {
-            let which: i32 = turned(order, i)
-            if g.boxes[which.to_u64()].kind == FULL {
-                long += (if at < 0 { start[which.to_u64()] } else { far[(at * 3 + which).to_u64()] }).to_i32()
-                if first < 0 { first = which }
-                at = which
+            let which: u64 = turned(order, i).to_u64()
+            if stops[which] >= 0 {
+                let here: i32 = if at < 0 { from } else { at }
+                let part: i32 = if stops[which] == g.lost_at { field[here.to_u64()].to_i32() } else { far_to(g, here, g.boxes[which].sign.to_u64()) }
+                // Rather a little further than back again, or it would never make up its mind.
+                if at < 0 && g.gone > 0 && far_from(g, g.at, which, stops, field) < part { part += 4 }
+                long += part
+                if ends[which] > 0 && g.time + long * SQUARE / 4 / g.plan.speed > ends[which] { long += 400 }
+                if first < 0 { first = stops[which] }
+                at = stops[which]
             }
         }
         if at >= 0 {
-            let door: i32 = g.doors[g.boxes[at.to_u64()].sign.to_u64()].street
-            long += home[door.to_u64()].to_i32()
+            if g.wanted > count_of(g, FULL) { long += far_to(g, at, STATION) }
             if long < least {
-                best = g.doors[g.boxes[first.to_u64()].sign.to_u64()].street
+                best = first
                 least = long
             }
         }
     }
     best
+}
+
+fn far_from(g: Game, at: i32, which: u64, stops: [i32; 3], field: [u8]) -> i32 {
+    if stops[which] == g.lost_at { field[at.to_u64()].to_i32() } else { far_to(g, at, g.boxes[which].sign.to_u64()) }
 }

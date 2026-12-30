@@ -1,121 +1,47 @@
-// The towns, and how a day is made: which streets are open, where the doors are, what waits in the kitchen, and how much
-// time there is.
+// The streets of a day, and how a day is made: where the lanes are, where the doors are, and what waits at the station.
 //
-// A map has 16 by 10 squares. The paper has two sides, so a square is a number from 0 to 319, and the back begins at 160.
+// The map has 12 by 8 squares, so a square is a number from 0 to 95. Houses stand in the rows 0, 2, 4 and 6 and look down at
+// the streets in the rows 1, 3, 5 and 7. Lanes lead from street to street between the houses. So every door can be seen from
+// in front, and the street of a door is always the square below its house.
 
 namespace lunch
 
-const COLS: i32 = 16
-const SIDE: i32 = 160
+const COLS: i32 = 12
+const ROWS: i32 = 8
+const SQUARES: i32 = 96
 /// How far a square is that one cannot reach.
 const NEVER: u8 = 250
 
-/// Eight towns. '.' is a street, ',' a path in a park and 'G' its gate, 'b' a bridge. '#' are houses, 'p' trees, 'w'
-/// water, 'm' the market. 'K' are the three hatches of the kitchen, and 'Q' is where its pot stands.
-const TOWNS: [[u8; 16]; 80] = [
-    // The first town.
-    b"################",
-    b"#..............#",
-    b"#.###.####.###.#",
-    b"#.###.KKKQ.###.#",
-    b"#..............#",
-    b"#.####.pp.####.#",
-    b"#......pp......#",
-    b"#.####.pp.####.#",
-    b"#..............#",
-    b"################",
-    // The old town with its crooked streets.
-    b"################",
-    b"#....###.......#",
-    b"#.##..##.##.pp.#",
-    b"#.###.##.##.pp.#",
-    b"#............#.#",
-    b"#.##.KKKQ.##.#.#",
-    b"#.##.........#.#",
-    b"#.##.##.####.#.#",
-    b"#..............#",
-    b"################",
-    // Around the pond.
-    b"################",
-    b"#.....###......#",
-    b"#.###.###.####.#",
-    b"#..............#",
-    b"#.##.wwwww.#Q#.#",
-    b"#.##.wwwww.KKK.#",
-    b"#..............#",
-    b"#.pppp.#.#####.#",
-    b"#......#.......#",
-    b"################",
-    // The market place.
-    b"################",
-    b"#..............#",
-    b"#.##.######.##.#",
-    b"#.##........##.#",
-    b"#....mmmmmm....#",
-    b"#.pp.mmmmmm.##.#",
-    b"#.pp........##.#",
-    b"#.##.KKKQ##.##.#",
-    b"#..............#",
-    b"################",
-    // Two bridges.
-    b"########w#######",
-    b"#.......b......#",
-    b"#.#Q#.##w#.###.#",
-    b"#.KKK.##w#.###.#",
-    b"#.....##w#.....#",
-    b"#.###.##w#.pp#.#",
-    b"#.......b......#",
-    b"#.###.##w#.###.#",
-    b"#.....##w#.....#",
-    b"########w#######",
-    // The two quays.
-    b"#####w##########",
-    b"#...#w.........#",
-    b"#.#.#w.###.pp#.#",
-    b"#....b.........#",
-    b"#.##.w.##Q.###.#",
-    b"#.##.w.KKK.###.#",
-    b"#....b.........#",
-    b"#.pp.w.##.####.#",
-    b"#....w.........#",
-    b"#####w##########",
-    // The park in the middle.
-    b"################",
-    b"#..............#",
-    b"#.#.pppGpppp.#.#",
-    b"#.#.ppp,pppp.#.#",
-    b"#...G,,,,,,G...#",
-    b"#.#.ppp,pppp.#.#",
-    b"#.#.pppGpppp.#.#",
-    b"#..............#",
-    b"##KKKQ##########",
-    b"################",
-    // The park at the edge.
-    b"################",
-    b"#..............#",
-    b"#.##.#Q#.ppppp.#",
-    b"#.##.KKK.ppppp.#",
-    b"#........G,,pp.#",
-    b"#.##.###.pp,pp.#",
-    b"#.##.###.pp,pp.#",
-    b"#.##.###.ppGpp.#",
-    b"#..............#",
-    b"################",
+/// How the lanes cut a row of houses. '.' is a lane.
+const ROWS_OF_HOUSES: [[u8; 12]; 8] = [
+    b".###.###.##.",
+    b"#.###.###.##",
+    b".##.###.###.",
+    b"##.###.###.#",
+    b"#.###.##.##.",
+    b"##.####.###.",
+    b".####.####.#",
+    b"#.####.###.#",
 ]
-const PLAIN_TOWNS: i32 = 4
+
+// The nine places that `fields` knows the way to: the six doors, and these.
+const BLUE_DOOR: u64 = 6
+const STATION: u64 = 7
+const BENCH: u64 = 8
 
 /// Somebody waits behind this door, and its sign has the same number as the door.
 @derive(Copy, Default)
 @repr(C)
 pub struct Door {
-    /// The square of the house and the square of the street in front of it, and the way from there to the door.
+    /// The square of the house and the square of the street in front of it.
     house: i32
     street: i32
-    way: u32
-    /// Whether an empty box waits here for its way back.
-    empty: i32
+    /// How many boxes are still to come today.
+    left: i32
     /// Steps that somebody still waves after the lunch has come.
     happy: i32
+    /// When this door closes, in steps since twelve, or 0 when it stays open.
+    closes: i32
 }
 
 fn no_door() -> Door { Door.default() }
@@ -126,20 +52,22 @@ fn along(way: u32) -> i32 { if way == kit.DOWN { 1 } else { if way == kit.UP { -
 
 fn back(way: u32) -> u32 { if way == kit.LEFT || way == kit.UP { way << 1 } else { way >> 1 } }
 
-/// The square next to a square, or -1. Over the right edge of the front one comes to the left edge of the back.
+/// The square next to a square, or -1.
+@overflow(wrap)
 fn beside(at: i32, way: u32) -> i32 {
     let col: i32 = at % COLS + across(way)
-    let row: i32 = at % SIDE / COLS + along(way)
-    if row < 0 || row > 9 { return -1 }
-    if col < 0 { return if at >= SIDE { row * COLS + COLS - 1 } else { -1 } }
-    if col >= COLS { return if at < SIDE { SIDE + row * COLS } else { -1 } }
-    at / SIDE * SIDE + row * COLS + col
+    let row: i32 = at / COLS + along(way)
+    if row < 0 || row >= ROWS || col < 0 || col >= COLS { return -1 }
+    row * COLS + col
 }
 
-fn square(g: Game, at: i32) -> u8 { if at < 0 { '#' } else { g.grid[at.to_u64()] } }
+/// '.' is a street and 'x' a level crossing. '#' are houses, 'K' the station, 'N' Namdev's tree and 'r' the railway.
+@inline(never)
+fn square(g: Game, at: i32) -> u8 { if at < 0 || at >= SQUARES { '#' } else { g.grid[at.to_u64()] } }
 
-fn is_paved(c: u8) -> bool { c == '.' || c == ',' || c == 'G' || c == 'b' }
+fn is_paved(c: u8) -> bool { c == '.' || c == 'x' }
 
+@inline(never)
 fn is_street(g: Game, at: i32) -> bool {
     if !is_paved(square(g, at)) { return false }
     for s in g.stalls { if s == at { return false } }
@@ -147,6 +75,7 @@ fn is_street(g: Game, at: i32) -> bool {
 }
 
 /// Where one comes to from a square, or -1 when that way is closed. A street with an arrow has only one end to go in.
+@inline(never)
 fn leads(g: Game, at: i32, way: u32) -> i32 {
     let to: i32 = beside(at, way)
     if !is_street(g, to) { return -1 }
@@ -163,18 +92,30 @@ fn ways_from(g: Game, at: i32) -> i32 {
 
 // How somebody looks for a way.
 const PLAINLY: i32 = 0
-/// With an eye for cows, carts, bridges and gates.
+/// With an eye for cows, carts and shut gates.
 const CAREFULLY: i32 = 1
 /// From the goal to everywhere, instead of from everywhere to the goal.
 const OUTWARDS: i32 = 2
 
-/// Fills `far` with how many squares it is from everywhere to the goal.
+/// How long it takes to get into a square on this way, in quarters of a plain square.
+fn toil(g: Game, to: i32, way: u32) -> i32 {
+    let cost: i32 = if g.flood[to.to_u64()] == 1 { 7 } else { 4 }
+    if g.plan.has(HILL) {
+        if way == kit.UP { cost = cost * 5 / 3 }
+        if way == kit.DOWN { cost = cost * 3 / 4 }
+    }
+    cost
+}
+
+/// Fills `far` with how far it is from everywhere to the goal.
+@inline(never)
+@overflow(wrap)
 fn paths(g: Game, goal: i32, how: i32, mut far: [u8]) {
     for one in mut far { one = NEVER }
     if goal < 0 { return }
-    let queue: [u16; 256] = [0; 256]
-    let waits: [bool; 320] = [false; 320]
-    queue[0] = goal.to_u16()
+    let queue: [u8; 256] = [0; 256]
+    let waits: [bool; 96] = [false; 96]
+    queue[0] = goal.to_u8()
     far[goal.to_u64()] = 0
     let next: u32 = 0
     let end: u32 = 1
@@ -182,18 +123,21 @@ fn paths(g: Game, goal: i32, how: i32, mut far: [u8]) {
         let to: i32 = queue[(next & 255).to_u64()].to_i32()
         next += 1
         waits[to.to_u64()] = false
-        let cost: i32 = far[to.to_u64()].to_i32() + 1 + (if how == CAREFULLY { trouble(g, to) } else { 0 })
+        let more: i32 = far[to.to_u64()].to_i32() + (if how == CAREFULLY { trouble(g, to) } else { 0 })
         for bit in 0u32..4 {
             let way: u32 = 1 << bit
             let from: i32 = beside(to, way)
             if from >= 0 {
                 let is_open: bool = if how == OUTWARDS { leads(g, to, way) >= 0 } else { is_street(g, from) && leads(g, from, back(way)) >= 0 }
-                if is_open && cost < far[from.to_u64()].to_i32() {
-                    far[from.to_u64()] = cost.to_u8()
-                    if !waits[from.to_u64()] {
-                        waits[from.to_u64()] = true
-                        queue[(end & 255).to_u64()] = from.to_u16()
-                        end += 1
+                if is_open {
+                    let cost: i32 = kit.min(more + (if how == OUTWARDS { toil(g, from, way) } else { toil(g, to, back(way)) }), 249)
+                    if cost < far[from.to_u64()].to_i32() {
+                        far[from.to_u64()] = cost.to_u8()
+                        if !waits[from.to_u64()] {
+                            waits[from.to_u64()] = true
+                            queue[(end & 255).to_u64()] = from.to_u8()
+                            end += 1
+                        }
                     }
                 }
             }
@@ -201,93 +145,144 @@ fn paths(g: Game, goal: i32, how: i32, mut far: [u8]) {
     }
 }
 
-/// Whether every street can be reached from the kitchen, and the kitchen from every street.
+/// How far it is from a square to one of the nine places, as it was in the morning.
+fn far_to(g: Game, from: i32, place: u64) -> i32 { g.fields[place * 96 + from.to_u64()].to_i32() }
+
+/// Whether every street can be reached from the station, and the station from every street.
+@inline(never)
 fn is_whole(g: Game) -> bool {
-    let to: [u8; 320] = [0; 320]
-    let from: [u8; 320] = [0; 320]
-    paths(g, g.hatches[1], PLAINLY, mut to)
-    paths(g, g.hatches[1], OUTWARDS, mut from)
-    for at in 0i32..320 {
+    let to: [u8; 96] = [0; 96]
+    let from: [u8; 96] = [0; 96]
+    paths(g, g.stands[1], PLAINLY, mut to)
+    paths(g, g.stands[1], OUTWARDS, mut from)
+    for at in 0..SQUARES {
         if is_street(g, at) && (to[at.to_u64()] == NEVER || from[at.to_u64()] == NEVER) { return false }
     }
     true
 }
 
-/// A place where nothing may stand in the way: in front of a door or of the kitchen, or at the edge of the map.
+/// A place where nothing may stand in the way: in front of a door, of the station or of the tree.
 fn is_wanted(g: Game, at: i32) -> bool {
-    for h in g.hatches { if h == at { return true } }
+    for s in g.stands { if s == at { return true } }
     for i in 0i32..g.plan.doors { if g.doors[i.to_u64()].street == at { return true } }
-    at % COLS == 0 || at % COLS == COLS - 1
+    at == g.bench || (g.plan.has(BLUE_BOX) && at == g.doors[BLUE_DOOR].street)
 }
 
-/// A plain piece of a street between two crossings, where a street may be closed or a stall may stand.
+/// A plain piece of a street between two crossings, where a stall may stand.
 fn is_middle(g: Game, at: i32) -> bool {
     square(g, at) == '.' && ways_from(g, at) == 2 && !is_wanted(g, at) && g.arrows[at.to_u64()] == 0
 }
 
-fn random_square(mut g: Game) -> i32 { g.head.below(if g.plan.has(OTHER_SIDE) { 320 } else { SIDE }) }
+/// How many squares two squares are apart.
+fn apart(a: i32, b: i32) -> i32 { kit.abs(a % COLS - b % COLS) + kit.abs(a / COLS - b / COLS) }
 
-/// Which town belongs to a day, which other one is on the back, and how they are turned.
-fn build_streets(mut g: Game) {
-    let level: i32 = g.day
-    let chapter: i32 = kit.chapter(level)
-    let town: i32 = if level < 9 { 0 } else { (chapter + level / 3) % PLAIN_TOWNS }
-    if g.plan.has(CANAL) { town = PLAIN_TOWNS + (level / 2) % 2 }
-    if g.plan.has(GATES) { town = PLAIN_TOWNS + 2 + (level / 2) % 2 }
-    let turn: i32 = if level == 1 { 0 } else { g.head.below(4) }
-    for at in 0i32..320 {
-        let col: i32 = at % COLS
-        let row: i32 = at % SIDE / COLS
-        let c: u8 = '#'
-        if at < SIDE {
-            c = TOWNS[(town * 10 + (if turn & 2 != 0 { 9 - row } else { row })).to_u64()][(if turn & 1 != 0 { 15 - col } else { col }).to_u64()]
-        } else {
-            if g.plan.has(OTHER_SIDE) {
-                c = TOWNS[((town + 1) % PLAIN_TOWNS * 10 + row).to_u64()][col.to_u64()]
-                // There is only one kitchen.
-                if c == 'K' || c == 'Q' { c = '#' }
-            }
-        }
-        g.grid[at.to_u64()] = c
+/// Lays out the streets, the station, the tree, the doors and everything that changes the streets for a whole day.
+@overflow(wrap)
+fn build_town(mut g: Game) {
+    for d in mut g.doors { d = no_door() }
+    g.bench = -1
+    g.rail = -1
+    g.train = 0
+    for at in 0..SQUARES {
+        let row: i32 = at / COLS
+        g.grid[at.to_u64()] = if row & 1 == 1 { '.' } else { '#' }
         g.arrows[at.to_u64()] = 0
-        g.trees[at.to_u64()] = 0
+        g.flood[at.to_u64()] = 0
     }
-    if g.plan.has(OTHER_SIDE) {
-        // Two streets lead over the edge.
-        for i in 0i32..2 {
-            let row: i32 = 2 + i * 4 + g.head.below(2)
-            g.grid[(row * COLS + COLS - 1).to_u64()] = '.'
-            g.grid[(SIDE + row * COLS).to_u64()] = '.'
+    // The first days have a lane near every door.
+    let kinds: i32 = if g.day < 5 { 3 } else { 8 }
+    let last: i32 = -1
+    for r in 1i32..4 {
+        let kind: i32 = g.head.below(kinds)
+        if kind == last { kind = (kind + 1) % kinds }
+        last = kind
+        let is_turned: bool = g.head.chance(1, 2)
+        for col in 0..COLS {
+            let from: i32 = if is_turned { COLS - 1 - col } else { col }
+            g.grid[(r * 2 * COLS + col).to_u64()] = ROWS_OF_HOUSES[kind.to_u64()][from.to_u64()]
         }
     }
-    let count: i32 = 0
-    for at in 0i32..SIDE {
-        if square(g, at) == 'K' && count < 3 {
-            // The hatches look to the street that is longer in front of them.
-            let below: i32 = at + COLS
-            g.hatch_way = if is_paved(square(g, below)) { kit.UP } else { kit.DOWN }
-            g.hatches[count.to_u64()] = if g.hatch_way == kit.UP { below } else { at - COLS }
-            count += 1
+    if g.plan.has(RAILWAY) {
+        g.rail = if g.head.chance(1, 2) { 2 } else { 4 }
+        g.train = g.head.between(0, OPEN - 300)
+        for col in 0..COLS {
+            let at: u64 = (g.rail * COLS + col).to_u64()
+            g.grid[at] = if g.grid[at] == '.' { 'x' } else { 'r' }
         }
+    }
+    place_station(mut g)
+    measure(mut g, STATION, g.stands[1])
+    place_houses(mut g)
+    if g.plan.has(RAIN) { flood_streets(mut g) }
+    if g.plan.has(ONE_WAY) { put_arrows(mut g) }
+    for i in 0u64..9 {
+        let goal: i32 = if i == STATION { g.stands[1] } else { if i == BENCH { g.bench } else { g.doors[i].street } }
+        let is_there: bool = i > 5 || i.to_i32() < g.plan.doors
+        measure(mut g, i, if is_there { goal } else { -1 })
     }
 }
 
-/// Finds a door for every sign: on a street, away from the kitchen and from the other doors.
-fn place_doors(mut g: Game) {
-    for d in mut g.doors { d = no_door() }
+/// Notes how far it is from every square to a place.
+fn measure(mut g: Game, place: u64, goal: i32) {
+    let far: [u8; 96] = [0; 96]
+    paths(g, goal, PLAINLY, mut far)
+    for i in 0u64..96 { g.fields[place * 96 + i] = far[i] }
+}
+
+/// The station has room for three stands in one row of houses, somewhere in the middle.
+fn place_station(mut g: Game) {
+    let row: i32 = if g.day == 1 || g.head.chance(1, 2) { 2 } else { 4 }
+    if row == g.rail { row = 6 - row }
+    let first: i32 = row * COLS + 4
+    let start: i32 = g.head.below(7)
+    for i in 0i32..7 {
+        let at: i32 = row * COLS + 1 + (start + i) % 7 + 1
+        if square(g, at) == '#' && square(g, at + 1) == '#' && square(g, at + 2) == '#' { first = at }
+    }
+    for i in 0i32..3 {
+        g.grid[(first + i).to_u64()] = 'K'
+        g.stands[i.to_u64()] = first + i + COLS
+    }
+}
+
+/// A house where somebody can live: its street runs below it.
+fn is_plot(g: Game, at: i32) -> bool { square(g, at) == '#' && square(g, at + COLS) == '.' }
+
+fn random_plot(mut g: Game) -> i32 { g.head.below(4) * 2 * COLS + g.head.below(COLS) }
+
+/// Finds a house for the tree, for the blue door and for every sign.
+@overflow(wrap)
+fn place_houses(mut g: Game) {
+    // Namdev sits a few squares away, so that nobody comes past him without wanting it.
+    let best: i32 = -1
+    for turn in 0i32..200 {
+        let at: i32 = random_plot(mut g)
+        if best < 0 && is_plot(g, at) {
+            let far: i32 = far_to(g, at + COLS, STATION) / 4
+            if far >= 4 - turn / 150 && far <= 6 + turn / 40 { best = at }
+        }
+    }
+    if best < 0 { best = 0 }
+    g.grid[best.to_u64()] = 'N'
+    g.bench = best + COLS
+    if g.plan.has(BLUE_BOX) {
+        // The blue door is at the edge of the town.
+        let house: i32 = -1
+        for turn in 0i32..300 {
+            let at: i32 = random_plot(mut g)
+            if house < 0 && is_plot(g, at) && far_to(g, at + COLS, STATION) / 4 >= 9 - turn / 60 && apart(at, best) > 3 { house = at }
+        }
+        if house < 0 { house = if square(g, 11) == '#' { 11 } else { 0 } }
+        g.doors[BLUE_DOOR] = Door { house, street: house + COLS, left: 0, happy: 0, closes: 0 }
+    }
     for i in 0i32..g.plan.doors {
         let is_found: bool = false
         for turn in 0i32..900 {
             if !is_found {
-                // On the days with two sides every second door is on the back.
-                let at: i32 = g.head.below(SIDE) + (if g.plan.has(OTHER_SIDE) && i & 1 == 1 { SIDE } else { 0 })
-                let way: u32 = 1 << g.head.below(4).to_u32()
-                let house: i32 = beside(at, way)
-                let c: u8 = square(g, house)
-                let is_house: bool = house >= 0 && (c == '#' || c == 'p' || c == 'm') && house / SIDE == at / SIDE
+                let at: i32 = random_plot(mut g)
                 // After many tries they may stand closer.
-                if is_house && is_street(g, at) && square(g, at) != 'G' && square(g, at) != 'b' && !is_wanted(g, at) && stands_free(g, i, house, 5 - turn / 300) {
-                    g.doors[i.to_u64()] = Door { house, street: at, way, empty: 0, happy: 0 }
+                if is_plot(g, at) && stands_free(g, i, at, 4 - turn / 400) {
+                    g.doors[i.to_u64()] = Door { house: at, street: at + COLS, left: 0, happy: 0, closes: 0 }
                     is_found = true
                 }
             }
@@ -295,77 +290,45 @@ fn place_doors(mut g: Game) {
     }
 }
 
-/// How many squares two squares are apart. Both sides of the paper are far from each other.
-fn apart(a: i32, b: i32) -> i32 {
-    if a / SIDE != b / SIDE { return 99 }
-    kit.abs(a % COLS - b % COLS) + kit.abs(a % SIDE / COLS - b % SIDE / COLS)
-}
-
 fn stands_free(g: Game, count: i32, house: i32, least: i32) -> bool {
     for i in 0i32..count { if apart(g.doors[i.to_u64()].house, house) < least { return false } }
-    for h in g.hatches { if apart(h, house) < 3 { return false } }
-    true
+    for s in g.stands { if s == house + COLS || apart(s, house + COLS) < 2 { return false } }
+    if g.plan.has(BLUE_BOX) && apart(g.doors[BLUE_DOOR].house, house) < 2 { return false }
+    apart(g.bench, house + COLS) > 1
 }
 
-/// Closes some streets, or puts arrows on some, but never so that a door cannot be reached.
-fn change_streets(mut g: Game) {
-    if g.plan.has(WORKS) {
-        let left: i32 = kit.ramp(g.day, 1, 4)
-        for _ in 0..60 {
-            let at: i32 = random_square(mut g)
-            if left > 0 && is_middle(g, at) && close_street(mut g, at) { left -= 1 }
-        }
-    }
-    if g.plan.has(ONE_WAY) {
-        let left: i32 = kit.ramp(g.day, 4, 7)
-        for _ in 0..80 {
-            let at: i32 = random_square(mut g)
-            if left > 0 && square(g, at) == '.' && ways_from(g, at) == 2 && g.arrows[at.to_u64()] == 0 {
-                let is_flat: bool = leads(g, at, kit.LEFT) >= 0 && leads(g, at, kit.RIGHT) >= 0
-                let is_steep: bool = leads(g, at, kit.UP) >= 0 && leads(g, at, kit.DOWN) >= 0
-                if is_flat || is_steep {
-                    let one: u32 = if is_flat { kit.RIGHT } else { kit.DOWN }
-                    let way: u32 = if g.head.chance(1, 2) { one } else { back(one) }
-                    paint_arrows(mut g, at, one, way.to_u8())
-                    if is_whole(g) { left -= 1 } else { paint_arrows(mut g, at, one, 0) }
-                }
-            }
+/// Some streets are under water, but never the one of the station.
+@overflow(wrap)
+fn flood_streets(mut g: Game) {
+    let left: i32 = kit.ramp(g.day, 2, 4)
+    for _ in 0..90 {
+        let at: i32 = g.head.below(SQUARES)
+        let is_dry: bool = square(g, at) == '.' && at / COLS & 1 == 1 && at / COLS != g.stands[0] / COLS && g.flood[at.to_u64()] == 0
+        if left > 0 && is_dry {
+            for i in 0i32..3 { if at % COLS + i < COLS { g.flood[(at + i).to_u64()] = 1 } }
+            left -= 1
         }
     }
 }
 
-/// Closes a street from one crossing to the next. False when somebody needs it.
-fn close_street(mut g: Game, first: i32) -> bool {
-    let list: [i32; 16] = [0; 16]
-    let count: u64 = 1
-    let next: u64 = 0
-    list[0] = first
-    g.grid[first.to_u64()] = 'r'
-    let is_free: bool = true
-    while next < count {
-        let at: i32 = list[next]
-        next += 1
-        if is_wanted(g, at) { is_free = false }
-        for bit in 0u32..4 {
-            let to: i32 = beside(at, 1 << bit)
-            // One of its ways is closed already.
-            if square(g, to) == '.' && ways_from(g, to) < 2 {
-                if count < 16 {
-                    list[count] = to
-                    count += 1
-                    g.grid[to.to_u64()] = 'r'
-                } else {
-                    is_free = false
-                }
-            }
+/// Puts arrows on some streets, but never so that a door cannot be reached.
+@overflow(wrap)
+fn put_arrows(mut g: Game) {
+    let left: i32 = kit.ramp(g.day, 4, 7)
+    for _ in 0..90 {
+        let at: i32 = g.head.below(SQUARES)
+        if left > 0 && square(g, at) == '.' && ways_from(g, at) == 2 && g.arrows[at.to_u64()] == 0 {
+            let is_flat: bool = at / COLS & 1 == 1
+            let one: u32 = if is_flat { kit.RIGHT } else { kit.DOWN }
+            let way: u32 = if g.head.chance(1, 2) { one } else { back(one) }
+            paint_arrows(mut g, at, one, way.to_u8())
+            if is_whole(g) { left -= 1 } else { paint_arrows(mut g, at, one, 0) }
         }
     }
-    if is_free { is_free = is_whole(g) }
-    for i in 0..count { g.grid[list[i].to_u64()] = if is_free { 'R' } else { '.' } }
-    is_free
 }
 
 /// Gives a street its arrow, from a square to the crossings at both ends.
+@overflow(wrap)
 fn paint_arrows(mut g: Game, at: i32, one: u32, arrow: u8) {
     let first: i32 = at
     for _ in 0..COLS {
@@ -382,64 +345,13 @@ fn paint_arrows(mut g: Game, at: i32, one: u32, arrow: u8) {
 
 /// Whether a square lies in the middle of a straight street that goes this way.
 fn is_between(g: Game, at: i32, one: u32) -> bool {
-    if square(g, at) != '.' || at % COLS == 0 || at % COLS == COLS - 1 { return false }
+    if square(g, at) != '.' { return false }
     let side: u32 = if one == kit.RIGHT { kit.DOWN } else { kit.RIGHT }
     is_street(g, beside(at, one)) && is_street(g, beside(at, back(one))) && !is_street(g, beside(at, side)) && !is_street(g, beside(at, back(side)))
 }
 
-/// Hills, rows of trees and stalls.
-fn place_things(mut g: Game) {
-    for i in 0i32..2 {
-        // One hill on each half of the town. Their tops are in dots of the picture.
-        g.hill_x[i.to_u64()] = g.head.between(34, 70) + i * 88
-        g.hill_y[i.to_u64()] = g.head.between(TOP + 34, TOP + 86)
-    }
-    if g.plan.has(RAIN) {
-        let left: i32 = 6
-        for _ in 0..90 {
-            let at: i32 = random_square(mut g)
-            if left > 0 && square(g, at) == '.' && ways_from(g, at) == 2 && g.trees[at.to_u64()] == 0 {
-                let one: u32 = if leads(g, at, kit.RIGHT) >= 0 { kit.RIGHT } else { kit.DOWN }
-                let to: i32 = at
-                for _ in 0..4 {
-                    if is_between(g, to, one) {
-                        g.trees[to.to_u64()] = 1
-                        to = beside(to, one)
-                    }
-                }
-                left -= 1
-            }
-        }
-    }
-    for s in mut g.stalls { s = -1 }
-    for s in mut g.next_stalls { s = -1 }
-    g.stall_time = 0
-    if g.plan.has(MARKET) {
-        for i in 0..kit.ramp(g.day, 2, STALLS.to_i32()).to_u64() { g.stalls[i] = free_stall(mut g, i) }
-        for i in 0..STALLS { if g.stalls[i] >= 0 { g.next_stalls[i] = free_stall(mut g, i) } }
-    }
-}
-
-/// A new place for a stall where it closes no way and does not stand in front of the bicycle. Where it stands now when
-/// there is none.
-fn free_stall(mut g: Game, i: u64) -> i32 {
-    let old: i32 = g.stalls[i]
-    for _ in 0..14 {
-        let at: i32 = random_square(mut g)
-        let is_free: bool = is_street(g, at) && is_middle(g, at) && apart(at, g.at) > 3
-        for s in g.next_stalls { if s == at { is_free = false } }
-        if is_free {
-            g.stalls[i] = at
-            let is_good: bool = is_whole(g)
-            g.stalls[i] = old
-            if is_good { return at }
-        }
-    }
-    old
-}
-
-/// Which boxes the kitchen has to send today.
-fn fill_kitchen(mut g: Game) {
+/// Which boxes come to the stands today.
+fn pack_boxes(mut g: Game) {
     for q in mut g.queue { q = 0 }
     g.next = 0
     g.end = 0
@@ -449,126 +361,75 @@ fn fill_kitchen(mut g: Game) {
         let sign: i32 = g.head.below(g.plan.doors)
         // Three in a row are for three doors, so that there is something to choose.
         while sign == one || sign == two { sign = (sign + 1) % g.plan.doors }
-        cook(mut g, sign)
+        g.queue[(g.end & 31).to_u64()] = sign
+        g.end += 1
+        g.doors[sign.to_u64()].left += 1
         two = one
         one = sign
     }
     g.wanted = g.plan.boxes
-    g.empties = 0
-    if g.plan.has(EMPTIES) {
-        let first: i32 = g.head.below(g.plan.doors)
-        for i in 0i32..kit.ramp(g.day, 1, 6) {
-            g.doors[((first + i) % g.plan.doors).to_u64()].empty = 1
-            g.empties += 1
+    g.school = -1
+    if g.plan.has(SCHOOL) { find_school(mut g) }
+}
+
+/// One door belongs to a school, and its break is over long before one. Only one box goes there, and it comes first.
+@overflow(wrap)
+fn find_school(mut g: Game) {
+    let sign: i32 = g.queue[g.head.below(2).to_u64()]
+    g.school = sign
+    for i in 2u64..g.end.to_u64() {
+        if g.queue[i] == sign {
+            let other: i32 = (sign + 1) % g.plan.doors
+            for _ in 0..6 {
+                let is_next: bool = i + 1 < g.end.to_u64() && other == g.queue[i + 1]
+                if other == sign || other == g.queue[i - 1] || other == g.queue[i - 2] || is_next { other = (other + 1) % g.plan.doors }
+            }
+            if other == sign { other = (sign + 1) % g.plan.doors }
+            g.queue[i] = other
+            g.doors[sign.to_u64()].left -= 1
+            g.doors[other.to_u64()].left += 1
         }
     }
 }
 
-/// How many steps the day has: the shortest rounds of three boxes each, and then some more.
-fn time_of_day(g: Game) -> i32 {
-    // How far it is from each door to each other one. The kitchen is number 6.
-    let far: [u8; 49] = [0; 49]
-    let field: [u8; 320] = [0; 320]
-    for to in 0i32..7 {
-        if to == 6 || to < g.plan.doors {
-            paths(g, if to == 6 { g.hatches[1] } else { g.doors[to.to_u64()].street }, PLAINLY, mut field)
-            for from in 0i32..7 {
-                let at: i32 = if from == 6 { g.hatches[1] } else { g.doors[from.to_u64()].street }
-                if from == 6 || from < g.plan.doors { far[(from * 7 + to).to_u64()] = field[at.to_u64()] }
-            }
-        }
-    }
+/// How far somebody rides who never makes a mistake, with the blue box in the first round or without it.
+fn shortest_rounds(g: Game, has_blue: bool) -> i32 {
     let sum: i32 = 0
     let first: i32 = 0
+    if has_blue {
+        let two: [u64; 3] = [g.queue[0].to_u64(), g.queue[1].to_u64(), BLUE_DOOR]
+        sum = far_to(g, g.stands[0], BENCH) + far_to(g, g.bench, STATION) + shortest(g, two, 3, true)
+        first = 2
+    }
     while first < g.plan.boxes {
         let count: i32 = kit.min(g.plan.boxes - first, 3)
-        let best: i32 = 9999
-        for order in 0i32..6 {
-            let at: i32 = 6
-            let long: i32 = 0
-            for i in 0i32..3 {
-                let which: i32 = turned(order, i)
-                if which < count {
-                    let sign: i32 = g.queue[(first + which).to_u64()]
-                    long += far[(at * 7 + sign).to_u64()].to_i32()
-                    at = sign
-                }
-            }
-            best = kit.min(best, long + far[(at * 7 + 6).to_u64()].to_i32())
-        }
-        sum += best
+        let three: [u64; 3] = [0; 3]
+        for i in 0i32..count { three[i.to_u64()] = g.queue[(first + i).to_u64()].to_u64() }
         first += 3
+        sum += shortest(g, three, count, first < g.plan.boxes)
     }
-    for i in 0i32..g.plan.doors {
-        if g.doors[i.to_u64()].empty == 1 { sum += (far[(42 + i).to_u64()].to_i32() + far[(i * 7 + 6).to_u64()].to_i32()) / 2 }
+    sum
+}
+
+/// The shortest way from the station past some doors, and home again.
+@overflow(wrap)
+fn shortest(g: Game, doors: [u64; 3], count: i32, comes_home: bool) -> i32 {
+    let best: i32 = 9999
+    for order in 0i32..6 {
+        let at: i32 = g.stands[1]
+        let long: i32 = 0
+        for i in 0i32..3 {
+            let which: i32 = turned(order, i)
+            if which < count {
+                long += far_to(g, at, doors[which.to_u64()])
+                at = g.doors[doors[which.to_u64()]].street
+            }
+        }
+        if comes_home { long += far_to(g, at, STATION) }
+        best = kit.min(best, long)
     }
-    kit.clamp(sum * SQUARE / g.plan.speed * g.plan.slack / 100, 2100, 5100)
+    best
 }
 
 /// The place number `i` of three things in one of their six orders.
 fn turned(order: i32, i: i32) -> i32 { if order < 3 { (order + i) % 3 } else { (order + 3 - i) % 3 } }
-
-/// Blocks of houses get their tints, and the houses their shapes. Nothing in the rules depends on it.
-fn draw_blocks(mut g: Game) {
-    let count: i32 = 0
-    for t in mut g.tones { t = 0 }
-    for first in 0i32..320 {
-        if g.tones[first.to_u64()] == 0 && !is_paved(square(g, first)) && square(g, first) != 'R' {
-            count += 1
-            let tone: u8 = (1 + count % 5).to_u8()
-            // Spreads over the whole block, as long as it finds something new.
-            g.tones[first.to_u64()] = tone
-            let stack: [u16; 160] = [0; 160]
-            stack[0] = first.to_u16()
-            let high: i32 = 1
-            while high > 0 {
-                high -= 1
-                let at: i32 = stack[high.to_u64()].to_i32()
-                for bit in 0u32..4 {
-                    let to: i32 = beside(at, 1 << bit)
-                    let is_same: bool = to >= 0 && to / SIDE == first / SIDE && g.tones[kit.max(to, 0).to_u64()] == 0
-                    if is_same && !is_paved(square(g, to)) && square(g, to) != 'R' && high < 159 {
-                        g.tones[to.to_u64()] = tone
-                        stack[high.to_u64()] = to.to_u16()
-                        high += 1
-                    }
-                }
-            }
-        }
-    }
-    for at in 0i32..320 { g.houses[at.to_u64()] = 0 }
-    for at in 0i32..320 {
-        if g.houses[at.to_u64()] == 0 && is_plot(g, at) {
-            let luck: i32 = (kit.hash(at + g.day * 331) % 12).to_i32()
-            let right: i32 = beside(at, kit.RIGHT)
-            let below: i32 = beside(at, kit.DOWN)
-            let shape: u8 = ONE_HOUSE
-            if luck < 6 && at % COLS < COLS - 1 && is_plot(g, right) && g.houses[right.to_u64()] == 0 {
-                shape = WIDE_HOUSE
-                g.houses[right.to_u64()] = PART_OF_HOUSE
-            } else {
-                if luck < 9 && is_plot(g, below) {
-                    shape = LONG_HOUSE
-                    g.houses[below.to_u64()] = PART_OF_HOUSE
-                } else {
-                    if luck == 11 { shape = GARDEN }
-                }
-            }
-            g.houses[at.to_u64()] = shape
-        }
-    }
-}
-
-// The shapes of houses.
-const ONE_HOUSE: u8 = 1
-const WIDE_HOUSE: u8 = 2
-const LONG_HOUSE: u8 = 3
-const GARDEN: u8 = 4
-const PART_OF_HOUSE: u8 = 5
-
-/// A square with room for a house. Where a door has its sign there is none.
-fn is_plot(g: Game, at: i32) -> bool {
-    if at < 0 || square(g, at) != '#' { return false }
-    for i in 0i32..g.plan.doors { if g.doors[i.to_u64()].house == at { return false } }
-    true
-}
