@@ -364,8 +364,9 @@ export function play(table, who, { type, level, seed, tries = 1, help = 0, most 
         act = table.wish;
         const down = act & BUTTONS & ~held;
         const isUp = down === 0;
-        // A button that they have just used needs no new decision.
-        const isNew = !isUp && t + k - downs[31 - Math.clz32(down)] > 45;
+        // A button that they have just used needs no new decision, but another place to touch does.
+        const isElsewhere = (down & TOUCH) !== 0 && Math.abs(((act >>> 8) & 255) - x) + Math.abs(((act >>> 16) & 255) - y) > 12;
+        const isNew = !isUp && (isElsewhere || t + k - downs[31 - Math.clz32(down)] > 45);
         const isTurn = (down & ARROWS) !== 0 && isBack(down, downs, t);
         const isSurprise = isNews || (isTime && isFresh && !isOwn && k < again - every);
         let pause = 0;
