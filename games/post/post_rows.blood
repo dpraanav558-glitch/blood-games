@@ -1,0 +1,454 @@
+// The city, row after row. A row is 14 steps of the grid deep and 12 squares of 16 steps wide.
+//
+// Everything that moves in a row is a function of the time alone. So nobody has to keep the places of forty cars, and the
+// robot, and the boy who knows the way, can ask where they will be.
+
+namespace post
+
+/// How deep a row is, and how wide a square, in steps of the grid.
+pub const DEEP_BY: i32 = 14
+pub const SQUARE: i32 = 16
+/// Places from left to right are in 1/256 of a step.
+pub const ONE: i32 = 256
+pub const COLUMNS: i32 = 12
+/// So many rows are kept.
+pub const KEPT: i32 = 40
+
+// What a row is.
+/// A pavement, or a lane that lies higher.
+pub const GROUND: i32 = 0
+/// Water up to the ankles, and traffic.
+pub const ROAD: i32 = 1
+/// Water up to the chest, and things that float.
+pub const RIVER: i32 = 2
+/// The same water, with bricks, a sunken car, a wall to stand on.
+pub const STONES: i32 = 3
+/// A railway line under water.
+pub const RAILS: i32 = 4
+/// The front of a house with three doors, and the rooms behind it.
+pub const HOUSE: i32 = 5
+pub const INSIDE: i32 = 6
+/// The steps of the post office, and its wall of pigeonholes.
+pub const STEPS: i32 = 7
+pub const WALL: i32 = 8
+
+// What drives.
+pub const CART: i32 = 1
+pub const SCOOTER: i32 = 2
+pub const VAN: i32 = 3
+pub const TAXI: i32 = 4
+pub const BUS: i32 = 5
+// What floats.
+pub const PLANK: i32 = 6
+pub const CRATE: i32 = 7
+/// A carton: it gets soft and sinks.
+pub const CARTON: i32 = 8
+/// A boat with a canopy and a loudspeaker.
+pub const BOAT: i32 = 9
+
+// What lies around.
+pub const STAMP: i32 = 1
+/// A plastic bag. The next time that he falls, the letter stays dry.
+pub const BAG: i32 = 2
+
+// What somebody asks him to carry.
+pub const MEDICINE: i32 = 1
+pub const CHILD: i32 = 2
+pub const GOAT: i32 = 3
+
+/// A train: how many steps the bell rings before it comes, how fast it is and how long, in steps of the grid.
+pub const BELL: i32 = 110
+const TRAIN_FAST: i32 = 6
+pub const TRAIN_LONG: i32 = 420
+
+/// The roofs of all twelve columns.
+pub const BRIDGE: i32 = 4095
+
+/// A gust of wind: every so many steps, and how many steps it blows.
+pub const GUST_EVERY: i32 = 660
+pub const GUST_LONG: i32 = 80
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Row {
+    pub kind: i32
+    /// The part of the days that it belongs to, from 1.
+    pub stage: i32
+    /// What drives or floats here, how many of it, how far they are apart, half its length, in steps of the grid.
+    pub thing: i32
+    pub many: i32
+    pub gap: i32
+    pub half: i32
+    /// Where the first one was at the beginning, and how fast they go, in 1/256.
+    pub off: i32
+    pub v: i32
+    /// How far a gust moves them, to the right or to the left.
+    pub wind: i32
+    /// One bit for each column: there is a roof over it; and on a pavement something stands there, on a road there is an open
+    /// manhole, and between stones there is water. All roofs together are a railway bridge.
+    pub roofs: i32
+    pub taken: i32
+    /// A stamp or a bag, and the column, or which of the floating things it lies on.
+    pub item: i32
+    pub item_at: i32
+    /// 1 more than the column in which somebody stands, and what this one asks for.
+    pub who: i32
+    pub asks: i32
+    pub seed: i32
+}
+
+pub fn Row.has(r: Row, bits: i32, column: i32) -> bool { column >= 0 && column < COLUMNS && bits & (1i32 << column) != 0 }
+
+/// Whether something stands there, so that nobody can go to that square.
+pub fn Row.is_blocked(r: Row, column: i32) -> bool { column < 0 || column >= COLUMNS || (r.kind != ROAD && r.kind != STONES && r.taken & (1i32 << column) != 0) }
+
+/// Whether one falls into a manhole there, or beside the stones.
+pub fn Row.has_hole(r: Row, column: i32) -> bool { (r.kind == ROAD || r.kind == STONES) && r.has(r.taken, column) }
+
+pub fn Row.is_tunnel(r: Row) -> bool { r.roofs == BRIDGE }
+
+pub fn Row.is_roofed(r: Row, column: i32) -> bool { r.has(r.roofs, column) }
+
+pub fn column_of(x: i32) -> i32 { kit.clamp(x / (SQUARE * ONE), 0, COLUMNS - 1) }
+
+pub fn middle_of(column: i32) -> i32 { (column * SQUARE + SQUARE / 2) * ONE }
+
+/// How far all gusts until now have moved something that every single one moves by `far` steps of the grid.
+pub fn blown(far: i32, t: i32) -> i32 {
+    if far == 0 { return 0 }
+    let into: i32 = kit.clamp(t % GUST_EVERY - (GUST_EVERY - GUST_LONG), 0, GUST_LONG)
+    (t / GUST_EVERY) % 4096 * far * ONE + into * far * ONE / GUST_LONG
+}
+
+/// How far on the way around thing number `i` is, and where its middle is, in 1/256.
+pub fn Row.place(r: Row, i: i32, t: i32) -> i32 {
+    let whole: i32 = kit.max(r.many * r.gap, 1) * ONE
+    let shift: i32 = (kit.hash(r.seed * 11 + i) % 1024).to_i32() * kit.max(r.gap - r.half * 2, 0) / 5 * ONE / 1024
+    kit.around(r.off + i * r.gap * ONE + shift + r.v * (t % 4_000_000) + blown(r.wind, t), whole) - (r.half + 10) * ONE
+}
+
+/// Where the front of the train is, in steps of the grid, or -1000 when there is none.
+pub fn Row.train(r: Row, t: i32) -> i32 {
+    let into: i32 = (t + r.off) % r.gap
+    if into < BELL { return -1000 }
+    let far: i32 = (into - BELL) * TRAIN_FAST - 20
+    if far > 192 + TRAIN_LONG + 20 { return -1000 }
+    if r.v > 0 { far } else { 192 - far }
+}
+
+/// Whether the bell rings.
+pub fn Row.is_ringing(r: Row, t: i32) -> bool { r.kind == RAILS && (t + r.off) % r.gap < BELL + 90 }
+
+/// Whether something that drives is at this place now. `more` makes it bigger, in steps of the grid.
+pub fn Row.is_hit(r: Row, x: i32, t: i32, more: i32) -> bool {
+    if r.kind == RAILS {
+        let front: i32 = r.train(t)
+        if front == -1000 { return false }
+        let at: i32 = x / ONE
+        return if r.v > 0 { at < front + 4 + more && at > front - TRAIN_LONG - 4 - more } else { at > front - 4 - more && at < front + TRAIN_LONG + 4 + more }
+    }
+    if r.kind != ROAD { return false }
+    for i in 0..r.many {
+        if kit.abs(r.place(i, t) - x) < (r.half + 2 + more) * ONE { return true }
+    }
+    false
+}
+
+/// Which of the floating things is under this place, or -1. `more` steps beside it still count.
+pub fn Row.float_at(r: Row, x: i32, t: i32, more: i32) -> i32 {
+    let best: i32 = -1
+    let least: i32 = (r.half + more) * ONE
+    for i in 0..r.many {
+        let away: i32 = kit.abs(r.place(i, t) - x)
+        if away <= least {
+            least = away
+            best = i
+        }
+    }
+    best
+}
+
+/// Whether the wave before a bus of this row reaches the place next to it.
+pub fn Row.splashes(r: Row, x: i32, t: i32, more: i32) -> bool {
+    if r.kind != ROAD || r.thing != BUS { return false }
+    for i in 0..r.many {
+        let front: i32 = r.place(i, t) + kit.sign(r.v) * (r.half + 2) * ONE
+        if kit.abs(front - x) < (9 + more) * ONE { return true }
+    }
+    false
+}
+
+// ------------------------------------------------------------------------------------------------------------ How they are made
+
+/// What the maker of the rows remembers from one to the next.
+@derive(Copy, Default)
+@repr(C)
+pub struct Maker {
+    /// The next row that will be made, and the stage it belongs to.
+    pub next: i32
+    pub stage: i32
+    /// Rows until the house, and rows of the band that is being made.
+    pub left: i32
+    pub band: i32
+    /// What kind of band it is, and which way the last row went.
+    pub kind: i32
+    pub way: i32
+    /// The column where the dry way over stones goes on.
+    pub path: i32
+    /// Rows since the last roof, the last stamp, and the last one who asked for something.
+    pub no_roof: i32
+    pub no_stamp: i32
+    pub no_wish: i32
+    pub no_bag: i32
+    /// Rows of the end of a stage that are done: the court, the house, the rooms.
+    pub end: i32
+    pub before: i32
+    /// Where one could not stand in the row before, when that was a pavement or stones.
+    pub blocked: i32
+}
+
+/// The first street, row by row, so that one new thing comes after the other.
+const FIRST: str = "....r.s.r.f.rr.sf.ff.r"
+
+fn half_of(thing: i32, p: Plan) -> i32 {
+    match thing {
+        1 => 15
+        2 => 9
+        3 => 12
+        4 => 17
+        5 => 34
+        6 => p.half
+        7 => 11
+        8 => 11
+        _ => 29
+    }
+}
+
+/// Fills a road or a river with what moves there.
+priv fn fill(mut r: Row, p: Plan, thing: i32, way: i32, mut h: kit.Head) {
+    r.thing = thing
+    r.half = half_of(thing, p)
+    let is_road: bool = r.kind == ROAD
+    let free: i32 = if is_road { p.space + h.between(0, 24) } else { p.sea + h.between(-3, 5) }
+    // Small things come closer together.
+    if thing == CRATE || thing == CARTON { free = free * 3 / 4 }
+    if thing == BOAT { free += 12 }
+    if thing == BUS { free += 30 }
+    r.gap = r.half * 2 + free
+    // Whatever goes around must be out of the picture when it changes sides.
+    r.many = (192 + r.half * 2 + 20) / r.gap + 1
+    let fast: i32 = if is_road { p.speed } else { p.drift }
+    fast = match thing {
+        1 => fast * 60 / 100
+        2 => fast * 124 / 100
+        5 => fast * 86 / 100
+        9 => fast * 70 / 100
+        _ => fast
+    }
+    r.v = way * (fast * h.between(84, 116) / 100)
+    r.off = h.below(r.many * r.gap) * ONE
+}
+
+priv fn vehicle(p: Plan, stage: i32, mut h: kit.Head) -> i32 {
+    if h.chance(p.buses, 100) { return BUS }
+    let n: i32 = h.below(100)
+    if stage == 1 { return if n < 50 { CART } else { TAXI } }
+    if n < 24 { CART } else { if n < 46 { SCOOTER } else { if n < 68 { VAN } else { TAXI } } }
+}
+
+priv fn floating(p: Plan, stage: i32, mut h: kit.Head) -> i32 {
+    if h.chance(p.boats, 100) { return BOAT }
+    if h.chance(p.soft, 100) { return CARTON }
+    if stage > 1 && h.chance(35, 100) { CRATE } else { PLANK }
+}
+
+/// Makes the next row and puts it into its place.
+pub fn Maker.make(mut m: Maker, mut rows: [Row], mut h: kit.Head) {
+    let p: Plan = plan(m.stage)
+    let r: Row = Row.default()
+    r.stage = m.stage
+    r.seed = h.below(30000)
+    let is_last: bool = part_of(m.stage) == SION
+    if m.end > 0 {
+        // The court is done; now come the house and the rooms, or the steps of the post office.
+        let long: i32 = if is_last { 7 } else { 4 }
+        r.kind = if is_last { if m.end < 4 { STEPS } else { if m.end == 4 { WALL } else { INSIDE } } } else { if m.end == 1 { HOUSE } else { INSIDE } }
+        if r.kind == HOUSE { r.taken = 4095 & ~((1i32 << 1) | (1i32 << 6) | (1i32 << 10)) }
+        m.end += 1
+        if m.end == long {
+            m.end = 0
+            m.stage += 1
+            m.left = plan(m.stage).rows
+            m.band = 0
+            m.before = INSIDE
+        }
+    } else {
+        if m.left <= 0 {
+            r.kind = GROUND
+            m.end = 1
+            // Two lamps stand in the corners.
+            r.taken = 1 | 1i32 << 11
+        } else {
+            if m.stage == 1 && m.next < FIRST.len().to_i32() {
+                r.kind = match FIRST.byte(m.next.to_u64()) {
+                    'r' => ROAD
+                    's' => STONES
+                    'f' => RIVER
+                    _ => GROUND
+                }
+                if r.kind == GROUND { m.band = 0 } else { m.band += 1 }
+            } else {
+                choose(mut m, mut r, p, mut h)
+            }
+            furnish(mut m, mut r, p, mut h)
+        }
+        m.left -= 1
+        m.before = r.kind
+    }
+    if r.kind == GROUND && m.blocked != 0 { r.taken = 4095 & ~reachable(4095 & ~r.taken, m.blocked) }
+    if r.who > 0 && !r.is_blocked(r.who - 1) { r.who = 0 }
+    m.blocked = if r.kind == GROUND || r.kind == STONES { r.taken } else { 0 }
+    m.no_roof = if r.roofs != 0 { 0 } else { m.no_roof + 1 }
+    rows[(m.next % KEPT).to_u64()] = r
+    m.next += 1
+}
+
+/// Whether a band goes on, and with what.
+priv fn choose(mut m: Maker, mut r: Row, p: Plan, mut h: kit.Head) {
+    if m.before == INSIDE || m.left == 1 {
+        // One stands on dry ground behind a house, and there is a pavement before the next one.
+        r.kind = GROUND
+        m.band = 0
+        return
+    }
+    if m.band > 0 {
+        m.band -= 1
+        if m.band == 0 {
+            r.kind = GROUND
+            return
+        }
+    } else {
+        if m.before == GROUND && h.chance(18, 100) && m.left > 4 {
+            r.kind = GROUND
+            return
+        }
+        m.band = h.between(1, p.band) + 1
+        m.band = kit.min(m.band, m.left)
+        if m.band < 2 {
+            m.band = 0
+            r.kind = GROUND
+            return
+        }
+        m.kind = h.below(10)
+    }
+    // 0 to 3 is a street, 4 to 7 a river, 8 and 9 have both.
+    let is_road: bool = m.kind < 4 || (m.kind > 7 && h.chance(1, 2))
+    if h.chance(p.rails, 100) && m.before != RAILS {
+        r.kind = RAILS
+        return
+    }
+    r.kind = if is_road { ROAD } else { if h.chance(18, 100) { STONES } else { RIVER } }
+    if part_of(m.stage) == SION && !is_road {
+        r.kind = RIVER
+        r.roofs = BRIDGE
+    }
+}
+
+/// What is in a row: traffic, floating things, roofs, people, stamps.
+priv fn furnish(mut m: Maker, mut r: Row, p: Plan, mut h: kit.Head) {
+    m.no_stamp += 1
+    m.no_wish += 1
+    m.no_bag += 1
+    m.way = if m.way == 0 { if h.chance(1, 2) { 1 } else { -1 } } else { if h.chance(3, 4) { -m.way } else { m.way } }
+    match r.kind {
+        0 => {
+            if m.next < 5 { return }
+            if h.chance(1, 3) || m.no_roof > 6 {
+                let long: i32 = h.between(3, 4)
+                r.roofs = ((1i32 << long) - 1) << h.between(1, 11 - long)
+            }
+            // A few things stand in the way, never two next to each other.
+            for _ in 0..h.between(1, 3) {
+                // Beside the edges of the picture nobody may get caught, and on two pavements in a row only the ends are taken.
+                let c: i32 = if m.before == GROUND || m.before == INSIDE { h.below(2) * 11 } else { h.below(COLUMNS) }
+                if c == 1 || c == 10 { continue }
+                let around_it: i32 = (if c > 0 { 7i32 << (c - 1) } else { 3 }) & 4095
+                if (r.taken | r.roofs) & around_it == 0 { r.taken = r.taken | (1i32 << c) }
+            }
+            let c: i32 = h.between(2, 9)
+            if m.no_wish > (if m.stage == 1 { 6 } else { 3 }) && r.taken & ((7i32 << (c - 1)) & 4095) == 0 && r.roofs & (1i32 << c) == 0 && m.before != INSIDE && m.before != GROUND {
+                r.taken = r.taken | (1i32 << c)
+                r.who = c + 1
+                r.asks = h.between(1, 3)
+                m.no_wish = 0
+            }
+        }
+        1 => {
+            let first: bool = m.stage == 1 && m.next < 8
+            let thing: i32 = vehicle(p, m.stage, mut h)
+            fill(mut r, p, if first { if m.next < 6 { CART } else { TAXI } } else { thing }, m.way, mut h)
+            if h.chance(p.holes, 100) {
+                // One or two manholes without a lid.
+                r.taken = 1i32 << h.between(0, 11)
+                if h.chance(1, 2) { r.taken = r.taken | (1i32 << h.between(0, 11)) }
+            }
+        }
+        2 => {
+            fill(mut r, p, floating(p, m.stage, mut h), m.way, mut h)
+            if !r.is_tunnel() { r.wind = p.wind * m.way }
+        }
+        3 => {
+            // The dry way goes on from the last row of stones, one or two squares to the side.
+            if m.before != STONES { m.path = h.between(2, 9) }
+            let to: i32 = kit.clamp(m.path + h.between(-2, 2), 1, 10)
+            let dry: i32 = 0
+            for c in kit.min(to, m.path)..kit.max(to, m.path) + 1 { dry = dry | (1i32 << c) }
+            for c in 0..COLUMNS { if h.chance(if m.stage < 4 { 38 } else { 24 }, 100) { dry = dry | (1i32 << c) } }
+            m.path = to
+            r.taken = 4095 & ~reachable(dry, m.blocked)
+        }
+        4 => {
+            r.gap = h.between(500, 640) - kit.min(m.stage, 40) * 3
+            r.off = h.below(r.gap)
+            r.v = m.way
+        }
+        _ => {}
+    }
+    if m.next < 6 || r.kind == RAILS { return }
+    if m.no_stamp > 1 && h.chance(1, 2) {
+        r.item = STAMP
+        r.item_at = place_for(r, mut h)
+        m.no_stamp = 0
+        // Now and then it is a bag that keeps a letter dry.
+        if m.no_bag > 34 && h.chance(1, 3) {
+            r.item = BAG
+            m.no_bag = 0
+        }
+        if r.item_at < 0 { r.item = 0 }
+    }
+}
+
+/// The places `dry`, and more of them where it is necessary: from each piece of the row before, between two places that are
+/// `blocked`, one can go on.
+priv fn reachable(dry: i32, blocked: i32) -> i32 {
+    let all: i32 = dry
+    let from: i32 = 0
+    for c in 0i32..COLUMNS + 1 {
+        if c == COLUMNS || blocked & (1i32 << c) != 0 {
+            let piece: i32 = (1i32 << c) - (1i32 << from)
+            if c > from && all & piece == 0 { all = all | (1i32 << ((from + c) / 2)) }
+            from = c + 1
+        }
+    }
+    all
+}
+
+/// A column that one can stand in, or one of the floating things.
+priv fn place_for(r: Row, mut h: kit.Head) -> i32 {
+    if r.kind == RIVER { return h.below(r.many) }
+    for _ in 0..12 {
+        let c: i32 = h.between(1, 10)
+        if r.taken & (1i32 << c) == 0 { return c }
+    }
+    -1
+}

@@ -1,0 +1,199 @@
+// The hour of the day. Everything is painted in the light of noon first, and then the whole picture goes over into the light
+// of the hour. Lamps, windows and signs shine by themselves and are painted after that.
+
+namespace post
+
+/// The light over each part of a day: from the morning rain to the night, and at the post office it gets light again.
+const HOURS: [i32; 7] = [RAINY, 0, BLUE_HOUR, RAINY, 0, 3, 3]
+/// Lights of this game, besides those of the kit.
+const RAINY: i32 = 20
+const BLUE_HOUR: i32 = 22
+const PAST: i32 = 23
+const DAWN: i32 = 24
+
+fn hour_of(stage: i32) -> i32 { HOURS[part_of(stage).to_u64()] }
+
+/// How early each dot of a square of 4 by 4 goes over into the next light.
+const SOONER: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+fn colours_at(air: i32) -> [u8; 256] {
+    let all: [u8; 256] = [0; 256]
+    for i in 0..256 { all[i] = if air < RAINY { kit.in_air(i.to_u8(), air) } else { own_light(i.to_u8(), air) } }
+    all
+}
+
+/// What becomes of a colour in one of the lights of this game.
+@overflow(wrap)
+priv fn own_light(c: u8, air: i32) -> u8 {
+    let hue: i32 = kit.hue_of(c)
+    let s: i32 = c.to_i32() & 7
+    if air == PAST {
+        // Dry and golden, as one remembers it.
+        if hue < 0 { return c }
+        if hue == kit.SEA || hue == kit.NIGHT || hue == kit.BLUE { return tone(kit.SAND, s / 2 + 2) }
+        if hue == kit.STONE { return tone(kit.SAND, s * 3 / 4 + 1) }
+        return tone(if hue == kit.SKIN || hue == kit.SAND { hue } else { kit.GOLD }, s * 3 / 4 + 1)
+    }
+    if hue < 0 { return c }
+    if air == RAINY {
+        // Grey blue rain light: what was brown turns to slate, and only the warm things stay warm.
+        if hue == kit.SAND && s < 3 { return tone(kit.STONE, s) }
+        if hue == kit.WOOD && s < 5 { return tone(if s < 3 { kit.NIGHT } else { kit.STONE }, s) }
+        if hue == kit.GOLD && s < 3 { return tone(kit.STONE, s) }
+        if hue == kit.PINK && s < 6 { return tone(kit.VIOLET, s) }
+        return c
+    }
+    if air == BLUE_HOUR {
+        if hue == kit.STONE { return tone(kit.VIOLET, s) }
+        if hue == kit.SAND { return if s > 4 { tone(kit.PINK, s) } else { tone(kit.VIOLET, s) } }
+        if hue == kit.SEA { return tone(kit.BLUE, s) }
+        if hue == kit.WOOD && s < 4 { return tone(kit.VIOLET, s) }
+        if hue == kit.NIGHT { return tone(kit.BLUE, s) }
+        return c
+    }
+    // Dawn: rose and gold on everything that was grey.
+    if hue == kit.STONE { return tone(kit.SAND, s) }
+    if hue == kit.NIGHT { return tone(if s > 4 { kit.PINK } else { kit.VIOLET }, s) }
+    if hue == kit.SEA { return tone(kit.SEA, s + 1) }
+    if hue == kit.SAND { return tone(if s > 5 { kit.SAND } else { kit.SKIN }, s + 1) }
+    c
+}
+
+/// Puts the picture into the light `now`, or on its way from there into the light `next`: `part` goes from 0 to 16. In a
+/// circle around (`x`, `y`) lies the light of long ago; `r` is 0 when there is none.
+@overflow(wrap)
+fn light(mut pic: [u8], now: i32, next: i32, part: i32, x: i32, y: i32, r: i32) {
+    if now == 0 && (part <= 0 || next == 0) && r <= 0 { return }
+    let one: [u8; 256] = colours_at(now)
+    let two: [u8; 256] = if part > 0 { colours_at(next) } else { one }
+    let old: [u8; 256] = colours_at(PAST)
+    for line in 0i32..kit.DOTS_HIGH {
+        let row: u64 = line.to_u64()
+        let from: u64 = row * 384
+        let away: i32 = kit.abs(line - y)
+        let half: i32 = if away < r { kit.root(r * r - away * away) } else { 0 }
+        let left: u64 = kit.clamp(x - half, 0, 384).to_u64()
+        let right: u64 = kit.clamp(x + half, 0, 384).to_u64()
+        if part <= 0 {
+            turn_row(mut pic[from..from + left], one)
+            turn_row(mut pic[from + right..from + 384], one)
+        } else {
+            for i in 0u64..4 {
+                let is_next: bool = SOONER[(row & 3) * 4 + i].to_i32() < part
+                every_fourth(mut pic[from..from + left], i, if is_next { two } else { one })
+                every_fourth(mut pic[from + right..from + 384], (i + 4 - right % 4) % 4, if is_next { two } else { one })
+            }
+        }
+        if right > left {
+            // The edge of the circle is soft: there every second dot stays in the present.
+            let soft: u64 = kit.min(7, half).to_u64()
+            for at in left..right {
+                let is_edge: bool = at < left + soft || at + soft > right
+                let c: u8 = pic[from + at]
+                pic[from + at] = if is_edge && (at + row) & 1 == 0 { one[c.to_u64()] } else { old[c.to_u64()] }
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn turn_row(mut row: [u8], to: [u8; 256]) { for p in mut row { p = to[p.to_u64()] } }
+
+@overflow(wrap)
+priv fn every_fourth(mut row: [u8], first: u64, to: [u8; 256]) {
+    let at: u64 = first
+    while at < row.len() {
+        row[at] = to[row[at].to_u64()]
+        at += 4
+    }
+}
+
+/// Whether a lamp burns. On the nights of the rain the current goes and comes back.
+@overflow(wrap)
+fn is_burning(n: i32, c: i32, now: i32) -> bool {
+    let t: i32 = (now + some(n * 5 + c, 400)) % 560
+    if t < 380 { return true }
+    if t < 420 { return (t / 5) & 1 == 0 }
+    t > 540 && (t / 4) & 1 == 0
+}
+
+/// The light of the hour, the lamps in it, and the rain in front of everything.
+@overflow(wrap)
+fn evening(mut pic: [u8], g: Game, first: i32, last: i32, now: i32) {
+    let stage: i32 = g.head.level.to_i32()
+    let air: i32 = hour_of(stage)
+    // While he goes through a house it gets later. The last night of the days ends on the steps of the post office.
+    let before: i32 = if stage < 2 { air } else { if part_of(stage) == HINDMATA { DAWN } else { hour_of(stage - 1) } }
+    let r: i32 = if g.boy.mode != AWAY { kit.min((g.now() - g.boy.age) * 2, 40) } else { g.boy.fades }
+    let px: i32 = g.boy.x(g.rows, now) / 128
+    let py: i32 = y_of(g, g.boy.deep()) - 26
+    if g.mode == FOUND { light(mut pic, air, DAWN, kit.min(g.t / 6, 16), 0, 0, 0) } else {
+        if g.mode == PASSING && g.long == 4 && g.place_t == 0 { light(mut pic, DAWN, DAWN, 0, 0, 0, 0) } else {
+            if g.place_t > 0 && g.place_t / 7 < 16 { light(mut pic, before, air, g.place_t / 7, px, py, r) } else { light(mut pic, air, air, 0, px, py, r) }
+        }
+    }
+    let is_dark: bool = (kit.is_dark(air) || air == BLUE_HOUR || air == RAINY) && g.mode != FOUND
+    if is_dark {
+        for n in first..last + 1 {
+            let r: Row = g.row(n)
+            let y: i32 = y_of(g, n * 256)
+            if r.kind == GROUND {
+                for c in 0i32..COLUMNS {
+                    if r.is_blocked(c) && r.who != c + 1 && some(r.seed + c, 7) == 5 {
+                        let is_on: bool = g.head.calm == 1 || air == RAINY || is_burning(n, c, now)
+                        if is_on {
+                            kit.lamplight(mut pic, c * 32 + 16, y - 6, 74, 50)
+                            kit.lamplight(mut pic, c * 32 + 16, y - 78, 26, 100)
+                        } else { box(mut pic, c * 32 + 12, y - 84, 9, 8, tone(kit.NIGHT, 2)) }
+                    }
+                    if r.has(r.roofs, c) && !r.has(r.roofs, c - 1) {
+                        // A bulb hangs under every roof.
+                        let bx: i32 = c * 32 + length_of(r, c) * 16
+                        kit.lamplight(mut pic, bx, y - 20, length_of(r, c) * 17, 60)
+                        spot(mut pic, bx, y - 44, 2, 'z')
+                    }
+                }
+            }
+            if r.kind == ROAD {
+                for i in 0..r.many {
+                    let way: i32 = kit.sign(r.v)
+                    let x: i32 = r.place(i, now) / 128 + way * (r.half * 2 + 20)
+                    if r.thing != CART && x > -40 && x < 424 { kit.lamplight(mut pic, x, y - 12, 34, 34) }
+                }
+            }
+            if r.kind == HOUSE { for d in 0i32..3 { kit.lamplight(mut pic, DOOR_COLUMNS[d.to_u64()] * 32 + 16, y - 6, 44, 60) } }
+        }
+        // He has a small torch.
+        kit.lamplight(mut pic, g.x() / 128, y_of(g, g.deep()) - 30, 40, 100)
+    }
+    let gust: i32 = now % GUST_EVERY - (GUST_EVERY - GUST_LONG - 40)
+    let blows: bool = g.row(g.feet.n).wind != 0 || g.row(g.feet.n + 1).wind != 0
+    let slant: i32 = if blows && gust > 0 { 8 } else { 2 }
+    let own: Row = g.row(g.feet.n)
+    let strong: i32 = if g.mode == FOUND { 0 } else if own.kind == STEPS { 1 } else { [5i32, 1, 2, 4, 1, 3, 2][part_of(stage).to_u64()] + (if blows && gust > 0 { 2 } else { 0 }) }
+    if air == 0 && g.mode != FOUND {
+        // A break in the clouds: two slanting shafts of sun.
+        for row in 0i32..kit.DOTS_HIGH {
+            let x: i32 = 40 + row / 2 + (row & 1)
+            for i in 0i32..22 { sunned(mut pic, x + i * 2, row) }
+            for i in 0i32..10 { sunned(mut pic, x + 150 + i * 2, row) }
+        }
+    }
+    kit.rain(mut pic, slant, strong, now)
+    if blows && gust > 0 {
+        // Leaves and paper fly by.
+        for i in 0i32..9 {
+            let px: i32 = kit.around(some(i * 3, 420) + gust * (7 + i % 4), 420) - 18
+            let py: i32 = some(i * 7 + 2, 250) + kit.sin(gust * 6 + i * 40) / 16
+            if i % 3 == 0 { slab(mut pic, px, 8, py, px + 3, 8, py + 5, 'l') } else { box(mut pic, px, py, 4, 2, 'h') }
+            box(mut pic, px - 26, py + 1, 18, 1, 'c')
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn sunned(mut pic: [u8], x: i32, y: i32) {
+    if x < 0 || x >= kit.DOTS_WIDE { return }
+    let at: u64 = (y * kit.DOTS_WIDE + x).to_u64()
+    pic[at] = kit.lighter(pic[at])
+}
