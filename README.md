@@ -112,6 +112,12 @@ node tools/play.mjs NAME
 
 The first line checks, tests and builds all games. The second one plays a finished file: the robot plays, nobody plays, somebody presses everything at once, and a finger goes around the picture. The robot also has to win every one of the hundred levels, and the music is checked for wrong notes. It stops at a fault, such as a game that goes on after its end, and it leaves a sheet of pictures in `out`.
 
+```
+node tools/crowd.mjs NAME
+```
+
+This one says whether a game is fair. A crowd of 300 simulated players from 18 to 65 years plays it: beginners, average and good ones, who see things with the delay of real people, press too early or too late, take a wrong button, and get better with practice. Then it compares how many win each level, or how long a run takes, with the goal for this type of game, and says in plain words what to change. `--quick` takes 60 players, `--trace 40` tells how some of them lost level 40, and `--all` prints one line for each game. Who the players are, and which studies their numbers come from, is in `tools/people.mjs`, and what counts as fair in `tools/fair.mjs`. The players know what to do, as the robot does, so for real people a game is a little harder than for them. `node --test tools/crowd.test.mjs` tests the check itself.
+
 ## Put it online
 
 There is nothing to build for the page. Any host for plain files can serve this folder as it is, and then everything works except for the high scores.
