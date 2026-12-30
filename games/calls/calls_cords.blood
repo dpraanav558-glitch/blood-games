@@ -1,0 +1,617 @@
+// The cords: what is plugged in where, who talks to whom, and how a cord hangs.
+
+namespace calls
+
+// What a cord does.
+const REST: i32 = 0
+/// One end is in the caller's jack, and Kamala holds the other one.
+const HAND: i32 = 1
+/// One end is in the caller's jack, and the other one hangs on a hook: somebody waits.
+const HOOK: i32 = 2
+/// It rings at the other end.
+const RINGS: i32 = 3
+const TALK: i32 = 4
+/// Both have hung up, and the cord is of no use any more.
+const DONE: i32 = 5
+/// The plug has dropped out.
+const FELL: i32 = 6
+const MIXED: i32 = 7
+/// It rings, and nobody is in.
+const NOBODY: i32 = 8
+/// The first cord to another city waits for the second one.
+const WAITS: i32 = 9
+/// On its way back to the desk.
+const BACK: i32 = 10
+
+// How the one at the other end answers.
+const HOW_HELLO: i32 = 0
+const HOW_WRONG: i32 = 1
+const HOW_NOBODY: i32 = 2
+const HOW_RINGS: i32 = 3
+
+const RING_LONG: i32 = 46
+const NOBODY_LONG: i32 = 190
+const BACK_LONG: i32 = 18
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Cord {
+    state: i32
+    /// The jacks of its two ends. The second one is -1 while the end is loose.
+    a: i32
+    b: i32
+    /// Who called, and whom that one wants.
+    from: i32
+    to: i32
+    kind: i32
+    /// Steps until the caller gives up, or until it stops ringing, and how many there were at first.
+    left: i32
+    full: i32
+    /// Steps that the two still have to say, and at which of them the plug drops out.
+    talk: i32
+    drop: i32
+    more: i32
+    veil: i32
+    /// The other cord of a call to another city, or of two talks that are mixed up. -1 when there is none.
+    link: i32
+    /// Steps in this state.
+    age: i32
+}
+
+fn no_cord() -> Cord { Cord.default() }
+
+fn set(mut g: Game, c: i32, state: i32, left: i32) {
+    g.cords[c.to_u64()].state = state
+    g.cords[c.to_u64()].age = 0
+    if left > 0 { g.cords[c.to_u64()].left = left }
+}
+
+/// The main button at a jack.
+fn act(mut g: Game, cell: i32) {
+    if cell < 0 || cell >= g.plan.cells() { return }
+    g.since = 0
+    g.push = 9
+    if g.hand >= 0 { plug(mut g, cell) } else { touch_jack(mut g, cell) }
+}
+
+/// With an empty hand: answers, pulls a cord out, or takes up a loose end.
+fn touch_jack(mut g: Game, cell: i32) {
+    let l: Line = g.lines[cell.to_u64()]
+    if l.state == CALLS {
+        answer(mut g, cell)
+        return
+    }
+    if l.state != PLUGGED || l.cord < 0 {
+        g.head.say(kit.KNOCK, 50)
+        return
+    }
+    let c: Cord = g.cords[l.cord.to_u64()]
+    match c.state {
+        5 => {
+            if c.age < 150 && g.dying == 0 {
+                win(mut g, cell, 10)
+                g.head.say(kit.PICK, 60)
+            } else {
+                g.head.say(kit.KNOCK, 55)
+            }
+            send_home(mut g, l.cord)
+        }
+        2 => {
+            g.hand = l.cord
+            set(mut g, l.cord, HAND, 0)
+            g.head.say(kit.TICK, 72)
+        }
+        6 => {
+            set(mut g, l.cord, TALK, 0)
+            g.head.say(kit.GOOD, 60)
+            win(mut g, cell, 30)
+        }
+        7 => {
+            if c.link >= 0 { set(mut g, c.link, TALK, 0) }
+            set(mut g, l.cord, TALK, 0)
+            g.head.say(kit.GOOD, 62)
+            win(mut g, cell, 40)
+        }
+        _ => {
+            g.head.say(kit.KNOCK, 44)
+            tell(mut g, cell, SAY_TALKING, 60)
+        }
+    }
+}
+
+fn answer(mut g: Game, cell: i32) {
+    let free: i32 = -1
+    for i in 0i32..g.plan.cords { if free < 0 && g.cords[i.to_u64()].state == REST { free = i } }
+    if free < 0 {
+        g.head.say(kit.THUD, 50)
+        tell(mut g, cell, SAY_NO_CORD, 90)
+        return
+    }
+    let l: Line = g.lines[cell.to_u64()]
+    let c: Cord = Cord.default()
+    c.state = HAND
+    c.a = cell
+    c.b = -1
+    c.from = l.asks
+    c.to = l.wish
+    c.kind = l.kind
+    // Somebody answers at last, and that calms everybody.
+    c.full = l.full
+    c.left = kit.max(l.left, if l.known == 1 { l.left } else { l.full * 6 / 10 })
+    c.talk = g.plan.talk * g.head.between(70, 130) / 100
+    c.more = l.more
+    c.veil = l.veil
+    c.link = -1
+    if l.kind == WIRE { c.talk /= 2 }
+    if g.plan.has(WORN) && g.head.chance(40, 100) { c.drop = c.talk * g.head.between(35, 70) / 100 }
+    if (l.kind == BAKER || l.kind == WOMAN) && !g.is_storm() { c.left = kit.max(g.plan.long * 5 / 40, 200) }
+    if l.kind == FAR_END {
+        for i in 0i32..CORDS { if g.cords[i.to_u64()].kind == FAR && g.cords[i.to_u64()].state == WAITS { c.link = i } }
+    }
+    g.cords[free.to_u64()] = c
+    g.lines[cell.to_u64()].state = PLUGGED
+    g.lines[cell.to_u64()].cord = free
+    g.lines[cell.to_u64()].known = 1
+    g.hand = free
+    lay(mut g, free, cell)
+    g.caller = l.asks
+    g.caller_left = 60
+    g.other_left = 0
+    g.head.say(kit.BOUNCE, 64)
+    let at: Spot = g.plan.jack(cell)
+    g.sparks.burst(mut g.head, at.x / 2, at.y / 2, 4, 160, 'y')
+}
+
+/// The loose end in the hand goes into a jack.
+fn plug(mut g: Game, cell: i32) {
+    let c: Cord = g.cords[g.hand.to_u64()]
+    let l: Line = g.lines[cell.to_u64()]
+    let is_right: bool = c.to >= 0 && (l.who == c.to || l.two == c.to)
+    if cell == c.a {
+        hang_back(mut g)
+        return
+    }
+    if l.state == DEAD {
+        g.head.say(kit.KNOCK, 40)
+        return
+    }
+    let is_free: bool = l.state == QUIET || l.state == GONE
+    if is_right && is_free {
+        connect(mut g, cell, false)
+        return
+    }
+    // Both ring each other: one cord is enough. The other one may even be on a hook already.
+    if is_right && l.state == CALLS && l.wish >= 0 && l.wish == c.from {
+        connect(mut g, cell, true)
+        return
+    }
+    if is_right && l.state == PLUGGED && l.cord >= 0 {
+        let o: Cord = g.cords[l.cord.to_u64()]
+        if o.state == HOOK && o.a == cell && o.to == c.from {
+            send_home(mut g, l.cord)
+            connect(mut g, cell, true)
+            return
+        }
+    }
+    if !is_free {
+        g.head.say(kit.NOTE, 57)
+        tell(mut g, cell, SAY_ENGAGED, 80)
+        g.other = l.who
+        g.other_left = 0
+        return
+    }
+    // Somebody picks up who has nothing to do with it.
+    g.head.say(kit.BAD, 62)
+    g.cords[g.hand.to_u64()].left = kit.max(c.left - c.full / 4, 30)
+    g.streak = 0
+    g.other = l.who
+    g.other_how = HOW_WRONG
+    g.other_left = 100
+    feel(mut g, kit.AMAZED, 70)
+    tell(mut g, cell, SAY_WRONG, 90)
+}
+
+fn connect(mut g: Game, cell: i32, is_both: bool) {
+    let i: u64 = g.hand.to_u64()
+    let c: Cord = g.cords[i]
+    let was: i32 = g.lines[cell.to_u64()].kind
+    g.lines[cell.to_u64()].state = PLUGGED
+    g.lines[cell.to_u64()].cord = g.hand
+    g.cords[i].b = cell
+    g.caller = c.from
+    g.caller_left = 110
+    g.other = c.to
+    g.other_how = HOW_RINGS
+    g.other_left = 110
+    let at: Spot = g.plan.jack(cell)
+    let mine: i32 = g.hand
+    g.hand = -1
+    if g.is_storm() && is_both && (c.kind == BAKER || c.kind == WOMAN) {
+        set(mut g, mine, TALK, 0)
+        g.cords[i].talk = 9000
+        g.hello = 1
+        g.head.mark += 1
+        g.head.score += 1000
+        g.head.say(kit.BOUNCE, 67)
+        feel(mut g, kit.AMAZED, 90)
+        return
+    }
+    if (c.kind == BAKER || c.kind == WOMAN) && !is_both {
+        // She does what she is told, and there it rings and rings.
+        set(mut g, mine, NOBODY, NOBODY_LONG)
+        win(mut g, cell, 10)
+        g.other_how = HOW_NOBODY
+        g.other_left = NOBODY_LONG
+        g.caller_left = NOBODY_LONG
+        g.head.say(kit.BOUNCE, 62)
+        return
+    }
+    set(mut g, mine, RINGS, RING_LONG)
+    if is_both { g.other_how = HOW_HELLO }
+    g.streak += 1
+    g.head.mark += 1
+    let points: i32 = 20 + 40 * c.left / kit.max(c.full, 1) + kit.min(g.streak, 10) * 4
+    if c.kind == URGENT || c.kind == FAR_END { points *= 2 }
+    if is_both || was == URGENT { points *= 2 }
+    win(mut g, cell, points / 5 * 5)
+    g.head.say(kit.PICK, 64 + kit.min(g.streak, 12))
+    g.sparks.burst(mut g.head, at.x / 2, at.y / 2, if is_both { 16 } else { 8 }, 260, if is_both { 'M' } else { 'z' })
+    feel(mut g, kit.HAPPY, 60)
+    if is_both { tell(mut g, cell, SAY_BOTH, 110) }
+}
+
+/// The caller goes back to a lamp of their own, and the cord to the desk.
+fn hang_back(mut g: Game) {
+    let mine: i32 = g.hand
+    let c: Cord = g.cords[mine.to_u64()]
+    let at: u64 = c.a.to_u64()
+    send_home(mut g, mine)
+    g.lines[at].state = CALLS
+    g.lines[at].asks = c.from
+    g.lines[at].wish = c.to
+    g.lines[at].kind = c.kind
+    g.lines[at].left = c.left
+    g.lines[at].full = c.full
+    g.lines[at].known = 1
+    g.lines[at].veil = c.veil
+    g.lines[at].more = c.more
+    g.head.say(kit.TICK, 60)
+}
+
+/// The other button: onto a hook, once there are hooks.
+fn put_down(mut g: Game) {
+    if g.hand < 0 { return }
+    g.since = 0
+    if g.level() < HOOKS {
+        hang_back(mut g)
+        return
+    }
+    set(mut g, g.hand, HOOK, 0)
+    if g.cords[g.hand.to_u64()].kind == BAKER && !g.is_storm() {
+        g.boss_to = g.plan.jack(g.cords[g.hand.to_u64()].a).x + 14
+        g.boss_looks = 240
+    }
+    g.hand = -1
+    g.head.say(kit.KNOCK, 60)
+}
+
+/// Frees the jacks of a cord.
+fn let_go(mut g: Game, i: i32) {
+    let c: Cord = g.cords[i.to_u64()]
+    for cell in [c.a, c.b] {
+        if cell >= 0 && g.lines[cell.to_u64()].cord == i {
+            g.lines[cell.to_u64()].state = QUIET
+            g.lines[cell.to_u64()].cord = -1
+            g.lines[cell.to_u64()].wish = -1
+            g.lines[cell.to_u64()].rest = 260
+        }
+    }
+}
+
+fn send_home(mut g: Game, i: i32) {
+    let_go(mut g, i)
+    if g.hand == i { g.hand = -1 }
+    set(mut g, i, BACK, 0)
+}
+
+/// Both have put the receiver down.
+fn hang_up(mut g: Game, i: i32) {
+    if g.hand == i { g.hand = -1 }
+    set(mut g, i, DONE, 0)
+    g.head.say(kit.KNOCK, 58)
+}
+
+/// The caller on a cord has waited too long.
+fn give_up(mut g: Game, i: i32) {
+    let c: Cord = g.cords[i.to_u64()]
+    if c.kind == BAKER || c.kind == WOMAN {
+        // The supervisor does not like cords that only wait.
+        if c.state == HOOK {
+            tell(mut g, c.a, SAY_IDLE, 130)
+            g.head.say(kit.TICK, 52)
+            feel(mut g, kit.SAD, 120)
+            g.boss_looks = 120
+            send_home(mut g, i)
+        } else {
+            hang_up(mut g, i)
+        }
+        return
+    }
+    g.caller = c.from
+    g.caller_left = 80
+    tell(mut g, c.a, if c.state == FELL { SAY_FELL } else { if c.state == MIXED { SAY_CROSSED } else { SAY_GAVE_UP } }, 110)
+    complain(mut g, c.a)
+    if c.link >= 0 {
+        let other: i32 = c.link
+        g.cords[i.to_u64()].link = -1
+        g.cords[other.to_u64()].link = -1
+        hang_up(mut g, other)
+    }
+    hang_up(mut g, i)
+}
+
+fn cords_step(mut g: Game) {
+    if g.plan.has(CROSSED) { cross_step(mut g) }
+    if g.plan.has(INSPECTOR) { beam_step(mut g) }
+    for i in 0i32..CORDS {
+        let at: u64 = i.to_u64()
+        g.cords[at].age += 1
+        let c: Cord = g.cords[at]
+        match c.state {
+            1 | 2 | 6 | 7 => {
+                let is_patient: bool = (g.is_storm() && (c.kind == BAKER || c.kind == WOMAN))
+                    || (c.state == HOOK && c.kind != WIRE && c.age & 1 == 0)
+                if !is_patient { g.cords[at].left -= 1 }
+                if g.cords[at].left <= 0 { give_up(mut g, i) }
+            }
+            3 => {
+                g.cords[at].left -= 1
+                if c.left == 24 { g.head.say(kit.BOUNCE, 76) }
+                if g.cords[at].left <= 0 { begin_talk(mut g, i) }
+            }
+            8 => {
+                g.cords[at].left -= 1
+                if c.left % 60 == 40 { g.head.say(kit.BOUNCE, 57) }
+                if c.left == 60 { tell(mut g, c.b, SAY_NOBODY, 110) }
+                if g.cords[at].left <= 0 { hang_up(mut g, i) }
+            }
+            4 => {
+                g.cords[at].talk -= 1
+                if c.drop > 0 && c.talk == c.drop {
+                    g.cords[at].drop = 0
+                    set(mut g, i, FELL, kit.max(g.plan.patience * 3 / 4, 500))
+                    g.cords[at].full = g.cords[at].left
+                    g.head.say(kit.THUD, 62)
+                    tell(mut g, c.b, SAY_FELL, 80)
+                } else {
+                    if g.cords[at].talk <= 0 { end_talk(mut g, i) }
+                }
+            }
+            10 => { if c.age >= BACK_LONG { set(mut g, i, REST, 0) } }
+            _ => {}
+        }
+    }
+}
+
+fn begin_talk(mut g: Game, i: i32) {
+    let at: u64 = i.to_u64()
+    let c: Cord = g.cords[at]
+    if c.kind == FAR {
+        // The trunk line is there, and wants a second cord.
+        set(mut g, i, WAITS, 0)
+        let out: i32 = g.cell_of(TRUNK_OUT)
+        if out >= 0 && g.lines[out.to_u64()].state == QUIET {
+            ring(mut g, out, TRUNK_OUT, if g.head.chance(1, 2) { DELHI } else { CALCUTTA }, FAR_END, kit.max(g.plan.patience, 700))
+        } else {
+            hang_up(mut g, i)
+        }
+        return
+    }
+    set(mut g, i, TALK, 0)
+    if g.other_left > 0 && g.other == c.to {
+        g.other_how = HOW_HELLO
+        g.other_left = 80
+        g.caller_left = 80
+    }
+    if c.kind == FAR_END && c.link >= 0 {
+        set(mut g, c.link, TALK, 0)
+        g.cords[c.link.to_u64()].talk = g.cords[at].talk
+        g.cords[c.link.to_u64()].drop = 0
+        g.cords[at].drop = 0
+    }
+}
+
+fn end_talk(mut g: Game, i: i32) {
+    let c: Cord = g.cords[i.to_u64()]
+    if c.kind == WIRE && c.more > 0 {
+        // The same telegram goes to the next home.
+        let next: i32 = some_line(mut g, c.a, false)
+        if next >= 0 {
+            g.lines[c.b.to_u64()].state = QUIET
+            g.lines[c.b.to_u64()].cord = -1
+            g.lines[c.b.to_u64()].rest = 260
+            g.cords[i.to_u64()].b = -1
+            g.cords[i.to_u64()].to = g.lines[next.to_u64()].who
+            g.cords[i.to_u64()].more = c.more - 1
+            g.cords[i.to_u64()].talk = g.plan.talk / 2
+            set(mut g, i, HOOK, c.full)
+            g.head.say(kit.NOTE, 76)
+            return
+        }
+    }
+    hang_up(mut g, i)
+}
+
+/// Now and then two talks get mixed up.
+fn cross_step(mut g: Game) {
+    g.cross_in -= 1
+    if g.cross_in > 0 { return }
+    let first: i32 = -1
+    for i in 0i32..CORDS {
+        let c: Cord = g.cords[i.to_u64()]
+        if c.state == TALK && c.kind == ORDINARY && c.talk > 120 && c.link < 0 {
+            if first < 0 { first = i } else {
+                for k in [first, i] {
+                    set(mut g, k, MIXED, g.plan.patience * 3 / 4)
+                    g.cords[k.to_u64()].full = g.plan.patience * 3 / 4
+                }
+                g.cords[first.to_u64()].link = i
+                g.cords[i.to_u64()].link = first
+                g.cross_in = 900
+                g.head.say(kit.THUD, 66)
+                tell(mut g, g.cords[i.to_u64()].b, SAY_CROSSED, 90)
+                return
+            }
+        }
+    }
+    g.cross_in = 40
+}
+
+/// The inspector goes along the board with a light. Under it no cord may hang whose talk is over.
+fn beam_step(mut g: Game) {
+    if g.beam < 0 {
+        if g.clock % 1300 == 500 {
+            g.beam = 0
+            tell(mut g, 0, SAY_INSPECTOR, 120)
+            g.head.say(kit.KNOCK, 40)
+        }
+        return
+    }
+    if g.clock & 1 == 0 { g.beam += 1 }
+    if g.beam > 470 {
+        g.beam = -1
+        return
+    }
+    for i in 0i32..CORDS {
+        let c: Cord = g.cords[i.to_u64()]
+        if c.state == DONE && c.age > 200 {
+            for cell in [c.a, c.b] {
+                if cell >= 0 && g.cords[i.to_u64()].state == DONE && kit.abs(g.plan.jack(cell).x - g.beam + 40) < 24 {
+                    tell(mut g, cell, SAY_IDLE, 120)
+                    complain(mut g, cell)
+                    send_home(mut g, i)
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------ How a cord hangs
+
+const BEADS: i32 = 10
+
+/// A cord as ten beads on a thread, in 1/64 of a dot: where they are, and where they were a step ago.
+@derive(Copy, Default)
+@repr(C)
+pub struct Rope {
+    x: [i32; 10] = [0; 10]
+    y: [i32; 10] = [0; 10]
+    was_x: [i32; 10] = [0; 10]
+    was_y: [i32; 10] = [0; 10]
+    long: i32
+}
+
+fn no_rope() -> Rope { Rope.default() }
+
+/// Where the plugs of a cord stand on the desk.
+fn Plan.stand(p: Plan, cord: i32) -> Spot { Spot { x: 192 - p.cords * 13 + 13 + cord * 26, y: 219 } }
+
+/// A cord comes up from the desk to a jack.
+fn lay(mut g: Game, i: i32, cell: i32) {
+    let from: Spot = g.plan.jack(cell)
+    let to: Spot = g.plan.stand(i)
+    let r: Rope = Rope.default()
+    for k in 0i32..BEADS {
+        let at: u64 = k.to_u64()
+        r.x[at] = (from.x + (to.x - from.x) * k / 9) * 64
+        r.y[at] = (from.y + (to.y - from.y) * k / 9) * 64
+        r.was_x[at] = r.x[at]
+        r.was_y[at] = r.y[at]
+    }
+    r.long = kit.length(to.x - from.x, to.y - from.y) * 64
+    g.ropes[i.to_u64()] = r
+}
+
+/// Where the loose end of a waiting cord hangs.
+fn Plan.peg(p: Plan, cord: i32) -> Spot { Spot { x: p.stand(cord).x, y: 212 } }
+
+fn ropes_step(mut g: Game) {
+    for i in 0i32..CORDS {
+        let c: Cord = g.cords[i.to_u64()]
+        if c.state != REST { rope_step(mut g, i, c) }
+    }
+}
+
+fn rope_step(mut g: Game, i: i32, c: Cord) {
+    let r: Rope = g.ropes[i.to_u64()]
+    let home: Spot = g.plan.stand(i)
+    // The two ends.
+    let ax: i32 = r.x[0]
+    let ay: i32 = r.y[0]
+    let bx: i32 = r.x[9]
+    let by: i32 = r.y[9]
+    let is_loose: bool = c.state == FELL
+    if c.state == BACK {
+        ax += (home.x * 64 - ax) / 5
+        ay += (home.y * 64 - ay) / 5
+        bx += (home.x * 64 - bx) / 5
+        by += (home.y * 64 - by) / 5
+    } else {
+        let a: Spot = g.plan.jack(c.a)
+        ax = a.x * 64
+        ay = a.y * 64
+        if c.state == HAND {
+            bx = g.hand_x * 4
+            by = g.hand_y * 4 + 640
+        } else {
+            let to: Spot = if c.b >= 0 { g.plan.jack(c.b) } else { g.plan.peg(i) }
+            // A plug goes in fast, and not at once.
+            bx += (to.x * 64 - bx) / 2
+            by += (to.y * 64 - by) / 2
+        }
+        if c.state == DONE && c.age < 24 { ay += kit.sin(c.age * 32) / 4 }
+    }
+    let apart: i32 = kit.length((bx - ax) / 8, (by - ay) / 8) * 8
+    let wanted: i32 = if is_loose { 70 * 64 } else { apart + apart / 12 + 14 * 64 }
+    r.long = kit.toward(r.long, wanted, 420)
+    for k in 0..10 {
+        let vx: i32 = (r.x[k] - r.was_x[k]) * 246 / 256
+        let vy: i32 = (r.y[k] - r.was_y[k]) * 246 / 256
+        r.was_x[k] = r.x[k]
+        r.was_y[k] = r.y[k]
+        r.x[k] += kit.clamp(vx, -900, 900)
+        r.y[k] += kit.clamp(vy, -900, 900) + 13
+    }
+    if c.state == MIXED {
+        // The two shiver.
+        r.x[4] += kit.sin(g.head.time.to_i32() * 40) / 5
+        r.y[6] += kit.cos(g.head.time.to_i32() * 52) / 5
+    }
+    let gap: i32 = kit.max(r.long / 9, 32)
+    for _ in 0..5 {
+        r.x[0] = ax
+        r.y[0] = ay
+        if !is_loose {
+            r.x[9] = bx
+            r.y[9] = by
+        }
+        for k in 0..9 {
+            let dx: i32 = r.x[k + 1] - r.x[k]
+            let dy: i32 = r.y[k + 1] - r.y[k]
+            let far: i32 = kit.max(kit.length(dx / 4, dy / 4) * 4, 1)
+            // Half of what is missing for each of the two.
+            let off: i32 = (far - gap) * 128 / far
+            r.x[k] += dx * off / 256
+            r.y[k] += dy * off / 256
+            r.x[k + 1] -= dx * off / 256
+            r.y[k + 1] -= dy * off / 256
+        }
+    }
+    r.x[0] = ax
+    r.y[0] = ay
+    if !is_loose {
+        r.x[9] = bx
+        r.y[9] = by
+    }
+    g.ropes[i.to_u64()] = r
+}

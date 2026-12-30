@@ -1,0 +1,149 @@
+// How hard an evening is, and what there is in it. This is the only place that asks for the number of the evening, apart
+// from the story, the colours and the music.
+
+namespace calls
+
+// The new things, in the order in which they come: the first on evening 9, and then one every eight evenings.
+/// Somebody wants a line on which two others are talking.
+const ENGAGED: i32 = 1
+/// A red lamp that cannot wait.
+const HOSPITAL: i32 = 2
+/// A worn jack drops its plug in the middle of a talk.
+const WORN: i32 = 3
+/// Rain in the wires: one hears only half of what somebody wants.
+const NOISE: i32 = 4
+/// Two people ring each other at the same time. One cord is enough for both.
+const EACH_OTHER: i32 = 5
+/// To another city: one cord to the trunk line, and a second one from there.
+const TRUNK: i32 = 6
+/// Two homes on one jack.
+const PARTY: i32 = 7
+/// Somebody with a lantern looks for cords that nobody needs any more.
+const INSPECTOR: i32 = 8
+/// Two talks get mixed up.
+const CROSSED: i32 = 9
+/// The lamps go out for a while.
+const POWER_CUT: i32 = 10
+/// One telegram for three homes, one after the other.
+const TELEGRAM: i32 = 11
+/// Everybody rings everybody.
+const FESTIVAL: i32 = 12
+
+/// From this evening on the desk has hooks, so that a caller can wait on a cord.
+const HOOKS: i32 = 29
+/// The evening of the storm, on which two people get to talk to each other.
+const STORM: i32 = 40
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    /// The board: how many jacks are in a row, and how many rows there are.
+    cols: i32
+    rows: i32
+    cords: i32
+    /// How many steps an evening takes, from the first minute to the fortieth.
+    long: i32
+    /// Steps from one call to the next.
+    every: i32
+    /// How long somebody waits for an answer.
+    patience: i32
+    /// How long two people talk.
+    talk: i32
+    /// How many lamps are lit at most.
+    crowd: i32
+    /// One bit for each of the things above.
+    things: u32
+}
+
+fn Plan.has(p: Plan, what: i32) -> bool { p.things & (1 << what.to_u32()) != 0 }
+
+fn Plan.cells(p: Plan) -> i32 { p.cols * p.rows }
+
+/// How big the board is in each eight evenings.
+const COLS: [i32; 13] = [4, 5, 6, 5, 6, 6, 7, 6, 7, 7, 8, 8, 8]
+const ROWS: [i32; 13] = [3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+
+fn plan(level: i32) -> Plan {
+    let p: Plan = Plan.default()
+    let chapter: u64 = kit.chapter(level).to_u64()
+    p.things = things_of(level)
+    p.cols = COLS[chapter]
+    p.rows = ROWS[chapter]
+    p.cords = kit.min(3 + level / 9, 7)
+    p.long = kit.ramp(level, 2700, 4800)
+    // The first evenings get harder more quickly than the ones after them.
+    let early: i32 = kit.min(level - 1, 19)
+    p.every = kit.ramp(level, 400, 220) - early * 5
+    p.patience = kit.ramp(level, 1560, 900) - early * 14
+    p.talk = kit.ramp(level, 300, 460)
+    p.crowd = kit.min(2 + level / 7, 8)
+    if level == STORM {
+        p.long = 5600
+        p.cords = 5
+    }
+    p
+}
+
+/// Which things an evening mixes. A new one comes alone.
+fn things_of(level: i32) -> u32 {
+    let newest: i32 = kit.chapter(level)
+    if newest == 0 { return 0 }
+    if level == STORM { return 1 << NOISE.to_u32() }
+    let first_one: i32 = if level > kit.LEVELS { (kit.hash(level) % 12).to_i32() + 1 } else { newest }
+    let list: u32 = 1 << first_one.to_u32()
+    if kit.is_new(level) { return list }
+    let left: i32 = if level >= kit.LEVELS { 4 } else { kit.min(1 + level / 24, 4) }
+    let first: i32 = (kit.hash(level) % 12).to_i32()
+    for i in 0i32..12 {
+        let what: i32 = (first + i) % 12 + 1
+        let is_free: bool = list & (1 << what.to_u32()) == 0
+        if left > 0 && is_free && kit.has(level, what, if level >= kit.LEVELS { 90 } else { 60 }) {
+            // Both need room on the board.
+            let clash: i32 = if what == TRUNK { PARTY } else { if what == PARTY { TRUNK } else { 0 } }
+            if clash == 0 || list & (1 << clash.to_u32()) == 0 {
+                list |= 1 << what.to_u32()
+                left -= 1
+            }
+        }
+    }
+    list
+}
+
+/// A place in the picture, in dots.
+@derive(Copy, Default)
+@repr(C)
+pub struct Spot { x: i32, y: i32 }
+
+/// The wood of the board, in dots.
+const BOARD_TOP: i32 = 56
+const BOARD_LOW: i32 = 208
+
+fn Plan.cell_wide(p: Plan) -> i32 {
+    match p.cols {
+        4 => 64
+        5 => 60
+        6 => 55
+        7 => 50
+        _ => 45
+    }
+}
+
+fn Plan.cell_high(p: Plan) -> i32 { (BOARD_LOW - BOARD_TOP) / p.rows }
+
+fn Plan.left(p: Plan) -> i32 { 192 - p.cols * p.cell_wide() / 2 }
+
+/// The middle of a jack.
+fn Plan.jack(p: Plan, cell: i32) -> Spot {
+    Spot {
+        x: p.left() + cell % p.cols * p.cell_wide() + p.cell_wide() / 2
+        y: BOARD_TOP + cell / p.cols * p.cell_high() + (if p.rows == 3 { 37 } else { 29 })
+    }
+}
+
+/// The jack that is nearest to a place, or -1 when that is not on the board.
+fn Plan.near(p: Plan, x: i32, y: i32) -> i32 {
+    if y < BOARD_TOP - 8 || y >= BOARD_LOW + 2 { return -1 }
+    let col: i32 = (x - p.left()) / p.cell_wide()
+    if x < p.left() - 12 || x > p.left() + p.cols * p.cell_wide() + 12 { return -1 }
+    kit.clamp((y - BOARD_TOP) / p.cell_high(), 0, p.rows - 1) * p.cols + kit.clamp(col, 0, p.cols - 1)
+}
