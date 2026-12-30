@@ -1,0 +1,167 @@
+// What moves by itself: the cat, Aaji, a moth, the wind and the drops from the roof.
+
+namespace candle
+
+/// Steps of the cat for one square, quicker than the player.
+const PAWS: i32 = 8
+/// Steps of Aaji for one square. She is slower than the player.
+const HER_PACE: i32 = 15
+/// So many squares behind she still sees something. Further away she stands in the dark and waits.
+const LEASH: i32 = 4
+/// The water comes for so many steps out of so many.
+const POURS: i32 = 55
+const DRIP: i32 = 150
+
+fn stir(mut g: Night) {
+    g.still = kit.min(g.still + 1, 999)
+    if g.things[6].kind == CAT { prowl(mut g) }
+    if g.aaji == 1 { follow(mut g) }
+    if g.plan.moths > 0 { flutter(mut g) }
+    if g.plan.leaks > 0 { drip(mut g) }
+    if g.plan.lamps > 0 { g.shade = kit.toward(g.shade, if is_by_a_lamp(g) { 0 } else { 40 }, 2) }
+    g.moved_left = kit.max(g.moved_left - 1, 0)
+    if g.plan.slams > 0 && g.at < FLOOR {
+        g.slam_in -= 1
+        if g.slam_in == 0 {
+            g.slam_in = g.plan.slams
+            slam(mut g)
+            if g.moved_left > 0 {
+                g.head.say(kit.THUD, 40)
+                g.bump = 8
+                teach(mut g, SLAMS, SLAMMED)
+            }
+        }
+    }
+}
+
+/// The cat knows the way. When somebody comes near it goes on to the next corner, looks back and waits.
+fn prowl(mut g: Night) {
+    let at: i32 = g.things[6].at
+    if g.cat_left > 0 {
+        g.cat_left -= 1
+        if g.cat_left > 0 { return }
+        g.cat_from = at
+        if at == g.at { return pick_up(mut g, 6, g.things[6]) }
+    }
+    if at == g.cat_home || at / FLOOR != g.at / FLOOR { return }
+    let far: [i32; 480] = [0; 480]
+    if at == g.cat_goal {
+        if g.head.time & 3 != 0 { return }
+        flood(g, SLIPS, at, false, mut far)
+        if far[g.at.to_u64()] > 2 { return }
+        // The next corner on its way: at least two squares, and at most five.
+        flood(g, SLIPS, g.cat_home, false, mut far)
+        if far[at.to_u64()] == 999 { return }
+        for i in 0i32..5 {
+            let next: i32 = nearer(far, g.cat_goal)
+            if i > 1 && ways_from(g, g.cat_goal) > 2 { break }
+            g.cat_goal = next
+        }
+        g.head.say(kit.NOTE, 84)
+        teach(mut g, CARRIER, CAT_WAITS)
+    } else {
+        flood(g, SLIPS, g.cat_goal, false, mut far)
+        if far[at.to_u64()] == 999 {
+            g.cat_goal = at
+            return
+        }
+    }
+    let to: i32 = nearer(far, at)
+    // While it looked for the corner, `far` told the way home, and that is the same way.
+    g.things[6].at = to
+    g.things[g.things[6].which.to_u64()].at = to
+    g.cat_left = PAWS
+}
+
+/// The neighbour of a square that is one step nearer to where the flood began, or the square itself.
+fn nearer(far: [i32], at: i32) -> i32 {
+    for way in 0i32..4 {
+        if far[beside(at, way).to_u64()] < far[at.to_u64()] { return beside(at, way) }
+    }
+    at
+}
+
+/// Whether Aaji is near enough to go through a door together. Without her it is always so.
+fn is_with(g: Night) -> bool { g.aaji == 0 || (g.behind < 3 && g.lost == 0) }
+
+/// Aaji comes after the light. She has no hurry.
+fn follow(mut g: Night) {
+    if g.aaji_left > 0 {
+        g.aaji_left -= 1
+        if g.aaji_left > 0 { return }
+        g.aaji_from = g.aaji_at
+    }
+    let far: [i32; 480] = [0; 480]
+    flood(g, SLIPS, g.at, false, mut far)
+    g.behind = far[g.aaji_at.to_u64()]
+    if g.lost == 1 {
+        if g.behind > 2 { return }
+        g.lost = 0
+        g.head.say(kit.PICK, 67)
+    }
+    if g.behind > LEASH {
+        g.lost = 1
+        g.head.say(kit.NOTE, 55)
+        tell(mut g, TOO_FAST, 90)
+        return
+    }
+    if g.behind > 1 {
+        g.aaji_at = nearer(far, g.aaji_at)
+        g.aaji_left = HER_PACE
+        g.points = -1
+        return
+    }
+    // Who stands still for a moment is told the way. She has lived here for sixty years.
+    if g.still < CALM_DOWN { g.points = -1 }
+    if g.still == CALM_DOWN {
+        flood(g, g.keys | SLIPS | KNOWS, bell(g), false, mut far)
+        for way in 0i32..4 {
+            if far[beside(g.at, way).to_u64()] < far[g.at.to_u64()] { g.points = way }
+        }
+        // And the next squares are drawn on the map.
+        let at: i32 = g.at
+        for _ in 0..4 {
+            at = nearer(far, at)
+            g.seen[at.to_u64()] = 1
+        }
+    }
+}
+
+/// Whether water falls on this leak, `later` steps from now.
+fn pours(g: Night, i: i32, later: i32) -> bool { (g.head.time.to_i32() + later + i * 50) % DRIP < POURS }
+
+/// A drop on the flame costs a piece of the candle.
+fn drip(mut g: Night) {
+    g.wet = kit.max(g.wet - 1, 0)
+    if g.wet > 0 || (g.slide > 4 && g.turning == 0) { return }
+    for i in 0i32..4 {
+        if g.leaks[i.to_u64()] == g.at && pours(g, i, 0) {
+            g.wet = 60
+            g.burn = kit.max(g.burn - g.longest / 5, 1)
+            g.used += g.longest / 5
+            g.head.say(kit.BAD, 64)
+            sparkle(mut g, 150, 80, 'c')
+            teach(mut g, LEAKS, DRIPPED)
+        }
+    }
+}
+
+/// A moth comes, circles the flame and makes it burn faster, until the player stands still.
+fn flutter(mut g: Night) {
+    if g.moth == 0 {
+        g.moth_in -= 1
+        if g.moth_in < 1 {
+            g.moth = 1
+            g.head.say(kit.SWISH, 84)
+            teach(mut g, MOTHS, MOTH)
+        }
+        return
+    }
+    g.moth += 1
+    if g.moth > 30 && g.still > CALM_DOWN {
+        g.moth = 0
+        g.moth_in = g.plan.moths
+        win(mut g, 20)
+        g.head.say(kit.PICK, 80)
+    }
+}
