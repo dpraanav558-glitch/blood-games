@@ -1,262 +1,365 @@
-// The line on top, the cards, and the words.
+// What hangs in front of the picture: the meter, the mirror with a face in it, what people say, and signs.
 
 namespace taxi
 
-fn paint_line(g: Game, mut pic: [u8], time: i32) {
-    box(mut pic, 0, 0, kit.WIDE, TOP, 'K')
-    box(mut pic, 0, TOP - 1, kit.WIDE, 1, 'M')
-    let is_tight: bool = g.clock < TIGHT
-    let seconds: i32 = (g.clock + 59) / 60
-    if !is_tight || time / 10 & 1 == 0 || g.clock == 0 { kit.number(mut pic, 14, 3, seconds, if is_tight { 'R' } else { 'Y' }) }
-    kit.ring(mut pic, 6, 6, 4, if is_tight { 'R' } else { 'W' })
-    box(mut pic, 6, 4, 1, 3, 'W')
-    box(mut pic, 6, 6, 3, 1, 'W')
+/// The glass of the mirror.
+const GLASS_WIDE: i32 = 124
+const GLASS_HIGH: i32 = 44
 
-    // The way: from the first kerb to the last door.
-    let left: i32 = 44
-    let long: i32 = 78
-    box(mut pic, left, 7, long, 1, 'd')
-    let end: i32 = g.end()
-    for i in 0i32..g.riders * 2 {
-        let s: Stop = g.stops[i.to_u64()]
-        let x: i32 = left + s.z / 256 * long / (end / 256)
-        let c: u8 = if i < g.next { 'd' } else { if s.is_in == 1 { 'Y' } else { 'M' } }
-        box(mut pic, x - 1, 5, 3, 5, c)
-        if s.is_in == 0 { box(mut pic, x, 4, 1, 1, c) }
+/// Paints the face in the mirror before everything else: in a corner of the picture, and from there into `glass`.
+@overflow(wrap)
+fn look_back(g: Game, mut pic: [u8], mut glass: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    // The street runs away behind the car.
+    let c: [u8; 4] = [kit.tone(kit.NIGHT, 1), kit.tone(kit.VIOLET, 1), kit.tone(kit.NIGHT, 2), kit.tone(kit.WOOD, 1)]
+    for i in 0i32..few(4) { small_box(mut pic, 0, i * 9, GLASS_WIDE, if i == 3 { 17 } else { 9 }, c[i.to_u64()]) }
+    for k in 0i32..few(4) {
+        let far: i32 = (kit.min(g.z / 40, 1 << 20) + k * 64) & 255
+        for side in 0i32..few(2) { small_box(mut pic, 62 + (side * 2 - 1) * (10 + (255 - far) / 5), 20 - (255 - far) / 14, 1 + (255 - far) / 90, 1 + (255 - far) / 90, kit.tone(kit.GOLD, 6)) }
     }
-    if g.fork != 0 { box(mut pic, left + g.fork / 256 * long / (end / 256), 5, 1, 5, 'C') }
-    let at: i32 = left + kit.clamp(g.z, 0, end) / 256 * long / (end / 256)
-    box(mut pic, at - 3, 5, 7, 2, 'Y')
-    box(mut pic, at - 4, 7, 9, 2, 'W')
-    kit.dot(mut pic, at - 3, 9, 'W')
-    kit.dot(mut pic, at + 3, 9, 'W')
-
-    // The smile, in tenths. Two passengers share the place.
-    kit.draw(mut pic, 130, 4, HEART)
-    for who in 0i32..g.riders {
-        let hearts: i32 = (g.smiles[who.to_u64()] + 9) / 10
-        let c: u8 = if hearts > 6 { 'G' } else { if hearts > 3 { 'O' } else { 'R' } }
-        let high: i32 = if g.riders == 2 { 3 } else { 7 }
-        for k in 0i32..10 { box(mut pic, 139 + k * 5, 3 + who * 4, 4, high, if k < hearts { c } else { 'x' }) }
+    small_box(mut pic, 0, 38, GLASS_WIDE, 6, kit.tone(kit.WOOD, 2))
+    let is_alone: bool = g.has_rider == 0
+    let who: i32 = if is_alone { SALIM } else { g.rider.who }
+    let hop: i32 = kit.min(g.lift / 24, 6)
+    kit.portrait(mut pic[0..kit.OLD_SIZE], 62 + g.doll / 90, 24 - hop, 20, look_of(who), mood_of(g), if is_alone { kit.sin(time) / 60 } else { -2 + kit.sin(time / 2) / 90 }, time)
+    for row in 0..GLASS_HIGH {
+        for col in 0..GLASS_WIDE { glass[(row * GLASS_WIDE + col).to_u64()] = pic[(row * 192 + col).to_u64()] }
     }
 }
 
-/// Words on a black board with a bright edge.
-fn board_mid(mut pic: [u8], y: i32, words: str, c: u8, edge: u8) {
-    let w: i32 = words.len().to_i32() * 4 + 7
-    kit.panel(mut pic, 96 - w / 2, y, w, 9, 'K', edge)
-    kit.small_mid(mut pic, 96, y + 2, words, c)
+/// A box in a picture that is 192 dots wide.
+@overflow(wrap)
+@inline(never)
+fn small_box(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) { kit.fill(mut pic[0..kit.OLD_SIZE], x, y, w, h, c) }
+
+fn mood_of(g: Game) -> i32 {
+    if g.last == RIDING || g.mode == HOME {
+        if g.mode == DRIVE && g.ouch < 50 { return kit.AMAZED }
+        return if g.doze >= SLEEPS && g.mode == DRIVE { kit.ASLEEP } else { if g.mode == HOME { kit.HAPPY } else { kit.CALM } }
+    }
+    let is_talking: bool = words_now(g) > 0 && g.head.time / 8 % 2 == 0
+    if g.has_rider == 0 { return if g.ouch < 60 { kit.CROSS } else { kit.CALM } }
+    if g.rider.need == ASLEEP && g.is_woken == 0 { return kit.ASLEEP }
+    if g.ouch < 24 { return kit.AMAZED }
+    if g.ouch < 90 || g.smile < 35 { return if is_talking { kit.TALKING } else { kit.CROSS } }
+    if is_talking { return kit.TALKING }
+    if g.smile > 75 || g.mode == PAY { kit.HAPPY } else { kit.CALM }
 }
 
-fn paint_signs(g: Game, mut pic: [u8], time: i32) {
-    if g.mode == CARD {
-        paint_card(g, mut pic, time)
-        return
+/// 1 while somebody says the first thing, and 2 on the way. 0 is silence.
+fn words_now(g: Game) -> i32 {
+    if g.mode == DEPOT { return if g.t > 104 && g.t < FLAG_DOWN { 1 } else { 0 } }
+    if g.has_rider == 0 || g.last > 0 { return 0 }
+    if g.said < 170 { 1 } else { if g.said > 300 && g.said < 480 { 2 } else { 0 } }
+}
+
+@overflow(wrap)
+fn paint_signs(g: Game, mut pic: [u8], glass: [u8], time: i32) {
+    paint_mirror(g, mut pic, glass)
+    paint_meter(mut pic, 4, 4, (g.clock + 59) / 60, g.clock < TIGHT, g.last == 0 || g.last == DONE, g.has_rider == 0)
+    if g.last == RIDING { paint_pearls(g, mut pic, time) } else { if g.has_rider == 1 && g.last == 0 { paint_smile(g, mut pic) } }
+    let now: i32 = words_now(g)
+    if now > 0 {
+        let said: (str, str) = if now == 1 { first_words(g.rider.who) } else { later_words(g.rider.who) }
+        paint_bubble(mut pic, said.0, said.1)
     }
     if g.mode == PAY && g.t > 20 {
         paint_bill(g, mut pic)
         return
     }
+    if g.mode == DEPOT && g.t > 150 { paint_flag(mut pic, g.t) }
     if g.word_left > 0 { paint_word(g, mut pic) } else { paint_ahead(g, mut pic, time) }
 }
 
-/// What comes next, for somebody who has not met it yet.
-fn paint_ahead(g: Game, mut pic: [u8], time: i32) {
-    if g.fork != 0 && g.branch == 0 && g.fork - g.z < 130 * M {
-        kit.panel(mut pic, 38, 18, 56, 17, 'B', 'W')
-        kit.panel(mut pic, 98, 18, 56, 17, 'B', 'W')
-        kit.small_mid(mut pic, 66, 21, "< LONG", 'W')
-        kit.small_mid(mut pic, 66, 28, "AND FREE", 'C')
-        kit.small_mid(mut pic, 126, 21, "SHORT >", 'W')
-        kit.small_mid(mut pic, 126, 28, "AND FULL", 'Y')
-        return
+@overflow(wrap)
+fn paint_mirror(g: Game, mut pic: [u8], glass: [u8]) {
+    box(mut pic, 186, 0, 12, 6, kit.tone(kit.NIGHT, 1))
+    // A frame with round corners.
+    for r in 0i32..few(5) { box(mut pic, 124 + 4 - r, r, 136 - 8 + r * 2, 54 - r * 2, 'k') }
+    box(mut pic, 128, 1, 128, 1, kit.tone(kit.NIGHT, 5))
+    let sway: i32 = if g.head.calm == 1 { 0 } else { kit.min(g.lift / 40, 2) }
+    for row in 0..GLASS_HIGH {
+        let in_by: i32 = if row < 2 || row > GLASS_HIGH - 3 { 3 } else { 0 }
+        for col in in_by..GLASS_WIDE - in_by { pic[((row + 5 + sway) * 384 + 130 + col).to_u64()] = glass[(row * GLASS_WIDE + col).to_u64()] }
     }
+    // Light runs over the glass.
+    for r in 0i32..few(18) { box(mut pic, 150 - r, 6 + r + sway, 3, 1, kit.tone(kit.NIGHT, 5)) }
+}
+
+const DIGITS: str = "0123456789"
+
+/// The meter of the taxi: seconds that are left, and the flag that says whether somebody has hired it.
+@overflow(wrap)
+priv fn paint_meter(mut pic: [u8], x: i32, y: i32, seconds: i32, is_tight: bool, is_on: bool, is_free: bool) {
+    panel(mut pic, x, y, 74, 48, kit.tone(kit.RED, 2), 'k')
+    box(mut pic, x + 2, y + 2, 70, 2, kit.tone(kit.RED, 5))
+    box(mut pic, x + 2, y + 44, 70, 2, kit.tone(kit.RED, 1))
+    for k in 0i32..few(4) { box(mut pic, x + 3 + (k & 1) * 66, y + 6 + (k >> 1) * 35, 2, 2, kit.tone(kit.STONE, 6)) }
+    box(mut pic, x + 7, y + 10, 60, 34, 'k')
+    box(mut pic, x + 8, y + 11, 58, 32, kit.tone(kit.NIGHT, 0))
+    let c: u8 = if is_on { if is_tight { 'R' } else { kit.tone(kit.GOLD, 6) } } else { kit.tone(kit.NIGHT, 2) }
+    let n: i32 = kit.clamp(seconds, 0, 99)
+    let tens: u64 = (n / 10).to_u64()
+    let ones: u64 = (n % 10).to_u64()
+    if n > 9 { kit.title_mid(mut pic, x + 25, y + 13, DIGITS[tens..tens + 1], c, 'k') }
+    kit.title_mid(mut pic, x + 50, y + 13, DIGITS[ones..ones + 1], c, 'k')
+    // The flag stands up when the car is free.
+    if is_free && is_on {
+        box(mut pic, x + 78, y + 4, 34, 13, 'k')
+        box(mut pic, x + 79, y + 5, 32, 11, kit.tone(kit.RED, 4))
+        kit.tiny_mid(mut pic, x + 95, y + 5, "FREE", kit.tone(kit.SAND, 7))
+        box(mut pic, x + 74, y + 8, 5, 3, kit.tone(kit.STONE, 5))
+    }
+}
+
+/// Five hearts for the smile, and the time of somebody who is in a hurry.
+@overflow(wrap)
+fn paint_smile(g: Game, mut pic: [u8]) {
+    for i in 0i32..few(5) {
+        let x: i32 = 146 + i * 19
+        kit.double_dyed(mut pic, x + 1, 57, kit.HEART, 1, 0, 'k')
+        if g.smile > i * 20 { kit.double(mut pic, x, 56, kit.HEART, 1) } else { kit.double_dyed(mut pic, x, 56, kit.HEART, 1, 0, kit.tone(kit.VIOLET, 2)) }
+        if g.smile > i * 20 && g.smile <= i * 20 + 10 { box(mut pic, x + 7, 56, 7, 11, kit.tone(kit.VIOLET, 2)) }
+    }
+    if g.rider.need != JUST_HOME { icon(mut pic, 118, 54, g.rider.need, g.is_woken == 1) }
+    if g.rider.need == QUICKLY { kit.count_edged(mut pic, 246, 56, g.hurry / 60, -1, if g.hurry > 300 { 'W' } else { 'R' }, 'k') }
+}
+
+/// The string of lamps: one more for each piece of the way that he has slept.
+@overflow(wrap)
+fn paint_pearls(g: Game, mut pic: [u8], time: i32) {
+    for i in 0..few(PEARLS) {
+        let x: i32 = 98 + i * 11
+        let y: i32 = 58 + kit.sin(i * 128 / (PEARLS - 1)) * 10 / 256
+        box(mut pic, x, y + (if i * 2 < PEARLS { 1 } else { 0 }), 12, 1, kit.tone(kit.NIGHT, 5))
+        if i < g.pearls {
+            kit.glow(mut pic, x, y, 7)
+            ball(mut pic, x, y, 3, kit.GOLD, 6)
+            dot(mut pic, x - 1, y - 1, 'W')
+        } else { disc(mut pic, x, y, 2, kit.tone(kit.NIGHT, 4)) }
+    }
+    if g.doze >= SLEEPS && g.mode == DRIVE {
+        // He sleeps, and everybody can see it.
+        for k in 0i32..few(3) {
+            let age: i32 = (time + k * 34) % 102
+            kit.text_edged(mut pic, 236 + age / 5 + k * 3, 32 - age / 4, "Z", kit.tone(kit.SAND, 7), 'k')
+        }
+    }
+}
+
+const EGG_ICON: str = """
+    ...ll...
+    ..wwll..
+    .wwwlle.
+    .wwllle.
+    wwwllee.
+    wwlllee.
+    .wllee..
+    ..eee...
+    """
+const CLOCK_ICON: str = """
+    ..WWWW..
+    .WzkzzW.
+    WzzkzzzW
+    WzzkzzzW
+    WzzkkkzW
+    WzzzzzzW
+    .WzzzzW.
+    ..WWWW..
+    """
+const LEAF_ICON: str = """
+    .hh..hh.
+    hhhjhhhh
+    hhhjhhhh
+    hhjjjhhh
+    .hhjhhh.
+    ..hjhh..
+    ...jh...
+    ....j...
+    """
+const SLEEP_ICON: str = """
+    ZZZZZ...
+    ...Z....
+    ..Z.....
+    .Z......
+    ZZZZZ.AA
+    .....A..
+    ....A...
+    ....AAA.
+    """
+
+/// A small picture of what somebody needs, 16 by 16 dots.
+@overflow(wrap)
+@inline(never)
+fn icon(mut pic: [u8], x: i32, y: i32, need: i32, is_lost: bool) {
+    let art: str = match need {
+        GENTLY => EGG_ICON
+        QUICKLY => CLOCK_ICON
+        BY_THE_STALL => LEAF_ICON
+        _ => SLEEP_ICON
+    }
+    for k in 0i32..few(4) { kit.double_dyed(mut pic, x + [1i32, -1, 0, 0][k.to_u64()], y + [0i32, 0, 1, -1][k.to_u64()], art, 1, 0, 'k') }
+    if is_lost { kit.double_dyed(mut pic, x, y, art, 1, 0, kit.tone(kit.NIGHT, 4)) } else { kit.double(mut pic, x, y, art, 1) }
+}
+
+@overflow(wrap)
+fn paint_bubble(mut pic: [u8], first: str, second: str) {
+    let long: i32 = kit.max(first.len().to_i32(), second.len().to_i32()) * 8 + 11
+    let high: i32 = if second.len() > 0 { 32 } else { 19 }
+    let x: i32 = kit.min(266, 383 - long)
+    panel(mut pic, x - 1, 7, long + 2, high + 2, 'k', 'k')
+    panel(mut pic, x, 8, long, high, 'w', 'w')
+    for k in 0i32..few(7) { box(mut pic, x - 7 + k, 20 - k / 2, 1, k + 1, 'w') }
+    kit.tiny(mut pic, x + 6, 12, first, 'k')
+    kit.tiny(mut pic, x + 6, 25, second, 'k')
+}
+
+/// Words on a board with a bright edge.
+@overflow(wrap)
+@inline(never)
+fn board_mid(mut pic: [u8], y: i32, words: str, c: u8) {
+    let w: i32 = words.len().to_i32() * 8 + 14
+    panel(mut pic, 192 - w / 2, y, w, 18, 'k', c)
+    kit.tiny_mid(mut pic, 192, y + 4, words, c)
+}
+
+/// What comes next, for somebody who has not met it yet.
+@overflow(wrap)
+fn paint_ahead(g: Game, mut pic: [u8], time: i32) {
     if g.mode != DRIVE { return }
-    let to_stop: i32 = g.stops[g.next.to_u64()].z - g.z
-    if to_stop > 0 && to_stop < 110 * M && g.across() > -LANE / 2 && time / 10 % 3 > 0 {
-        board_mid(mut pic, 18, "<< LEFT LANE", 'Y', 'Y')
+    let y: i32 = if g.has_rider == 1 { 74 } else { 60 }
+    let stop: i32 = g.next_strip()
+    if stop > 0 && stop - g.z < 110 * M && g.across() > -LANE / 2 && time / 10 % 3 > 0 {
+        board_mid(mut pic, y, "<< STOP ON THE LEFT", 'Y')
         return
     }
     for t in g.things {
         let away: i32 = t.z - g.z
-        if away > 0 && away < 110 * M {
-            if t.kind == BREAKERS && g.v > GENTLE {
-                board_mid(mut pic, 18, if away < 60 * M { "BRAKE!" } else { "SLOW DOWN" }, 'Y', 'O')
-                return
-            }
-            if t.kind == WORKS && lane_of(g.across()) == t.x && g.across() < LANE / 2 && time / 8 & 1 == 0 {
-                board_mid(mut pic, 18, if t.x < 0 { "CONES  >>" } else { "<<  CONES" }, 'O', 'O')
-                return
-            }
-            if t.kind == PARADE {
-                board_mid(mut pic, 18, "PASS ON THE RIGHT >>", 'P', 'M')
-                return
-            }
-            if t.kind == TIDE && g.across() > -LANE / 2 {
-                board_mid(mut pic, 18, "<< KEEP LEFT OF THE FOAM", 'C', 'C')
-                return
-            }
+        if away < 0 || away > 110 * M { continue }
+        let words: str = match t.kind {
+            BREAKERS => if g.v > GENTLE { "BRAKE!" } else { "" }
+            WORKS => if lane_of(g.across()) == t.x && g.across() < LANE / 2 { if t.x < 0 { "CONES >>" } else { "<< CONES" } } else { "" }
+            PARADE => "PASS ON THE RIGHT >>"
+            POLICE => if t.x < 0 { "SLOW: LEFT, THEN RIGHT" } else { "SLOW: RIGHT, THEN LEFT" }
+            TIDE => if g.across() > -LANE / 2 { "<< HIGH TIDE" } else { "" }
+            _ => ""
+        }
+        if words.len() > 0 {
+            board_mid(mut pic, y, words, 'O')
+            return
         }
     }
 }
 
-/// What the passengers say when they get in, in the order of LUGGAGE.
-const WISHES: [str; 8] = [
-    "MIND THE CAKE, PLEASE", "THE FISH GETS SEASICK", "THESE PLATES ARE A GIFT", "MY PLANT LIKES IT SLOW", "THE DRUM IS ASLEEP",
-    "THIS SIDE UP, PLEASE", "THREE DOZEN EGGS", "KEEP THE KITE DRY",
-]
-
+@overflow(wrap)
 fn paint_word(g: Game, mut pic: [u8]) {
     let words: str = match g.word {
         CLOSE => "CLOSE!"
-        BUMP => "EXCUSE ME!"
+        BUMP => "SORRY! -2 S"
         SMOOTH => "SMOOTH"
         OUCH => "OUCH!"
-        MISSED_IN => "MISSED. HE KNOWS A SHORT CUT"
-        MISSED_OUT => "TOO FAR! NEXT CORNER, THEN"
-        NO_TIME => "TIME IS UP. ROLL ON..."
-        MORE_TIME => "15 SECONDS FOR 5000 POINTS!"
-        HAT_CAUGHT => "YOU CAUGHT THE HAT!"
+        MISSED_IN => "NEXT CORNER!"
+        MISSED_OUT => "TOO FAR!"
+        NO_TIME => "TIME IS UP"
+        CAUGHT => "BALLOON! +3 S"
         RED_LIGHT => "THAT WAS RED!"
         GREEN_WAVE => "GREEN WAVE"
         WET => "SPLASH!"
-        LONG_ROAD => "THE LONG ROAD"
-        SHORT_ROAD => "THE SHORT ROAD"
-        MUSIC => "WHAT A NICE SONG!"
-        REQUEST => if g.fare == kit.LEVELS { "I DROVE THE LAST BUS TONIGHT" } else {
-            WISHES[g.guests[g.stops[kit.max(g.next - 1, 0).to_u64()].who.to_u64()].to_u64()]
-        }
+        MUSIC => "A WEDDING!"
+        WOOF => "WOOF!"
+        AWAKE => "AWAKE NOW..."
+        PAAN => "ONE PAAN!"
+        MISSED_STALL => "NO PAAN?"
+        SALUTE => "GOOD NIGHT!"
+        PERFECT => "SLEEP WELL"
         _ => ""
     }
-    let is_bad: bool = g.word == BUMP || g.word == OUCH || g.word == MISSED_IN || g.word == MISSED_OUT || g.word == NO_TIME
-        || g.word == RED_LIGHT || g.word == WET
-    board_mid(mut pic, 18, words, if is_bad { 'P' } else { 'W' }, if is_bad { 'R' } else { 'C' })
+    let is_bad: bool = g.word == BUMP || g.word == OUCH || (g.word >= MISSED_IN && g.word <= NO_TIME) || g.word == RED_LIGHT || g.word == WET || g.word == WOOF
+    kit.text_edged_mid(mut pic, 192, 78, words, if is_bad { kit.tone(kit.RED, 6) } else { 'Y' }, 'k')
 }
 
-/// The meter: it counts the smile, and then the seconds.
+/// The smile is counted, and then the seconds.
+@overflow(wrap)
 fn paint_bill(g: Game, mut pic: [u8]) {
-    kit.panel(mut pic, 52, 18, 88, 34, 'K', 'Y')
-    kit.small_mid(mut pic, 96, 21, "HOME!", 'Y')
-    for k in 0i32..10 {
-        if k < g.paid { kit.draw(mut pic, 57 + k * 8, 28, HEART) } else { kit.shape(mut pic, 57 + k * 8, 28, HEART, 1, 'x') }
+    panel(mut pic, 112, 62, 160, 56, 'k', kit.tone(kit.GOLD, 6))
+    for k in 0i32..few(5) {
+        if g.paid > k * 2 { kit.double(mut pic, 146 + k * 19, 70, kit.HEART, 1) } else { kit.double_dyed(mut pic, 146 + k * 19, 70, kit.HEART, 1, 0, kit.tone(kit.VIOLET, 2)) }
     }
-    if g.t > 72 {
-        kit.write(mut pic, 62, 39, "+", 'G')
-        kit.number(mut pic, 68, 39, g.gift, 'G')
-        kit.write(mut pic, 86, 39, if g.paid == 10 { "PERFECT" } else { "SECONDS" }, if g.paid == 10 { 'M' } else { 'G' })
-    }
+    if g.t > 68 {
+        kit.text(mut pic, 136, 94, "+", 'G')
+        kit.count(mut pic, 150, 94, g.gift, -1, 'G')
+        kit.text(mut pic, 180, 94, if g.paid == 10 { "PERFECT" } else { "SECONDS" }, if g.paid == 10 { 'Y' } else { 'G' })
+    } else { kit.text_mid(mut pic, 192, 94, "HOME!", 'Y') }
 }
 
-const NEWS: [str; 13] = [
-    "", "SPEED BREAKERS", "THREE-WHEELERS", "RAIN", "FORKS", "ROAD WORKS", "NIGHT", "TWO PASSENGERS", "BUSES", "SEA FOG",
-    "A PROCESSION", "HIGH TIDE", "TRAFFIC LIGHTS",
-]
-const HINTS: [str; 13] = [
-    "", "BRAKE, OR THE SMILE GOES", "THEY BLINK, THEN THEY TURN", "THE ROAD IS SLIPPERY", "SHORT AND FULL, OR LONG",
-    "KEEP OUT OF THE CONES", "TRUST YOUR HEADLIGHTS", "TWO STOPS AND TWO SMILES", "WATCH THEIR RED LAMPS",
-    "LOOK FOR THE LAMPS", "ENJOY IT, PASS ON THE RIGHT", "KEEP LEFT OF THE FOAM", "CATCH THE GREEN WAVE",
-]
-
-fn paint_card(g: Game, mut pic: [u8], time: i32) {
-    if !kit.is_new(g.fare) {
-        fare_mid(mut pic, 21, g.fare)
-        board_mid(mut pic, 39, "GET READY", 'W', 'M')
-        return
-    }
-    let what: i32 = kit.chapter(g.fare)
-    kit.panel(mut pic, 6, 18, 180, 62, 'K', 'Y')
-    kit.panel(mut pic, 8, 20, 176, 58, 'K', 'M')
-    box(mut pic, 14, 24, 21, 9, 'M')
-    kit.small(mut pic, 19, 26, "NEW", 'W')
-    kit.small(mut pic, 150, 26, "FARE", 'P')
-    kit.small_number(mut pic, 168, 26, g.fare, 'W')
-    kit.huge_mid(mut pic, 96, 36, NEWS[what.to_u64()], 'Y', 'E')
-    kit.small_mid(mut pic, 96, 69, HINTS[what.to_u64()], 'W')
-    paint_new(mut pic, what, time)
+/// Salim's hand turns the flag of the meter, seen from close by.
+@overflow(wrap)
+fn paint_flag(mut pic: [u8], t: i32) {
+    let part: i32 = kit.clamp((t - FLAG_DOWN + 26) * 10, 0, 256)
+    let is_off: bool = t >= FLAG_DOWN
+    panel(mut pic, 92, 70, 200, 132, kit.tone(kit.GOLD, 6), 'k')
+    box(mut pic, 95, 73, 194, 126, kit.tone(kit.NIGHT, 1))
+    box(mut pic, 95, 160, 194, 39, kit.tone(kit.WOOD, 2))
+    box(mut pic, 95, 160, 194, 2, kit.tone(kit.WOOD, 4))
+    big_meter(mut pic, 116, 96, is_off, part)
+    let angle: i32 = -64 + part * 80 / 256
+    let hx: i32 = 214 + kit.cos(angle) * 34 / 256
+    let hy: i32 = 128 + kit.sin(angle) * 34 / 256
+    paint_hand(mut pic, hx, hy, 7, 288, 199)
 }
 
-/// The name of a fare: FARE 12.
-fn fare_mid(mut pic: [u8], y: i32, fare: i32) {
-    let long: i32 = kit.long(fare)
-    let left: i32 = 96 - (5 + long) * 6
-    // A thick black edge, so that it stands out of every sky.
-    for pass in 0i32..5 {
-        let dx: i32 = [-1i32, 2, 0, 0, 0][pass.to_u64()]
-        let dy: i32 = [0i32, 0, -1, 2, 0][pass.to_u64()]
-        let c: u8 = if pass == 4 { 'Y' } else { 'K' }
-        kit.huge_mid(mut pic, left + 24 + dx, y + dy, "FARE", c, if pass == 4 { 'R' } else { 'K' })
-        kit.huge_number_mid(mut pic, left + 60 + long * 6 + dx, y + dy, fare, c, if pass == 4 { 'R' } else { 'K' })
-    }
+/// The meter from close by: a box of cast iron with a small window, and a flag on a lever at its side.
+@overflow(wrap)
+@inline(never)
+fn big_meter(mut pic: [u8], x: i32, y: i32, is_off: bool, part: i32) {
+    panel(mut pic, x, y, 92, 82, kit.tone(kit.RED, 3), 'k')
+    box(mut pic, x + 3, y + 3, 86, 3, kit.tone(kit.RED, 6))
+    box(mut pic, x + 3, y + 76, 86, 3, kit.tone(kit.RED, 1))
+    for k in 0i32..few(4) { ball(mut pic, x + 8 + (k & 1) * 76, y + 12 + (k >> 1) * 58, 3, kit.STONE, 6) }
+    kit.tiny_mid(mut pic, x + 46, y + 60, "FARE", kit.tone(kit.GOLD, 6))
+    box(mut pic, x + 12, y + 20, 68, 36, 'k')
+    kit.title_mid(mut pic, x + 46, y + 24, "00", if is_off { kit.tone(kit.NIGHT, 1) } else { kit.tone(kit.GOLD, 6) }, 'k')
+    if !is_off { kit.glow(mut pic, x + 46, y + 38, 30) }
+    let angle: i32 = -64 + part * 80 / 256
+    let ax: i32 = x + 98
+    let ay: i32 = y + 32
+    let ex: i32 = ax + kit.cos(angle) * 40 / 256
+    let ey: i32 = ay + kit.sin(angle) * 40 / 256
+    box(mut pic, x + 90, ay - 5, 9, 11, kit.tone(kit.STONE, 4))
+    rod(mut pic, ax, ay, ex, ey, 4, 3, 'k')
+    limb(mut pic, ax, ay, ex, ey, 3, 2, kit.STONE, 5)
 }
 
-/// The picture of the new thing, on the right of its name.
-fn paint_new(mut pic: [u8], what: i32, time: i32) {
-    let foot: i32 = 66
-    let half: Way = Way { is_half: true, is_turned: false, red: 'R', is_off: false, dark: 0 }
-    match what {
-        BREAKERS => for k in 0i32..12 { box(mut pic, 48 + k * 8, foot - 6, 8, 4, if k & 1 == 0 { 'Y' } else { 'd' }) }
-        WHEELERS => stand(mut pic, WHEELER_BACK, 96, foot, 13, half)
-        TWO => {
-            paint_guest(mut pic, 0, 86, foot, 9, time, false)
-            paint_guest(mut pic, 3, 110, foot, 9, time, false)
+/// A hand that holds something at (`x`, `y`). Its arm comes from another place, `u` is as thick as a finger.
+@overflow(wrap)
+@inline(never)
+fn paint_hand(mut pic: [u8], x: i32, y: i32, u: i32, from_x: i32, from_y: i32) {
+    kit.hand(mut pic, x, y, u * 5 / 2, kit.direction(x - from_x, y - from_y), if u == 8 { if x > 230 { kit.GRIP } else { kit.PINCH } } else { kit.OPEN }, look_of(SALIM), 1)
+}
+
+/// The sign of a stop. It keeps its size, hops, and is in front of everything, so that it can be seen from afar.
+@overflow(wrap)
+fn paint_stop_sign(g: Game, mut pic: [u8], road: Way_ahead, time: i32) {
+    if g.mode != DRIVE || g.last == TO_DEPOT { return }
+    for i in 0i32..few(STRIPS) {
+        let far: i32 = g.strip(i) - g.z + AHEAD
+        if g.strip(i) == 0 || far >= road.far[89] || far < 2200 { continue }
+        let s: Spot = road.find(far)
+        let hop: i32 = if g.head.calm == 1 { 0 } else { kit.abs(kit.sin(time * 4)) / 40 }
+        let y: i32 = kit.clamp(s.up(330) - 34, 80, 130) - hop
+        let need: i32 = if i < 2 { g.waits[i.to_u64()].need } else { JUST_HOME }
+        let words: str = if i < 2 { "TAXI!" } else { if i == 2 { "PAAN" } else { "HOME" } }
+        let half: i32 = words.len().to_i32() * 6 + (if need != JUST_HOME { 16 } else { 5 })
+        let x: i32 = kit.clamp(s.at(-KERB - 90), half + 4, 380 - half)
+        let c: u8 = if i < 2 { 'Y' } else { if i == 2 { 'G' } else { 'P' } }
+        box(mut pic, x - half - 1, y - 1, half * 2 + 2, 24, 'k')
+        box(mut pic, x - half, y, half * 2, 22, c)
+        box(mut pic, x - half, y, half * 2, 2, 'W')
+        kit.text(mut pic, x - half + 5, y + 5, words, 'k')
+        if need != JUST_HOME {
+            box(mut pic, x + half - 24, y + 2, 22, 19, 'k')
+            icon(mut pic, x + half - 21, y + 3, need, false)
         }
-        WORKS => for k in 0i32..5 { stand(mut pic, CONE, 72 + k * 12, foot, 9, plain(0)) }
-        BUSES => for k in 0i32..2 { box(mut pic, 80 + k * 24, foot - 9, 8, 6, if time / 10 & 1 == 0 { 'R' } else { 'm' }) }
-        LIGHTS => {
-            disc(mut pic, 88, foot - 6, 4, 'd')
-            disc(mut pic, 104, foot - 6, 4, 'G')
-        }
-        FORK => {
-            for k in 0i32..3 {
-                kit.line(mut pic, 95 + k, foot - 2, 80 + k, foot - 12, 'W')
-                kit.line(mut pic, 95 + k, foot - 2, 110 + k, foot - 12, 'W')
-            }
-        }
-        TIDE => for k in 0i32..9 { disc(mut pic, 60 + k * 9, foot - 5 + (kit.sin(time * 4 + k * 60) / 128), 4, if k & 1 == 0 { 'C' } else { 'W' }) }
-        PARADE => for k in 0i32..5 { disc(mut pic, 68 + k * 14, foot - 7, 3, if (time / 12 + k) & 1 == 0 { 'Y' } else { 'O' }) }
-        NIGHT => for k in 0i32..9 { box(mut pic, 92 - k * 2, foot - 12 + k, 9 + k * 4, 1, 'Y') }
-        FOG => for k in 0i32..4 { box(mut pic, 60 + k * 7 % 12, foot - 13 + k * 3, 64, 2, if k & 1 == 0 { 'Z' } else { 'A' }) }
-        _ => for k in 0i32..12 { kit.line(mut pic, 62 + k * 6, foot - 12 + (k * 5 + time / 3) % 7, 60 + k * 6, foot - 7 + (k * 5 + time / 3) % 7, 'C') }
+        for k in 0i32..few(6) { box(mut pic, x - 6 + k, y + 22 + k, 13 - k * 2, 1, if k == 0 { c } else { 'k' }) }
     }
 }
-
-/// After the last fare: the driver of the last bus was the passenger. Both drink tea on the wall and look at the sun.
-fn paint_scene(g: Game, mut pic: [u8], time: i32) {
-    box(mut pic, 0, 0, kit.WIDE, TOP, 'K')
-    paint_far(g, mut pic, 12, time)
-    // The wall, and the footpath with the two cars.
-    box(mut pic, 0, 100, kit.WIDE, 22, 'Q')
-    box(mut pic, 0, 100, kit.WIDE, 3, 'P')
-    for k in 0i32..9 { box(mut pic, k * 24 - 6, 103, 8, 19, 'V') }
-    box(mut pic, 0, 122, kit.WIDE, 22, 'a')
-    box(mut pic, 0, 122, kit.WIDE, 3, 'q')
-    box(mut pic, 0, 136, kit.WIDE, 8, 'q')
-    let way: Way = Way { is_half: true, is_turned: false, red: 0, is_off: true, dark: 0 }
-    stand(mut pic, BUS_BACK, 34, 141, 58, way)
-    stand(mut pic, TAXI, 158, 141, 46, way)
-    way.red = 'Y'
-    stand(mut pic, SITTING, 84, 104, 20, way)
-    way.red = 'M'
-    stand(mut pic, SITTING, 110, 104, 20, way)
-    // They lift their glasses now and then.
-    for k in 0i32..2 {
-        let x: i32 = 94 + k * 26
-        let y: i32 = if (g.t / 50 + k) % 3 == 0 { 84 } else { 94 }
-        kit.draw(mut pic, x, y, TEA)
-        for i in 0i32..3 { kit.dot(mut pic, x + 2 + kit.sin(time * 3 + i * 40) / 170, y - 2 - i * 2, 'W') }
-    }
-    for k in 0i32..3 { kit.draw(mut pic, 60 + k * 30, 20 + k * 5 % 8 + kit.sin(time * 2 + k * 60) / 120, if (time / 14 + k) & 1 == 0 { GULL } else { GULL_TOO }) }
-    let words: str = if g.t < 200 { "THE LAST FARE DROVE THE LAST BUS" } else { if g.t < 400 { "TWO TEAS, PLEASE" } else { "GOOD MORNING, BAY!" } }
-    board_mid(mut pic, 3, words, 'Y', 'M')
-}
-
-const GULL: str = """
-    KK...KK
-    ..KKK..
-    ...K...
-    """
-const GULL_TOO: str = """
-    ...K...
-    ..KKK..
-    KK...KK
-    """
