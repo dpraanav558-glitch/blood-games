@@ -17,7 +17,8 @@ const DESK: i32 = 204
     let here: i32 = station_of(g.run, g.stop)
     let shift: i32 = g.way / 4 / SCALE
     backdrop(mut pic, here, shift, air, time)
-    ground(mut pic, shift, air)
+    ground(mut pic, shift, air, here == 10 || here == 11 || here >= 24 && here <= 26, time)
+    if air == kit.IN_MIST { kit.haze(mut pic, 96, 80, kit.tone(kit.STONE, 7)) }
     if g.plan.has(LEAVES) && g.phase == DRIVE {
         leaves(mut pic, at_x(g, g.leaf_a), at_x(g, g.leaf_a + g.leaf_long))
         leaves(mut pic, at_x(g, g.leaf_b), at_x(g, g.leaf_b + g.leaf_long))
@@ -30,28 +31,28 @@ const DESK: i32 = 204
             signal_post(mut pic, at_x(g, g.signal_at), g.signal, air)
         }
     }
-    kit.local_train(mut pic, NOSE - 2 * 214, RAILS, 60, 2, 1, if g.plan.has(HEAVY) { 9 } else { 4 }, g.way / 10, air, time)
+    k_local_train(mut pic, NOSE - 2 * 214, RAILS, 60, 2, 1, if g.plan.has(HEAVY) { 9 } else { 4 }, g.way / 10, air, time)
     if air == kit.AT_NIGHT || air == kit.IN_MIST { headlamp(mut pic) }
     // The platform that lies behind, and the one that comes.
     if g.phase == RIDE || g.phase == DRIVE {
         let from: i32 = NOSE + ((g.gone_start - g.gone) >> 10) / SCALE
         let to: i32 = NOSE + ((g.gone_end - g.gone) >> 10) / SCALE
-        if g.gone_end != 0 && to > 0 { platform(mut pic, from, to, g.gone_name, true, air, time) }
+        if g.gone_end != 0 && to > 0 { platform(mut pic, from, to, to - 90, STATIONS[g.gone_name.to_u64()], true, air, time) }
     }
     if g.phase != RIDE {
         let from: i32 = at_x(g, g.start)
         if from < 384 {
-            platform(mut pic, from, at_x(g, g.end), here, g.phase != PARADE, air, time)
+            platform(mut pic, from, at_x(g, g.end), at_x(g, g.board), STATIONS[here.to_u64()], g.phase != PARADE, air, time)
             stop_mark(mut pic, g, air)
         }
     }
     walkers(mut pic, g, here, air, time)
     if boy_x(g) > -30 {
-        let y: i32 = 198 - (if g.horn > 0 { kit.abs(kit.sin(g.horn * 9)) / 24 } else { 0 })
+        let y: i32 = 198 - (if g.horn > 0 { kit.abs(k_sin(g.horn * 9)) / 24 } else { 0 })
         meet(mut pic, boy_x(g), y, 56, SCHOOLBOY, time, -1)
     }
     if g.phase == PARADE { band(mut pic, g, time) }
-    if g.plan.has(WET) { kit.rain(mut pic, 3, 3, time) }
+    if g.plan.has(WET) { k_rain(mut pic, 3, 3, time) }
     line_plan(mut pic, g, time)
     desk(mut pic, g, air, time)
     words(mut pic, g, time)
@@ -84,7 +85,7 @@ fn walkers(mut pic: [u8], g: Game, here: i32, air: i32, time: i32) {
             let x: i32 = from + (door - from) * gone / 256
             let y: i32 = 196 - gone * 14 / 256
             let look: kit.Look = known([4i32, 3, 2, 5][((i + here) % 4).to_u64()])
-            let _ = kit.person(mut pic, x, y, 46 - gone * 6 / 256, look, kit.walking(time * 7 + i * 60, 40), if door > from { 1 } else { -1 })
+            let _ = k_person(mut pic, x, y, 46 - gone * 6 / 256, look, kit.walking(time * 7 + i * 60, 40), if door > from { 1 } else { -1 })
         }
     }
     if g.runner == NOBODY || g.runner == IS_IN { return }
@@ -94,7 +95,7 @@ fn walkers(mut pic: [u8], g: Game, here: i32, air: i32, time: i32) {
     } else {
         let _ = air
         let x: i32 = if g.phase == DOORS { 52 } else { NOSE + ((g.pos - g.board) >> 10) / SCALE - 116 }
-        boy_with_bag(mut pic, x, 197, 40, kit.standing(time), 1)
+        boy_with_bag(mut pic, x, 197, 40, k_standing(time), 1)
     }
 }
 
@@ -102,8 +103,8 @@ fn walkers(mut pic: [u8], g: Game, here: i32, air: i32, time: i32) {
 fn line_plan(mut pic: [u8], g: Game, time: i32) {
     kit.panel(mut pic, 6, 4, 372, 30, kit.tone(kit.NIGHT, 1), kit.tone(kit.GOLD, 4))
     let y: i32 = 18
-    kit.fill(mut pic, 14, y, 356, 3, kit.tone(kit.STONE, 4))
-    for i in 0i32..30 { kit.fill(mut pic, 16 + i * 12, y - 1, 2, 5, kit.tone(kit.STONE, 2)) }
+    box(mut pic, 14, y, 356, 3, kit.tone(kit.STONE, 4))
+    for i in 0i32..30 { box(mut pic, 16 + i * 12, y - 1, 2, 5, kit.tone(kit.STONE, 2)) }
     if g.phase == RIDE || g.phase == PARADE { return }
     let long: i32 = (g.end >> 10) + 200
     let to: i32 = 340
@@ -111,30 +112,30 @@ fn line_plan(mut pic: [u8], g: Game, time: i32) {
     let is_seen: bool = !g.plan.has(MIST) || g.board - g.pos < (4200 << 10)
     if g.plan.has(LEAVES) {
         let w: i32 = kit.max((g.leaf_long >> 10) * to / long, 4)
-        kit.fill(mut pic, 16 + (g.leaf_a >> 10) * to / long, y - 1, w, 4, kit.tone(kit.LEAF, 4))
-        kit.fill(mut pic, 16 + (g.leaf_b >> 10) * to / long, y - 1, w, 4, kit.tone(kit.LEAF, 4))
+        box(mut pic, 16 + (g.leaf_a >> 10) * to / long, y - 1, w, 4, kit.tone(kit.LEAF, 4))
+        box(mut pic, 16 + (g.leaf_b >> 10) * to / long, y - 1, w, 4, kit.tone(kit.LEAF, 4))
     }
     if is_seen {
-        kit.fill(mut pic, 16 + (g.start >> 10) * to / long, y + 2, ((g.end - g.start) >> 10) * to / long, 3, kit.tone(kit.SAND, 5))
+        box(mut pic, 16 + (g.start >> 10) * to / long, y + 2, ((g.end - g.start) >> 10) * to / long, 3, kit.tone(kit.SAND, 5))
         let half: i32 = kit.max(g.plan.margin * to / long, 2)
-        kit.fill(mut pic, board - half, y - 2, half * 2 + 1, 5, kit.tone(kit.LEAF, 5))
-        kit.fill(mut pic, board, y - 11, 1, 13, kit.tone(kit.SAND, 7))
-        kit.fill(mut pic, board - 5, y - 12, 11, 7, kit.tone(kit.GOLD, 5))
+        box(mut pic, board - half, y - 2, half * 2 + 1, 5, kit.tone(kit.LEAF, 5))
+        box(mut pic, board, y - 11, 1, 13, kit.tone(kit.SAND, 7))
+        box(mut pic, board - 5, y - 12, 11, 7, kit.tone(kit.GOLD, 5))
     }
     if g.signal != NO_SIGNAL {
         let x: i32 = kit.min(16 + (g.signal_at >> 10) * to / long, 366)
-        if g.plan.has(AHEAD) { kit.fill(mut pic, x, y - 5, kit.min(24, 370 - x), 6, kit.tone(kit.STONE, 5)) }
-        kit.disc(mut pic, x, y - 5, 4, 'k')
-        kit.disc(mut pic, x, y - 5, 3, if g.signal == GREEN && !g.plan.has(AHEAD) { kit.tone(kit.LEAF, 6) } else { kit.tone(kit.RED, 5) })
+        if g.plan.has(AHEAD) { box(mut pic, x, y - 5, kit.min(24, 370 - x), 6, kit.tone(kit.STONE, 5)) }
+        k_disc(mut pic, x, y - 5, 4, 'k')
+        k_disc(mut pic, x, y - 5, 3, if g.signal == GREEN && !g.plan.has(AHEAD) { kit.tone(kit.LEAF, 6) } else { kit.tone(kit.RED, 5) })
     }
     let at: i32 = 16 + (g.pos >> 10) * to / long
-    kit.fill(mut pic, at - 17, y - 6, 18, 8, 'k')
-    kit.fill(mut pic, at - 16, y - 5, 16, 3, kit.tone(kit.SAND, 7))
-    kit.fill(mut pic, at - 16, y - 2, 16, 3, kit.tone(kit.VIOLET, 4))
+    box(mut pic, at - 17, y - 6, 18, 8, 'k')
+    box(mut pic, at - 16, y - 5, 16, 3, kit.tone(kit.SAND, 7))
+    box(mut pic, at - 16, y - 2, 16, 3, kit.tone(kit.VIOLET, 4))
     let stand: i32 = would_stand(g)
     if g.phase == DRIVE && g.brake > 0 && (stand < 0 || time % 60 < g.plan.arrow) {
         let x: i32 = if stand < 0 { 372 } else { kit.min(16 + (stand >> 10) * to / long, 372) }
-        for i in 0i32..8 { kit.fill(mut pic, x - i, 23 + i, i * 2 + 1, 1, if i == 7 { 'O' } else { 'Y' }) }
+        for i in 0i32..8 { box(mut pic, x - i, 23 + i, i * 2 + 1, 1, if i == 7 { 'O' } else { 'Y' }) }
     }
 }
 
@@ -162,7 +163,7 @@ fn words(mut pic: [u8], g: Game, time: i32) {
         kit.text_mid(mut pic, 192, 47, name, kit.tone(kit.NIGHT, 0))
         if is_new {
             kit.text_mid(mut pic, 192, 64, NEW_NAMES[g.plan.intro.to_u64()], kit.tone(kit.RED, 3))
-            kit.tiny_mid(mut pic, 192, 82, NEW_HINTS[g.plan.intro.to_u64()], kit.tone(kit.NIGHT, 1))
+            k_tiny(mut pic, 192, 82, NEW_HINTS[g.plan.intro.to_u64()], kit.tone(kit.NIGHT, 1))
         }
         return
     }
@@ -179,3 +180,64 @@ fn words(mut pic: [u8], g: Game, time: i32) {
         kit.text_edged_mid(mut pic, 192, 48, word, kit.tone(kit.SAND, 7), 'k')
     }
 }
+
+// The brushes of the kit that are used everywhere, each only once in the file.
+@inline(never) pub fn box(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) { kit.fill(mut pic, x, y, w, h, c) }
+
+@inline(never) pub fn lit(hue: i32, shade: i32, air: i32) -> u8 { kit.lit(hue, shade, air) }
+
+@inline(never) pub fn k_person(mut pic: [u8], x: i32, y: i32, high: i32, look: kit.Look, pose: kit.Pose, way: i32) -> kit.Bones { kit.person(mut pic, x, y, high, look, pose, way) }
+
+@inline(never) pub fn k_hand(mut pic: [u8], x: i32, y: i32, r: i32, angle: i32, kind: i32, look: kit.Look, way: i32) { kit.hand(mut pic, x, y, r, angle, kind, look, way) }
+
+@inline(never) pub fn k_portrait(mut pic: [u8], x: i32, y: i32, r: i32, k: kit.Look, mood: i32, turn: i32, time: i32) { kit.portrait(mut pic, x, y, r, k, mood, turn, time) }
+
+@inline(never) pub fn k_skyline(mut pic: [u8], y: i32, h: i32, far: i32, seed: i32, shift: i32, air: i32) { kit.skyline(mut pic, y, h, far, seed, shift, air) }
+
+@inline(never) pub fn k_sky(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, a: i32, b: i32) { kit.sky(mut pic, x, y, w, h, hue, a, b) }
+
+@inline(never) pub fn k_sea(mut pic: [u8], y: i32, h: i32, air: i32, time: i32) { kit.sea(mut pic, y, h, air, time) }
+
+@inline(never) pub fn k_palm(mut pic: [u8], x: i32, y: i32, size: i32, lean: i32, air: i32, time: i32) { kit.palm(mut pic, x, y, size, lean, air, time) }
+
+@inline(never) pub fn k_local_train(mut pic: [u8], x: i32, y: i32, size: i32, cars: i32, way: i32, full: i32, turn: i32, air: i32, time: i32) { kit.local_train(mut pic, x, y, size, cars, way, full, turn, air, time) }
+
+@inline(never) pub fn k_disc(mut pic: [u8], x: i32, y: i32, r: i32, c: u8) { kit.disc(mut pic, x, y, r, c) }
+
+@inline(never) pub fn k_rod(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, a: i32, b: i32, c: u8) { kit.rod(mut pic, x0, y0, x1, y1, a, b, c) }
+
+@inline(never) pub fn k_egg(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, h: i32, s: i32) { kit.egg(mut pic, x, y, rx, ry, h, s) }
+
+@inline(never) pub fn k_limb(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, a: i32, b: i32, h: i32, s: i32) { kit.limb(mut pic, x0, y0, x1, y1, a, b, h, s) }
+
+@inline(never) pub fn k_lamplight(mut pic: [u8], x: i32, y: i32, r: i32, flat: i32) { kit.lamplight(mut pic, x, y, r, flat) }
+
+@inline(never) pub fn k_shadow(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32) { kit.shadow(mut pic, x, y, rx, ry) }
+
+@inline(never) pub fn k_shape_of(mut pic: [u8], at: [i32], c: u8) { kit.shape_of(mut pic, at, c) }
+
+@inline(never) pub fn k_standing(t: i32) -> kit.Pose { kit.standing(t) }
+
+@inline(never) pub fn k_sin(a: i32) -> i32 { kit.sin(a) }
+
+@inline(never) pub fn k_holding(t: i32) -> kit.Pose { kit.holding(t) }
+
+@inline(never) pub fn k_ball(mut pic: [u8], x: i32, y: i32, r: i32, h: i32, s: i32) { kit.ball(mut pic, x, y, r, h, s) }
+
+@inline(never) pub fn k_tiny(mut pic: [u8], x: i32, y: i32, w: str, c: u8) { kit.tiny_mid(mut pic, x, y, w, c) }
+
+@inline(never) pub fn k_rain(mut pic: [u8], s: i32, t: i32, time: i32) { kit.rain(mut pic, s, t, time) }
+
+@inline(never) pub fn k_evening_sky(mut pic: [u8], y: i32, h: i32) { kit.evening_sky(mut pic, y, h) }
+
+@inline(never) pub fn k_garland(mut pic: [u8], a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32, i: i32) { kit.garland(mut pic, a, b, c, d, e, f, g, h, i) }
+
+@inline(never) pub fn k_edges(mut pic: [u8], a: i32, b: i32, c: i32, d: i32, e: i32) { kit.edges(mut pic, a, b, c, d, e) }
+
+@inline(never) pub fn k_sahyadri(mut pic: [u8], a: i32, b: i32, c: i32, d: i32) { kit.sahyadri(mut pic, a, b, c, d) }
+
+@inline(never) pub fn k_fields(mut pic: [u8], a: i32, b: i32, c: i32, d: i32) { kit.fields(mut pic, a, b, c, d) }
+
+@inline(never) pub fn k_noon_sky(mut pic: [u8], a: i32, b: i32) { kit.noon_sky(mut pic, a, b) }
+
+@inline(never) pub fn k_dawn_sky(mut pic: [u8], a: i32, b: i32) { kit.dawn_sky(mut pic, a, b) }
