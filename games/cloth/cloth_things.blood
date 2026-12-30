@@ -31,6 +31,24 @@ fn paint_corner(g: Game, mut pic: [u8], time: i32) {
     if g.cloth_level >= TURN {
         // A seam around it. When half of the work is done it is a door: it turns to gold, and its stitches walk.
         let is_door: bool = is_door_open(g)
+        // Threads of gold in the cotton there.
+        for k in 0i32..14 {
+            let h: u32 = kit.hash(k * 23 + 5)
+            let (gx, gy) = (x - 19 + (h % 38).to_i32(), y - 19 + (h / 64 % 38).to_i32())
+            let bright: bool = g.head.calm == 0 && (time / 5 + k * 7) % 40 < 4
+            kit.fill(mut pic, gx, gy, 3, 1, kit.tone(kit.GOLD, if bright { 7 } else { 4 }))
+        }
+        // Little flowers of gold thread at the four ends of the seam.
+        for k in 0i32..4 {
+            let (fx, fy) = (x - 23 + (k & 1) * 46, y - 23 + k / 2 * 46)
+            kit.fill(mut pic, fx - 3, fy - 1, 7, 3, kit.tone(kit.GOLD, 3))
+            kit.fill(mut pic, fx - 1, fy - 3, 3, 7, kit.tone(kit.GOLD, 3))
+            kit.fill(mut pic, fx - 1, fy - 1, 3, 3, kit.tone(kit.GOLD, 6))
+            if g.head.calm == 0 && (time / 7 + k * 11) % 24 < 2 {
+                kit.fill(mut pic, fx - 6, fy, 13, 1, 'W')
+                kit.fill(mut pic, fx, fy - 6, 1, 13, 'W')
+            }
+        }
         let shift: i32 = if g.head.calm == 1 || !is_door { 0 } else { time / 6 }
         for k in 0i32..24 {
             if (k + shift) % 3 != 0 {
@@ -42,7 +60,7 @@ fn paint_corner(g: Game, mut pic: [u8], time: i32) {
                     _ => (x - 24, y + 18 - along)
                 }
                 let is_flat: bool = k / 6 & 1 == 0
-                kit.fill(mut pic, sx, sy, if is_flat { 6 } else { 2 }, if is_flat { 2 } else { 6 }, if is_door { kit.tone(kit.GOLD, 4) } else { kit.tone(kit.SAND, 4) })
+                kit.fill(mut pic, sx, sy, if is_flat { 6 } else { 2 }, if is_flat { 2 } else { 6 }, if is_door { kit.tone(kit.GOLD, 4) } else { kit.tone(kit.GOLD, 2) })
             }
         }
     }
@@ -139,27 +157,62 @@ fn block(mut pic: [u8], x: i32, y: i32, wet: u8, hue: i32) {
     kit.rod(mut pic, x - 5, y, x + 5, y, 3, 3, kit.tone(hue, 4))
 }
 
-/// Ila's hand on the block. It comes from below on the right, so that it hides little of what lies ahead.
+/// Ila's hand presses the block. Her arm comes in from below the picture. The block is lifted as it goes and comes down
+/// softly on the next square.
 @inline(never)
 @overflow(wrap)
-fn paint_hand(g: Game, mut pic: [u8]) {
+priv fn paint_hand(g: Game, mut pic: [u8]) {
     let (x, y) = (big(block_x(g)), big(block_y(g)))
     // After a smudge she takes the hand away for a moment.
     if g.safe > 60 && g.head.calm == 0 && g.safe & 4 == 0 { return }
-    let lift: i32 = if g.step_pos > 0 { kit.sin(g.step_pos * 128 / kit.max(g.step_dur, 1)) * 3 / 256 } else { 0 }
-    block(mut pic, x, y - lift, dyes_of(g.cloth_level, g.cur_ink).wet, if has_feat(g.plan, OLD_BLOCK) { kit.NIGHT } else { kit.WOOD })
-    kit.limb(mut pic, x + 13, y + 12 - lift, x + 7, y + 5 - lift, 5, 4, kit.SKIN, 4)
-    kit.limb(mut pic, x + 25, y + 26 - lift, x + 13, y + 12 - lift, 7, 5, kit.PINK, 4)
-    kit.rod(mut pic, x + 14, y + 11 - lift, x + 9, y + 16 - lift, 1, 1, kit.tone(kit.GOLD, 6))
-    kit.rod(mut pic, x + 17, y + 13 - lift, x + 11, y + 19 - lift, 1, 1, kit.tone(kit.GOLD, 5))
-    kit.egg(mut pic, x + 3, y + 1 - lift, 7, 6, kit.SKIN, 4)
-    for i in 0i32..4 { kit.limb(mut pic, x + 3 - i, y - 4 + i * 3 - lift, x - 6, y - 5 + i * 3 - lift, 2, 1, kit.SKIN, 4) }
-    kit.limb(mut pic, x + 4, y + 5 - lift, x - 3, y + 8 - lift, 2, 2, kit.SKIN, 5)
+    let dur: i32 = kit.max(g.step_dur, 1)
+    let lift: i32 = if g.step_pos > 0 { kit.sin(g.step_pos * 128 / dur) * 6 / 256 } else { 0 }
+    let dyes: Dyes = dyes_of(g.cloth_level, g.cur_ink)
+    // The soft stamp: dye comes out around the block as it lands.
+    if g.step_pos > 0 && g.step_pos * 3 < dur {
+        for k in 0i32..8 { kit.fill(mut pic, x - 1 + kit.cos(k * 32 + 16) * 15 / 256, y - 1 + kit.sin(k * 32 + 16) * 15 / 256, 2, 2, dyes.wet) }
+    }
+    if lift > 1 { kit.shadow(mut pic, x + lift, y + lift + 3, 13, 9) }
+    let top: i32 = y - lift
+    block(mut pic, x, top, dyes.wet, if has_feat(g.plan, OLD_BLOCK) { kit.NIGHT } else { kit.WOOD })
+    // The arm: the wrist at the block, the elbow out to the side and lower, the sleeve out of the picture.
+    let (wx, wy) = (x + 12, top + 10)
+    let ex: i32 = x + 46 + (x - 192) / 8
+    let ey: i32 = kit.max(top + 40, (top + 260) / 2)
+    let (sx, sy) = (ex + 14 + (x - 192) / 5, 308i32)
+    let edge: u8 = kit.tone(kit.WOOD, 0)
+    kit.rod(mut pic, wx, wy, ex, ey, 7, 9, edge)
+    kit.rod(mut pic, ex, ey, sx, sy, 11, 14, edge)
+    kit.limb(mut pic, wx, wy, ex, ey, 6, 8, kit.SKIN, 4)
+    kit.limb(mut pic, ex, ey, sx, sy, 10, 13, kit.PINK, 4)
+    // The hem of the sleeve, its fold, and her bangles.
+    kit.rod(mut pic, ex - 8, ey + 5, ex + 8, ey - 5, 2, 2, kit.tone(kit.GOLD, 5))
+    kit.line(mut pic, ex + 3, ey + 8, sx + 4, sy, kit.tone(kit.PINK, 2))
+    for i in 0i32..3 {
+        let bx: i32 = wx + (ex - wx) * (i * 2 + 3) / 16
+        let by: i32 = wy + (ey - wy) * (i * 2 + 3) / 16
+        kit.rod(mut pic, bx - 7, by + 4, bx + 7, by - 4, 1, 1, kit.tone([kit.GOLD, kit.RED, kit.GOLD][i.to_u64()], 5))
+    }
+    // The back of the hand, four fingers over the knob, and the thumb below.
+    kit.egg(mut pic, x + 6, top + 4, 9, 8, kit.WOOD, 0)
+    kit.egg(mut pic, x + 6, top + 4, 8, 7, kit.SKIN, 4)
+    for i in 0i32..4 {
+        kit.rod(mut pic, x + 4 - i, top - 3 + i * 3, x - 6 + i / 2, top - 6 + i * 3, 2, 2, kit.tone(kit.SKIN, 1))
+        kit.limb(mut pic, x + 5 - i, top - 3 + i * 3, x - 6 + i / 2, top - 6 + i * 3, 2, 1, kit.SKIN, 5 - i / 2)
+    }
+    kit.limb(mut pic, x + 6, top + 9, x - 3, top + 9, 3, 2, kit.SKIN, 5)
+    // The wet line shows through her arm.
+    for i in 0u64..g.trail_len.to_u64() {
+        let (cx, cy) = (LEFT + g.trail_x[i].to_i32() * SIDE, UPPER + g.trail_y[i].to_i32() * SIDE)
+        if cy > top + 4 && cx > x - 20 {
+            for k in 0i32..64 { kit.dot(mut pic, cx + k % 8 * 2 + k / 8 % 2, cy + k / 8 * 2, dyes.wet) }
+        }
+    }
     // How many more squares the block has dye for.
     if g.trail_len > 0 {
         let left: i32 = g.plan.dye - g.trail_len
-        kit.fill(mut pic, x - 13, y - 21, g.plan.dye * 4 + 3, 7, 'k')
-        for i in 0i32..g.plan.dye { kit.fill(mut pic, x - 11 + i * 4, y - 19, 3, 3, if i < left { dyes_of(g.cloth_level, g.cur_ink).wet } else { kit.tone(kit.STONE, 2) }) }
+        kit.fill(mut pic, x - 13, y - 23, g.plan.dye * 4 + 3, 7, 'k')
+        for i in 0i32..g.plan.dye { kit.fill(mut pic, x - 11 + i * 4, y - 21, 3, 3, if i < left { dyes.wet } else { kit.tone(kit.STONE, 2) }) }
     }
 }
 
@@ -187,14 +240,40 @@ priv fn paint_drop(g: Game, mut pic: [u8], d: Drop, slot: i32, time: i32) {
         for i in 1i32..4 { kit.disc(mut pic, x - d.vx * i * 5 / 256, y - d.vy * i * 5 / 256, 4 - i, kit.tone(hue, mid + 2)) }
     }
     kit.shadow(mut pic, x + 3, y + 6, 8, 4)
+    // Where it has just struck or is about to, the dye splashes.
+    let near: i32 = kit.abs(big(d.aim_x) - x) + kit.abs(big(d.aim_y) - y)
+    if g.celebrate == 0 && near < 18 {
+        for k in 0i32..6 {
+            let angle: i32 = k * 43 + slot * 17
+            let far: i32 = 11 + (18 - near) / 2 + k % 3 * 2
+            kit.disc(mut pic, x + kit.cos(angle) * far / 256, y + kit.sin(angle) * far / 256, 1 + k % 2, kit.tone(hue, mid))
+        }
+    }
     let beat: i32 = if g.frozen > 0 && g.celebrate == 0 { time / 3 & 1 } else { kit.sin(time * 9 + slot * 60) / 200 }
     let is_wide: bool = kit.abs(d.vx) > kit.abs(d.vy) * 3 / 2
     let is_high: bool = kit.abs(d.vy) > kit.abs(d.vx) * 3 / 2
     let (rx, ry) = (8 + beat + (if is_wide { 1 } else { 0 }), 8 - beat + (if is_high { 1 } else { 0 }))
     kit.egg(mut pic, x, y, rx + 1, ry + 1, hue, if d.kind == DROP_BLEACH { 2 } else { 0 })
     kit.egg(mut pic, x, y, rx, ry, hue, mid)
-    kit.fill(mut pic, x - 4, y - 5, 3, 3, 'W')
-    kit.fill(mut pic, x - 5, y - 1, 1, 2, kit.tone(hue, 7))
+    // A wet shine above, and light that comes through below.
+    kit.fill(mut pic, x - 4, y - 6, 3, 2, 'W')
+    kit.fill(mut pic, x - 6, y - 4, 2, 3, 'W')
+    kit.fill(mut pic, x + 1, y + 5, 4, 1, kit.tone(hue, mid + 3))
+    if d.kind != DROP_BLEACH && d.kind != DROP_TEMPER {
+        // The indigo drop has a curl on its head and looks where it wants to go.
+        kit.limb(mut pic, x + 1, y - ry, x + 5 - kit.sign(d.vx) * 2, y - ry - 5 - beat, 3, 1, hue, mid)
+        let (lx, ly) = (kit.sign(d.vx), kit.sign(d.vy))
+        let shut: bool = (time + slot * 41) % 130 < 6
+        for side in 0i32..2 {
+            let ex: i32 = x - 4 + side * 6 + lx
+            if shut {
+                kit.fill(mut pic, ex, y, 3, 1, 'W')
+            } else {
+                kit.fill(mut pic, ex, y - 2, 3, 4, 'W')
+                kit.fill(mut pic, ex + 1 + lx, y - 1 + ly, 2, 2, 'k')
+            }
+        }
+    }
     if d.kind == DROP_TEMPER { kit.line(mut pic, x - 3, y + 3, x + 3, y + 1, kit.tone(kit.RED, 1)) }
     // Startled by a knot: small lines around it.
     if g.frozen > 0 && g.celebrate == 0 {
