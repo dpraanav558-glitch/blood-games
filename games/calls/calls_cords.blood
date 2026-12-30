@@ -549,6 +549,7 @@ fn ropes_step(mut g: Game) {
     }
 }
 
+@overflow(wrap)
 fn rope_step(mut g: Game, i: i32, c: Cord) {
     let r: Rope = g.ropes[i.to_u64()]
     let home: Spot = g.plan.stand(i)
@@ -578,12 +579,12 @@ fn rope_step(mut g: Game, i: i32, c: Cord) {
         }
         if c.state == DONE && c.age < 24 { ay += kit.sin(c.age * 32) / 4 }
     }
-    let apart: i32 = kit.length((bx - ax) / 8, (by - ay) / 8) * 8
+    let apart: i32 = kit.max(kit.abs(bx - ax), kit.abs(by - ay)) + kit.min(kit.abs(bx - ax), kit.abs(by - ay)) * 3 / 8
     let wanted: i32 = if is_loose { 70 * 64 } else { apart + apart / 12 + 14 * 64 }
     r.long = kit.toward(r.long, wanted, 420)
     for k in 0..10 {
-        let vx: i32 = (r.x[k] - r.was_x[k]) * 246 / 256
-        let vy: i32 = (r.y[k] - r.was_y[k]) * 246 / 256
+        let vx: i32 = ((r.x[k] - r.was_x[k]) * 246) >> 8
+        let vy: i32 = ((r.y[k] - r.was_y[k]) * 246) >> 8
         r.was_x[k] = r.x[k]
         r.was_y[k] = r.y[k]
         r.x[k] += kit.clamp(vx, -900, 900)
@@ -595,7 +596,7 @@ fn rope_step(mut g: Game, i: i32, c: Cord) {
         r.y[6] += kit.cos(g.head.time.to_i32() * 52) / 5
     }
     let gap: i32 = kit.max(r.long / 9, 32)
-    for _ in 0..5 {
+    for _ in 0..4 {
         r.x[0] = ax
         r.y[0] = ay
         if !is_loose {
@@ -605,13 +606,18 @@ fn rope_step(mut g: Game, i: i32, c: Cord) {
         for k in 0..9 {
             let dx: i32 = r.x[k + 1] - r.x[k]
             let dy: i32 = r.y[k + 1] - r.y[k]
-            let far: i32 = kit.max(kit.length(dx / 4, dy / 4) * 4, 1)
+            // Nearly the length, and much quicker than a root. This is done many times in every step.
+            let across: i32 = kit.abs(dx)
+            let down: i32 = kit.abs(dy)
+            let far: i32 = if across > down { across + down * 3 / 8 } else { down + across * 3 / 8 } + 1
             // Half of what is missing for each of the two.
             let off: i32 = (far - gap) * 128 / far
-            r.x[k] += dx * off / 256
-            r.y[k] += dy * off / 256
-            r.x[k + 1] -= dx * off / 256
-            r.y[k + 1] -= dy * off / 256
+            let move_x: i32 = (dx * off) >> 8
+            let move_y: i32 = (dy * off) >> 8
+            r.x[k] += move_x
+            r.y[k] += move_y
+            r.x[k + 1] -= move_x
+            r.y[k + 1] -= move_y
         }
     }
     r.x[0] = ax
