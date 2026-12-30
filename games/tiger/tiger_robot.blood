@@ -58,12 +58,19 @@ fn can_shoot(g: Game, x: i32, y: i32) -> bool {
     if g.rest > 0 || g.film == 0 || g.lock == 1 || g.cat.mode == AWAY || g.cat.mode == LEAVE { return false }
     if g.still < g.plan.patience { return false }
     // Her breath may take a little of it.
-    let now: i32 = stripes_now(g, worth(g, x, y, g.cat.x >> 8, g.cat.y >> 8) * 92 / 100)
+    let near: i32 = worth(g, x, y, g.cat.x >> 8, g.cat.y >> 8)
+    if g.cat.mode == WALK {
+        // She walks on until it is sharp.
+        let to: Spot = g.spots[g.cat.to.to_u64()]
+        let on: i32 = kit.toward(g.cat.x >> 8, to.x, g.plan.focus * 72 / 256)
+        near = kit.min(near, worth(g, x, y, on, g.cat.y >> 8))
+    }
+    let now: i32 = stripes_now(g, near * 92 / 100)
     let rest: i32 = g.plan.need - g.got
     if g.light < 1200 { return now > 0 }
     // When the light goes faster than the stripes come, a small one is better than none.
     let is_late: bool = g.got * 100 / g.plan.need + 12 < 100 - g.light * 100 / g.plan.light
-    if is_late && now > 0 && rest - now <= (g.film - 1) * 3 { return true }
+    if is_late && now > 0 && rest - now <= (g.film - 1) * 2 + 1 { return true }
     // Two stripes are enough when two from every other picture are enough too.
     if now == 2 && g.again == 0 && g.plan.patience == 0 && g.light > 2700 && g.cat.mode == BUSY && g.cat.stay > 260 {
         let to: Clump = g.clumps[best_clump(g).to_u64()]
@@ -105,7 +112,8 @@ fn best_clump(g: Game) -> i32 {
             for b in g.beasts {
                 if b.kind != PORCUPINE && b.kind > 0 && apart(one.x, one.y, b.x >> 8, b.y >> 8) < 34 { cost += 200 }
             }
-            if i == here { cost -= if g.plan.patience > 0 { 60 } else { 20 } }
+            // Where nothing happened for long, it is time to try another one.
+            if i == here { cost -= if g.plan.patience > 0 { 60 - kit.max(g.still - 500, 0) / 5 } else { 20 } }
             if cost < least {
                 least = cost
                 best = i
