@@ -1,15 +1,268 @@
-// A first picture, only to try the rules.
+// The picture of a game: the room, whoever is in it, the light, and the line on top.
 
 namespace source
 
-const LOST_THINGS: i32 = 12
-
 @export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
-    kit.clear(mut pic, 'k')
-    kit.count(mut pic, 10, 8, g.oil, -1, 'y')
+    if g.dial.time > 0 {
+        paint_dial(g, mut pic)
+        return
+    }
+    let time: i32 = g.head.time.to_i32()
+    if g.slide > 0 {
+        let x: i32 = across(g.slide_way) * g.slide * kit.DOTS_WIDE / SLIDE
+        let y: i32 = along(g.slide_way) * g.slide * 256 / SLIDE
+        // The old room goes out on one side, and the new one comes in.
+        paint_shell(g, mut pic, x - across(g.slide_way) * kit.DOTS_WIDE, y - along(g.slide_way) * 256, g.rooms[g.before.to_u64()])
+        paint_shell(g, mut pic, x, y, g.room())
+        shade_all(mut pic, HUD, kit.DOTS_HIGH, [Light { x: kit.clamp((g.x >> 7) + x, 20, 364), y: kit.clamp((g.y >> 7) + y, 50, 270), r: lamp_size(g) }, Light.default(), Light.default(), Light.default()])
+    } else {
+        paint_room(g, mut pic, time)
+    }
+    if g.shaking > 0 && g.head.calm == 0 { kit.shake(mut pic, (g.shaking & 1) * 4 - 2, (g.shaking & 2) - 1) }
+    paint_top(g, mut pic, time)
+    if g.words_left > 0 && g.slide == 0 { paint_words(g, mut pic) }
 }
 
-@export("g_scene") pub fn g_scene(number: u32, time: u32, calm: u32, mut pic: [u8]) {
-    kit.clear(mut pic, 'k')
-    kit.count(mut pic, 10, 8, (number * 1000 + time + calm).to_i32(), -1, 'y')
+/// Floor, walls, thread and shelves, without anybody.
+@inline(never)
+@overflow(wrap)
+priv fn paint_shell(g: Game, mut pic: [u8], x: i32, y: i32, room: Room) {
+    let s: Style = style_of(g.level())
+    paint_floor(mut pic, x, y, s, g.level() * 7 + room.page)
+    paint_walls(mut pic, x, y, room, s, g.level())
+    for cy in 1i32..7 {
+        for cx in 1i32..11 { if square(room, cx, cy) == 'S' { paint_shelf(mut pic, x + cx * CELL, y + HUD + cy * CELL, room, cx, cy, s, g.level()) } }
+    }
+}
+
+/// How far the lamp shines, in dots.
+@inline(never)
+@overflow(wrap)
+priv fn lamp_size(g: Game) -> i32 {
+    let room: Room = g.room()
+    let full: i32 = 74 + g.oil * 46 / FULL + kit.sin(g.head.time.to_i32() * 9) / 130
+    if g.dying > 0 { return kit.max(60 - g.dying, 1) }
+    if room.special == DARK_ROOM { return if room.is_done == 0 { full * 6 / 10 } else { 400 } }
+    if g.glow > 0 { return full + kit.min(g.glow, 60) * 2 }
+    full + g.flare
+}
+
+@overflow(wrap)
+priv fn paint_room(g: Game, mut pic: [u8], time: i32) {
+    let room: Room = g.room()
+    let level: i32 = g.level()
+    let s: Style = if room.layout == BARE { Style { floor: 3, hue: kit.STONE, other: kit.NIGHT, shade: 4, wall: kit.STONE, dado: kit.STONE, rack: kit.STONE, goods: 0 } } else { style_of(level) }
+    paint_floor(mut pic, 0, 0, s, level * 7 + room.page)
+    paint_walls(mut pic, 0, 0, room, s, level)
+    // A fan turns under the ceiling, and its shadow over the floor.
+    if some(level + room.page, 2) == 0 { fan_shadow(mut pic, 192, 160, if g.head.calm == 1 { 0 } else { time }) }
+    for at in 12i32..84 { if is_wet(room, at) { paint_wet(mut pic, at % 12 * CELL, HUD + at / 12 * CELL, at, time) } }
+    if room.special == WHEELS && room.is_done == 0 {
+        kit.fill(mut pic, room.plate % 12 * CELL + 3, HUD + room.plate / 12 * CELL + 3, 26, 26, 'k')
+        kit.fill(mut pic, room.plate % 12 * CELL + 5, HUD + room.plate / 12 * CELL + 5, 22, 22, ink(kit.GOLD, 5))
+        kit.frame(mut pic, room.plate % 12 * CELL + 8, HUD + room.plate / 12 * CELL + 8, 16, 16, ink(kit.GOLD, 3))
+    }
+    if room.thread != 0 {
+        paint_thread(g, mut pic, 0, 0, room, room.thread)
+        for bit in 0u32..4 { if 1 << bit != room.thread && tag(room, 1 << bit) > 0 { paint_thread(g, mut pic, 0, 0, room, 1 << bit) } }
+    }
+    let page_x: i32 = room.page % 12 * CELL + 16
+    let page_y: i32 = HUD + room.page / 12 * CELL + 16 - lift(room, room.page)
+    let thing_x: i32 = room.thing_at % 12 * CELL + 16
+    let thing_y: i32 = HUD + room.thing_at / 12 * CELL + 16 - (if room.thing == LID || room.thing == STAIRS { 0 } else { lift(room, room.thing_at) })
+    paint_thing(mut pic, thing_x, thing_y, room, level, time)
+    if room.has_page == 1 { paint_page(mut pic, page_x, page_y, room.is_source == 1 || room.layout == BARE, room.digits, time) }
+    if room.has_key == 1 { paint_key(mut pic, room.key_at % 12 * CELL + 16, HUD + room.key_at / 12 * CELL + 16 - lift(room, room.key_at)) }
+    if room.special == STAMP { paint_stamp(mut pic, g) }
+    paint_rows(g, mut pic, room, s, time)
+    if g.foes[5].kind == MOTH { paint_moth(mut pic, g.foes[5], time) }
+
+    let glimmer: Light = Light { x: page_x, y: page_y, r: if room.has_page == 1 { if room.is_source == 1 { 44 } else { 24 } } else { 0 } }
+    let door: Light = Light { x: thing_x, y: thing_y, r: if room.thing == STAIRS || room.thing == PHONE { 46 } else { 0 } }
+    let window: Light = if room.special == PINTO { Light { x: 50, y: 104, r: 34 } } else { Light { x: room.special_at * CELL + 16, y: HUD + 14, r: if (room.special == DRAUGHT || room.special == DARK_ROOM) && room.is_done == 0 { 26 } else { 0 } } }
+    shade_all(mut pic, HUD, kit.DOTS_HIGH, [Light { x: (g.x >> 7) + g.side * 8, y: (g.y >> 7) - 14, r: lamp_size(g) }, glimmer, door, window])
+
+    // What one sees in the dark too: eyes, and the pages beside the doors.
+    for f in g.foes {
+        if f.kind == BLOT && f.leap == 0 && kit.length((f.x - g.x) >> 7, (f.y - g.y) >> 7) > lamp_size(g) + 20 {
+            for i in 0i32..2 { kit.fill(mut pic, (f.x >> 7) - 5 + i * 9, (f.y >> 7) - 5, 4, 4, 'w') }
+        }
+    }
+    paint_tags(g, mut pic, 0, 0, room)
+    g.sparks.paint_fine(mut pic)
+    g.points.paint_fine(mut pic)
+    if room.special == PINTO && (room.has_page == 1 || g.year == year_of(level)) { bubble(mut pic, 74, 37, hint_of(level, 0), hint_of(level, 1)) }
+}
+
+/// Before a shelf on the next square things lie higher, or its top would hide them.
+fn lift(room: Room, at: i32) -> i32 { if at < 84 && square(room, at % 12, at / 12 + 1) == 'S' { 13 } else { 0 } }
+
+/// Everything that stands, from behind to the front, so that a shelf hides who walks behind it.
+@overflow(wrap)
+priv fn paint_rows(g: Game, mut pic: [u8], room: Room, s: Style, time: i32) {
+    let mine: i32 = ((g.y >> 8) - TOP) / SQUARE
+    for cy in 0i32..8 {
+        for cx in 1i32..11 {
+            let x: i32 = cx * CELL
+            let y: i32 = HUD + cy * CELL
+            match square(room, cx, cy) {
+                'S' => paint_shelf(mut pic, x, y, room, cx, cy, s, g.level())
+                'B' => paint_bundle(mut pic, x + 16, y + 14, g.level() + cx * 3 + cy)
+                'P' => paint_pinto(mut pic, x + 16, y + 28, time)
+                'W' => paint_wheeled(mut pic, x - (if g.roll > 0 { across(g.roll_way) * g.roll * 4 } else { 0 }), y - (if g.roll > 0 { along(g.roll_way) * g.roll * 4 } else { 0 }), s, room.page)
+                _ => {}
+            }
+        }
+        for f in g.foes { if f.kind > 0 && f.kind != MOTH && ((f.y >> 8) - TOP) / SQUARE == cy { paint_foe(mut pic, f, g.plan, time) } }
+        if room.special == WORM && room.is_done == 0 {
+            for k in 0i32..g.worm_long {
+                let part: i32 = g.worm_long - 1 - k
+                let one: (i32, i32) = worm_part(g, part)
+                if (one.1 - TOP) / SQUARE == cy { paint_worm_part(mut pic, one.0 * 2, one.1 * 2, part, g.worm_long, time) }
+            }
+        }
+        if mine == cy { paint_meera(mut pic, g) }
+    }
+}
+
+@overflow(wrap)
+priv fn fan_shadow(mut pic: [u8], x: i32, y: i32, time: i32) {
+    for i in 0i32..3 {
+        let a: i32 = time * 3 + i * 85
+        for k in 2i32..9 { kit.shadow(mut pic, x + kit.cos(a) * k * 8 / 256, y + kit.sin(a) * k * 6 / 256, 5, 4) }
+    }
+}
+
+@overflow(wrap)
+priv fn paint_wet(mut pic: [u8], x: i32, y: i32, at: i32, time: i32) {
+    kit.egg(mut pic, x + 16, y + 16, 17, 15, kit.NIGHT, 1)
+    kit.egg(mut pic, x + 16, y + 17, 14, 12, kit.BLUE, 2)
+    let shift: i32 = (time / 6 + at * 5) % 14
+    kit.fill(mut pic, x + 8 + shift, y + 10, 6, 1, ink(kit.BLUE, 6))
+    kit.fill(mut pic, x + 6 + shift, y + 12, 4, 1, ink(kit.BLUE, 5))
+}
+
+@overflow(wrap)
+fn bubble(mut pic: [u8], x: i32, y: i32, one: str, two: str) {
+    let w: i32 = kit.max(one.len().to_i32(), two.len().to_i32()) * kit.TINY + 14
+    kit.panel(mut pic, x, y, w, 32, 'w', 'k')
+    kit.shape_of(mut pic, [x - 7, y + 20, x + 1, y + 12, x + 1, y + 22], 'w')
+    kit.line(mut pic, x - 7, y + 20, x, y + 11, 'k')
+    kit.line(mut pic, x - 7, y + 20, x, y + 22, 'k')
+    kit.tiny(mut pic, x + 7, y + 5, one, 'k')
+    kit.tiny(mut pic, x + 7, y + 18, two, 'k')
+}
+
+// ------------------------------------------------------------------------------------------------------- The line on top
+
+/// The lamp, the matches, the page in her hand, the floor with its year, and the map.
+@overflow(wrap)
+priv fn paint_top(g: Game, mut pic: [u8], time: i32) {
+    kit.fill(mut pic, 0, 0, kit.DOTS_WIDE, HUD, ink(kit.NIGHT, 0))
+    kit.fill(mut pic, 0, HUD - 3, kit.DOTS_WIDE, 2, ink(kit.GOLD, 3))
+    kit.fill(mut pic, 0, HUD - 3, kit.DOTS_WIDE, 1, ink(kit.GOLD, 5))
+    // The oil is a glass tube.
+    let is_low: bool = g.oil < LOW && time / 12 % 2 == 0
+    kit.fill(mut pic, 6, 4, 90, 11, ink(kit.STONE, 5))
+    kit.bar(mut pic, 8, 6, 86, 7, g.oil, FULL, if is_low { 'R' } else { ink(kit.GOLD, 5) }, ink(kit.NIGHT, 1))
+    kit.bar(mut pic, 8, 6, 86, 2, g.oil, FULL, if is_low { ink(kit.RED, 6) } else { ink(kit.GOLD, 7) }, ink(kit.NIGHT, 2))
+    for i in 0..most_matches(g) {
+        let x: i32 = 8 + i * 12
+        let is_left: bool = i < g.matches
+        kit.fill(mut pic, x, 19, 9, 3, if is_left { ink(kit.SAND, 6) } else { ink(kit.NIGHT, 2) })
+        kit.disc(mut pic, x + 1, 20, 2, if is_left { 'R' } else { ink(kit.NIGHT, 2) })
+    }
+    if g.has_key == 1 { paint_key(mut pic, 76, 20) }
+    if g.chai > 0 { kit.bar(mut pic, 56, 19, 30, 3, g.chai, 600, ink(kit.WOOD, 6), ink(kit.NIGHT, 2)) }
+    paint_number(g, mut pic, 102, 3)
+    // On which floor she is, and how old the page in her hand.
+    kit.tiny(mut pic, 226, 3, "FLOOR", ink(kit.NIGHT, 6))
+    kit.tiny_count(mut pic, 270, 3, g.level(), -1, 'W')
+    kit.tiny(mut pic, 226, 17, "YEAR", ink(kit.NIGHT, 6))
+    kit.tiny_count(mut pic, 262, 17, g.year, -1, ink(kit.GOLD, 6))
+    if g.room().layout != BARE { paint_map(g, mut pic, 326, 3, time) }
+}
+
+/// The number on the page in her hand: with commas while everybody takes it for a statistic, and in pairs since she knows
+/// better. The three digits of this floor are dark. When a mistake is found, two of them change places.
+@overflow(wrap)
+priv fn paint_number(g: Game, mut pic: [u8], x: i32, y: i32) {
+    let is_call: bool = g.level() >= SCRAP
+    paper(mut pic, x, y, 114, 22)
+    let at: i32 = x + (if is_call { 9 } else { 5 })
+    for i in 0i32..6 {
+        let is_mine: bool = i / 3 == g.half
+        let n: i32 = if is_mine { if g.changed > CHANGES / 2 { g.hand_before } else { g.hand } } else { g.other_half }
+        let digit: i32 = match i % 3 {
+            0 => n / 100
+            1 => n / 10 % 10
+            _ => n % 10
+        }
+        let jump: i32 = if is_mine && g.changed > 0 { -kit.abs(kit.sin(g.changed * 10 + i * 40)) / 60 } else { 0 }
+        let c: u8 = if is_mine { if g.changed > 0 { ink(kit.RED, 4) } else { ink(kit.WOOD, 0) } } else { ink(kit.SAND, 4) }
+        kit.count(mut pic, at, y + 4 + jump, digit, -1, c)
+        at += 16
+        if is_call { if i & 1 == 1 { at += 4 } } else {
+            if i == 0 || i == 2 {
+                kit.fill(mut pic, at - 3, y + 15, 3, 3, ink(kit.WOOD, 2))
+                kit.fill(mut pic, at - 4, y + 18, 2, 2, ink(kit.WOOD, 2))
+                at += 4
+            }
+        }
+    }
+}
+
+/// The rooms that she has seen, with the oil and the key in all of them.
+@overflow(wrap)
+priv fn paint_map(g: Game, mut pic: [u8], x: i32, y: i32, time: i32) {
+    for i in 0i32..9 {
+        let room: Room = g.rooms[i.to_u64()]
+        if room.is_there == 1 {
+            let px: i32 = x + i % 3 * 18
+            let py: i32 = y + i / 3 * 8
+            let is_here: bool = i == g.here
+            kit.fill(mut pic, px, py, 15, 6, if is_here && time / 16 % 2 == 0 { 'W' } else { if room.is_seen == 1 { ink(kit.SEA, 4) } else { ink(kit.NIGHT, 3) } })
+            if room.doors & kit.RIGHT != 0 { kit.fill(mut pic, px + 15, py + 2, 3, 2, ink(kit.NIGHT, 4)) }
+            if room.doors & kit.DOWN != 0 { kit.fill(mut pic, px + 6, py + 6, 3, 2, ink(kit.NIGHT, 4)) }
+            if room.thing == OIL { kit.fill(mut pic, px + 2, py + 1, 4, 4, ink(kit.GOLD, 5)) }
+            if room.has_key == 1 { kit.fill(mut pic, px + 9, py + 1, 4, 4, 'Y') }
+            if room.thing == STAIRS { kit.fill(mut pic, px + 5, py + 1, 5, 4, 'R') }
+        }
+    }
+}
+
+priv fn words_of(g: Game) -> str {
+    match g.words {
+        FLOOR => name_of(g.level())
+        COPY_FOUND => "COPIED FROM BELOW"
+        SOURCE_FOUND => "THE OLDEST PAGE HERE"
+        ALL_READ => "EVERY PAGE READ"
+        HALF_FOUND => "AND ONE MORE SOURCE"
+        LOCKED => "THE KEY IS ON YOUR MAP"
+        KEY_FOUND => "A KEY"
+        MISTAKE => "HERE A MISTAKE BEGAN"
+        WRONG_WAY => "PUSH IT TO THE PLATE"
+        WRONG_COPY => "COPIED WRONG"
+        LOST_FOUND => lost_name(g.lost)
+        LAMP_OUT => "SHE STRIKES A MATCH"
+        LOWEST => "THE LOWEST ROOM"
+        CALL => call_of(g.level())
+        _ => "ONE MORE MATCH"
+    }
+}
+
+/// A slip of paper at the foot of the picture, or at its top.
+@overflow(wrap)
+priv fn paint_words(g: Game, mut pic: [u8]) {
+    let words: str = words_of(g)
+    let w: i32 = words.len().to_i32() * kit.TEXT + 20
+    let slip: i32 = kit.max(6 - g.words_left, 0) * 4
+    let y: i32 = if g.words_on_top == 1 { 38 - slip } else { 258 + slip }
+    if g.words == CALL {
+        kit.panel(mut pic, 192 - w / 2, y, w, 24, 'w', 'k')
+    } else {
+        paper(mut pic, 192 - w / 2, y, w, 22)
+        kit.fill(mut pic, 192 - w / 2 + 5, y, 2, 22, ink(kit.RED, 4))
+    }
+    kit.text_mid(mut pic, 194, y + 4, words, ink(kit.WOOD, 0))
 }

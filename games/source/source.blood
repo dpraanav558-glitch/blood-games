@@ -92,6 +92,8 @@ pub struct Game {
     x: i32
     y: i32
     face: u32
+    /// Where she looked the last time when it was to a side: 1 for right, -1 for left.
+    side: i32
     steps: i32
     swing: i32
     /// The way in which one slides over wet ink. 0 on dry ground.
@@ -146,6 +148,8 @@ fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
 /// The room that one is in.
 fn Game.room(g: Game) -> Room { g.rooms[g.here.to_u64()] }
 
+@inline(never)
+@overflow(wrap)
 fn tell(mut g: Game, words: i32, steps: i32) {
     g.words = words
     g.words_left = steps
@@ -163,6 +167,7 @@ fn begin(mut g: Game, seed: u32, wish: u32) {
     g.points.start()
     g.head.mark = g.head.level
     g.steps = 0
+    g.side = 1
     g.swing = 0
     g.safe = 0
     g.matches = most_matches(g)
@@ -201,6 +206,8 @@ fn most_matches(g: Game) -> i32 { MATCHES + g.head.help.to_i32() }
     }
 }
 
+@inline(never)
+@overflow(wrap)
 fn play(mut g: Game) {
     g.swing = kit.max(g.swing - 1, 0)
     g.safe = kit.max(g.safe - 1, 0)
@@ -245,6 +252,7 @@ fn play(mut g: Game) {
 }
 
 /// The lamp burns, three times as fast in a draught.
+@overflow(wrap)
 fn burn(mut g: Game) {
     let room: Room = g.room()
     // It is quiet below the last floor.
@@ -260,6 +268,8 @@ fn burn(mut g: Game) {
 }
 
 /// Some oil is gone. When it was the last drop, she strikes a match, and without one it is dark.
+@inline(never)
+@overflow(wrap)
 fn spill(mut g: Game, drops: i32) {
     g.oil = kit.max(g.oil - drops, 0)
     if g.oil > 0 || g.dying > 0 { return }
@@ -278,6 +288,8 @@ fn spill(mut g: Game, drops: i32) {
 }
 
 /// Whether somebody with a foot of 8 by 6 steps can stand at a place.
+@inline(never)
+@overflow(wrap)
 fn can_stand(room: Room, x: i32, y: i32) -> bool {
     let left: i32 = ((x >> 8) - 4) >> 4
     let right: i32 = ((x >> 8) + 3) >> 4
@@ -288,11 +300,14 @@ fn can_stand(room: Room, x: i32, y: i32) -> bool {
 }
 
 /// The square that a place in 1/256 of a step lies on.
+@overflow(wrap)
 fn square_of(x: i32, y: i32) -> i32 {
     kit.clamp((y >> 12) - 1, 0, 7) * 12 + kit.clamp(x >> 12, 0, 11)
 }
 
 /// Moves the player. True when that leads into another room.
+@inline(never)
+@overflow(wrap)
 fn walk(mut g: Game) -> bool {
     let dx: i32 = g.head.across()
     let dy: i32 = g.head.along()
@@ -328,6 +343,8 @@ fn walk(mut g: Game) -> bool {
     if g.swing < 6 {
         if dy == 0 || (dx != 0 && g.face != end_way(dy)) { g.face = side_way(dx) } else { g.face = end_way(dy) }
     }
+
+    if dx != 0 && g.swing < 6 { g.side = dx }
 
     if dx != 0 && dy != 0 { fast = fast * 181 / 256 }
     if g.swing > 6 { fast /= 2 }
@@ -371,6 +388,7 @@ fn side_way(dx: i32) -> u32 { if dx > 0 { kit.RIGHT } else { kit.LEFT } }
 fn end_way(dy: i32) -> u32 { if dy > 0 { kit.DOWN } else { kit.UP } }
 
 /// Somebody walks against something: a locked door opens with the key, and a shelf on wheels begins to roll.
+@overflow(wrap)
 fn lean(mut g: Game) {
     let at: u64 = g.here.to_u64()
     let ahead: i32 = square_of(g.x + across(g.face) * 11 * 256, g.y + along(g.face) * 11 * 256)
@@ -424,6 +442,8 @@ fn lean(mut g: Game) {
     }
 }
 
+@inline(never)
+@overflow(wrap)
 fn leave(mut g: Game, way: u32) -> bool {
     // What was not hit stays in the room.
     let blots: i32 = 0
@@ -443,16 +463,22 @@ fn leave(mut g: Game, way: u32) -> bool {
 }
 
 /// How far a square is from the player, in steps of the grid.
+@inline(never)
+@overflow(wrap)
 fn away(g: Game, place: i32) -> i32 {
     kit.length((g.x >> 8) - place % 12 * SQUARE - 8, (g.y >> 8) - TOP - place / 12 * SQUARE - 8)
 }
 
+@inline(never)
+@overflow(wrap)
 fn win(mut g: Game, points: i32) {
     g.head.score += points.to_u32()
     g.points.show(g.x >> 8, (g.y >> 8) - 30, points, 'z')
 }
 
 /// Whether one stands below the window or the switch on the wall and looks at it.
+@inline(never)
+@overflow(wrap)
 fn is_at_wall(g: Game) -> bool {
     let room: Room = g.room()
     let is_there: bool = (room.special == DRAUGHT || room.special == DARK_ROOM) && room.is_done == 0
@@ -460,6 +486,7 @@ fn is_at_wall(g: Game) -> bool {
 }
 
 /// The shutter closes, or the lamp under the ceiling burns.
+@overflow(wrap)
 fn mend(mut g: Game) {
     g.rooms[g.here.to_u64()].is_done = 1
     win(mut g, 40)
@@ -470,6 +497,7 @@ fn mend(mut g: Game) {
 fn reaches_square(g: Game, at: i32) -> bool { reaches(g, at % 12 * SQUARE + 8, at / 12 * SQUARE + 8 + TOP) }
 
 /// The tape around a bundle of files breaks. Now and then something useful was tied in with them.
+@overflow(wrap)
 fn untie(mut g: Game, i: u64) {
     let at: i32 = g.room().bundles[i]
     let x: i32 = at % 12 * SQUARE + 8
@@ -495,6 +523,8 @@ fn untie(mut g: Game, i: u64) {
     g.points.show(x, y - 16, 10, 's')
 }
 
+@inline(never)
+@overflow(wrap)
 fn pick_up(mut g: Game) {
     let at: u64 = g.here.to_u64()
     let room: Room = g.rooms[at]
@@ -547,6 +577,8 @@ fn pick_up(mut g: Game) {
     g.rooms[at].thing = NOTHING
 }
 
+@inline(never)
+@overflow(wrap)
 fn read_page(mut g: Game) {
     let at: u64 = g.here.to_u64()
     let room: Room = g.rooms[at]
@@ -591,6 +623,7 @@ fn read_page(mut g: Game) {
 }
 
 /// The oldest page of the floor, or one of the two.
+@overflow(wrap)
 fn read_source(mut g: Game) {
     g.sources -= 1
     g.glow = 120
@@ -621,6 +654,7 @@ fn read_source(mut g: Game) {
     tell(mut g, HALF_FOUND, 200)
 }
 
+@overflow(wrap)
 fn go_down(mut g: Game) {
     // What is left in the lamp counts.
     win(mut g, g.oil / 60 * 2)
@@ -634,6 +668,8 @@ fn go_down(mut g: Game) {
     if g.level() == LAST { make_last_room(mut g) } else { next_floor(mut g) }
 }
 
+@inline(never)
+@overflow(wrap)
 fn next_floor(mut g: Game) {
     g.head.level = kit.min(g.level() + 1, 9999).to_u32()
     g.head.mark = g.head.level
@@ -641,6 +677,8 @@ fn next_floor(mut g: Game) {
 }
 
 /// Ink on the lamp, and on her sleeve.
+@inline(never)
+@overflow(wrap)
 fn hurt(mut g: Game) {
     g.safe = 100
     g.shaking = 10
@@ -648,25 +686,3 @@ fn hurt(mut g: Game) {
     g.sparks.burst(mut g.head, g.x >> 8, (g.y >> 8) - 6, 14, 380, 'i')
     spill(mut g, g.plan.splash)
 }
-
-/// The big stamp: its shadow stays where one just was, and then it comes down.
-fn stamp_step(mut g: Game) {
-    g.stamp += 1
-    if g.stamp == 1 {
-        g.stamp_x = g.x >> 8
-        g.stamp_y = g.y >> 8
-    }
-    if g.stamp == FALLS {
-        g.head.say(kit.THUD, 48)
-        g.shaking = 5
-        for i in 0..4 {
-            let f: Foe = g.foes[i]
-            if f.kind == BLOT && is_stamped(g, f.x >> 8, f.y >> 8) { win_foe(mut g, i, 30) }
-        }
-        if g.safe == 0 && is_stamped(g, g.x >> 8, g.y >> 8) { hurt(mut g) }
-    }
-    // The deeper, the shorter the pause.
-    if g.stamp > LIFTS + kit.ramp(g.level(), 60, 24) { g.stamp = 0 }
-}
-
-fn is_stamped(g: Game, x: i32, y: i32) -> bool { kit.abs(x - g.stamp_x) < 17 && kit.abs(y - g.stamp_y) < 13 }

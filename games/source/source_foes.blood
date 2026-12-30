@@ -37,6 +37,8 @@ pub struct Foe {
 fn no_foe() -> Foe { Foe.default() }
 
 /// Puts the creatures of the room into their places, away from the player.
+@inline(never)
+@overflow(wrap)
 fn wake(mut g: Game) {
     let at: u64 = g.here.to_u64()
     g.rooms[at].is_seen = 1
@@ -83,6 +85,8 @@ fn wake(mut g: Game) {
 }
 
 /// Whether the blotter hits something at a place: it covers a box in front of the player.
+@inline(never)
+@overflow(wrap)
 fn reaches(g: Game, x: i32, y: i32) -> bool {
     let dx: i32 = x - (g.x >> 8) - across(g.face) * 13
     let dy: i32 = y - (g.y >> 8) - along(g.face) * 13
@@ -92,6 +96,8 @@ fn reaches(g: Game, x: i32, y: i32) -> bool {
 fn is_swinging(g: Game) -> bool { g.swing > 5 && g.swing < 17 }
 
 /// A creature is gone.
+@inline(never)
+@overflow(wrap)
 fn splash(mut g: Game, i: u64) {
     let f: Foe = g.foes[i]
     let c: u8 = match f.kind {
@@ -104,6 +110,8 @@ fn splash(mut g: Game, i: u64) {
 }
 
 /// The same, for points.
+@inline(never)
+@overflow(wrap)
 fn win_foe(mut g: Game, i: u64, points: i32) {
     let f: Foe = g.foes[i]
     g.head.score += points.to_u32()
@@ -111,6 +119,8 @@ fn win_foe(mut g: Game, i: u64, points: i32) {
     splash(mut g, i)
 }
 
+@inline(never)
+@overflow(wrap)
 fn foe_step(mut g: Game, i: u64) {
     let f: Foe = g.foes[i]
     f.dazed = kit.max(f.dazed - 1, 0)
@@ -156,6 +166,7 @@ fn foe_step(mut g: Game, i: u64) {
 }
 
 /// Straight on, and to the right at every wall. A stopped one kicks itself back on its feet.
+@overflow(wrap)
 fn beetle_step(mut g: Game, i: u64) {
     let f: Foe = g.foes[i]
     if f.wait > 0 {
@@ -174,6 +185,7 @@ fn beetle_step(mut g: Game, i: u64) {
 }
 
 /// To the light, but not straight.
+@overflow(wrap)
 fn moth_step(mut g: Game, i: u64) {
     let f: Foe = g.foes[i]
     let dx: i32 = (g.x - f.x) >> 8
@@ -191,6 +203,7 @@ fn moth_step(mut g: Game, i: u64) {
 }
 
 /// Makes a new blot now and then, as long as there is room for one.
+@overflow(wrap)
 fn copier_step(mut g: Game, i: u64) {
     g.foes[i].wait -= 1
     if g.foes[i].wait > 0 { return }
@@ -212,6 +225,8 @@ fn copier_step(mut g: Game, i: u64) {
 }
 
 /// Lies still, gathers itself, and leaps.
+@inline(never)
+@overflow(wrap)
 fn blot_step(mut g: Game, i: u64) {
     let f: Foe = g.foes[i]
     if f.dazed > 0 {
@@ -247,6 +262,7 @@ fn blot_step(mut g: Game, i: u64) {
 }
 
 /// It makes up its mind before it gathers: to the lamp when it sees it, and else anywhere, half as far.
+@overflow(wrap)
 priv fn look(mut head: kit.Head, p: Plan, mut f: Foe, dx: i32, dy: i32) {
     let is_near: bool = kit.length(dx >> 8, dy >> 8) < p.sees
     f.way = if is_near { kit.direction(dx >> 8, dy >> 8) + head.between(-10, 10) } else { head.below(256) }
@@ -259,6 +275,8 @@ priv fn look(mut head: kit.Head, p: Plan, mut f: Foe, dx: i32, dy: i32) {
 fn worm_pace(g: Game) -> i32 { kit.ramp(g.level(), 28, 15) }
 
 /// Where a part of the worm is, in steps of the grid. 0 is its head, `worm_long - 1` its tail.
+@inline(never)
+@overflow(wrap)
 fn worm_part(g: Game, part: i32) -> (i32, i32) {
     let to: i32 = g.worm[part.to_u64()]
     let from: i32 = g.worm[(part + 1).to_u64()]
@@ -268,6 +286,8 @@ fn worm_part(g: Game, part: i32) -> (i32, i32) {
     (x, y)
 }
 
+@inline(never)
+@overflow(wrap)
 fn tail_in_reach(g: Game) -> bool {
     let room: Room = g.room()
     if room.special != WORM || room.is_done == 1 { return false }
@@ -275,6 +295,7 @@ fn tail_in_reach(g: Game) -> bool {
     reaches(g, tail.0, tail.1)
 }
 
+@overflow(wrap)
 fn worm_step(mut g: Game) {
     g.worm_step += 1
     if g.worm_step >= worm_pace(g) {
@@ -305,6 +326,7 @@ fn worm_step(mut g: Game) {
 }
 
 /// Where its head goes next: mostly straight on, never back, unless there is no other way.
+@overflow(wrap)
 fn worm_way(mut g: Game) -> i32 {
     let room: Room = g.room()
     let at: i32 = g.worm[0]
@@ -320,7 +342,33 @@ fn worm_way(mut g: Game) -> i32 {
     if can_crawl(room, was) { was } else { at }
 }
 
+@inline(never)
 fn can_crawl(room: Room, at: i32) -> bool {
     let is_inside: bool = at > 11 && at < 84 && at % 12 > 0 && at % 12 < 11
     is_inside && is_free(room, at)
 }
+
+// ---- The stamp ----
+
+/// The big stamp: its shadow stays where one just was, and then it comes down.
+@overflow(wrap)
+fn stamp_step(mut g: Game) {
+    g.stamp += 1
+    if g.stamp == 1 {
+        g.stamp_x = g.x >> 8
+        g.stamp_y = g.y >> 8
+    }
+    if g.stamp == FALLS {
+        g.head.say(kit.THUD, 48)
+        g.shaking = 5
+        for i in 0..4 {
+            let f: Foe = g.foes[i]
+            if f.kind == BLOT && is_stamped(g, f.x >> 8, f.y >> 8) { win_foe(mut g, i, 30) }
+        }
+        if g.safe == 0 && is_stamped(g, g.x >> 8, g.y >> 8) { hurt(mut g) }
+    }
+    // The deeper, the shorter the pause.
+    if g.stamp > LIFTS + kit.ramp(g.level(), 60, 24) { g.stamp = 0 }
+}
+
+fn is_stamped(g: Game, x: i32, y: i32) -> bool { kit.abs(x - g.stamp_x) < 17 && kit.abs(y - g.stamp_y) < 13 }
