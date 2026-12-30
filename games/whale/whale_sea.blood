@@ -1,0 +1,204 @@
+// How a water is made, where the ear can hang, and which way leads to the whale.
+//
+// Every water is the same one each time: the number of the level decides it. First there is a winding way, and then the
+// bottom grows below it and nets hang above it, so there is always a way through.
+
+namespace whale
+
+/// A part of a wreck, in steps.
+@derive(Copy, Default)
+@repr(C)
+pub struct Block {
+    x: i32
+    y: i32
+    w: i32
+    h: i32
+}
+
+fn no_block() -> Block { Block.default() }
+
+/// Between the bends of a way there are so many columns.
+const BEND: i32 = 7
+
+@inline(never)
+@overflow(wrap)
+fn make_sea(mut g: Game) {
+    // The silent water has the bottom of the one before it.
+    let level: i32 = if g.level() == SILENT { SILENT - 1 } else { g.level() }
+    let seed: i32 = level * 211
+    let p: Plan = g.plan
+    if g.level() == SILENT {
+        p.columns = plan(SILENT - 1).columns
+        g.plan.columns = p.columns
+    }
+    let n: i32 = p.columns
+    let is_deep: bool = p.is_with(CANYON)
+    let swing: i32 = if is_deep { 62 } else { p.swing }
+
+    // The bends, high and low in turn.
+    let bends: [i32; 16] = [0; 16]
+    bends[0] = 62
+    for k in 1i32..16 {
+        let by: i32 = swing / 2 + (kit.hash(seed + k * 13) % (swing / 2 + 1).to_u32()).to_i32()
+        let is_up: bool = (k + (level & 1)) & 1 == 0
+        bends[k.to_u64()] = kit.clamp(bends[(k - 1).to_u64()] + (if is_up { -by } else { by }), 58, 118)
+    }
+    for i in 0..n + 1 {
+        let k: u64 = (i / BEND).to_u64()
+        let part: i32 = 128 - kit.cos(i % BEND * 128 / BEND) / 2
+        g.mid[i.to_u64()] = bends[k] + (bends[k + 1] - bends[k]) * part / 256
+    }
+
+    // Where she sings, the water is wide.
+    for j in 0i32..5 {
+        let at: i32 = 15 + (n - 22) * j / kit.max(p.spots - 1, 1)
+        let one: i32 = kit.min(at, n - 6)
+        g.spot_x[j.to_u64()] = one * 8
+        g.spot_y[j.to_u64()] = kit.clamp(g.mid[one.to_u64()], 70, 104)
+    }
+
+    for i in 0..EDGES.to_i32() {
+        let at: u64 = i.to_u64()
+        g.floor[at] = 141
+        g.drop[at] = 0
+        if i > n { continue }
+        let near: i32 = near_spot(g, i)
+        let rough: i32 = (kit.hash(seed + i * 7) % 8).to_i32()
+        // Now and then the bottom falls away, and nothing is there.
+        let is_open: bool = kit.hash(seed + i / 5 * 3 + 900) % 5 == 0 && !is_deep
+        // On a steep stretch the way needs more height to be as wide.
+        let before: i32 = g.mid[kit.max(i - 1, 0).to_u64()]
+        let after: i32 = g.mid[kit.min(i + 1, n).to_u64()]
+        let low: i32 = kit.max(kit.max(before, after), g.mid[at]) + p.room + rough + (if is_open { 18 } else { 0 }) + (if near < 4 { 16 } else { 0 })
+        g.floor[at] = kit.clamp(low, 74, 141)
+        // A curtain of net hangs from its floats over the middle of a stretch.
+        let k: i32 = (i + 3) / BEND
+        let part: i32 = (i + 3) % BEND
+        let has_net: bool = (kit.hash(seed + k * 31 + 400) % 100).to_i32() < p.nets
+        if has_net && part > 0 && part < BEND - 1 && near > 5 && i > 6 && i < n - 3 {
+            let deep: i32 = kit.min(kit.min(before, after), g.mid[at]) - p.room - rough / 2
+            if deep > 47 { g.drop[at] = deep }
+        }
+    }
+
+    for one in mut g.blocks { one = Block.default() }
+    if p.is_with(WRECK) { sink_ship(mut g) }
+    place_things(mut g, seed)
+}
+
+/// How many columns the nearest place of the whale is away.
+@overflow(wrap)
+fn near_spot(g: Game, column: i32) -> i32 {
+    let near: i32 = 99
+    for j in 0..g.plan.spots { near = kit.min(near, kit.abs(g.spot_x[j.to_u64()] / 8 - column)) }
+    near
+}
+
+/// An old ship on the bottom between the first two places: four walls, each with a hole at another height, a deck, and nets
+/// that lie over it, so the way leads through.
+@inline(never)
+@overflow(wrap)
+priv fn sink_ship(mut g: Game) {
+    let first: i32 = (g.spot_x[0] + g.spot_x[1]) / 2 / 8 - 5
+    let half: i32 = g.plan.room + 1
+    for i in first - 1..first + 12 {
+        let at: u64 = kit.clamp(i, 0, g.plan.columns).to_u64()
+        g.floor[at] = 134
+        g.drop[at] = 0
+        g.mid[at] = 92
+    }
+    // Room to go down in front of it, and up again behind it.
+    for i in 1i32..4 {
+        for side in 0i32..2 {
+            let at: u64 = kit.clamp(if side == 0 { first - 1 - i } else { first + 11 + i }, 0, g.plan.columns).to_u64()
+            g.floor[at] = kit.max(g.floor[at], 138 - i * 9)
+            g.drop[at] = 0
+        }
+    }
+    for i in first..first + 11 { g.drop[i.to_u64()] = 50 }
+    g.blocks[0] = Block { x: first * 8, y: 49, w: 80, h: 5 }
+    for i in 0i32..3 {
+        let hole: i32 = if (i + g.level()) & 1 == 0 { 56 + half } else { 130 - half }
+        let x: i32 = first * 8 + 4 + i * 32
+        g.blocks[(i * 2 + 1).to_u64()] = Block { x, y: 52, w: 6, h: kit.max(hole - half - 52, 1) }
+        g.blocks[(i * 2 + 2).to_u64()] = Block { x, y: hole + half, w: 6, h: 140 - hole - half }
+    }
+}
+
+/// The bottom at a place, and the lower edge of a net above it. 0 when there is none.
+@overflow(wrap)
+fn floor_at(g: Game, x: i32) -> i32 {
+    let at: i32 = kit.clamp(x, 0, 735)
+    let i: u64 = (at >> 3).to_u64()
+    (g.floor[i] * (8 - (at & 7)) + g.floor[i + 1] * (at & 7)) >> 3
+}
+
+@overflow(wrap)
+fn drop_at(g: Game, x: i32) -> i32 {
+    let at: i32 = kit.clamp(x, 0, 735)
+    let i: u64 = (at >> 3).to_u64()
+    if g.drop[i] == 0 || g.drop[i + 1] == 0 { return 0 }
+    (g.drop[i] * (8 - (at & 7)) + g.drop[i + 1] * (at & 7)) >> 3
+}
+
+/// Whether the ear can hang at a place with `room` steps around it.
+@inline(never)
+@overflow(wrap)
+fn is_free(g: Game, x: i32, y: i32, room: i32) -> bool {
+    for k in -1i32..2 {
+        let at: i32 = x + k * room
+        if y + room >= floor_at(g, at) { return false }
+        let net: i32 = drop_at(g, at)
+        if net > 0 && y - room <= net { return false }
+    }
+    if g.blocks[0].w == 0 { return true }
+    for b in g.blocks {
+        if b.w > 0 && x + room >= b.x && x - room < b.x + b.w && y + room >= b.y && y - room < b.y + b.h { return false }
+    }
+    true
+}
+
+fn cell_of(x: i32, y: i32) -> i32 { kit.clamp((y - 40) >> 3, 0, ROWS - 1) * EDGES.to_i32() + kit.clamp(x >> 3, 0, COLUMNS) }
+
+/// Fills `far` from the place where one has to go. It goes over the squares again and again, until nothing gets nearer.
+@inline(never)
+@overflow(wrap)
+fn find_way(mut g: Game) {
+    let across: i32 = EDGES.to_i32()
+    let cost: [i32; 1222] = [0; 1222]
+    for row in 0..ROWS {
+        for col in 0..g.plan.columns {
+            let x: i32 = col * 8 + 4
+            let y: i32 = row * 8 + 44
+            // Water with room around it is better than a way along the rocks.
+            cost[(row * across + col).to_u64()] = if is_free(g, x, y, 11) { 2 } else if is_free(g, x, y, 7) { 4 } else if is_free(g, x, y, 4) { 14 } else { 0 }
+        }
+    }
+    for one in mut g.far { one = 9999 }
+    let goal: i32 = if g.leads() {
+        cell_of(g.plan.columns * 8 - 20, g.mid[(g.plan.columns - 3).to_u64()])
+    } else {
+        cell_of(g.spot_x[g.spot.to_u64()] - 8, g.spot_y[g.spot.to_u64()])
+    }
+    g.far[goal.to_u64()] = 0
+    for round in 0i32..40 {
+        let is_new: bool = false
+        for n in 0..ROWS * across {
+            let at: i32 = if round & 1 == 0 { ROWS * across - 1 - n } else { n }
+            let own: i32 = cost[at.to_u64()]
+            if own > 0 {
+                let best: i32 = g.far[at.to_u64()]
+                let col: i32 = at % across
+                if col > 0 { best = kit.min(best, g.far[(at - 1).to_u64()] + own) }
+                if col < across - 1 { best = kit.min(best, g.far[(at + 1).to_u64()] + own) }
+                if at >= across { best = kit.min(best, g.far[(at - across).to_u64()] + own) }
+                if at < (ROWS - 1) * across { best = kit.min(best, g.far[(at + across).to_u64()] + own) }
+                if best < g.far[at.to_u64()] {
+                    g.far[at.to_u64()] = best
+                    is_new = true
+                }
+            }
+        }
+        if !is_new { return }
+    }
+}
