@@ -1,35 +1,37 @@
 // How hard a day is, and what there is in it. This is the only place that asks for the number of the day, apart from
-// colours, words, the choice of the town and music.
+// houses, words and music, and the blue box, whose story goes by the days.
 //
-// Every day has a budget of trouble, at least one point more than the day before. The things in it cost some of it, and
-// what is left makes the clock run faster. So every day is a little harder than the last one, whatever is mixed in it.
+// Every day has a budget of trouble, and it grows with every day. The things in it cost some of it, and what is left makes
+// the clock run faster. So every day is a little harder than the last one, whatever is mixed in it.
 
 namespace lunch
 
 // The new things, in the order in which they come: the first on day 9, and then one every eight days.
-const COWS: i32 = 1
-const WORKS: i32 = 2
-const CARTS: i32 = 3
-const HILLS: i32 = 4
-const RAIN: i32 = 5
-const CANAL: i32 = 6
+const BLUE_BOX: i32 = 1
+const RAILWAY: i32 = 2
+const RAIN: i32 = 3
+const CROWS: i32 = 4
+const CARTS: i32 = 5
+const COWS: i32 = 6
 const ONE_WAY: i32 = 7
 const MARKET: i32 = 8
-const EMPTIES: i32 = 9
-const GATES: i32 = 10
-const CROWS: i32 = 11
-const OTHER_SIDE: i32 = 12
+const HILL: i32 = 9
+const SCHOOL: i32 = 10
+const WEDDING: i32 = 11
+const HIS_BOX: i32 = 12
 
 /// How many points of trouble each of them costs.
-const COSTS: [i32; 13] = [0, 18, 8, 20, 18, 8, 14, 10, 40, 22, 50, 4, 10]
+const COSTS: [i32; 13] = [0, 0, 12, 4, 4, 10, 10, 6, 8, 4, 6, 12, 0]
 
-/// How much time there is on the first day, in percent of what somebody needs who never makes a mistake.
-const EASY_SLACK: i32 = 336
+/// From this day on the blue box needs a round of its own, and leaving it would make the day clearly easier.
+const HEAVY_FROM: i32 = 29
+/// On this day it comes back empty.
+const WASHED: i32 = 40
 
 @derive(Copy, Default)
 @repr(C)
 pub struct Plan {
-    /// How fast the bicycle is, in 1/256 of a dot for each step.
+    /// How fast the bicycle is, in 1/256 of a step of the grid for each step of time.
     speed: i32
     boxes: i32
     doors: i32
@@ -45,45 +47,68 @@ pub struct Plan {
 
 fn Plan.has(p: Plan, what: i32) -> bool { p.things & (1 << what.to_u32()) != 0 }
 
-/// The first two weeks, in which one learns the way around, get harder more quickly than the days after them.
-fn budget(level: i32) -> i32 { kit.ramp(level, 0, 120) + kit.min(level - 1, 14) * 9 }
+/// How much time there is on some days, in percent of what somebody needs who never makes a mistake. In between it goes
+/// evenly.
+const SLACKS: [[i32; 2]; 8] = [[1, 300], [5, 230], [10, 200], [20, 175], [40, 160], [60, 152], [80, 146], [100, 140]]
+
+fn slack_of(level: i32) -> i32 {
+    let last: [i32; 2] = SLACKS[0]
+    for one in SLACKS {
+        if level <= one[0] {
+            if one[0] == last[0] { return one[1] }
+            return last[1] + (one[1] - last[1]) * (level - last[0]) / (one[0] - last[0])
+        }
+        last = one
+    }
+    last[1]
+}
+
+/// How many boxes a day has. Up to day 28 one place stays free in some round, so the blue box can ride there. From day 29
+/// on all rounds are full without it.
+fn boxes_of(level: i32) -> i32 {
+    if level < 2 { return 4 }
+    if level < 4 { return 5 }
+    if level < 9 { return 6 }
+    if level < 17 { return 7 }
+    if level < HEAVY_FROM { return 8 }
+    if level <= WASHED { return 9 }
+    kit.min(9 + (level - 41) / 20, 11)
+}
 
 fn plan(level: i32) -> Plan {
     let p: Plan = Plan.default()
     p.things = things_of(level)
-    let spare: i32 = budget(level)
-    for what in COWS..OTHER_SIDE + 1 { if p.has(what) { spare -= COSTS[what.to_u64()] } }
-    p.slack = EASY_SLACK - spare
-    p.speed = kit.ramp(level, 176, 256)
-    // Empty boxes and the other side make the rounds longer, so there are fewer of them.
-    p.boxes = 6 + kit.ramp(level, 0, 10) - (if p.has(EMPTIES) { 3 } else { 0 }) - (if p.has(OTHER_SIDE) { 4 } else { 0 })
-    p.doors = kit.min(3 + level / 2, 6)
-    p.heat = kit.ramp(level, 2500, 1500)
+    p.speed = kit.ramp(level, 208, 280)
+    p.boxes = boxes_of(level)
+    p.doors = kit.min(3 + level / 3, 6)
+    p.heat = kit.ramp(level, 1300, 1000)
     // Never more of both than the streets can hold.
-    let most: i32 = if p.has(COWS) && p.has(CARTS) { 2 } else { 4 }
-    p.cows = if p.has(COWS) { kit.ramp(level, 1, most) } else { 0 }
-    p.carts = if p.has(CARTS) { kit.ramp(level, 1, kit.min(most, 3)) } else { 0 }
+    let most: i32 = if p.has(COWS) && p.has(CARTS) { 1 } else { 2 }
+    p.cows = if p.has(COWS) { most } else { 0 }
+    p.carts = if p.has(CARTS) { most } else { 0 }
+    p.slack = slack_of(level)
+    for what in BLUE_BOX..HIS_BOX + 1 { if p.has(what) { p.slack += COSTS[what.to_u64()] } }
     p
 }
 
-/// Which things a day mixes. A new one comes alone.
+/// Which things a day mixes. A new one comes alone with the blue box, which is there every day.
 fn things_of(level: i32) -> u32 {
     let newest: i32 = kit.chapter(level)
     if newest == 0 { return 0 }
     // After the last new thing every day is a mixture of its own.
-    let first_one: i32 = if level > kit.LEVELS { (kit.hash(level) % 12).to_i32() + 1 } else { newest }
-    let list: u32 = 1 << first_one.to_u32()
+    let list: u32 = 1 << BLUE_BOX.to_u32()
+    if level < kit.LEVELS { list |= 1 << newest.to_u32() }
+    if level >= 97 { list |= 1 << HIS_BOX.to_u32() }
     if kit.is_new(level) { return list }
-    let left: i32 = if level >= kit.LEVELS { 4 } else { kit.min(1 + level / 25, 4) }
+    let left: i32 = if level >= kit.LEVELS { 4 } else { 1 + level / 40 }
     // Begins with another one on every day, so that none of them comes too often.
-    let first: i32 = (kit.hash(level) % 12).to_i32()
-    for i in 0i32..12 {
-        let what: i32 = (first + i) % 12 + 1
-        let is_free: bool = list & (1 << what.to_u32()) == 0
-        if left > 0 && is_free && kit.has(level, what, if level >= kit.LEVELS { 90 } else { 60 }) {
-            // The canal and the park are two different towns.
-            let clash: i32 = if what == CANAL { GATES } else { if what == GATES { CANAL } else { 0 } }
-            if clash == 0 || list & (1 << clash.to_u32()) == 0 {
+    let first: i32 = (kit.hash(level) % 10).to_i32()
+    for i in 0i32..10 {
+        let what: i32 = (first + i) % 10 + 2
+        if left > 0 && list & (1 << what.to_u32()) == 0 && kit.has(level, what, if level >= kit.LEVELS { 90 } else { 60 }) {
+            // A wedding needs the streets for itself.
+            let is_too_full: bool = (what == WEDDING && list & (1 << MARKET.to_u32() | 1 << CARTS.to_u32()) != 0) || (list & (1 << WEDDING.to_u32()) != 0 && (what == MARKET || what == CARTS))
+            if !is_too_full {
                 list |= 1 << what.to_u32()
                 left -= 1
             }
