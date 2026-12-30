@@ -1,970 +1,418 @@
-// Month End: the last day of the month, five o'clock, and the receipts are coming down toward your desk.
+// Month End: an old office in Fort, Mumbai, five o'clock on the last day of the month. Nandini closes the books alone, and the
+// receipts are coming down towards her desk.
 //
-// Move the rubber stamp along the desk and throw prints upward. Alternate debit slips and credit notes to keep the
-// scales level and climb the score chain. Four stacks of files shield your desk and crumble where hit.
+// She moves the rubber stamp along the desk and throws prints up. Debit and credit in turn keep the books level and are worth
+// more and more. Three things cost her a stamp: a question that hits her hand, a dart, and a row of slips that lands on the
+// desk. Piles of files on the edge of the desk stop questions, but also her own prints.
+//
+// Once in every hour a small receipt sails down that nobody has signed: two teas, twelve rupees. She can stamp it like all the
+// others. Or she holds still and lets it come down into her hand.
+//
+// Places are in 1/256 of a step of the grid. This file has the stamp, the prints and what they hit. month_papers.blood has the
+// slips and how they move, month_tea.blood the two teas and midnight, month_plan.blood how hard it is.
 
 namespace month
 
+/// The hand with the stamp: its middle, its speed, and how far to each side something hits it.
 const STAMP_Y: i32 = 128
-const STAMP_SPEED: i32 = 410
-const PRINT_SPEED: i32 = 922
-const MAX_PRINTS: i32 = 8
-const MAX_QS: i32 = 10
-const MAX_BOOMS: i32 = 8
-const MAX_POPS: i32 = 4
-const FILE_Y: i32 = 106
-const FILE_W: i32 = 14
-const FILE_H: i32 = 10
-const FILE_X: [i32; 4] = [24, 66, 112, 154]
-const EXTRA_AT: u32 = 5000
-const DYING_STEPS: i32 = 56
-const TALLY_STEPS: i32 = 72
-const SCENE_STEPS: i32 = 420
+const STAMP_SPEED: i32 = 430
+const HAND_HALF: i32 = 5
+const LEFT_END: i32 = 12
+const RIGHT_END: i32 = 180
+const PRINT_SPEED: i32 = 920
+/// Where the desk begins. Slips that come so far have landed.
+const DESK_Y: i32 = 110
+
+/// The piles of files: their middles, half their width, the files of a full one, and how high a file is.
+const PILES: [i32; 4] = [30, 74, 118, 162]
+const PILE_HALF: i32 = 8
+const PILE_FULL: i32 = 5
+const PILE_Y: i32 = 117
+const FILE_HIGH: i32 = 3
+
+const STAMPS: i32 = 3
+const MOST_STAMPS: i32 = 5
+/// So many right ones in a row, and Mahadev sends the stapler.
+const LONG_CHAIN: i32 = 8
+const STAPLES: i32 = 480
+/// Steps from the last mistake to the end.
+const ENDS: i32 = 80
+
+// What is going on.
+const PLAYING: i32 = 0
+const MIDNIGHT: i32 = 1
+const LOSING: i32 = 2
+
+// What the words in the middle say.
+const NO_WORDS: i32 = 0
+const SAY_HOUR: i32 = 1
+const SAY_LATE: i32 = 2
+const SAY_BLOT: i32 = 3
+const SAY_TEA: i32 = 4
+const SAY_STAPLER: i32 = 5
+const SAY_NEW_STAMP: i32 = 6
+const SAY_MONTH: i32 = 7
 
 @derive(Copy, Default)
 @repr(C)
 pub struct Print {
-    alive: i32
+    on: i32
     x: i32
     y: i32
     vx: i32
-    vy: i32
 }
 
 @derive(Copy, Default)
 @repr(C)
 pub struct Question {
-    alive: i32
+    on: i32
     x: i32
     y: i32
     vy: i32
-    zig: i32
-    from_plane: i32
+    age: i32
 }
 
+/// A slip that has its stamp and sails away. Only for the eye.
 @derive(Copy, Default)
 @repr(C)
-pub struct Boom {
+pub struct Done {
+    left: i32
     x: i32
     y: i32
-    left: i32
-    big: i32
-}
-
-@derive(Copy, Default)
-@repr(C)
-pub struct Pop {
-    x: i32
-    y: i32
-    n: i32
-    left: i32
+    kind: i32
+    way: i32
 }
 
 fn no_print() -> Print { Print.default() }
 fn no_question() -> Question { Question.default() }
-fn no_boom() -> Boom { Boom.default() }
-fn no_pop() -> Pop { Pop.default() }
+fn no_done() -> Done { Done.default() }
 
 @derive(Default)
 @repr(C)
 pub struct Game {
     head: kit.Head
     sparks: kit.Sparks
+    points: kit.Floating
     plan: Plan
-    recs: [Receipt; 64] = [no_receipt(); 64]
-    prints: [Print; 8] = [no_print(); 8]
-    qs: [Question; 10] = [no_question(); 10]
-    booms: [Boom; 8] = [no_boom(); 8]
-    pops: [Pop; 4] = [no_pop(); 4]
-    /// 4 stacks of files, 10 rows each; low 14 bits of each i32 hold the surviving paper dots.
-    files: [i32; 40] = [0; 40]
-    /// Stamp position in 1/256 dots, rebound animation timer, and fire buffer/cooldown.
-    stamp_x: i32
-    stamp_kick: i32
-    fire_cool: i32
-    fire_buf: i32
-    lives: i32
-    safe: i32
-    extra_given: i32
-    extra_show: i32
-    /// Debit/credit balance state: last_kind (0 none, 1 debit, 2 credit), chain (0..8), tilt (-40..40).
-    last_kind: i32
-    chain: i32
-    tilt: i32
-    scale_shine: i32
-    /// March timers and directions.
-    dept_dir: [i32; 2] = [1, -1]
-    row_dir: [i32; 5] = [1, 1, 1, 1, 1]
-    march_tick: [i32; 2] = [0, 0]
-    march_frame: i32
-    knock_step: i32
-    knock_cool: i32
-    wave_total: i32
-    wave_clean: i32
-    wave_time: i32
-    q_acc: i32
-    /// Missing Invoice folder at the top.
-    folder_on: i32
-    folder_x: i32
-    folder_dir: i32
-    folder_wait: i32
-    folder_has_stapler: i32
-    /// Falling stapler pickup and active triple-print timer.
-    drop_on: i32
-    drop_x: i32
-    drop_y: i32
-    stapler: i32
-    /// Coffee puddles on the desk.
-    coffee_count: i32
-    coffee_x: [i32; 2] = [0, 0]
-    coffee_w: [i32; 2] = [0, 0]
-    /// Divers, Paper Planes, Magnifier, Shredder.
-    diver_wait: i32
-    plane_on: i32
-    plane_x: i32
-    plane_y: i32
-    plane_dir: i32
-    plane_wait: i32
-    plane_drops: i32
-    mag_on: i32
-    mag_flash: i32
-    shred_on: i32
-    shred_x: i32
-    shred_dir: i32
-    shred_hp: i32
-    shred_wait: i32
-    shred_done: i32
-    /// Wave card, level-clear tally, finale scene, shake, and end-of-game animation.
-    card: i32
-    card_max: i32
-    tally: i32
-    tally_month: i32
-    tally_speed: i32
-    tally_clean: i32
-    tally_lives: i32
-    scene: i32
-    shake: i32
-    dying: i32
-    late: i32
-}
+    act: i32
+    act_time: i32
+    /// Steps of playing, which are the time of the evening.
+    clock: i32
 
-fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
+    x: i32
+    /// Steps since the last print, and until the next one may fly.
+    kick: i32
+    cool: i32
+    wants: i32
+    stamps: i32
+    /// Steps in which nothing can hurt.
+    safe: i32
+    prints: [Print; 9] = [no_print(); 9]
+    /// Files in each pile.
+    piles: [i32; 4] = [5; 4]
+
+    papers: [Paper; 44] = [no_paper(); 44]
+    /// The rows together: where they are, which way they go, and how far above their place they still are.
+    bx: i32
+    by: i32
+    way: i32
+    enter: i32
+    /// Steps on the way down at a side.
+    sinks: i32
+    whole: i32
+    bundle: i32
+    next_bundle: i32
+    /// Steps of wind that are left. Below 0 it only gathers.
+    wind: i32
+    next_wind: i32
+
+    asks: [Question; 12] = [no_question(); 12]
+    next_ask: i32
+    next_dart: i32
+    done: [Done; 8] = [no_done(); 8]
+    next_done: i32
+
+    /// The last kind that was stamped, how many right ones in a row, and how far the scale tips.
+    last: i32
+    chain: i32
+    tip: i32
+
+    tea: Tea
+    /// The stapler that falls, and for how many steps it still helps.
+    stapler_on: i32
+    stapler_x: i32
+    stapler_y: i32
+    staples: i32
+
+    words: i32
+    words_left: i32
+    shaking: i32
+
+    /// The room as it is at this hour, painted once, and which light that was.
+    wall_of: i32
+    wall: [u8; 110592] = [0; 110592]
+}
 
 @export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
 
-@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) { start(mut g, seed, wish) }
+
+fn start(mut g: Game, seed: u32, wish: u32) {
     g.head.start(seed, wish)
-    g.sparks.start(12)
-    for i in 0..MAX_POPS { g.pops[i.to_u64()] = Pop.default() }
-    g.stamp_x = 96 * 256
-    g.stamp_kick = 0
-    g.fire_cool = 0
-    g.fire_buf = 0
-    g.lives = 3
+    g.sparks.start(10)
+    g.points.start()
+    // The page always begins at the beginning. The checks may begin later.
+    g.clock = (g.head.level.to_i32() - 1) * STAGE
+    g.plan = plan_now(g)
+    g.act = PLAYING
+    g.act_time = 0
+    g.x = 96 * 256
+    g.kick = 99
+    g.cool = 0
+    g.wants = 0
+    g.stamps = STAMPS + g.head.help.to_i32()
     g.safe = 0
-    g.extra_given = 0
-    g.extra_show = 0
-    g.last_kind = 0
+    for p in mut g.prints { p = no_print() }
+    for p in mut g.piles { p = PILE_FULL }
+    for p in mut g.papers { p = no_paper() }
+    for q in mut g.asks { q = no_question() }
+    for d in mut g.done { d = no_done() }
+    g.next_done = 0
+    g.bundle = 0
+    g.next_bundle = 0
+    g.wind = 0
+    g.next_wind = 400
+    g.next_ask = 260
+    g.next_dart = 200
+    g.last = 0
     g.chain = 0
-    g.tilt = 0
-    g.scale_shine = 0
-    g.folder_has_stapler = 0
-    g.drop_x = 0
-    g.drop_y = 0
-    g.plane_x = 0
-    g.plane_y = 0
-    g.plane_dir = 1
-    g.plane_drops = 0
-    g.shred_x = 0
-    g.shred_dir = 1
-    g.shred_hp = 0
-    g.tally = 0
-    g.tally_month = 0
-    g.tally_speed = 0
-    g.tally_clean = 0
-    g.tally_lives = 0
-    g.scene = 0
-    g.shake = 0
-    g.dying = 0
-    g.late = 0
-    make_wave(mut g)
+    g.tip = 0
+    g.tea.start()
+    g.tea.next = g.head.between(420, 700)
+    g.stapler_on = 0
+    g.stapler_x = 0
+    g.stapler_y = 0
+    g.staples = 0
+    g.words = SAY_HOUR
+    g.words_left = 100
+    g.shaking = 0
+    new_bundle(mut g)
+    g.wall_of = -1
+    hang_wall(mut g)
 }
 
-/// Fills all four 14x10 file stacks with manila folder-tab silhouettes.
-fn reset_files(mut g: Game) {
-    for s in 0i32..4 {
-        for r in 0i32..FILE_H {
-            // Folder tab on top-left, crisp stack body, and small cutout at bottom.
-            let bits: i32 = match r {
-                0 => 0x007E
-                1 => 0x3FFE
-                8 => 0x3E7C
-                9 => 0x3C3C
-                _ => 0x3FFF
-            }
-            g.files[(s * FILE_H + r).to_u64()] = bits
-        }
-    }
+fn plan_now(g: Game) -> Plan {
+    let p: Plan = plan(g.clock / STAGE + 1)
+    if g.head.help == 1 { kinder(p) } else { p }
 }
 
-/// Awards points, spawns floating score, and checks the 5,000-point extra life.
-fn award(mut g: Game, x: i32, y: i32, pts: i32) {
-    if pts <= 0 { return }
-    g.head.score += pts.to_u32()
-    add_pop(mut g, x, y, pts)
-    if g.extra_given == 0 && g.head.score >= EXTRA_AT {
-        g.extra_given = 1
-        g.extra_show = 90
-        g.lives = kit.min(g.lives + 1, 4)
-        g.head.say(kit.FANFARE, 76)
-    }
+/// Paints the room anew when the light has changed: at every hour, and when the lamps go out and on again.
+fn hang_wall(mut g: Game) {
+    let light: i32 = hour_of(g.clock) + (if is_out(g.clock) { 10 } else { 0 })
+    if light == g.wall_of { return }
+    g.wall_of = light
+    paint_room(mut g.wall, hour_of(g.clock), is_out(g.clock))
 }
 
-fn add_boom(mut g: Game, x: i32, y: i32, big: i32) {
-    let slot: i32 = 0
-    let low: i32 = 999
-    for i in 0i32..MAX_BOOMS {
-        if g.booms[i.to_u64()].left < low {
-            low = g.booms[i.to_u64()].left
-            slot = i
-        }
-    }
-    g.booms[slot.to_u64()] = Boom { x, y, left: 10, big }
+fn tell(mut g: Game, words: i32, steps: i32) {
+    g.words = words
+    g.words_left = steps
 }
 
-fn add_pop(mut g: Game, x: i32, y: i32, n: i32) {
-    let slot: i32 = 0
-    let low: i32 = 999
-    for i in 0i32..MAX_POPS {
-        if g.pops[i.to_u64()].left < low {
-            low = g.pops[i.to_u64()].left
-            slot = i
-        }
-    }
-    g.pops[slot.to_u64()] = Pop { x: kit.clamp(x, 12, kit.WIDE - 12), y: kit.clamp(y, 20, 126), n, left: 36 }
+/// Points, and a number that floats up from where they were won.
+fn win(mut g: Game, points: i32, x: i32, y: i32) {
+    if points < 1 { return }
+    g.head.score += points.to_u32()
+    g.points.show(x, kit.clamp(y, 34, 104), points, 'z')
 }
 
-/// Whether the given dot x lies inside a coffee puddle on the desk.
-fn in_coffee(g: Game, x: i32) -> bool {
-    for i in 0i32..g.coffee_count {
-        let cx: i32 = g.coffee_x[i.to_u64()]
-        let cw: i32 = g.coffee_w[i.to_u64()]
-        if x >= cx && x < cx + cw { return true }
-    }
-    false
-}
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { step(mut g, buttons, x, y) }
 
-/// Updates music tempo based on remaining receipts and how low they have marched.
-fn update_tempo(mut g: Game) {
-    if g.scene > 0 || g.tally > 0 || g.card > 0 || g.dying > 0 {
-        g.head.tempo = 100
-        return
-    }
-    let alive: i32 = count_required(g)
-    let boost: i32 = (g.wave_total - alive) * 32 / kit.max(g.wave_total, 1)
-    let low_y: i32 = 0
-    for r in g.recs {
-        if is_required(r) && r.dive == 0 { low_y = kit.max(low_y, r.y >> 8) }
-    }
-    let urgency: i32 = if low_y >= 92 { 12 } else { 0 }
-    g.head.tempo = kit.clamp(100 + boost + urgency, 100, 142).to_u32()
-}
-
-@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
-    if g.head.over == 1 { return }
+fn step(mut g: Game, buttons: u32, x: i32, y: i32) {
     g.head.step(buttons, x, y)
+    if g.head.over == 1 { return }
     g.sparks.step()
-    g.shake = kit.max(g.shake - 1, 0)
-    g.extra_show = kit.max(g.extra_show - 1, 0)
-    g.scale_shine = kit.max(g.scale_shine - 1, 0)
-    g.mag_flash = kit.max(g.mag_flash - 1, 0)
-    if g.tilt > 0 { g.tilt -= 1 }
-    if g.tilt < 0 { g.tilt += 1 }
-    for i in 0..MAX_BOOMS {
-        if g.booms[i.to_u64()].left > 0 { g.booms[i.to_u64()].left -= 1 }
-    }
-    for i in 0..MAX_POPS {
-        if g.pops[i.to_u64()].left > 0 {
-            g.pops[i.to_u64()].left -= 1
-            if (g.pops[i.to_u64()].left & 1) == 0 { g.pops[i.to_u64()].y -= 1 }
-        }
-    }
-
-    update_tempo(mut g)
-
-    // Level 100 finale ending scene.
-    if g.scene > 0 {
-        g.scene += 1
-        if g.scene == 40 { g.head.say(kit.THUD, 48) }
-        if g.scene == 56 { g.head.say(kit.FANFARE, 69) }
-        if g.scene == 160 || g.scene == 190 || g.scene == 220 { g.head.say(kit.NOTE, 69) }
-        if g.scene == 280 { g.head.say(kit.TICK, 60) }
-        let skipped: bool = g.scene > 90 && (g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH))
-        if skipped || g.scene > SCENE_STEPS {
-            g.scene = 0
-            make_wave(mut g)
+    g.points.step()
+    g.words_left = kit.max(g.words_left - 1, 0)
+    g.shaking = kit.max(g.shaking - 1, 0)
+    g.tip = kit.toward(g.tip, 0, 1)
+    for d in mut g.done { d.left = kit.max(d.left - 1, 0) }
+    g.act_time += 1
+    if g.act == LOSING {
+        if g.act_time >= ENDS {
+            g.head.over = 1
+            g.head.say(kit.END, 0)
         }
         return
     }
-
-    // Dying / LATE! showcase before setting over = 1.
-    if g.dying > 0 {
-        g.dying += 1
-        if g.late == 1 && (g.dying % 6) == 0 {
-            // Playful tumble of receipts landing onto the desk.
-            for i in 0..MAX_RECS {
-                let r: Receipt = g.recs[i.to_u64()]
-                if r.kind != EMPTY && (r.y >> 8) < 124 {
-                    r.y += 3 * 256
-                    g.recs[i.to_u64()] = r
-                }
-            }
-        }
-        if g.dying >= DYING_STEPS { g.head.over = 1 }
+    if g.act == MIDNIGHT {
+        midnight_step(mut g)
         return
     }
-
-    // Level-clear bonus tally.
-    if g.tally > 0 {
-        step_tally(mut g)
-        return
-    }
-
-    // Wave intro card with letter-by-letter typewriter tick.
-    if g.card > 0 {
-        let shown: i32 = g.card_max - g.card
-        if shown > 0 && shown <= 30 && (shown % 3) == 0 { g.head.say(kit.TICK, 72) }
-        g.card -= 1
-        let min_show: i32 = if kit.is_new(g.level()) { 40 } else { 14 }
-        if shown >= min_show && (g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH)) { g.card = 0 }
-        // Let player position stamp smoothly even during the card.
-        move_stamp(mut g)
-        return
-    }
-
-    play_step(mut g)
-}
-
-fn step_tally(mut g: Game) {
-    g.tally -= 1
-    let elapsed: i32 = TALLY_STEPS - g.tally
-    if elapsed == 12 && g.tally_speed > 0 {
-        g.head.score += g.tally_speed.to_u32()
-        g.head.say(kit.PICK, 67)
-    }
-    if elapsed == 26 && g.tally_clean > 0 {
-        g.head.score += g.tally_clean.to_u32()
-        g.head.say(kit.PICK, 72)
-    }
-    if elapsed == 40 && g.tally_lives > 0 {
-        g.head.score += g.tally_lives.to_u32()
-        g.head.say(kit.GOOD, 76)
-    }
-    if g.extra_given == 0 && g.head.score >= EXTRA_AT {
-        g.extra_given = 1
-        g.extra_show = 90
-        g.lives = kit.min(g.lives + 1, 4)
-        g.head.say(kit.FANFARE, 76)
-    }
-    if g.tally == 0 || (elapsed > 44 && (g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH))) {
-        g.tally = 0
-        make_wave(mut g)
-    }
-}
-
-fn play_step(mut g: Game) {
-    g.wave_time += 1
-    g.safe = kit.max(g.safe - 1, 0)
-    g.stamp_kick = kit.max(g.stamp_kick - 1, 0)
-    g.fire_cool = kit.max(g.fire_cool - 1, 0)
-    g.fire_buf = kit.max(g.fire_buf - 1, 0)
-    g.stapler = kit.max(g.stapler - 1, 0)
-
+    time_step(mut g)
+    if g.act != PLAYING { return }
     move_stamp(mut g)
-    try_fire(mut g)
-    step_prints(mut g)
-    step_folder(mut g)
-    step_stapler_drop(mut g)
-    step_plane(mut g)
-    step_shredder(mut g)
-    step_questions(mut g)
-    step_receipts(mut g)
-
-    // Wave clear check!
-    if g.dying == 0 && count_required(g) == 0 {
-        finish_wave(mut g)
-    }
+    throw_prints(mut g)
+    prints_step(mut g)
+    papers_step(mut g)
+    asks_step(mut g)
+    tea_step(mut g)
+    stapler_step(mut g)
+    if g.act == PLAYING { g.head.tempo = if lowest(g) > 90 { 116 } else { 100 } }
 }
 
-/// Moves the rubber stamp by arrow keys or toward the pointer when touched.
+/// The hands of the clock.
+fn time_step(mut g: Game) {
+    g.clock += 1
+    g.head.level = (g.clock / STAGE + 1).to_u32()
+    if g.clock % STAGE == 0 { g.plan = plan_now(g) }
+    if g.clock % EVENING == 0 {
+        begin_midnight(mut g)
+        return
+    }
+    if g.clock % HOUR == 0 {
+        // Mahadev brings new files, two for each pile.
+        for p in mut g.piles { p = kit.min(p + 2, PILE_FULL) }
+        tell(mut g, SAY_HOUR, 110)
+        g.head.say(kit.NOTE, 60)
+    }
+    hang_wall(mut g)
+}
+
 fn move_stamp(mut g: Game) {
-    let sx: i32 = g.stamp_x >> 8
-    let speed: i32 = if in_coffee(g, sx) { STAMP_SPEED / 2 } else { STAMP_SPEED }
-    let moved: bool = false
+    g.safe = kit.max(g.safe - 1, 0)
     if g.head.is_held(kit.TOUCH) {
-        let goal: i32 = kit.clamp(g.head.x, 12, kit.WIDE - 12) * 256
-        let next: i32 = kit.toward(g.stamp_x, goal, speed)
-        if next != g.stamp_x { moved = true }
-        g.stamp_x = next
+        g.x = kit.toward(g.x, kit.clamp(g.head.x, LEFT_END, RIGHT_END) * 256, STAMP_SPEED * 5 / 4)
     } else {
-        let dir: i32 = g.head.across()
-        if dir != 0 {
-            g.stamp_x = kit.clamp(g.stamp_x + dir * speed, 12 * 256, (kit.WIDE - 12) * 256)
-            moved = true
-        }
-    }
-    if moved && in_coffee(g, g.stamp_x >> 8) && (g.head.time % 10) == 0 {
-        g.sparks.burst(mut g.head, g.stamp_x >> 8, STAMP_Y + 4, 2, 110, 'W')
+        g.x = kit.clamp(g.x + g.head.across() * STAMP_SPEED, LEFT_END * 256, RIGHT_END * 256)
     }
 }
 
-/// Throws prints upward when FIRE is pressed (buffered) or TOUCH is held.
-fn try_fire(mut g: Game) {
-    if g.head.is_pressed(kit.FIRE) { g.fire_buf = 6 }
-    let want: bool = g.fire_buf > 0 || g.head.is_held(kit.TOUCH)
-    if !want || g.fire_cool > 0 { return }
-
-    let active: i32 = 0
-    for pr in g.prints {
-        if pr.alive == 1 { active += 1 }
+/// A press throws a print, and so does a button that stays down.
+fn throw_prints(mut g: Game) {
+    g.kick = kit.min(g.kick + 1, 99)
+    g.cool = kit.max(g.cool - 1, 0)
+    g.staples = kit.max(g.staples - 1, 0)
+    g.wants = if g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH) { 6 } else { kit.max(g.wants - 1, 0) }
+    if g.cool > 0 || (g.wants == 0 && !g.head.is_held(kit.FIRE) && !g.head.is_held(kit.TOUCH)) { return }
+    let flying: i32 = 0
+    for p in g.prints { flying += p.on }
+    if flying >= (if g.staples > 0 { 7 } else { 2 }) { return }
+    throw_one(mut g, 0)
+    if g.staples > 0 {
+        throw_one(mut g, -150)
+        throw_one(mut g, 150)
     }
-    let limit: i32 = if g.stapler > 0 { 6 } else { if g.level() > 3 { 2 } else { 1 } }
-    if active >= limit { return }
-
-    let sx: i32 = g.stamp_x
-    let sy: i32 = (STAMP_Y - 6) * 256
-    if g.stapler > 0 {
-        spawn_print(mut g, sx, sy, 0, -PRINT_SPEED)
-        spawn_print(mut g, sx - 3 * 256, sy, -170, -PRINT_SPEED + 35)
-        spawn_print(mut g, sx + 3 * 256, sy, 170, -PRINT_SPEED + 35)
-        g.fire_cool = 13
-    } else {
-        spawn_print(mut g, sx, sy, 0, -PRINT_SPEED)
-        g.fire_cool = 10
-    }
-    g.fire_buf = 0
-    g.stamp_kick = 6
+    g.cool = 13
+    g.wants = 0
+    g.kick = 0
     g.head.say(kit.SWISH, 70)
 }
 
-fn spawn_print(mut g: Game, x: i32, y: i32, vx: i32, vy: i32) {
-    for i in 0..MAX_PRINTS {
-        if g.prints[i.to_u64()].alive == 0 {
-            g.prints[i.to_u64()] = Print { alive: 1, x, y, vx, vy }
+fn throw_one(mut g: Game, vx: i32) {
+    for i in 0u64..9 {
+        if g.prints[i].on == 0 {
+            g.prints[i] = Print { on: 1, x: g.x + vx * 6, y: (STAMP_Y - 9) * 256, vx }
             return
         }
     }
 }
 
-/// Checks if a dot (px, py) hits any intact paper dot in the 4 file stacks; carves a 3x3 jagged bite if so.
-fn hit_files(mut g: Game, px: i32, py: i32, from_above: bool) -> bool {
-    if py < FILE_Y || py >= FILE_Y + FILE_H { return false }
-    for s in 0i32..4 {
-        let fx: i32 = FILE_X[s.to_u64()]
-        if px >= fx && px < fx + FILE_W {
-            let lx: i32 = px - fx
-            let ly: i32 = py - FILE_Y
-            let row_bits: i32 = g.files[(s * FILE_H + ly).to_u64()]
-            if (row_bits & (1u32 << lx.to_u32()).to_i32()) != 0 {
-                // Carve a small 3x3 bite around impact.
-                let dy0: i32 = if from_above { 0 } else { -2 }
-                let dy1: i32 = if from_above { 3 } else { 1 }
-                for ry in dy0..dy1 {
-                    let cy: i32 = ly + ry
-                    if cy >= 0 && cy < FILE_H {
-                        let mask: i32 = 0
-                        for rx in -1i32..2 {
-                            let cx: i32 = lx + rx
-                            if cx >= 0 && cx < FILE_W { mask |= (1u32 << cx.to_u32()).to_i32() }
-                        }
-                        g.files[(s * FILE_H + cy).to_u64()] = g.files[(s * FILE_H + cy).to_u64()] & (0x3FFF - mask)
-                    }
-                }
-                g.sparks.burst(mut g.head, px, py, 4, 150, 'W')
-                g.head.say(kit.TICK, 48)
-                return true
-            }
+/// The pile that covers this place, or -1.
+fn pile_at(g: Game, x: i32, y: i32) -> i32 {
+    for i in 0i32..4 {
+        let files: i32 = g.piles[i.to_u64()]
+        if files > 0 && kit.abs(x - PILES[i.to_u64()]) <= PILE_HALF && y >= PILE_Y - files * FILE_HIGH && y <= PILE_Y { return i }
+    }
+    -1
+}
+
+fn prints_step(mut g: Game) {
+    for i in 0u64..9 {
+        if g.prints[i].on == 0 { continue }
+        g.prints[i].x += g.prints[i].vx
+        g.prints[i].y -= PRINT_SPEED
+        let x: i32 = g.prints[i].x >> 8
+        let y: i32 = g.prints[i].y >> 8
+        if y < 24 || x < 2 || x > 190 {
+            g.prints[i].on = 0
+            continue
+        }
+        // Her own prints only mark the files, they don't break them.
+        if pile_at(g, x, y) >= 0 {
+            g.prints[i].on = 0
+            g.head.say(kit.TICK, 48)
+            continue
+        }
+        if hits_ask(mut g, x, y) || hits_tea(mut g, x, y) || hits_paper(mut g, x, y) { g.prints[i].on = 0 }
+    }
+}
+
+fn hits_ask(mut g: Game, x: i32, y: i32) -> bool {
+    for q in mut g.asks {
+        if q.on == 1 && kit.abs((q.x >> 8) - x) <= 6 && kit.abs((q.y >> 8) - y) <= 6 {
+            q.on = 0
+            g.sparks.burst(mut g.head, x, y, 6, 220, 'R')
+            win(mut g, 15, x, y)
+            g.head.say(kit.TICK, 84)
+            return true
         }
     }
     false
 }
 
-/// Advances all prints and resolves hits on files, questions, shredder, plane, folder, and receipts.
-fn step_prints(mut g: Game) {
-    for i in 0..MAX_PRINTS {
-        let pr: Print = g.prints[i.to_u64()]
-        if pr.alive == 0 { continue }
-        pr.x += pr.vx
-        pr.y += pr.vy
-        let px: i32 = pr.x >> 8
-        let py: i32 = pr.y >> 8
-        if py < 15 || px < 2 || px > kit.WIDE - 3 {
-            pr.alive = 0
-            g.prints[i.to_u64()] = pr
-            continue
-        }
-
-        // Hit a file stack from below?
-        if hit_files(mut g, px, py, false) || hit_files(mut g, px, py + 2, false) {
-            pr.alive = 0
-            g.prints[i.to_u64()] = pr
-            continue
-        }
-
-        // Wipe out a falling question?
-        let hit_q: bool = for qi in 0..MAX_QS {
-            let q: Question = g.qs[qi.to_u64()]
-            if q.alive == 1 && kit.abs((q.x >> 8) - px) <= 5 && kit.abs((q.y >> 8) - py) <= 6 {
-                q.alive = 0
-                g.qs[qi.to_u64()] = q
-                add_boom(mut g, q.x >> 8, q.y >> 8, 0)
-                g.sparks.burst(mut g.head, q.x >> 8, q.y >> 8, 5, 190, 'W')
-                award(mut g, q.x >> 8, q.y >> 8, 15)
-                g.head.say(kit.TICK, 84)
-                break true
-            }
-        } else { false }
-        if hit_q {
-            pr.alive = 0
-            g.prints[i.to_u64()] = pr
-            continue
-        }
-
-        // Hit the shredder?
-        if g.shred_on == 1 && kit.abs((g.shred_x >> 8) - px) <= 7 && kit.abs((FILE_Y + 5) - py) <= 7 {
-            pr.alive = 0
-            g.prints[i.to_u64()] = pr
-            g.shred_hp -= 1
-            g.sparks.burst(mut g.head, g.shred_x >> 8, FILE_Y + 5, 6, 220, 'W')
-            if g.shred_hp <= 0 {
-                g.shred_on = 0
-                g.shred_done = 1
-                add_boom(mut g, g.shred_x >> 8, FILE_Y + 5, 1)
-                award(mut g, g.shred_x >> 8, FILE_Y, 120)
-                g.head.say(kit.GOOD, 72)
-            } else {
-                g.head.say(kit.THUD, 54)
-            }
-            continue
-        }
-
-        // Hit a paper plane?
-        if g.plane_on == 1 && kit.abs((g.plane_x >> 8) - px) <= 7 && kit.abs(g.plane_y - py) <= 6 {
-            pr.alive = 0
-            g.prints[i.to_u64()] = pr
-            g.plane_on = 0
-            add_boom(mut g, g.plane_x >> 8, g.plane_y, 1)
-            g.sparks.burst(mut g.head, g.plane_x >> 8, g.plane_y, 8, 240, 'W')
-            award(mut g, g.plane_x >> 8, g.plane_y, 100)
-            g.head.say(kit.GOOD, 78)
-            continue
-        }
-
-        // Hit the Missing Invoice folder?
-        if g.folder_on == 1 && kit.abs((g.folder_x >> 8) - px) <= 8 && kit.abs(20 - py) <= 6 {
-            pr.alive = 0
-            g.prints[i.to_u64()] = pr
-            let fx: i32 = g.folder_x >> 8
-            g.folder_on = 0
-            add_boom(mut g, fx, 20, 1)
-            g.sparks.burst(mut g.head, fx, 20, 12, 280, 'W')
-            let bonus: i32 = (1 + g.head.below(6)) * 50
-            award(mut g, fx, 24, bonus)
-            g.head.say(kit.GOOD, 80)
-            if g.folder_has_stapler == 1 {
-                g.drop_on = 1
-                g.drop_x = fx * 256
-                g.drop_y = 24 * 256
-            }
-            continue
-        }
-
-        // Hit a receipt?
-        let hit_r: bool = for ri in 0i32..MAX_RECS {
-            let r: Receipt = g.recs[ri.to_u64()]
-            if r.kind == EMPTY { continue }
-            let hw: i32 = rec_half_w(r.kind) + 2
-            let hh: i32 = rec_half_h(r.kind) + 2
-            if kit.abs((r.x >> 8) - px) <= hw && kit.abs((r.y >> 8) - py) <= hh {
-                pr.alive = 0
-                g.prints[i.to_u64()] = pr
-                stamp_receipt(mut g, ri)
-                break true
-            }
-        } else { false }
-        if !hit_r { g.prints[i.to_u64()] = pr }
-    }
-}
-
-/// Applies a print hit to receipt `ri`, handling magnifier, tape, clips, envelopes, carbon, report, and balance chain.
-fn stamp_receipt(mut g: Game, ri: i32) {
-    let r: Receipt = g.recs[ri.to_u64()]
-    let rx: i32 = r.x >> 8
-    let ry: i32 = r.y >> 8
-
-    // Magnifier deflects prints until chain reaches 3.
-    if g.mag_on == 1 && (r.flags & F_MAG) != 0 {
-        g.mag_flash = 24
-        g.sparks.burst(mut g.head, rx, ry, 4, 160, 'W')
-        g.head.say(kit.BOUNCE, 78)
-        return
-    }
-
-    // Pale carbon copy: clears cleanly without points or breaking balance.
-    if r.kind == CARBON {
-        r.kind = EMPTY
-        g.recs[ri.to_u64()] = r
-        add_boom(mut g, rx, ry, 0)
-        g.head.say(kit.TICK, 56)
-        return
-    }
-
-    // Multi-HP receipt (Taped or Report boss).
-    if r.hp > 1 {
-        r.hp -= 1
-        r.flash = 8
-        if (r.flags & F_TAPED) != 0 && r.hp == 1 {
-            r.flags = r.flags & (255 - F_TAPED)
-        }
-        g.recs[ri.to_u64()] = r
-        g.sparks.burst(mut g.head, rx, ry, 6, 210, 'W')
-        award(mut g, rx, ry - 4, 10)
-        g.head.say(kit.THUD, if r.kind == REPORT { 52 + (r.max_hp - r.hp) * 2 } else { 58 })
-        return
-    }
-
-    // Paper-clip pair: both must be hit within 2 seconds (120 steps).
-    if (r.flags & F_CLIP) != 0 && r.pair >= 0 {
-        let partner: Receipt = g.recs[r.pair.to_u64()]
-        if partner.kind != EMPTY {
-            if partner.clip_wait > 0 {
-                // Both halves hit in time: destroy both with bonus!
-                let px: i32 = partner.x >> 8
-                let py: i32 = partner.y >> 8
-                let k1: i32 = balance_kind(r.kind)
-                let k2: i32 = balance_kind(partner.kind)
-                g.recs[ri.to_u64()].kind = EMPTY
-                g.recs[r.pair.to_u64()].kind = EMPTY
-                g.head.mark += 2
-                add_boom(mut g, rx, ry, 0)
-                add_boom(mut g, px, py, 0)
-                g.sparks.burst(mut g.head, (rx + px) / 2, ry, 10, 260, 'W')
-                let pts: i32 = score_balance(mut g, k1) + 40
-                if k2 != k1 { pts += 10 }
-                award(mut g, (rx + px) / 2, ry - 4, pts)
-                return
-            } else {
-                // First half hit: start 2-second countdown.
-                r.clip_wait = 120
-                r.flash = 8
-                g.recs[ri.to_u64()] = r
-                g.sparks.burst(mut g.head, rx, ry, 5, 180, 'W')
-                g.head.say(kit.TICK, 76)
-                return
-            }
-        }
-    }
-
-    // Envelope: opens and lets two small receipts out.
-    if r.kind == ENVELOPE {
-        g.recs[ri.to_u64()].kind = EMPTY
-        g.head.mark += 1
-        add_boom(mut g, rx, ry, 0)
-        g.sparks.burst(mut g.head, rx, ry, 8, 220, 'W')
-        award(mut g, rx, ry - 4, 25)
-        g.head.say(kit.BOUNCE, 70)
-        open_envelope(mut g, r)
-        return
-    }
-
-    // Giant Report boss defeated.
-    if r.kind == REPORT {
-        g.recs[ri.to_u64()].kind = EMPTY
-        g.head.mark += 1
-        add_boom(mut g, rx, ry, 1)
-        add_boom(mut g, rx - 12, ry, 1)
-        add_boom(mut g, rx + 12, ry, 1)
-        g.sparks.burst(mut g.head, rx, ry, 18, 340, 'W')
-        let bonus: i32 = if g.level() == kit.LEVELS { 1000 } else { 250 }
-        award(mut g, rx, ry - 4, bonus)
-        g.head.say(kit.FANFARE, 72)
-        return
-    }
-
-    // Normal / mini / diving receipt stamped!
-    let bk: i32 = balance_kind(r.kind)
-    let was_diving: bool = r.dive > 25
-    let leaves_carbon: bool = (r.flags & F_CARBON) != 0 && !was_diving
-
-    if leaves_carbon {
-        r.kind = CARBON
-        r.flags = 0
-        r.hp = 1
-        r.dive = 0
-        g.recs[ri.to_u64()] = r
-    } else {
-        g.recs[ri.to_u64()].kind = EMPTY
-    }
-
-    g.head.mark += 1
-    add_boom(mut g, rx, ry, 0)
-    g.sparks.burst(mut g.head, rx, ry, 6, 220, 'W')
-    let pts: i32 = score_balance(mut g, bk) + (if was_diving { 50 } else { 0 })
-    award(mut g, rx, ry - 4, pts)
-}
-
-/// Updates the Debit/Credit scales and returns the chain points (10..80).
-fn score_balance(mut g: Game, kind: i32) -> i32 {
-    if kind == 0 { return 10 }
-    if g.last_kind == 0 {
-        g.last_kind = kind
-        g.chain = 1
-        g.tilt = 0
-        g.head.say(kit.PICK, 61)
-    } else {
-        if g.last_kind != kind {
-            g.last_kind = kind
-            g.chain = kit.min(g.chain + 1, 8)
-            g.tilt = 0
-            g.scale_shine = 36
-            g.head.say(kit.PICK, 58 + g.chain * 3)
-            if g.mag_on == 1 && g.chain >= 3 { break_magnifier(mut g, true) }
-        } else {
-            g.chain = 1
-            g.tilt = if kind == 1 { -40 } else { 40 }
-            g.head.say(kit.PICK, 52)
-        }
-    }
-    g.chain * 10
-}
-
-/// Missing Invoice red folder running across the top lane.
-fn step_folder(mut g: Game) {
-    if g.folder_on == 1 {
-        g.folder_x += g.folder_dir * 290
-        if (g.head.time % 14) == 0 { g.head.say(kit.NOTE, 84) }
-        let fx: i32 = g.folder_x >> 8
-        if fx < -14 || fx > kit.WIDE + 14 {
-            g.folder_on = 0
-            g.folder_wait = g.head.between(420, 620)
-        }
-    } else {
-        g.folder_wait -= 1
-        if g.folder_wait <= 0 {
-            g.folder_on = 1
-            g.folder_dir = if g.head.chance(1, 2) { 1 } else { -1 }
-            g.folder_x = if g.folder_dir > 0 { -8 * 256 } else { (kit.WIDE + 8) * 256 }
-            g.folder_has_stapler = if g.plan.has(N_STAPLER) { 1 } else { 0 }
-        }
-    }
-}
-
-/// Falling stapler pickup dropped by the folder.
-fn step_stapler_drop(mut g: Game) {
-    if g.drop_on == 0 { return }
-    g.drop_y += 220
-    let dx: i32 = g.drop_x >> 8
-    let dy: i32 = g.drop_y >> 8
-    if kit.abs(dx - (g.stamp_x >> 8)) <= 11 && kit.abs(dy - STAMP_Y) <= 8 {
-        g.drop_on = 0
-        g.stapler = 480
-        g.sparks.burst(mut g.head, dx, STAMP_Y - 4, 10, 260, 'W')
-        award(mut g, dx, STAMP_Y - 12, 50)
-        g.head.say(kit.GOOD, 79)
-        return
-    }
-    if dy > 138 { g.drop_on = 0 }
-}
-
-/// Paper planes crossing the screen and dropping questions.
-fn step_plane(mut g: Game) {
-    if !g.plan.has(N_PLANES) { return }
-    if g.plane_on == 1 {
-        g.plane_x += g.plane_dir * 340
-        let px: i32 = g.plane_x >> 8
-        if g.plane_drops > 0 && (px == 60 || px == 132 || px == 96) {
-            if !(g.head.time < 540 && g.head.score == 0 && kit.abs(px - 96) < 20) {
-                spawn_question(mut g, px, g.plane_y + 4, 1)
-                g.plane_drops -= 1
-            }
-        }
-        if px < -14 || px > kit.WIDE + 14 {
-            g.plane_on = 0
-            g.plane_wait = kit.clamp(290 - g.plan.hazard * 10, 150, 290)
-        }
-    } else {
-        g.plane_wait -= 1
-        if g.plane_wait <= 0 {
-            g.plane_on = 1
-            g.plane_dir = if g.head.chance(1, 2) { 1 } else { -1 }
-            g.plane_x = if g.plane_dir > 0 { -8 * 256 } else { (kit.WIDE + 8) * 256 }
-            g.plane_y = g.head.between(24, 34)
-            g.plane_drops = 2
-        }
-    }
-}
-
-/// Shredder crawling across the file stacks from one side.
-fn step_shredder(mut g: Game) {
-    if !g.plan.has(N_SHREDDER) || g.shred_done == 1 { return }
-    if g.shred_on == 1 {
-        let speed: i32 = 110 + g.plan.hazard * 4
-        g.shred_x += g.shred_dir * speed
-        let sx: i32 = g.shred_x >> 8
-        // Chew any file stack columns under the shredder mouth.
-        for s in 0i32..4 {
-            let fx: i32 = FILE_X[s.to_u64()]
-            if sx + 5 >= fx && sx - 5 < fx + FILE_W {
-                let col: i32 = kit.clamp(sx - fx, 0, FILE_W - 1)
-                let cleared: bool = false
-                for r in 0i32..FILE_H {
-                    let at: u64 = (s * FILE_H + r).to_u64()
-                    let mask: i32 = (1u32 << col.to_u32()).to_i32()
-                    if (g.files[at] & mask) != 0 {
-                        g.files[at] = g.files[at] & (0x3FFF - mask)
-                        cleared = true
-                    }
-                }
-                if cleared && (g.head.time % 5) == 0 {
-                    g.sparks.burst(mut g.head, sx, FILE_Y + 5, 3, 140, 'W')
-                    g.head.say(kit.TICK, 42)
-                }
-            }
-        }
-        if sx < -12 || sx > kit.WIDE + 12 {
-            g.shred_on = 0
-            g.shred_done = 1
-        }
-    } else {
-        g.shred_wait -= 1
-        if g.shred_wait <= 0 {
-            g.shred_on = 1
-            g.shred_dir = if g.head.chance(1, 2) { 1 } else { -1 }
-            g.shred_x = if g.shred_dir > 0 { -8 * 256 } else { (kit.WIDE + 8) * 256 }
-            g.shred_hp = 3
-        }
-    }
-}
-
-/// Drops "?" questions from bottom-row receipts and moves existing questions downward in zigzag.
-fn step_questions(mut g: Game) {
-    let active: i32 = 0
-    for i in 0..MAX_QS {
-        let q: Question = g.qs[i.to_u64()]
-        if q.alive == 0 { continue }
-        active += 1
-        q.zig += 1
-        q.y += q.vy
-        // Gentle zigzag every 12 steps.
-        let zig_dir: i32 = if ((q.zig / 12) & 1) == 0 { 1 } else { -1 }
-        q.x = kit.clamp(q.x + zig_dir * 70, 6 * 256, (kit.WIDE - 6) * 256)
-        let qx: i32 = q.x >> 8
-        let qy: i32 = q.y >> 8
-
-        if hit_files(mut g, qx, qy + 2, true) {
-            q.alive = 0
-            g.qs[i.to_u64()] = q
-            continue
-        }
-        if g.safe == 0 && kit.abs(qx - (g.stamp_x >> 8)) <= 5 && kit.abs(qy - STAMP_Y) <= 6 {
-            q.alive = 0
-            g.qs[i.to_u64()] = q
-            blot_stamp(mut g)
-            continue
-        }
-        if qy > 134 {
-            q.alive = 0
-            g.qs[i.to_u64()] = q
-            continue
-        }
-        g.qs[i.to_u64()] = q
-    }
-
-    // Calm opening: first 2.5 seconds of level 1 stay clear so the player sees the wave first.
-    if g.level() == 1 && g.wave_time < 130 { return }
-
-    g.q_acc += g.plan.q_rate
-    if g.q_acc >= 1000 && active < g.plan.q_max {
-        g.q_acc -= 1000
-        // Pick a bottom-most shooter from a random column.
-        let pick: i32 = -1
-        let seen: i32 = 0
-        for i in 0i32..MAX_RECS {
-            let r: Receipt = g.recs[i.to_u64()]
-            if is_required(r) && r.dive == 0 && r.clip_wait == 0 {
-                // During the first 10 seconds with zero input/score, keep center lane safe so nobody cannot lose early.
-                let safe_lane: bool = g.head.time < 600 && g.head.score == 0 && kit.abs((r.x >> 8) - 96) < 24
-                if !safe_lane {
-                    seen += 1
-                    if g.head.below(seen) == 0 { pick = i }
-                }
-            }
-        }
-        if pick >= 0 {
-            let r: Receipt = g.recs[pick.to_u64()]
-            spawn_question(mut g, r.x >> 8, (r.y >> 8) + rec_half_h(r.kind) + 2, 0)
-        }
-    }
-}
-
-fn spawn_question(mut g: Game, x: i32, y: i32, from_plane: i32) {
-    for i in 0..MAX_QS {
-        if g.qs[i.to_u64()].alive == 0 {
-            g.qs[i.to_u64()] = Question {
-                alive: 1
-                x: x * 256
-                y: y * 256
-                vy: g.plan.q_speed + (if from_plane == 1 { 20 } else { 0 })
-                zig: g.head.below(24)
-                from_plane: from_plane
-            }
-            return
-        }
-    }
-}
-
-/// Stamp gets blotted by a question or diver.
-fn blot_stamp(mut g: Game) {
-    g.lives -= 1
-    g.safe = 100
-    g.wave_clean = 0
+/// Something has hit her hand, or the slips have landed: one stamp less.
+fn lose_stamp(mut g: Game, words: i32) {
+    g.stamps -= 1
     g.chain = 0
-    g.last_kind = 0
-    g.shake = 10
-    add_boom(mut g, g.stamp_x >> 8, STAMP_Y, 1)
-    g.sparks.burst(mut g.head, g.stamp_x >> 8, STAMP_Y, 14, 320, 'W')
-    g.head.say(kit.BAD, 50)
-    if g.lives <= 0 {
-        g.dying = 1
-        g.late = 0
+    g.last = 0
+    g.staples = 0
+    g.safe = 170
+    g.shaking = 16
+    for q in mut g.asks { q.on = 0 }
+    g.next_ask = kit.max(g.next_ask, 90)
+    g.head.say(kit.BAD, 45)
+    g.sparks.burst(mut g.head, g.x >> 8, STAMP_Y - 6, 14, 330, 'V')
+    tell(mut g, words, 90)
+    if g.stamps <= 0 {
+        g.act = LOSING
+        g.act_time = 0
     }
 }
 
-/// Called the instant the final required receipt of a month is stamped.
-fn finish_wave(mut g: Game) {
-    // Clear leftover carbon copies, prints, and questions.
-    for i in 0..MAX_RECS { g.recs[i.to_u64()].kind = EMPTY }
-    for i in 0..MAX_PRINTS { g.prints[i.to_u64()].alive = 0 }
-    for i in 0..MAX_QS { g.qs[i.to_u64()].alive = 0 }
-    g.folder_on = 0
-    g.plane_on = 0
-    g.shred_on = 0
-    g.drop_on = 0
-
-    let done: i32 = g.level()
-    // Count up level immediately at the moment it is won.
-    g.head.level = kit.min(done + 1, 9999).to_u32()
-    g.head.say(kit.FANFARE, 69)
-
-    if done == kit.LEVELS {
-        // Level 100 finale ending scene!
-        g.scene = 1
-        return
+/// The points for one slip: ten for the first one of a chain, eighty for the eighth.
+fn balance(mut g: Game, kind: i32) -> i32 {
+    if g.last == kind {
+        g.chain = 1
+        g.tip = if kind == DEBIT { -30 } else { 30 }
+        g.head.say(kit.PICK, 52)
+    } else {
+        g.last = kind
+        g.chain += 1
+        g.tip = 0
+        g.head.say(kit.PICK, 58 + kit.min(g.chain, LONG_CHAIN) * 2)
+        if g.chain % LONG_CHAIN == 0 && g.staples == 0 && g.stapler_on == 0 { send_stapler(mut g) }
     }
+    kit.min(g.chain, LONG_CHAIN) * 10
+}
 
-    g.tally = TALLY_STEPS
-    g.tally_month = done
-    g.tally_speed = kit.clamp(240 - g.wave_time / 12, 20, 200)
-    g.tally_clean = if g.wave_clean == 1 { 150 } else { 0 }
-    g.tally_lives = g.lives * 50
+/// Mahadev throws the stapler over from his table.
+fn send_stapler(mut g: Game) {
+    g.stapler_on = 1
+    g.stapler_x = kit.clamp((g.x >> 8) + (if g.x > 96 * 256 { -30 } else { 30 }), 24, 168)
+    g.stapler_y = 30 * 256
+}
+
+fn stapler_step(mut g: Game) {
+    if g.stapler_on == 0 { return }
+    g.stapler_y += 230
+    let y: i32 = g.stapler_y >> 8
+    if y > 140 { g.stapler_on = 0 }
+    if kit.abs(g.stapler_x - (g.x >> 8)) <= 12 && kit.abs(y - STAMP_Y) <= 9 {
+        g.stapler_on = 0
+        g.staples = STAPLES
+        win(mut g, 50, g.stapler_x, 104)
+        g.head.say(kit.GOOD, 79)
+        tell(mut g, SAY_STAPLER, 70)
+    }
 }

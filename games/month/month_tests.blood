@@ -1,96 +1,116 @@
-// Tests for Month End: difficulty progression, debut mechanics, bounds, safety, and robot play.
+// Tests of Month End: that it gets harder softly, that nothing leaves the picture, that debit and credit count as they should,
+// that the two teas can be put aside, and that midnight comes.
 
 namespace month
 
-test "every month is harder than the one before" {
-    for level in 1i32..100 {
-        assert weight(plan(level + 1)) > weight(plan(level))
-    }
-    assert weight(plan(101)) == weight(plan(100))
-    assert weight(plan(100)) > weight(plan(1)) * 2
+priv fn open(seed: u64, stage: u32) -> Game {
+    let g: Game = Game.default()
+    start(mut g, seed.to_u32(), stage * 256)
+    g
 }
 
-test "every new element appears alone on its debut month" (seed: u64) {
-    let g: Game = Game.default()
-    for chap in 1i32..13 {
-        let lv: i32 = chap * 8 + 1
-        g_new(mut g, seed.to_u32(), lv.to_u32() * 256)
-        let p: Plan = g.plan
-        let active: i32 = 0
-        for what in 1i32..13 {
-            if p.has(what) { active += 1 }
-        }
-        assert active == 1
-        assert p.has(chap)
-        if chap == N_MAGNIFIER { assert g.mag_on == 1 }
+test "every stage is a little harder than the one before" {
+    for s in 1i32..120 {
+        let a: Plan = plan(s)
+        let b: Plan = plan(s + 1)
+        assert b.speed >= a.speed && b.drop >= a.drop && b.rows >= a.rows && b.cols >= a.cols
+        assert b.ask <= a.ask && b.fall >= a.fall && b.most >= a.most && b.dart <= a.dart && b.dive >= a.dive && b.odd >= a.odd
+        assert b.fall - a.fall <= 24 && a.ask - b.ask <= 30
     }
+    assert kinder(plan(9)).ask > plan(9).ask && kinder(plan(9)).fall < plan(9).fall
 }
 
-test "all formations stay inside screen bounds without overlapping" (seed: u64) {
-    let g: Game = Game.default()
-    for lv in 1i32..101 {
-        g_new(mut g, seed.to_u32(), lv.to_u32() * 256)
-        let req: i32 = count_required(g)
-        assert req >= 10
-        for i in 0i32..MAX_RECS {
-            let a: Receipt = g.recs[i.to_u64()]
-            if a.kind == EMPTY { continue }
-            let ax: i32 = a.x >> 8
-            let ay: i32 = a.y >> 8
-            assert ax - rec_half_w(a.kind) >= 6 && ax + rec_half_w(a.kind) <= kit.WIDE - 6
-            assert ay >= 20 && ay <= 90
-            for j in (i + 1)..MAX_RECS {
-                let b: Receipt = g.recs[j.to_u64()]
-                if b.kind == EMPTY { continue }
-                let bx: i32 = b.x >> 8
-                let by: i32 = b.y >> 8
-                assert kit.abs(ax - bx) >= 8 || kit.abs(ay - by) >= 8
-            }
+test "new things come at their hour, and all of them in the next month" {
+    assert !has(HOUR - 1, DARTS) && has(HOUR, DARTS)
+    assert !has(BOOK * HOUR - 1, BOOK) && has(BOOK * HOUR, BOOK)
+    assert has(EVENING, BOOK) && has(EVENING, ENVELOPES)
+    assert hour_of(EVENING - 1) == HOURS - 1 && month_of(EVENING) == 1 && hour_of(EVENING) == 0
+}
+
+test "a bundle fits between the walls and above the desk" (seed: u64) {
+    for stage in 1u32..60 {
+        let g: Game = open(seed, stage)
+        assert how_many(g) >= 5
+        for one in g.papers {
+            if one.kind == NOTHING { continue }
+            assert kit.abs(one.hx) + half_wide(one.kind) <= 96 - SIDE - 8
+            assert one.hy + TOP_Y + half_high(one.kind) < DESK_Y - 20
         }
     }
 }
 
-test "a player who does nothing is safe for the first ten seconds" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for _ in 0..600 { g_step(mut g, 0, 0, 0) }
-    assert g.lives == 3 && g.head.over == 0 && g.dying == 0
+test "who does nothing is safe for ten seconds" (seed: u64) {
+    let g: Game = open(seed, 1)
+    for _ in 0..600 { step(mut g, 0, 0, 0) }
+    assert g.stamps == STAMPS && g.head.over == 0
 }
 
-test "debit and credit alternating builds the chain and resets on repeat" {
-    let g: Game = Game.default()
-    g_new(mut g, 7, 0)
-    assert score_balance(mut g, 1) == 10
-    assert score_balance(mut g, 2) == 20
-    assert score_balance(mut g, 1) == 30
-    assert g.chain == 3 && g.tilt == 0
-    assert score_balance(mut g, 1) == 10
-    assert g.chain == 1 && g.tilt != 0
+test "debit and credit in turn are worth more and more, and twice the same is not" {
+    let g: Game = open(7, 1)
+    assert balance(mut g, DEBIT) == 10 && balance(mut g, CREDIT) == 20 && balance(mut g, DEBIT) == 30
+    assert balance(mut g, DEBIT) == 10 && g.tip != 0
+    for i in 0i32..7 { balance(mut g, if i & 1 == 0 { CREDIT } else { DEBIT }) }
+    assert g.chain == 8 && g.stapler_on == 1
+    assert balance(mut g, CREDIT) == 80
 }
 
-test "magnifier breaks automatically if too few unshielded receipts remain" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 81 * 256)
-    assert g.mag_on == 1
-    // Clear all unshielded receipts manually.
-    for i in 0..MAX_RECS {
-        if g.recs[i.to_u64()].kind != EMPTY && (g.recs[i.to_u64()].flags & F_MAG) == 0 {
-            g.recs[i.to_u64()].kind = EMPTY
-        }
-    }
-    g.card = 0
-    step_receipts(mut g)
-    assert g.mag_on == 0
-}
-
-test "the robot clears the first month" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
+test "whoever holds still under the two teas puts them aside, and the questions are quiet" (seed: u64) {
+    let g: Game = open(seed, 1)
+    g.safe = 9999
+    g.next_bundle = -9999
+    for one in mut g.papers { one.kind = NOTHING }
+    g.tea.next = 1
+    while g.tea.on == 0 { step(mut g, 0, 0, 0) }
+    g.x = g.tea.to_x
+    g.asks[0] = Question { on: 1, x: 30 * 256, y: 40 * 256, vy: 1, age: 0 }
     let steps: i32 = 0
-    while g.level() == 1 && steps < 4800 && g.head.over == 0 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
+    while g.tea.on == 1 && steps < 600 {
+        step(mut g, 0, 0, 0)
         steps += 1
     }
-    assert g.level() == 2 && g.head.score > 100 && g.head.mark >= 15
+    assert g.tea.many == 1 && g.tea.kept == 1 && g.asks[0].on == 0
+    assert g.head.score >= 100 && steps > 200
+}
+
+test "a print on the two teas tips the books over" (seed: u64) {
+    let g: Game = open(seed, 1)
+    g.chain = 5
+    g.tea.on = 1
+    g.tea.x = 96 * 256
+    g.tea.y = 80 * 256
+    assert hits_tea(mut g, 96, 80)
+    assert g.chain == 0 && g.head.score == 5 && g.tea.many == 0 && g.tea.on == 0
+}
+
+test "midnight comes, the books balance, and the next month begins" (seed: u64) {
+    let g: Game = open(seed, 14)
+    g.tea.many = 7
+    let steps: i32 = 0
+    while g.clock < EVENING && g.head.over == 0 && steps < 2000 {
+        g.safe = 99
+        step(mut g, robot(g) & 255, 0, 0)
+        steps += 1
+    }
+    assert g.act == MIDNIGHT && how_many(g) == 0
+    let before: u32 = g.head.score
+    let stamps: i32 = g.stamps
+    for _ in 0..MIDNIGHT_STEPS + 2 { step(mut g, 0, 0, 0) }
+    assert g.act == PLAYING && g.stamps == stamps + 2 && g.head.score >= before + 2500
+    assert month_of(g.clock) == 1 && g.tea.many == 0 && how_many(g) > 0
+}
+
+test "the robot plays the first evening for two minutes without a mistake that ends it" (seed: u64) {
+    let g: Game = open(seed, 1)
+    for _ in 0..7200 { step(mut g, robot(g) & 255, 0, 0) }
+    assert g.head.over == 0 && g.head.mark > 40 && g.tea.many >= 2
+}
+
+test "rows that land cost a stamp and begin again from above" (seed: u64) {
+    let g: Game = open(seed, 1)
+    g.enter = 0
+    g.by = (DESK_Y - 4) * 256
+    step(mut g, 0, 0, 0)
+    assert g.stamps == STAMPS - 1 && g.by == TOP_Y * 256 && g.enter > 0
+    step(mut g, 0, 0, 0)
+    assert g.stamps == STAMPS - 1
 }

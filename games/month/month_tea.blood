@@ -1,0 +1,153 @@
+// Two teas, twelve rupees: the small receipt that nobody has signed, and midnight.
+//
+// It sails down once in every hour. Whoever stamps it gets five points, and the books tip over, because it belongs to no
+// account. Whoever holds the stamp still under it finds it in the hand. Then all questions are quiet for a moment.
+
+namespace month
+
+/// How fast it sinks, and how far from the hand it can still be caught.
+const TEA_FALLS: i32 = 92
+const TEA_NEAR: i32 = 13
+/// Steps of midnight: twelve strokes, the books, and the two teas.
+const MIDNIGHT_STEPS: i32 = 460
+const STROKE: i32 = 18
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Tea {
+    on: i32
+    /// Where it will come down, and where it is now.
+    to_x: i32
+    x: i32
+    y: i32
+    time: i32
+    /// Steps until the next one.
+    next: i32
+    /// The evenings, one bit for each hour, whose receipt was put aside.
+    kept: i32
+    many: i32
+    /// Steps since the last one was put aside.
+    since: i32
+}
+
+pub fn Tea.start(mut t: Tea) {
+    t = Tea.default()
+    t.since = 999
+}
+
+fn sway(t: Tea) -> i32 { kit.sin(t.time * 2) * 20 * (124 * 256 - t.y) / (100 * 256) }
+
+fn tea_step(mut g: Game) {
+    g.tea.since = kit.min(g.tea.since + 1, 999)
+    if g.tea.on == 0 {
+        g.tea.next -= 1
+        if g.tea.next <= 0 && g.enter == 0 {
+            g.tea.on = 1
+            g.tea.time = 0
+            g.tea.y = 24 * 256
+            g.tea.to_x = [52i32, 96, 140][g.head.below(3).to_u64()] * 256
+            g.tea.x = g.tea.to_x
+            g.head.say(kit.NOTE, 79)
+        }
+        return
+    }
+    g.tea.time += 1
+    g.tea.y += TEA_FALLS
+    g.tea.x = g.tea.to_x + sway(g.tea)
+    let y: i32 = g.tea.y >> 8
+    if y >= STAMP_Y - 8 && kit.abs((g.tea.x >> 8) - (g.x >> 8)) <= TEA_NEAR {
+        keep_tea(mut g)
+        return
+    }
+    if y > 142 { end_tea(mut g) }
+}
+
+/// The next one comes in the next hour.
+fn end_tea(mut g: Game) {
+    g.tea.on = 0
+    g.tea.next = HOUR - g.clock % HOUR + g.head.between(420, 900)
+    // The last hour ends with midnight, and the new month brings its own.
+    if hour_of(g.clock) == HOURS - 1 { g.tea.next = 9999 }
+}
+
+fn keep_tea(mut g: Game) {
+    g.tea.kept = g.tea.kept | (1u32 << hour_of(g.clock).to_u32()).to_i32()
+    g.tea.many += 1
+    g.tea.since = 0
+    win(mut g, 100 * g.tea.many, g.tea.x >> 8, 102)
+    for q in mut g.asks {
+        if q.on == 1 { g.sparks.burst(mut g.head, q.x >> 8, q.y >> 8, 4, 150, 'z') }
+        q.on = 0
+    }
+    g.next_ask = kit.max(g.next_ask, 150)
+    g.head.say(kit.GOOD, 67)
+    tell(mut g, SAY_TEA, 100)
+    // The third one in a month brings a new stamp: Mahadev has seen it.
+    if g.tea.many == 3 && g.stamps < MOST_STAMPS {
+        g.stamps += 1
+        tell(mut g, SAY_NEW_STAMP, 110)
+    }
+    end_tea(mut g)
+}
+
+/// A print on it.
+fn hits_tea(mut g: Game, x: i32, y: i32) -> bool {
+    if g.tea.on == 0 || kit.abs((g.tea.x >> 8) - x) > 7 || kit.abs((g.tea.y >> 8) - y) > 6 { return false }
+    g.chain = 0
+    g.last = 0
+    g.tip = if g.head.chance(1, 2) { 30 } else { -30 }
+    win(mut g, 5, x, y)
+    g.head.say(kit.THUD, 50)
+    end_tea(mut g)
+    true
+}
+
+// -------------------------------------------------------------------------------------------------------------------- Midnight
+
+fn begin_midnight(mut g: Game) {
+    g.act = MIDNIGHT
+    g.act_time = 0
+    g.tea.on = 0
+    g.stapler_on = 0
+    g.words_left = 0
+    g.head.tempo = 80
+    for i in 0u64..44 {
+        let one: Paper = g.papers[i]
+        if one.kind != NOTHING { fly_off(mut g, one) }
+        g.papers[i].kind = NOTHING
+    }
+    for q in mut g.asks { q.on = 0 }
+    for p in mut g.prints { p.on = 0 }
+    g.wall_of = 20
+    paint_room(mut g.wall, HOURS - 1, false)
+}
+
+fn midnight_step(mut g: Game) {
+    if g.act_time % STROKE == 1 && g.act_time < STROKE * 12 { g.head.say(kit.NOTE, 48) }
+    if g.act_time == 230 {
+        g.head.score += (500 + 200 * g.tea.many).to_u32()
+        g.head.say(kit.GOOD, 72)
+        // A new month, a new stamp. All seven receipts bring one more.
+        g.stamps = kit.min(g.stamps + (if g.tea.many == HOURS { 2 } else { 1 }), MOST_STAMPS)
+        if g.tea.many == HOURS { g.head.score += 2000 }
+    }
+    if g.act_time == 300 && g.tea.many > 0 { g.head.say(kit.PICK, 76) }
+    let is_enough: bool = g.act_time > 320 && (g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH))
+    if g.act_time < MIDNIGHT_STEPS && !is_enough { return }
+    // The first of the next month.
+    g.act = PLAYING
+    g.act_time = 0
+    g.head.tempo = 100
+    g.tea.start()
+    g.tea.next = g.head.between(420, 700)
+    for p in mut g.piles { p = PILE_FULL }
+    g.next_bundle = 0
+    g.next_ask = 200
+    g.next_dart = 260
+    g.safe = 60
+    g.wants = 0
+    g.cool = 14
+    tell(mut g, SAY_MONTH, 120)
+    new_bundle(mut g)
+    hang_wall(mut g)
+}
