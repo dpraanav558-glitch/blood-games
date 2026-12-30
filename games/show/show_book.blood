@@ -394,6 +394,12 @@ fn write_act(mut g: Game, mut d: Draft, p: u64, what: u8) {
     }
 }
 
+/// Whether the book lets somebody carry the lamp.
+fn has_lamp_part(b: Book, p: u64) -> bool {
+    for i in 0..b.many[p] { if b.stays[p * STAYS + i.to_u64()].act == TAKES && b.stays[p * STAYS + i.to_u64()].what == LAMP { return true } }
+    false
+}
+
 /// The stay that comes next for somebody.
 fn stay_of(g: Game, p: u64) -> Stay { g.book.stays[p * STAYS + g.book.now[p].to_u64()] }
 
@@ -402,7 +408,7 @@ fn stay_of(g: Game, p: u64) -> Stay { g.book.stays[p * STAYS + g.book.now[p].to_
 @overflow(wrap)
 fn will_come(g: Game, but: u64, act: i32, what: i32) -> bool {
     for q in 0..PARTS {
-        if q != but && is_on(g, q) && g.used[q] < g.kept[q] {
+        if q != but && is_on(g, q) && (g.used[q] < g.kept[q] || q == g.now.to_u64()) {
             for i in g.book.now[q]..g.book.many[q] {
                 let s: Stay = g.book.stays[q * STAYS + i.to_u64()]
                 if s.act == act && (what < 0 || s.what == what) { return true }
@@ -426,6 +432,12 @@ fn is_bright(s: Set, up: i32) -> bool {
     !is_dark(s, z.x0 + 1, up) && !is_dark(s, z.x1 - 1, up)
 }
 
+/// Whether her flame is on its way to a tall lamp there.
+fn is_catching(s: Set, up: i32) -> bool {
+    for one in s.things { if one.kind == TALL && one.up == up && one.open > 0 { return true } }
+    false
+}
+
 /// Whether somebody is still busy with what this link moves: he goes through the door, or stands on the lift.
 fn is_in_use(g: Game, but: u64, link: i32) -> bool {
     for i in 0..g.set.many {
@@ -438,6 +450,12 @@ fn is_in_use(g: Game, but: u64, link: i32) -> bool {
             }
         }
     }
+    false
+}
+
+/// Whether the lamp or the crown lies at a place.
+fn lies_at(s: Set, x: i32, up: i32) -> bool {
+    for one in s.things { if (one.kind == LAMP || one.kind == CROWN) && one.holder == 0 && one.up == up && kit.abs(one.x - x) <= 9 { return true } }
     false
 }
 
@@ -456,7 +474,7 @@ fn is_finished(g: Game, p: u64, s: Stay) -> bool {
             (s.act == PRESSES || a.hold > 0) && since >= 0 && g.t >= s.until && g.t >= since + s.until - s.from && !is_in_use(g, p, s.what)
         }
         2 => a.carry > 0 || a.crown > 0
-        3 => a.carry == 0
+        3 => a.carry == 0 && lies_at(g.set, s.x, s.up)
         5 => {
             for one in g.set.things { if one.kind == TALL && one.up == a.up && one.open > 0 { return true } }
             false
@@ -477,12 +495,30 @@ fn is_finished(g: Game, p: u64, s: Stay) -> bool {
 fn is_hopeless(g: Game, p: u64, s: Stay) -> bool {
     if s.until == NEVER { return way(g.set, g.actors[p].x, g.actors[p].up, s.x, s.up) > g.long - g.t + 6 }
     if s.act == ON_CUE { return g.t >= s.from + 4 && g.set.cues[s.what.to_u64()].met != 1 }
+    // What he should put down here lies somewhere else.
+    if s.act == PUTS && g.actors[p].carry == 0 { return !lies_at(g.set, s.x, s.up) }
     if g.t < s.until + 24 { return false }
     match s.act {
         4 => g.actors[p].y == 0 && !is_held(g, p, s.what)
         7 => !is_held(g, p, s.what)
-        8 => !will_come(g, p, PUTS, -1) && !will_come(g, p, LIGHTS, -1)
+        8 => !is_bright(g.set, s.up) && !is_catching(g.set, s.up) && !will_come(g, p, PUTS, -1) && !will_come(g, p, LIGHTS, -1)
         _ => false
+    }
+}
+
+/// Somebody waited for nothing. When an echo should have helped him and never came to it, the echo is to blame, and has to
+/// be played again before him.
+@overflow(wrap)
+fn blame(mut g: Game, p: u64, s: Stay) {
+    if s.act != AT_DOOR && s.act != RIDES && s.act != AT_DARK { return }
+    for q in 0..PARTS {
+        if q != p && q != g.now.to_u64() && is_on(g, q) {
+            for i in g.book.now[q]..g.book.many[q] {
+                let one: Stay = g.book.stays[q * STAYS + i.to_u64()]
+                let helps: bool = if s.act == AT_DARK { one.act == PUTS || one.act == LIGHTS } else { (one.act == PRESSES || one.act == HOLDS) && one.what == s.what }
+                if helps { g.book.broke[q] = kit.min(g.book.broke[q], kit.max(g.book.broke[p] - 1, 0)) }
+            }
+        }
     }
 }
 
@@ -502,7 +538,10 @@ fn follow_book(mut g: Game) {
             } else {
                 // An echo whose tape has ended before its part was done can only stand there.
                 let has_ended: bool = p != g.now.to_u64() && g.used[p] >= g.kept[p] && !is_on_mark(g, p)
-                if has_ended || is_hopeless(g, p, s) { g.book.broke[p] = kit.max(kit.min(s.until, g.t), 1) }
+                if has_ended || is_hopeless(g, p, s) {
+                    g.book.broke[p] = kit.max(kit.min(s.until, g.t), 1)
+                    if !has_ended { blame(mut g, p, s) }
+                }
             }
         }
     }
