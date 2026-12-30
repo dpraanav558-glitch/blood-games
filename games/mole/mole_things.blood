@@ -1,5 +1,5 @@
-// Everything in a garden that goes its own way: what falls, rolls, flies up or crawls, the water, the sand, the garden
-// roller, the cricket, and the other mole.
+// Everything in a garden that goes its own way: what falls, rolls, flies up or crawls, the water, the sand, the
+// roots, the bullock cart and the band.
 
 namespace mole
 
@@ -84,13 +84,13 @@ fn fall(mut g: Game, i: i32, t: Thing) {
             meet(mut g, i)
             return
         }
-        if t.fell == 0 && t.wait < g.plan.wobble / 2 {
+        if t.fell == 0 && t.wait < g.plan.wobble {
             g.things[i.to_u64()].wait = t.wait + 1
             return
         }
         g.things[i.to_u64()].fell = kit.min(t.fell + 1, 99)
         // Gold is heavy.
-        let steps: i32 = if t.kind == GOLDEN { 3 } else { kit.max((g.plan.fall + 4) / 8, 3) }
+        let steps: i32 = if t.kind == GOLDEN { 3 } else { g.plan.fall }
         slide(mut g, i, below, steps)
         return
     }
@@ -116,6 +116,11 @@ fn fall(mut g: Game, i: i32, t: Thing) {
             let to: i32 = t.at + by
             let is_inside: bool = to / COLS == t.at / COLS
             if is_inside && is_open(g, to) && is_open(g, to + COLS) && !is_mole(g, to) && !is_mole(g, to + COLS) {
+                // First it wobbles here too, so that one sees it coming.
+                if t.wait < g.plan.wobble {
+                    g.things[i.to_u64()].wait = t.wait + 1
+                    return
+                }
                 g.things[i.to_u64()].fell = 1
                 g.things[i.to_u64()].look = (t.look + 1) % 5
                 slide(mut g, i, to, ROLLS)
@@ -130,7 +135,7 @@ fn meet(mut g: Game, i: i32) {
     let kind: i32 = g.things[i.to_u64()].kind
     if is_metal(kind) {
         remove(mut g, i)
-        collect(mut g, kind, 20)
+        collect(mut g, g.mole.at, kind, 20)
         if !is_all_found(g) { tell(mut g, CAUGHT) }
         return
     }
@@ -166,7 +171,7 @@ fn follow_magnet(mut g: Game, i: i32) -> bool {
                 if is_mole(g, to) {
                     // It runs right into the paws.
                     remove(mut g, i)
-                    collect(mut g, IRON, 20)
+                    collect(mut g, g.mole.at, IRON, 20)
                     return true
                 }
                 g.things[i.to_u64()].fell = 0
@@ -258,29 +263,48 @@ fn step_sand(mut g: Game) {
     }
 }
 
-/// The garden roller goes over the lawn. Below it crumbs come loose from the roofs of the tunnels, and on the lawn one
-/// had better make room.
-fn step_roller(mut g: Game) {
+/// Living roots: every few seconds one of them grows by a square, but never so that something is out of reach.
+fn step_roots(mut g: Game) {
+    if g.clock % 150 != 149 { return }
+    for _ in 0..24 {
+        let at: i32 = g.head.between(COLS * 2, g.rows * COLS - 1)
+        if g.ground[at.to_u64()] == ROOT {
+            let to: i32 = beside(g, at, 1 << g.head.below(4).to_u32())
+            if to >= COLS * 2 && is_plain_earth(g, to) && to != g.mole.at && to != g.rival.at {
+                g.ground[to.to_u64()] = ROOT
+                if is_in_reach(g) {
+                    g.head.say(kit.TICK, 40)
+                    return
+                }
+                g.ground[to.to_u64()] = EARTH
+            }
+        }
+    }
+}
+
+/// A bullock cart goes over the lawn. Below its wheels crumbs come loose from the roofs of the tunnels, and on the lawn
+/// one had better make room.
+fn step_cart(mut g: Game) {
     drop_crumbs(mut g)
-    if g.roller_wait > 0 {
-        g.roller_wait -= 1
-        if g.roller_wait == 60 {
-            tell(mut g, ROLLER_COMES)
+    if g.cart_wait > 0 {
+        g.cart_wait -= 1
+        if g.cart_wait == 60 {
+            tell(mut g, CART_COMES)
             g.head.say(kit.THUD, 40)
         }
-        g.roller = -40
+        g.cart = -40
         return
     }
-    let old: i32 = g.roller / 2 / SQUARE
-    g.roller += 1
-    let x: i32 = g.roller / 2
-    if g.roller > 0 && x / SQUARE != old && x / SQUARE < COLS { shake_loose(mut g, x / SQUARE) }
-    if x > kit.WIDE + 24 { g.roller_wait = (11 - g.plan.grown / 25) * SECOND }
+    let old: i32 = g.cart / 2 / SQUARE
+    g.cart += 1
+    let x: i32 = g.cart / 2
+    if g.cart > 0 && x / SQUARE != old && x / SQUARE < COLS { shake_loose(mut g, x / SQUARE) }
+    if x > kit.WIDE + 40 { g.cart_wait = (11 - g.plan.grown / 25) * SECOND }
     let place: (i32, i32) = g.mole.place()
     let is_near: bool = kit.abs(place.0 + 6 - x) < 11
     if is_near && g.mole.at < COLS && g.mole.at != g.mole.home && g.safe == 0 { hit(mut g) }
     if is_near && kind_at(g, g.mole.at) == TIN && g.safe == 0 {
-        // Well hidden is worth something, once for each time that the roller comes.
+        // Well hidden is worth something, once for each time that the cart comes.
         g.safe = 60
         gain(mut g, 50)
         g.head.say(kit.GOOD, 67)
@@ -318,144 +342,21 @@ fn drop_crumbs(mut g: Game) {
     }
 }
 
-/// Once in every garden a cricket hops over the lawn with its fiddle. Whoever comes up to meet it gets 100 points.
-fn step_cricket(mut g: Game) {
-    if g.cricket_wait > 0 {
-        g.cricket_wait -= 1
-        g.cricket = if g.cricket_way > 0 { -10 } else { kit.WIDE + 10 }
+/// Once in every garden a wedding band walks over the lawn. Whoever comes up to listen gets 100 points.
+fn step_band(mut g: Game) {
+    if g.band_wait > 0 {
+        g.band_wait -= 1
+        g.band = if g.band_way > 0 { -30 } else { kit.WIDE + 30 }
         return
     }
-    if g.cricket_wait < 0 { return }
-    if g.clock & 1 == 0 { g.cricket += g.cricket_way }
-    if g.cricket < -12 || g.cricket > kit.WIDE + 12 { g.cricket_wait = -1 }
+    if g.band_wait < 0 { return }
+    if g.clock & 1 == 0 { g.band += g.band_way }
+    if g.band < -32 || g.band > kit.WIDE + 32 { g.band_wait = -1 }
     let place: (i32, i32) = g.mole.place()
-    if g.mole.at < COLS && kit.abs(place.0 + 6 - g.cricket) < 11 && place.1 < 6 {
-        g.cricket_wait = -1
+    if g.mole.at < COLS && kit.abs(place.0 + 6 - g.band) < 20 && place.1 < 6 {
         gain(mut g, 100)
         g.head.say(kit.FANFARE, 79)
-        tell(mut g, PLAYS_ALONG)
+        tell(mut g, LISTENS)
+        g.band_wait = -1
     }
-}
-
-// The other mole.
-
-/// It goes for the nearest metal, carries it to its own hill, takes a rest, and comes again.
-fn step_rival(mut g: Game) {
-    let r: Digger = g.rival
-    if r.dizzy > 0 {
-        g.rival.dizzy -= 1
-        return
-    }
-    if r.carries != NOTHING && is_near_rival(g) {
-        g.rival.carries = NOTHING
-        stun_rival(mut g)
-        collect(mut g, r.carries, 20)
-        if !is_all_found(g) { tell(mut g, GOT_BACK) }
-        return
-    }
-    if r.done < r.whole {
-        g.rival.done += 1
-        g.rival.steps += 1
-        if g.rival.done < r.whole { return }
-        rival_arrives(mut g)
-    }
-    if g.rival.rest > 0 {
-        g.rival.rest -= 1
-        return
-    }
-    let to: i32 = rival_way(g)
-    if to < 0 {
-        g.rival.rest = 60
-        return
-    }
-    let here: u8 = g.ground[to.to_u64()]
-    let steps: i32 = if here == EARTH || here == CRACKED { DIGS } else { if here == HARD { DIGS + CRACKS } else { WALK } }
-    // Slower than the mole, but less and less so.
-    steps = steps * (240 - g.plan.grown) / 100
-    g.rival.from = g.rival.at
-    if to % COLS != g.rival.at % COLS { g.rival.side = to % COLS - g.rival.at % COLS }
-    g.rival.way = if to > g.rival.at + 1 { kit.DOWN } else { if to < g.rival.at - 1 { kit.UP } else { if to > g.rival.at { kit.RIGHT } else { kit.LEFT } } }
-    g.rival.at = to
-    g.rival.done = 0
-    g.rival.whole = steps
-}
-
-fn is_near_rival(g: Game) -> bool {
-    let a: (i32, i32) = g.mole.place()
-    let b: (i32, i32) = g.rival.place()
-    kit.abs(a.0 - b.0) + kit.abs(a.1 - b.1) < 11
-}
-
-fn rival_arrives(mut g: Game) {
-    let at: i32 = g.rival.at
-    let here: u8 = g.ground[at.to_u64()]
-    if here == EARTH || here == HARD || here == CRACKED { g.ground[at.to_u64()] = FREE }
-    if here == LOOSE { g.ground[at.to_u64()] = PARTED }
-    let i: i32 = thing_at(g, at)
-    let kind: i32 = kind_at(g, at)
-    if is_metal(kind) && g.rival.carries == NOTHING {
-        remove(mut g, i)
-        g.rival.carries = kind
-        tell(mut g, STOLEN)
-        g.head.say(kit.SWISH, 72)
-    }
-    if kind == WORM { remove(mut g, i) }
-    if at == g.rival.home && g.rival.carries != NOTHING {
-        g.stolen[g.rival.carries.to_u64()] += 1
-        g.rival.carries = NOTHING
-        g.rival.rest = 5 * SECOND
-        g.head.say(kit.KNOCK, 60)
-    }
-}
-
-/// The next square on the way of the other mole. -1 when it has nothing to do.
-fn rival_way(g: Game) -> i32 {
-    let cost: [i32; 320] = [WALL; 320]
-    let far: [i32; 320] = [LOST; 320]
-    costs(g, WALL, mut cost)
-    if g.rival.carries != NOTHING {
-        far[g.rival.home.to_u64()] = 0
-    } else {
-        for i in 0..g.count { if is_metal(g.things[i.to_u64()].kind) { far[g.things[i.to_u64()].at.to_u64()] = 0 } }
-    }
-    spread(g, cost, mut far)
-    let best: i32 = -1
-    let least: i32 = WALL
-    for bit in 0u32..4 {
-        let to: i32 = beside(g, g.rival.at, 1 << bit)
-        if to >= 0 && cost[to.to_u64()] + far[to.to_u64()] < least {
-            least = cost[to.to_u64()] + far[to.to_u64()]
-            best = to
-        }
-    }
-    best
-}
-
-/// The other mole sees stars. What it carried drops where it is.
-fn stun_rival(mut g: Game) {
-    let r: Digger = g.rival
-    g.rival.dizzy = 150
-    g.rival.rest = 60
-    burst(mut g, r.at, 10, 260, 'W')
-    if r.carries == NOTHING { return }
-    g.rival.carries = NOTHING
-    if g.on[r.at.to_u64()] == 0 && r.at >= COLS {
-        drop_metal(mut g, r.carries, r.at)
-    } else {
-        // Nowhere to put it: then it rolls to the hill.
-        g.stolen[r.carries.to_u64()] += 1
-    }
-}
-
-/// Puts a metal into the garden again, in a place of the list that has become free.
-fn drop_metal(mut g: Game, kind: i32, at: i32) {
-    for i in 0..THINGS {
-        if g.things[i.to_u64()].kind == NOTHING {
-            g.things[i.to_u64()] = Thing { kind, at, from: at, done: 0, whole: 0, wait: 0, fell: 0, up: 0, look: 0 }
-            g.on[at.to_u64()] = (i + 1).to_u8()
-            g.count = kit.max(g.count, i + 1)
-            return
-        }
-    }
-    g.stolen[kind.to_u64()] += 1
 }
