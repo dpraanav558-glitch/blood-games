@@ -1,140 +1,156 @@
-// Tests of Flower Market: monotonic 100-level difficulty, all 12 new elements, hex symmetry, snapping, orders,
-// 25-second Day 1 forgiveness, touch/swap controls, and the robot.
+// What must be true whatever the seed.
 
 namespace flowers
 
-/// Everything that makes a day harder, in one number.
-priv fn weight(p: Plan) -> i32 {
-    p.kinds * 25 + p.orders * 20 + p.order_size * 12 + (12 - p.drop_limit) * 18
-        + (720 - p.clock) + (520 - p.strain) + p.fill_pct * 2 + p.hazard_pct + p.bunch_pct / 2 + p.wind_str * 4 + p.sway_amp * 4
-}
-
-test "every day is harder than the one before" {
-    for level in 1i32..100 { assert weight(plan(level + 1)) > weight(plan(level)) }
-    assert weight(plan(101)) == weight(plan(100)) && weight(plan(100)) > weight(plan(1)) * 2
-}
-
-test "each of the twelve new things appears on its debut day" (seed: u64) {
+fn new_game(seed: u64, level: u32) -> Game {
     let g: Game = Game.default()
-    for what in 1i32..13 {
-        let level: i32 = what * 8 + 1
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
-        assert g.level() == level && g.props == MAX_PROPS && g.head.score == 0
-        let seen: i32 = 0
-        for i in 0..110 {
-            let k: i32 = g.grid[i].to_i32()
-            let m: u8 = g.meta[i]
-            if what == NEW_ASTER && k == 5 { seen += 1 }
-            if what == NEW_LEAVES && k == CELL_LEAF { seen += 1 }
-            if what == NEW_BUDS && m >= 1 && m <= 3 { seen += 1 }
-            if what == NEW_BEES && m == META_BEE { seen += 1 }
-            if what == NEW_CORN && k == 6 { seen += 1 }
-            if what == NEW_BELL && k == CELL_BELL { seen += 1 }
-            if what == NEW_WHEEL && k == CELL_HUB { seen += 1 }
-            if what == NEW_THORNS && k == CELL_THORN { seen += 1 }
-        }
-        if what == NEW_BUNCHES && g.cur_bunch > 0 { seen += 1 }
-        if what == NEW_WIND && g.wind_dir != 0 { seen += 1 }
-        if what == NEW_SWAY && g.plan.has(NEW_SWAY) { seen += 1 }
-        if what == NEW_TWO && g.has_back == 1 { seen += 1 }
-        assert seen > 0
+    start(mut g, seed.to_u32(), level * 256)
+    g
+}
+
+fn robot_plays(mut g: Game, steps: i32) {
+    for _ in 0..steps {
+        if g.head.over == 1 { return }
+        let press: u32 = careful(g)
+        step(mut g, press, 0, 0)
     }
 }
 
-test "hex neighbors are symmetric" {
-    let pairs: i32 = 0
-    for r in 0i32..ROWS {
-        for c in 0i32..row_cols(r) {
-            let me: i32 = cell_idx(r, c)
-            let nbs: [i32; 6] = hex_neighbors(r, c)
-            for nb in nbs {
-                if nb >= 0 {
-                    let back: [i32; 6] = hex_neighbors(nb / COLS, nb % COLS)
-                    let found: bool = false
-                    for b in back { if b == me { found = true } }
-                    assert found
-                    pairs += 1
+/// Lets a flower land in a cell, as if it had been tossed there.
+fn put(mut g: Game, at: i32, kind: i32) {
+    g.cells[at.to_u64()] = kind.to_u8()
+    land(mut g, at, kind)
+}
+
+test "it only gets harder" {
+    for s in 1i32..100 {
+        let a: Plan = plan(s)
+        let b: Plan = plan(s + 1)
+        assert b.sink >= a.sink && b.kinds >= a.kinds && b.size >= a.size && b.patience <= a.patience
+        assert b.sink - a.sink <= 6
+    }
+    assert plan(100).kinds == PEA && plan(100).sink > plan(1).sink * 2
+}
+
+test "who is a neighbour has the other one as a neighbour" {
+    let g: Game = new_game(1, 1)
+    for parity in 0i32..2 {
+        g.parity = parity
+        for at in 0i32..CELLS {
+            if at % COLS < in_row(g, at / COLS) {
+                for side in 0i32..6 {
+                    let to: i32 = beside(g, at, side)
+                    let is_back: bool = to < 0
+                    if to >= 0 { for other in 0i32..6 { if beside(g, to, other) == at { is_back = true } } }
+                    assert is_back
                 }
             }
         }
     }
-    assert pairs > 400
 }
 
-test "nobody or wild tapping cannot lose in the first 25 seconds" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for _ in 0..1500 { g_step(mut g, 0, 0, 0) }
-    assert g.head.over == 0 && g.dying == 0
-
-    // Spamming FIRE straight up on Day 1 also stays alive past 25 seconds thanks to the bamboo props.
-    g_new(mut g, seed.to_u32(), 0)
-    for step in 0i32..1500 {
-        g_step(mut g, if (step & 1) == 0 { kit.FIRE } else { 0 }, 0, 0)
-    }
-    assert g.head.over == 0
-}
-
-test "a tossed flower never snaps to a floating cell" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    g.intro = 0
-    for shot in 0i32..6 {
-        g.aim = AIM_MIN + ((shot * 239 + seed.to_i32() * 17) & 1023)
-        g_step(mut g, kit.FIRE, 0, 0)
-        let guard: i32 = 0
-        while (g.shot_on == 1 || g.reload > 0) && guard < 180 {
-            g_step(mut g, 0, 0, 0)
-            guard += 1
-        }
-        assert g.shot_on == 0
-        let none: [u8; 112] = [0; 112]
-        let anc: [u8; 112] = [0; 112]
-        flood_anchored(g, none, mut anc)
-        for i in 0..110 { assert g.grid[i] == 0 || anc[i] == 1 }
-        if g.head.over == 1 || g.tally > 0 { break }
+test "nothing floats, whatever is thrown" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    for i in 0i32..30 {
+        g.aim = UPWARDS - WIDEST + (i * 397 + seed.to_i32() * 31) % (WIDEST * 2)
+        step(mut g, kit.FIRE, 0, 0)
+        for _ in 0..90 { if g.is_flying == 1 || g.reload > 0 || g.slide > 0 { step(mut g, 0, 0, 0) } }
+        assert g.is_flying == 0
+        let none: [u8; 120] = [0; 120]
+        let stays: [u8; 120] = [0; 120]
+        held(g, none, mut stays)
+        for at in 0..120 { assert g.cells[at] == 0 || stays[at] == 1 }
     }
 }
 
-test "filling an order awards points and pulls the pole up" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    g.intro = 0
-    g.pole_rows = 2
+test "three of a kind come loose, two do not" {
+    let g: Game = new_game(3, 1)
+    g.cells = [0; 120]
+    g.cells[0] = 1
+    put(mut g, 1, MARIGOLD)
+    assert how_many(g) == 2
+    put(mut g, 2, MARIGOLD)
+    // The pole is bare then, and new rows come.
+    assert g.head.score >= 500 && how_many(g) > 20
+}
+
+test "a bee keeps its flower until somebody lands beside it" {
+    let g: Game = new_game(3, 1)
+    g.cells = [0; 120]
+    g.cells[8] = 2
+    g.cells[0] = (MARIGOLD + BEE).to_u8()
+    g.cells[1] = 1
+    put(mut g, 2, MARIGOLD)
+    assert how_many(g) == 4 && cell_at(g, 0) == MARIGOLD + BEE
+    put(mut g, 12, ROSE)
+    assert cell_at(g, 0) == MARIGOLD
+}
+
+test "an order lifts the pole, and Mr Dixit lets others go first" {
+    let g: Game = new_game(5, 1)
+    g.drop = 20 * UNIT
+    g.guests[1] = Guest { does: WAITS, time: 0, who: 1, kind: JASMINE, need: 3, most: 3, patience: 900, is_wedding: 0 }
+    g.guests[2].does = EMPTY
+    g.guests[0] = Guest { does: WAITS, time: 0, who: 0, kind: JASMINE, need: 3, most: 3, patience: 1, is_wedding: 0 }
+    deliver(mut g, JASMINE, 4)
+    assert g.guests[1].does == GLAD && g.guests[0].need == 2 && g.lift == 7 * UNIT && g.friend == 0
     let before: u32 = g.head.score
-    let got: [i32; 7] = [0; 7]
-    if g.ord_k1 > 0 { got[g.ord_k1.to_u64()] = g.ord_n1 }
-    if g.ord_k2 > 0 { got[g.ord_k2.to_u64()] = g.ord_n2 }
-    apply_order(mut g, got)
-    assert g.head.score >= before + 100
-    assert g.pole_rows == 1
-    assert g.orders_done == 1
+    deliver(mut g, JASMINE, 2)
+    assert g.guests[0].does == GLAD && g.friend == 1 && g.head.score == before + 5
+    // Who is thought of holds the pole once, and then a prop breaks.
+    give_way(mut g)
+    assert g.props == PROPS && g.hold > 0
+    give_way(mut g)
+    assert g.props == PROPS - 1
 }
 
-test "touch and swap controls work" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    g.intro = 0
-    let a: i32 = g.cur_kind
-    let b: i32 = g.next_kind
-    g_step(mut g, kit.NEAR | kit.TOUCH, NEXT_X, NEXT_Y)
-    g_step(mut g, kit.NEAR, NEXT_X, NEXT_Y)
-    assert g.cur_kind == b && g.next_kind == a && g.shot_on == 0
-    g_step(mut g, kit.NEAR | kit.TOUCH, 50, 60)
-    assert g.aim < AIM_UP
-    g_step(mut g, kit.NEAR, 50, 60)
-    g_step(mut g, 0, 0, 0)
-    assert g.shot_on == 1
+test "he waits however long it takes" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    g.plan.sink = 0
+    g.dixit_in = 1
+    for _ in 0..200 { step(mut g, 0, 0, 0) }
+    assert g.guests[0].does == WAITS
+    let since: i32 = g.guests[0].time
+    for _ in 0..600 { step(mut g, 0, 0, 0) }
+    assert g.guests[0].does == WAITS && g.guests[0].time == since + 600
 }
 
-test "the robot clears the first day" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    let steps: i32 = 0
-    while g.level() == 1 && steps < 4800 && g.head.over == 0 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
-        steps += 1
-    }
-    assert g.level() == 2 && g.head.score > 200
+test "after the fourth garland his place stays empty, and he comes back when she has been there" {
+    let g: Game = new_game(5, 1)
+    g.visits = 4
+    g.dixit_in = 2
+    for _ in 0..10 { step(mut g, 0, 0, 0) }
+    assert g.is_nail == 1 && g.guests[0].does == EMPTY
+    for _ in 0..ASKS + 2 { step(mut g, kit.DOWN, 0, 0) }
+    assert g.away > 0 && g.is_nail == 0
+    for _ in 0..AWAY { step(mut g, 0, 0, 0) }
+    assert g.is_turned == 1 && g.away == 0
+    g.dixit_in = 1
+    step(mut g, 0, 0, 0)
+    assert g.hold > 1000 && g.friend == 2
+}
+
+test "a finger aims, tosses when it is lifted, and changes the flowers" {
+    let g: Game = new_game(9, 1)
+    let a: i32 = g.flower
+    let b: i32 = g.next
+    step(mut g, kit.NEAR | kit.TOUCH, NEXT_X, NEXT_Y)
+    step(mut g, kit.NEAR, NEXT_X, NEXT_Y)
+    assert g.flower == b && g.next == a && g.is_flying == 0
+    step(mut g, kit.NEAR | kit.TOUCH, 40, 60)
+    assert g.aim < UPWARDS - 200 && g.is_flying == 0
+    step(mut g, kit.NEAR, 40, 60)
+    assert g.is_flying == 1
+}
+
+test "nobody loses in the first half minute, not even who does nothing" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    for _ in 0..1800 { step(mut g, 0, 0, 0) }
+    assert g.head.over == 0 && g.props == PROPS
+}
+
+test "the robot plays for two minutes" (seed: u64) {
+    let g: Game = new_game(seed, 1)
+    robot_plays(mut g, 7200)
+    assert g.head.over == 0 && g.head.mark > 15
 }

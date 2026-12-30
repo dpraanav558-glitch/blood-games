@@ -1,0 +1,191 @@
+// Who stands in front of the stall: Kavita in the middle, who tosses the flowers, Mr Dixit on the left, and the queue. All
+// of them look up. And the signs over their heads with what they want.
+
+namespace flowers
+
+const GUESTS: i32 = 7
+
+fn kavita() -> kit.Look { kit.looks(3, kit.PLAIT, kit.SARI, kit.LEAF, 4, kit.GOLD, 5, kit.BINDI + kit.EARRINGS + kit.FLOWERS + kit.NOSE_PIN) }
+fn mr_dixit() -> kit.Look { kit.looks(4, kit.THIN, kit.SHIRT, kit.SAND, 6, kit.STONE, 3, kit.OLD + kit.GLASSES + kit.MOUSTACHE) }
+fn mrs_dixit() -> kit.Look { kit.looks(4, kit.BUN, kit.SARI, kit.PINK, 3, kit.GOLD, 5, kit.OLD + kit.BINDI + kit.MANGALSUTRA + kit.FLOWERS) }
+
+/// The customers: a bride's mother, a boy from the temple, a taxi driver, a politician's helper, a student, a trumpeter of
+/// a wedding band, and a woman who sells fish.
+fn customer(who: i32) -> kit.Look {
+    match who {
+        0 => kit.looks(4, kit.BUN, kit.SARI, kit.PINK, 4, kit.GOLD, 6, kit.BINDI + kit.EARRINGS + kit.MANGALSUTRA)
+        1 => kit.looks(5, kit.SHORT_HAIR, kit.VEST, kit.SAND, 6, kit.GOLD, 5, kit.CHILD)
+        2 => kit.looks(3, kit.SHORT_HAIR, kit.UNIFORM, kit.WOOD, 5, kit.WOOD, 3, kit.MOUSTACHE + kit.CAP)
+        3 => kit.looks(5, kit.SHORT_HAIR, kit.KURTA, kit.SAND, 7, kit.SAND, 6, kit.TOPI + kit.GLASSES)
+        4 => kit.looks(4, kit.LONG_HAIR, kit.SALWAR, kit.BLUE, 5, kit.RED, 5, kit.GLASSES + kit.EARRINGS)
+        5 => kit.looks(4, kit.SHORT_HAIR, kit.UNIFORM, kit.RED, 4, kit.GOLD, 5, kit.TURBAN + kit.MOUSTACHE)
+        _ => kit.looks(2, kit.BUN, kit.SARI, kit.VIOLET, 4, kit.RED, 4, kit.BINDI + kit.NOSE_PIN + kit.EARRINGS)
+    }
+}
+
+/// What somebody wants: the flower, how many, and a line that gets shorter. `patience` is out of 256, or -1 for nobody who
+/// is in a hurry.
+@inline(never)
+fn order(mut pic: [u8], x: i32, y: i32, one: Guest, patience: i32, time: i32) {
+    let high: i32 = if patience < 0 { 21 } else { 24 }
+    let edge: u8 = if one.is_wedding == 1 { kit.tone(kit.RED, 4) } else { 'k' }
+    let paper: u8 = kit.tone(kit.SAND, 7)
+    let tip: [i32; 6] = [x - 5, y + high - 2, x + 5, y + high - 2, x, y + high + 5]
+    box(mut pic, x - 22, y + 1, 44, high - 2, 'k')
+    box(mut pic, x - 21, y, 42, high, 'k')
+    kit.shape_of(mut pic, tip, 'k')
+    box(mut pic, x - 21, y + 1, 42, high - 2, if edge == 'k' { paper } else { edge })
+    box(mut pic, x - 20, y + 2, 40, high - 4, paper)
+    bloom(mut pic, x - 9, y + 10, 8, one.kind)
+    kit.count(mut pic, x + 10, y + 4, one.need, 0, 'k')
+    if patience >= 0 {
+        let c: u8 = if patience > 128 { kit.tone(kit.LEAF, 4) } else { if patience > 60 { kit.tone(kit.GOLD, 4) } else { kit.tone(kit.RED, if time % 20 < 10 { 4 } else { 6 }) } }
+        kit.bar(mut pic, x - 18, y + 19, 36, 2, patience, 256, c, kit.tone(kit.SAND, 4))
+    }
+}
+
+/// Somebody of the queue.
+@inline(never)
+@overflow(wrap)
+priv fn guest(mut pic: [u8], g: Game, spot: u64, time: i32) {
+    let one: Guest = g.guests[spot]
+    if one.does == EMPTY { return }
+    let home: i32 = SPOT_X[spot] * 2
+    let away: i32 = if spot < 2 { -90 } else { 90 }
+    // They come from the side, and go there again.
+    let part: i32 = match one.does {
+        COMES => kit.max(40 - one.time, 0) * 256 / 40
+        WAITS => 0
+        _ => kit.clamp((one.time - 26) * 6, 0, 256)
+    }
+    if part >= 250 { return }
+    let is_glad: bool = one.does == GLAD
+    let bob: i32 = if part > 0 { kit.abs(kit.sin(one.time * 12)) / 90 } else { if is_glad { kit.abs(kit.sin(one.time * 10)) / 50 } else { kit.sin(time * 2 + spot.to_i32() * 60) / 200 } }
+    let x: i32 = home + away * part / 256
+    let look: kit.Look = if spot == 0 { mr_dixit() } else { customer(one.who) }
+    let left: i32 = if spot == 0 { -1 } else { one.patience * 256 / kit.max(g.plan.patience, 1) }
+    let mood: i32 = if is_glad { kit.HAPPY } else { if one.does == CROSS || (left >= 0 && left < 60) { kit.CROSS } else { kit.CALM } }
+    let turn: i32 = if x < 192 { 5 } else { -5 }
+    let small: i32 = if look.signs & kit.CHILD != 0 { 6 } else { 0 }
+    kit.portrait(mut pic, x, 254 - bob + small, 17 - small / 3, look, mood, turn, time + spot.to_i32() * 37)
+    if one.does == WAITS { order(mut pic, x, 203, one, if left < 0 { -1 } else { kit.min(left, 256) }, time) }
+    if is_glad && one.time < 60 {
+        // The garland is around the neck.
+        for i in 0i32..11 {
+            let k: i32 = i - 5
+            bloom(mut pic, x + k * 4, 284 - bob - k * k * 3 / 4, 5, one.kind)
+        }
+    }
+}
+
+/// Kavita looks up and holds the next throw over her head. `flown` counts the steps since the last toss.
+@inline(never)
+@overflow(wrap)
+priv fn her(mut pic: [u8], g: Game, time: i32, stamps: [u8]) {
+    let look: kit.Look = kavita()
+    let mood: i32 = if g.strain > 30 || g.broke < 60 { kit.AMAZED } else { if g.petals > 0 || g.points_time() > 0 { kit.HAPPY } else { kit.CALM } }
+    let turn: i32 = kit.clamp((g.aim - UPWARDS) / 100, -8, 8)
+    kit.portrait(mut pic, 192, 256, 22, look, mood, turn, time)
+    let s: Shot = throw_at(g.aim)
+    // The hands go along with the throw, and come back.
+    let throws: i32 = if g.is_flying == 1 && g.flown < 14 { kit.sin(g.flown * 9) / 28 } else { 0 }
+    let hx: i32 = 192 + s.vx * throws / FAST + s.vx * 3 / FAST
+    let hy: i32 = 222 + s.vy * throws / FAST
+    for side in 0i32..2 {
+        let way: i32 = side * 2 - 1
+        let ex: i32 = 192 + way * 38
+        let ey: i32 = 262
+        kit.rod(mut pic, 192 + way * 27, 288, ex, ey, 9, 8, 'k')
+        kit.rod(mut pic, ex, ey, hx + way * 11, hy + 3, 8, 6, 'k')
+        kit.limb(mut pic, 192 + way * 27, 288, ex, ey, 8, 7, kit.LEAF, 3)
+        kit.limb(mut pic, ex, ey, hx + way * 11, hy + 3, 6, 4, kit.SKIN, 3)
+        // Bangles of green glass.
+        let bx: i32 = ex + (hx + way * 11 - ex) * 6 / 10
+        let by: i32 = ey + (hy + 3 - ey) * 6 / 10
+        kit.rod(mut pic, bx - 4, by - way, bx + 4, by + way, 2, 2, kit.tone(kit.LEAF, 5))
+        kit.rod(mut pic, bx - 4, by + 4 - way, bx + 4, by + 4 + way, 1, 1, kit.tone(kit.GOLD, 6))
+    }
+    if g.is_flying == 0 {
+        let grows: i32 = if g.reload > 0 { g.reload } else { 0 }
+        stamp(mut pic, hx, hy - 6 + grows, g.flower, stamps)
+    }
+    // Fingers in front of it.
+    for side in 0i32..2 {
+        let way: i32 = side * 2 - 1
+        for i in 0i32..3 {
+            kit.rod(mut pic, hx + way * 12, hy + 3 - i * 4, hx + way * (7 - i), hy - 1 - i * 4, 3, 3, 'k')
+            kit.rod(mut pic, hx + way * 12, hy + 3 - i * 4, hx + way * (7 - i), hy - 1 - i * 4, 2, 2, kit.tone(kit.SKIN, 4))
+        }
+    }
+}
+
+/// The long forked bamboo that holds the pole up. It stands behind the flowers.
+@inline(never)
+fn fork(mut pic: [u8], pole_y: i32) {
+    kit.rod(mut pic, 88, 288, 86, pole_y + 14, 4, 4, 'k')
+    kit.limb(mut pic, 88, 288, 86, pole_y + 14, 3, 3, kit.GOLD, 4)
+    for i in 0i32..2 { kit.rod(mut pic, 86, pole_y + 16, 78 + i * 16, pole_y + 4, 3, 3, kit.tone(kit.GOLD, 3)) }
+    for i in 0i32..5 { box(mut pic, 84, pole_y + 40 + i * 40, 7, 2, kit.tone(kit.GOLD, 2)) }
+}
+
+/// Mr Dixit holds that bamboo, and leans on a stick of his own after his leg was in plaster.
+@inline(never)
+@overflow(wrap)
+priv fn holder(mut pic: [u8], g: Game, time: i32) {
+    if g.hold <= 0 { return }
+    let shakes: i32 = kit.sin(time * 14) / 200
+    if g.guests[0].does == EMPTY { kit.portrait(mut pic, 54 + shakes, 254, 17, mr_dixit(), kit.CALM, 4, time) }
+    for i in 0i32..2 {
+        let y: i32 = 240 + i * 25
+        kit.rod(mut pic, 76 - i * 10, 287, 87 + shakes, y, 6, 5, 'k')
+        kit.limb(mut pic, 76 - i * 10, 287, 87 + shakes, y, 5, 4, kit.SAND, 5 + i)
+        kit.disc(mut pic, 88 + shakes, y, 6, 'k')
+        kit.disc(mut pic, 88 + shakes, y, 5, kit.tone(kit.SKIN, 4))
+    }
+    if g.is_turned == 1 {
+        kit.rod(mut pic, 40, 288, 40, 252, 3, 3, 'k')
+        kit.rod(mut pic, 40, 288, 40, 252, 2, 2, kit.tone(kit.WOOD, 4))
+        kit.rod(mut pic, 40, 251, 50, 251, 3, 3, kit.tone(kit.WOOD, 3))
+    }
+}
+
+/// His place is empty, and the garland hangs on the nail. A slip of paper has the address.
+@inline(never)
+@overflow(wrap)
+priv fn left_over(mut pic: [u8], g: Game, time: i32) {
+    if g.is_nail == 0 { return }
+    box(mut pic, 60, 222, 8, 4, 'k')
+    box(mut pic, 61, 223, 6, 2, kit.tone(kit.STONE, 6))
+    loop_of(mut pic, 64, 226, 26, 34, 4, time)
+    let sway: i32 = kit.sin(time) / 90
+    box(mut pic, 73 + sway, 246, 18, 13, 'k')
+    box(mut pic, 74 + sway, 247, 16, 11, kit.tone(kit.SAND, 7))
+    for i in 0i32..3 { box(mut pic, 76 + sway, 249 + i * 3, 11 - i * 2, 1, kit.tone(kit.BLUE, 3)) }
+    if g.nail_time < 60 { return }
+    // How one goes there: hold Down.
+    let bob: i32 = if g.head.calm == 1 { 0 } else { kit.abs(kit.sin(time * 4)) / 80 }
+    box(mut pic, 40, 199, 48, 19, 'k')
+    box(mut pic, 41, 200, 46, 17, kit.tone(kit.LEAF, 2))
+    box(mut pic, 41, 200, 46 * kit.min(g.asks, ASKS) / ASKS, 17, kit.tone(kit.LEAF, 5))
+    kit.tiny(mut pic, 45, 204, "HOLD", 'W')
+    let arrow: [i32; 6] = [74, 204 + bob, 84, 204 + bob, 79, 212 + bob]
+    kit.shape_of(mut pic, arrow, 'Y')
+}
+
+/// Everybody in front.
+fn front(mut pic: [u8], g: Game, time: i32, stamps: [u8]) {
+    holder(mut pic, g, time)
+    left_over(mut pic, g, time)
+    for spot in 0..SPOTS { guest(mut pic, g, spot, time) }
+    // Heaps around her, and the basket with the next flower.
+    her(mut pic, g, time, stamps)
+    heap(mut pic, 156, 292, 36, 18, 5, MARIGOLD)
+    heap(mut pic, 192, 294, 60, 14, 4, ROSE)
+    let up: i32 = kit.sin(g.swapped * 12) / 24
+    kit.egg(mut pic, NEXT_X * 2, 276, 19, 13, kit.NIGHT, 0)
+    kit.egg(mut pic, NEXT_X * 2, 275, 18, 12, kit.WOOD, 4)
+    kit.egg(mut pic, NEXT_X * 2, 271, 15, 7, kit.WOOD, 1)
+    stamp(mut pic, NEXT_X * 2, 265 - up, g.next, stamps)
+    box(mut pic, NEXT_X * 2 - 16, 275, 33, 3, kit.tone(kit.WOOD, 6))
+    for i in 0i32..8 { box(mut pic, NEXT_X * 2 - 15 + i * 4, 279 + (i & 1) * 3, 3, 2, kit.tone(kit.WOOD, 6)) }
+}

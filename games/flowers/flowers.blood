@@ -1,59 +1,71 @@
-// Flower Market: garlands hang from a bamboo pole. Toss a flower to its kind to loose three or more, fill the
-// customers' orders, and clear 100 days of market garlands before they hang past the line.
+// Flower Market: garlands hang from a bamboo pole, and the pole sinks under them. Kavita tosses a flower up to its own kind,
+// three or more come loose and fly to whoever ordered them, and every order that is filled lets the pole come up again.
 //
-// Places for flying and falling flowers use 1/256 of a dot. Aim uses 1/16 of a kit angle (3072 is straight up).
-// flowers_day.blood plans each day, flowers_robot.blood plays it, flowers_art.blood paints it, flowers_music.blood
-// plays the harmonium and claps.
+// Mr Dixit always wants the same: three jasmine flowers. He pays five points, lets everybody go first and never gets
+// impatient. But whoever thinks of him has somebody who holds up the pole when a prop would break. After the fourth garland
+// his place stays empty. Then Kavita can go to him, which costs time, and later he comes back with a stick.
+//
+// The rules are here. flowers_field.blood has the flowers on the pole, flowers_plan.blood says how hard it is, and
+// flowers_robot.blood plays. The picture begins in flowers_art.blood.
 
 namespace flowers
 
-const TOP: i32 = 16
-const PLAY_LEFT: i32 = 18
-const PLAY_RIGHT: i32 = 174
-const WALL_L: i32 = 25
-const WALL_R: i32 = 167
-const POLE_TOP: i32 = 25
-const DANGER_Y: i32 = 117
-const SHOOT_X: i32 = 96
-const SHOOT_Y: i32 = 131
-const NEXT_X: i32 = 124
-const NEXT_Y: i32 = 134
+const PROPS: i32 = 3
+/// The aim: straight up, and as far as it goes to both sides.
+const UPWARDS: i32 = 3072
+const WIDEST: i32 = 840
+const RELOAD: i32 = 9
+/// So long flowers may hang into the market before a prop breaks.
+const STRAIN: i32 = 110
+const DYING: i32 = 130
+const AWAY: i32 = 340
+/// She hangs the garland at this step of her visit.
+const HANGS_AT: i32 = 170
+/// So long Down has to be held.
+const ASKS: i32 = 40
+const HOLDS: i32 = 260
+const STICK_HOLDS: i32 = 1500
+const BELL_EVERY: i32 = 2700
+const TRAIN_EVERY: i32 = 2600
+const TRAIN_LONG: i32 = 260
+const WEDDING_EVERY: i32 = 5400
+const WEDDING_LONG: i32 = 1800
+/// The garlands of the wedding gate, one for each order.
+const GATE: i32 = 12
+const PETALS: i32 = 480
+/// Where Mr Dixit's garland hangs when he does not come, for a finger.
+const NAIL_X: i32 = 32
+/// The basket with the next flower.
+const NEXT_X: i32 = 116
+const NEXT_Y: i32 = 131
+const UNIT: i32 = 4096
 
-const COLS: i32 = 11
-const ROWS: i32 = 10
-const CELLS: i32 = 110
-const DX: i32 = 14
-const DY: i32 = 12
+// Who stands at a place, and what they do.
+const EMPTY: i32 = 0
+const COMES: i32 = 1
+const WAITS: i32 = 2
+const GLAD: i32 = 3
+const CROSS: i32 = 4
+const SPOTS: u64 = 4
+/// The middle of each place. The first one belongs to Mr Dixit.
+const SPOT_X: [i32; 4] = [32, 62, 134, 160]
+const DIXIT: i32 = 0
 
-const SHOT_SPEED: i32 = 1152
-const AIM_MIN: i32 = 2240
-const AIM_MAX: i32 = 3904
-const AIM_UP: i32 = 3072
-
-const INTRO_FIRST: i32 = 56
-const INTRO_NEXT: i32 = 56
-const INTRO_NEW: i32 = 96
-const TALLY_TIME: i32 = 76
-const DYING_TIME: i32 = 56
-const RELOAD_TIME: i32 = 12
-const SCENE_TIME: i32 = 420
-const MAX_PROPS: i32 = 1
-const EXTRA_SCORE: u32 = 5000
-
-const ROSE: i32 = 1
-const MARIGOLD: i32 = 2
-const LOTUS: i32 = 4
-
-// Short painted banner notices.
-const NOTE_NONE: i32 = 0
-const NOTE_ORDER: i32 = 1
-const NOTE_PARROT: i32 = 2
-const NOTE_EXTRA: i32 = 3
-const NOTE_PROP: i32 = 4
-const NOTE_CHAIN: i32 = 5
-const NOTE_BELL: i32 = 6
-const NOTE_POLE2: i32 = 7
-const NOTE_THORN: i32 = 8
+@derive(Copy, Default)
+@repr(C)
+pub struct Guest {
+    does: i32
+    /// Steps since they do it.
+    time: i32
+    /// Which of the customers it is.
+    who: i32
+    kind: i32
+    need: i32
+    most: i32
+    patience: i32
+    /// 1 for an order for a wedding, which pays double.
+    is_wedding: i32
+}
 
 @derive(Copy, Default)
 @repr(C)
@@ -63,7 +75,7 @@ pub struct Fall {
     y: i32
     vx: i32
     vy: i32
-    spin: i32
+    left: i32
 }
 
 @derive(Default)
@@ -73,1102 +85,555 @@ pub struct Game {
     sparks: kit.Sparks
     points: kit.Floating
     plan: Plan
-    /// 110 cells padded to 112 bytes: 0 empty, 1..6 flowers, 7 leaf, 8 bell, 9 thorn, 10 wheel hub.
-    grid: [u8; 112] = [0; 112]
-    /// Per-cell state: 0 plain, 1..3 bud countdown, 4 bee sitting on the flower.
-    meta: [u8; 112] = [0; 112]
-    /// Second bamboo pole waiting behind on Two Poles days.
-    back_grid: [u8; 112] = [0; 112]
-    falls: [Fall; 24] = [no_fall(); 24]
-    basket_fill: [i32; 3] = [0; 3]
-    basket_hop: [i32; 3] = [0; 3]
-    has_back: i32
-    pole_rows: i32
-    pole_slide: i32
-    misses: i32
-    /// Counts up while a flower hangs past y 117 before a bamboo prop snaps (allows clutch saves).
-    strain: i32
-    streak: i32
-    orders_done: i32
-    day_orders: i32
-    day_shots: i32
-    props: i32
-    extra_won: i32
+    cells: [u8; 120] = [0; 120]
+    /// 1 when the first row is the one that stands further to the right.
+    parity: i32
+    /// How far the pole has sunk, in 1/4096, and how much it still goes up.
+    drop: i32
+    lift: i32
+    /// The new row comes down from behind the pole, in 1/256.
+    slide: i32
+    /// Steps, with those that a later start skips.
+    age: i32
     aim: i32
-    turn_held: i32
-    cur_kind: i32
-    next_kind: i32
-    /// Second flower tied to the loaded or next flower on Bunches days (0 when single).
-    cur_bunch: i32
-    next_bunch: i32
-    swap_anim: i32
+    /// Steps that an arrow is down.
+    turning: i32
+    shot: Shot
+    is_flying: i32
+    flown: i32
+    flower: i32
+    next: i32
+    swapped: i32
     reload: i32
-    rescue: i32
-    fire_buf: i32
-    shot_on: i32
-    shot_kind: i32
-    shot_bunch: i32
-    shot_x: i32
-    shot_y: i32
-    shot_vx: i32
-    shot_vy: i32
-    ord_k1: i32
-    ord_n1: i32
-    ord_k2: i32
-    ord_n2: i32
-    ord_flash: i32
-    clock: i32
-    wind_dir: i32
-    wheel_angle: i32
-    bird_on: i32
-    bird_done: i32
-    bird_x: i32
-    bird_y: i32
-    bird_vx: i32
-    intro: i32
-    tally: i32
-    tally_bonus: i32
-    tally_shown: i32
-    scene: i32
+    /// A press that came a little too early.
+    early: i32
+    /// Steps since the last toss.
+    idle: i32
+    /// 1 while a finger aims.
+    is_dragged: i32
+    props: i32
+    strain: i32
+    /// Steps since a prop broke.
+    broke: i32
     dying: i32
-    danger: i32
-    banner: i32
-    banner_left: i32
-    shaking: i32
-    last_mx: i32
-    last_my: i32
-    was_touch: i32
-    touch_skip: i32
+    guests: [Guest; 4] = [no_guest(); 4]
+    falls: [Fall; 40] = [no_fall(); 40]
+    next_fall: i32
+    chain: i32
+    /// Garlands for Mr Dixit so far, steps until he comes again, and how often he will hold the pole.
+    visits: i32
+    dixit_in: i32
+    friend: i32
+    /// 1 when his garland still hangs there, and since how many steps. How long Down is held, and the steps of her visit.
+    is_nail: i32
+    nail_time: i32
+    asks: i32
+    away: i32
+    /// 1 from her visit on, and steps that he still holds the pole.
+    is_turned: i32
+    hold: i32
+    bell_in: i32
+    train_in: i32
+    wedding_in: i32
+    gate: i32
+    petals: i32
 }
 
+fn no_guest() -> Guest { Guest.default() }
 fn no_fall() -> Fall { Fall.default() }
-
-fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
-
-// ---- Grid geometry & flood helpers ----
-
-fn is_flower(k: i32) -> bool { k >= 1 && k <= 6 }
-
-fn row_cols(r: i32) -> i32 { if r & 1 == 0 { 11 } else { 10 } }
-
-fn cell_idx(r: i32, c: i32) -> i32 { r * COLS + c }
-
-fn pole_ox(g: Game) -> i32 {
-    if !g.plan.has(NEW_SWAY) { return 0 }
-    kit.sin(g.head.time.to_i32() * 3) * g.plan.sway_amp / 256
-}
-
-fn cell_x_at(ox: i32, r: i32, c: i32) -> i32 { PLAY_LEFT + 8 + ox + (r & 1) * 7 + c * DX }
-
-fn pole_y(g: Game) -> i32 { POLE_TOP + g.pole_rows * DY - g.pole_slide }
-
-fn cell_y(py: i32, r: i32) -> i32 { py + 8 + r * DY }
-
-fn in_grid(r: i32, c: i32) -> bool { r >= 0 && r < ROWS && c >= 0 && c < row_cols(r) }
-
-fn cell_at(g: Game, idx: i32) -> i32 { g.grid[idx.to_u64()].to_i32() }
-
-fn wind_accel(g: Game) -> i32 { if g.plan.has(NEW_WIND) { g.wind_dir * g.plan.wind_str } else { 0 } }
-
-fn hex_neighbors(r: i32, c: i32) -> [i32; 6] {
-    let shift: i32 = if r & 1 == 0 { -1 } else { 0 }
-    let rs: [i32; 6] = [r, r, r - 1, r - 1, r + 1, r + 1]
-    let cs: [i32; 6] = [c - 1, c + 1, c + shift, c + shift + 1, c + shift, c + shift + 1]
-    let out: [i32; 6] = [-1; 6]
-    for i in 0..6 {
-        if in_grid(rs[i], cs[i]) { out[i] = cell_idx(rs[i], cs[i]) }
-    }
-    out
-}
-
-/// Flood-fills same-kind open flowers (skipping buds and bee-guarded flowers) starting at `start`.
-fn flood_same(g: Game, start: i32, kind: i32, mut seen: [u8; 112]) -> i32 {
-    if !is_flower(kind) { return 0 }
-    let q: [u8; 112] = [0; 112]
-    let qn: i32 = 1
-    q[0] = start.to_u8()
-    seen[start.to_u64()] = 1
-    let qi: i32 = 0
-    while qi < qn {
-        let cur: i32 = q[qi.to_u64()].to_i32()
-        qi += 1
-        let nbs: [i32; 6] = hex_neighbors(cur / COLS, cur % COLS)
-        for nb in nbs {
-            if nb >= 0 && seen[nb.to_u64()] == 0 && cell_at(g, nb) == kind && g.meta[nb.to_u64()] == META_NONE {
-                seen[nb.to_u64()] = 1
-                q[qn.to_u64()] = nb.to_u8()
-                qn += 1
-            }
-        }
-    }
-    qn
-}
-
-/// Marks every occupied cell still anchored to row 0 (or to the wheel hub on wheel days).
-fn flood_anchored(g: Game, skip: [u8; 112], mut anc: [u8; 112]) {
-    let q: [u8; 112] = [0; 112]
-    let qn: i32 = 0
-    if g.plan.has(NEW_WHEEL) {
-        if cell_at(g, WHEEL_HUB) > 0 && skip[WHEEL_HUB.to_u64()] == 0 {
-            anc[WHEEL_HUB.to_u64()] = 1
-            q[0] = WHEEL_HUB.to_u8()
-            qn = 1
-        }
-    } else {
-        for c in 0i32..11 {
-            if cell_at(g, c) > 0 && skip[c.to_u64()] == 0 {
-                anc[c.to_u64()] = 1
-                q[qn.to_u64()] = c.to_u8()
-                qn += 1
-            }
-        }
-    }
-    let qi: i32 = 0
-    while qi < qn {
-        let cur: i32 = q[qi.to_u64()].to_i32()
-        qi += 1
-        let nbs: [i32; 6] = hex_neighbors(cur / COLS, cur % COLS)
-        for nb in nbs {
-            if nb >= 0 && anc[nb.to_u64()] == 0 && skip[nb.to_u64()] == 0 && cell_at(g, nb) > 0 {
-                anc[nb.to_u64()] = 1
-                q[qn.to_u64()] = nb.to_u8()
-                qn += 1
-            }
-        }
-    }
-}
-
-fn count_flowers(g: Game) -> i32 {
-    let n: i32 = 0
-    for i in 0..110 { if is_flower(g.grid[i].to_i32()) { n += 1 } }
-    n
-}
-
-fn count_kind(g: Game, k: i32) -> i32 {
-    let n: i32 = 0
-    let target: u8 = k.to_u8()
-    for i in 0..110 { if g.grid[i] == target { n += 1 } }
-    n
-}
-
-fn count_open_kind(g: Game, k: i32) -> i32 {
-    let n: i32 = 0
-    let target: u8 = k.to_u8()
-    for i in 0..110 { if g.grid[i] == target && g.meta[i] == META_NONE { n += 1 } }
-    n
-}
-
-fn lowest_row(g: Game) -> i32 {
-    let low: i32 = -1
-    for r in 0i32..ROWS {
-        for c in 0i32..row_cols(r) {
-            let k: i32 = cell_at(g, cell_idx(r, c))
-            if k > 0 && k != CELL_HUB { low = r }
-        }
-    }
-    low
-}
-
-fn pick_present_kind(mut g: Game) -> i32 {
-    let avail: [i32; 6] = [0; 6]
-    let n: i32 = 0
-    for k in 1i32..7 {
-        if count_open_kind(g, k) > 0 {
-            avail[n.to_u64()] = k
-            n += 1
-        }
-    }
-    if n == 0 {
-        for k in 1i32..7 {
-            if count_kind(g, k) > 0 {
-                avail[n.to_u64()] = k
-                n += 1
-            }
-        }
-    }
-    if n == 0 { return 1 + g.head.below(g.plan.kinds) }
-    avail[g.head.below(n).to_u64()]
-}
-
-fn make_order(mut g: Game) {
-    let avail: [i32; 6] = [0; 6]
-    let counts: [i32; 6] = [0; 6]
-    let n: i32 = 0
-    for k in 1i32..7 {
-        let c: i32 = count_kind(g, k)
-        if c > 0 {
-            avail[n.to_u64()] = k
-            counts[n.to_u64()] = c
-            n += 1
-        }
-    }
-    g.ord_k1 = 0
-    g.ord_n1 = 0
-    g.ord_k2 = 0
-    g.ord_n2 = 0
-    if n == 0 { return }
-    let i1: i32 = g.head.below(n)
-    g.ord_k1 = avail[i1.to_u64()]
-    let want: i32 = g.plan.order_size
-    g.ord_n1 = kit.clamp(want, 3, kit.max(counts[i1.to_u64()], 3))
-    if n >= 2 && (g.plan.orders >= 3 || g.day_orders >= 1) {
-        let i2: i32 = (i1 + 1 + g.head.below(n - 1)) % n
-        g.ord_k2 = avail[i2.to_u64()]
-        g.ord_n2 = kit.clamp(want - 1, 2, kit.max(counts[i2.to_u64()], 2))
-        g.ord_n1 = kit.min(g.ord_n1, 4)
-    }
-}
-
-// ---- Lifecycle exports ----
 
 @export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
 
-@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) { start(mut g, seed, wish) }
+
+fn start(mut g: Game, seed: u32, wish: u32) {
     g.head.start(seed, wish)
-    g.sparks.start(12)
+    g.sparks.start(14)
     g.points.start()
-    g.plan = plan(g.level())
-    for v in mut g.grid { v = 0 }
-    for v in mut g.meta { v = META_NONE }
-    for v in mut g.back_grid { v = 0 }
-    for f in mut g.falls { f = no_fall() }
-    for i in 0..3 {
-        g.basket_fill[i] = 0
-        g.basket_hop[i] = 0
-    }
-    g.head.mark = g.head.level
-    g.has_back = 0
-    g.pole_rows = 0
-    g.pole_slide = 0
-    g.misses = 0
-    g.strain = 0
-    g.streak = 0
-    g.orders_done = 0
-    g.day_orders = 0
-    g.day_shots = 0
-    g.props = MAX_PROPS
-    g.extra_won = 0
-    g.aim = AIM_UP
-    g.turn_held = 0
-    g.cur_kind = ROSE
-    g.next_kind = MARIGOLD
-    g.cur_bunch = 0
-    g.next_bunch = 0
-    g.swap_anim = 0
+    g.age = (g.head.level.to_i32() - 1) * STAGE
+    g.plan = plan(g.head.level.to_i32())
+    g.cells = [0; 120]
+    g.parity = 0
+    g.drop = 0
+    g.lift = 0
+    g.aim = UPWARDS
+    g.turning = 0
+    g.shot = Shot.default()
+    g.is_flying = 0
+    g.flown = 0
+    g.swapped = 0
     g.reload = 0
-    g.rescue = 0
-    g.fire_buf = 0
-    g.shot_on = 0
-    g.shot_kind = 0
-    g.shot_bunch = 0
-    g.shot_x = 0
-    g.shot_y = 0
-    g.shot_vx = 0
-    g.shot_vy = 0
-    g.ord_k1 = 0
-    g.ord_n1 = 0
-    g.ord_k2 = 0
-    g.ord_n2 = 0
-    g.ord_flash = 0
-    g.clock = 720
-    g.wind_dir = 0
-    g.wheel_angle = 0
-    g.bird_on = 0
-    g.bird_done = 0
-    g.bird_x = 0
-    g.bird_y = 0
-    g.bird_vx = 0
-    g.intro = 0
-    g.tally = 0
-    g.tally_bonus = 0
-    g.tally_shown = 0
-    g.scene = 0
+    g.early = 0
+    g.idle = 0
+    g.is_dragged = 0
+    g.props = PROPS + g.head.help.to_i32()
+    g.strain = 0
+    g.broke = 999
     g.dying = 0
-    g.danger = 0
-    g.banner = NOTE_NONE
-    g.banner_left = 0
-    g.shaking = 0
-    g.last_mx = kit.WIDE / 2
-    g.last_my = kit.HIGH / 2
-    g.was_touch = 0
-    g.touch_skip = 0
-    load_day(mut g)
+    for i in 0..SPOTS { g.guests[i] = no_guest() }
+    for i in 0..40 { g.falls[i] = no_fall() }
+    g.next_fall = 0
+    g.chain = 0
+    g.visits = 0
+    g.dixit_in = 1000
+    g.friend = 0
+    g.is_nail = 0
+    g.nail_time = 0
+    g.asks = 0
+    g.away = 0
+    g.is_turned = 0
+    g.hold = 0
+    g.bell_in = BELL_EVERY
+    g.train_in = TRAIN_EVERY + 900
+    g.wedding_in = WEDDING_EVERY
+    g.gate = 0
+    g.petals = 0
+    for _ in 0..4 { hang_row(mut g) }
+    g.slide = 0
+    g.flower = next_flower(mut g)
+    g.next = next_flower(mut g)
+    // Two customers are there already, and the third one comes soon.
+    invite(mut g, 1)
+    invite(mut g, 2)
+    g.guests[1].kind = g.flower
 }
 
-@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { step(mut g, buttons, x, y) }
+
+fn step(mut g: Game, buttons: u32, x: i32, y: i32) {
     g.head.step(buttons, x, y)
     if g.head.over == 1 { return }
     g.sparks.step()
     g.points.step()
-    step_falls(mut g)
-    for i in 0..3 { g.basket_hop[i] = kit.max(g.basket_hop[i] - 1, 0) }
-    g.pole_slide = if g.pole_slide > 0 { kit.max(g.pole_slide - 2, 0) } else { kit.min(g.pole_slide + 2, 0) }
-    g.swap_anim = kit.max(g.swap_anim - 1, 0)
-    g.reload = kit.max(g.reload - 1, 0)
-    g.rescue = kit.max(g.rescue - 1, 0)
-    g.ord_flash = kit.max(g.ord_flash - 1, 0)
-    g.banner_left = kit.max(g.banner_left - 1, 0)
-    if g.banner_left == 0 { g.banner = NOTE_NONE }
-    g.shaking = kit.max(g.shaking - 1, 0)
-    g.head.tempo = if g.danger == 1 && g.scene == 0 && g.tally == 0 { 118 } else { 100 }
-
-    if g.scene > 0 {
-        g.scene += 1
-        if g.scene == 20 { g.head.say(kit.FANFARE, 72) }
-        let skip: bool = g.scene > 90 && (g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH))
-        if skip || g.scene > SCENE_TIME {
-            g.scene = 0
-            load_day(mut g)
-            if g.head.is_pressed(kit.TOUCH) { g.touch_skip = 1 }
-        }
-        g.was_touch = if g.head.is_held(kit.TOUCH) { 1 } else { 0 }
-        return
-    }
+    move_falls(mut g)
+    g.broke = kit.min(g.broke + 1, 999)
+    g.petals = kit.max(g.petals - 1, 0)
+    g.swapped = kit.max(g.swapped - 1, 0)
     if g.dying > 0 {
-        g.dying += 1
-        if g.dying >= DYING_TIME { g.head.over = 1 }
+        g.dying -= 1
+        if g.dying == 0 { g.head.over = 1 }
         return
     }
-    if g.tally > 0 {
-        step_tally(mut g)
-        return
+    g.age += 1
+    let stage: i32 = kit.clamp(1 + g.age / STAGE, 1, kit.LEVELS)
+    if stage.to_u32() != g.head.level {
+        g.head.level = stage.to_u32()
+        g.plan = plan(stage)
     }
-    if g.intro > 0 {
-        g.intro -= 1
-        let skip: bool = g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH)
-        let hold: i32 = if kit.is_new(g.level()) || g.level() == 1 { 44 } else { 14 }
-        let start_len: i32 = if g.level() == 1 { INTRO_FIRST } else { if kit.is_new(g.level()) { INTRO_NEW } else { INTRO_NEXT } }
-        if skip && g.intro < start_len - hold {
-            g.intro = 0
-            if g.head.is_pressed(kit.TOUCH) { g.touch_skip = 1 }
-        }
-        g.was_touch = if g.head.is_held(kit.TOUCH) { 1 } else { 0 }
-        g.last_mx = g.head.x
-        g.last_my = g.head.y
-        return
-    }
-    play_step(mut g)
-}
-
-fn step_tally(mut g: Game) {
-    g.tally -= 1
-    let step_add: i32 = kit.max(g.tally_bonus / 26, 10)
-    if g.tally_shown < g.tally_bonus && g.tally % 2 == 0 {
-        let add: i32 = kit.min(step_add, g.tally_bonus - g.tally_shown)
-        g.tally_shown += add
-        add_score(mut g, add)
-        if g.tally % 6 == 0 { g.head.say(kit.TICK, 72 + kit.min(g.tally_shown / 40, 18)) }
-    }
-    let skip: bool = g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH)
-    if g.tally == 0 || (skip && g.tally < TALLY_TIME - 18) {
-        if g.tally_shown < g.tally_bonus { add_score(mut g, g.tally_bonus - g.tally_shown) }
-        g.tally = 0
-        load_day(mut g)
-        if g.head.is_pressed(kit.TOUCH) { g.touch_skip = 1 }
-    }
-    g.was_touch = if g.head.is_held(kit.TOUCH) { 1 } else { 0 }
-}
-
-fn add_score(mut g: Game, pts: i32) {
-    if pts <= 0 { return }
-    g.head.score += pts.to_u32()
-    if g.extra_won == 0 && g.head.score >= EXTRA_SCORE {
-        g.extra_won = 1
-        g.props = kit.min(g.props + 1, MAX_PROPS + 1)
-        show_banner(mut g, NOTE_EXTRA, 52)
-        g.head.say(kit.FANFARE, 67)
-    }
-}
-
-fn show_banner(mut g: Game, kind: i32, steps: i32) {
-    g.banner = kind
-    g.banner_left = steps
-}
-
-/// Shows floating points safely in the open corridor below the garlands where they can always be read.
-fn show_points(mut g: Game, x: i32, y: i32, pts: i32, col: u8) {
-    let low_y: i32 = cell_y(pole_y(g), kit.max(lowest_row(g), 1)) + 12
-    let safe_y: i32 = kit.clamp(kit.max(y, low_y), 58, 108)
-    g.points.show(kit.clamp(x, 30, 162), safe_y, pts, col)
-}
-
-// ---- Main gameplay step ----
-
-fn play_step(mut g: Game) {
-    handle_controls(mut g)
-    step_bird(mut g)
-    if g.rescue > 0 { return }
-    if g.shot_on == 1 {
-        step_shot(mut g)
+    if g.away > 0 {
+        visit(mut g)
     } else {
-        g.clock -= 1
-        if g.clock == 120 || g.clock == 60 { g.head.say(kit.TICK, 64) }
-        if g.reload == 0 && (g.clock <= 0 || g.fire_buf > 0) { launch_shot(mut g) }
+        ask(mut g)
+        play(mut g)
     }
-    step_strain(mut g)
-    if g.danger == 1 && g.head.time % 50 == 0 { g.head.say(kit.TICK, 55) }
+    move_pole(mut g)
+    for i in 0..SPOTS { step_guest(mut g, i) }
+    happen(mut g)
+    g.head.tempo = if g.strain > 0 { 124 } else { 100 }
 }
 
-fn in_swap_zone(x: i32, y: i32) -> bool { kit.abs(x - NEXT_X) <= 13 && kit.abs(y - NEXT_Y) <= 12 }
+// ---- Her hands ----
 
-fn do_swap(mut g: Game) {
-    if g.shot_on == 1 { return }
-    let tk: i32 = g.cur_kind
-    let tb: i32 = g.cur_bunch
-    g.cur_kind = g.next_kind
-    g.cur_bunch = g.next_bunch
-    g.next_kind = tk
-    g.next_bunch = tb
-    g.swap_anim = 10
-    g.head.say(kit.TICK, 74)
+fn is_ready(g: Game) -> bool { g.is_flying == 0 && g.reload == 0 && g.slide == 0 }
+
+/// The finger is on the garland that hangs at his place.
+fn is_on_nail(g: Game) -> bool {
+    g.is_nail == 1 && g.head.is_held(kit.TOUCH) && kit.abs(g.head.x - NAIL_X) < 17 && g.head.y > 94
 }
 
-fn handle_controls(mut g: Game) {
-    g.fire_buf = kit.max(g.fire_buf - 1, 0)
-    let dir: i32 = g.head.across()
-    if dir != 0 {
-        let speed: i32 = if g.turn_held == 0 { 6 } else { 4 + kit.min(g.turn_held / 2, 10) }
-        g.aim = kit.clamp(g.aim + dir * speed, AIM_MIN, AIM_MAX)
-        g.turn_held = kit.min(g.turn_held + 1, 30)
-    } else {
-        g.turn_held = 0
-    }
-
-    if g.head.is_pressed(kit.ALT) || g.head.is_pressed(kit.UP) { do_swap(mut g) }
-    if g.head.is_pressed(kit.FIRE) { g.fire_buf = 8 }
-
-    let is_touch: bool = g.head.is_held(kit.TOUCH)
-    let moved: bool = g.head.is_held(kit.NEAR) && (g.head.x != g.last_mx || g.head.y != g.last_my)
+fn play(mut g: Game) {
+    g.idle += 1
+    g.reload = kit.max(g.reload - 1, 0)
+    g.slide = kit.max(g.slide - 128, 0)
+    g.early = kit.max(g.early - 1, 0)
+    if g.is_flying == 1 { move_shot(mut g) }
+    // Turning begins slowly, so that a tap is a small step.
+    let way: i32 = g.head.across()
+    g.turning = if way == 0 { 0 } else { g.turning + 1 }
+    let by: i32 = if g.turning < 9 { 7 } else { if g.turning < 20 { 16 } else { 26 } }
+    g.aim += way * by
+    // A finger or the mouse button: she looks to where it is, and tosses when it is lifted.
     if g.head.is_pressed(kit.TOUCH) {
-        if in_swap_zone(g.head.x, g.head.y) {
-            do_swap(mut g)
-            g.touch_skip = 1
+        if kit.abs(g.head.x - NEXT_X) < 12 && kit.abs(g.head.y - NEXT_Y) < 13 {
+            swap(mut g)
         } else {
-            g.touch_skip = 0
+            if !is_on_nail(g) && g.asks == 0 { g.is_dragged = 1 }
         }
     }
-    if (is_touch && g.touch_skip == 0) || (moved && dir == 0 && !in_swap_zone(g.head.x, g.head.y)) {
-        let dx: i32 = g.head.x - SHOOT_X
-        let dy: i32 = kit.min(g.head.y - SHOOT_Y, -14)
-        let signed: i32 = kit.around(kit.direction(dx, dy) - 192 + 128, 256) - 128
-        g.aim = kit.clamp((192 + signed) * 16, AIM_MIN, AIM_MAX)
+    if g.is_dragged == 1 {
+        let dx: i32 = g.head.x - 96
+        let dy: i32 = kit.min(g.head.y - 108, -4)
+        g.aim = kit.direction(dx, dy) * 16
+        if !g.head.is_held(kit.TOUCH) {
+            g.is_dragged = 0
+            g.early = 10
+        }
     }
-    if g.was_touch == 1 && !is_touch {
-        if g.touch_skip == 0 { g.fire_buf = 8 }
-        g.touch_skip = 0
-    }
-    g.was_touch = if is_touch { 1 } else { 0 }
-    g.last_mx = g.head.x
-    g.last_my = g.head.y
+    g.aim = kit.clamp(g.aim, UPWARDS - WIDEST, UPWARDS + WIDEST)
+    if g.head.is_pressed(kit.ALT) || g.head.is_pressed(kit.UP) { swap(mut g) }
+    if g.head.is_pressed(kit.FIRE) { g.early = 10 }
+    if g.early > 0 && is_ready(g) { toss(mut g) }
 }
 
-fn launch_shot(mut g: Game) {
-    let ang: i32 = g.aim >> 4
-    g.shot_on = 1
-    g.shot_kind = g.cur_kind
-    g.shot_bunch = g.cur_bunch
-    g.shot_x = SHOOT_X * 256
-    g.shot_y = SHOOT_Y * 256
-    g.shot_vx = kit.cos(ang) * SHOT_SPEED / 256
-    g.shot_vy = kit.sin(ang) * SHOT_SPEED / 256
-    g.cur_kind = g.next_kind
-    g.cur_bunch = g.next_bunch
-    g.next_kind = pick_present_kind(mut g)
-    g.next_bunch = maybe_bunch(mut g, g.next_kind)
-    g.fire_buf = 0
-    g.clock = g.plan.clock
-    g.day_shots += 1
-    g.head.say(kit.SWISH, 64)
+fn swap(mut g: Game) {
+    let one: i32 = g.flower
+    g.flower = g.next
+    g.next = one
+    g.swapped = 10
+    g.head.say(kit.TICK, 60)
 }
 
-// ---- Surprise market parrot (always flies in clear space below the flowers) ----
-
-fn step_bird(mut g: Game) {
-    if g.bird_on == 1 {
-        g.bird_x += g.bird_vx
-        if (g.bird_vx > 0 && g.bird_x > (PLAY_RIGHT + 14) * 256) || (g.bird_vx < 0 && g.bird_x < (PLAY_LEFT - 14) * 256) {
-            g.bird_on = 0
-        }
-        return
-    }
-    if g.bird_done == 0 && g.day_shots >= 4 && g.head.chance(1, 180) {
-        let clear_y: i32 = cell_y(pole_y(g), lowest_row(g)) + 20
-        // Only spawn when there is clean open air above the danger line so the bird never hides in flowers.
-        if clear_y <= 107 {
-            let from_left: bool = g.head.chance(1, 2)
-            g.bird_on = 1
-            g.bird_done = 1
-            g.bird_x = (if from_left { PLAY_LEFT - 8 } else { PLAY_RIGHT + 8 }) * 256
-            g.bird_y = kit.clamp(clear_y, 74, 107) * 256
-            g.bird_vx = if from_left { 200 } else { -200 }
-        }
-    }
+fn toss(mut g: Game) {
+    g.shot = throw_at(g.aim)
+    g.is_flying = 1
+    g.flown = 0
+    g.early = 0
+    g.idle = 0
+    g.head.say(kit.SWISH, 60)
 }
 
-// ---- Collision, snapping, specials, matching & drops ----
-
-/// Returns -1 for no hit, -2 for top bamboo pole hit, or the cell index of the first garland piece hit.
-fn hit_garland(g: Game, py: i32, ox: i32, sx: i32, sy: i32) -> i32 {
-    if sy <= py + 8 && !g.plan.has(NEW_WHEEL) { return -2 }
-    if sy <= TOP + 6 { return -2 }
-    let mid_r: i32 = (sy - py - 8) / DY
-    let r0: i32 = kit.max(mid_r - 1, 0)
-    let r1: i32 = kit.min(mid_r + 2, ROWS - 1)
-    for r in r0..r1 + 1 {
-        let cy: i32 = cell_y(py, r)
-        if kit.abs(sy - cy) <= 13 {
-            for c in 0i32..row_cols(r) {
-                let idx: i32 = cell_idx(r, c)
-                if cell_at(g, idx) > 0 {
-                    let dx: i32 = sx - cell_x_at(ox, r, c)
-                    let dy: i32 = sy - cy
-                    if dx * dx + dy * dy <= 144 { return idx }
-                }
-            }
-        }
+fn move_shot(mut g: Game) {
+    g.flown += 1
+    let s: Shot = g.shot
+    let at: i32 = fly(g, mut s)
+    g.shot = s
+    if at == FLIES && g.flown < 200 { return }
+    g.is_flying = 0
+    g.reload = RELOAD
+    if at >= 0 {
+        g.cells[at.to_u64()] = g.flower.to_u8()
+        land(mut g, at, g.flower)
     }
-    -1
+    if needs_row(g) { hang_row(mut g) }
+    g.flower = g.next
+    g.next = next_flower(mut g)
 }
 
-fn step_shot(mut g: Game) {
-    let py: i32 = pole_y(g)
-    let ox: i32 = pole_ox(g)
-    let wa: i32 = wind_accel(g)
-    for _ in 0..3 {
-        g.shot_vx = kit.clamp(g.shot_vx + wa / 3, -1200, 1200)
-        g.shot_x += g.shot_vx / 3
-        g.shot_y += g.shot_vy / 3
-        if g.shot_x < WALL_L * 256 {
-            g.shot_x = WALL_L * 256 * 2 - g.shot_x
-            g.shot_vx = -g.shot_vx
-            g.head.say(kit.BOUNCE, 68)
-            g.sparks.burst(mut g.head, WALL_L, g.shot_y >> 8, 5, 160, 'W')
-        }
-        if g.shot_x > WALL_R * 256 {
-            g.shot_x = WALL_R * 256 * 2 - g.shot_x
-            g.shot_vx = -g.shot_vx
-            g.head.say(kit.BOUNCE, 68)
-            g.sparks.burst(mut g.head, WALL_R, g.shot_y >> 8, 5, 160, 'W')
-        }
-        if g.bird_on == 1 {
-            let bdx: i32 = (g.shot_x - g.bird_x) >> 8
-            let bdy: i32 = (g.shot_y - g.bird_y) >> 8
-            if bdx * bdx + bdy * bdy <= 169 {
-                let bx: i32 = g.bird_x >> 8
-                let by: i32 = g.bird_y >> 8
-                g.bird_on = 0
-                add_score(mut g, 250)
-                show_points(mut g, bx, by, 250, 'Y')
-                g.sparks.burst(mut g.head, bx, by, 14, 340, 'Y')
-                show_banner(mut g, NOTE_PARROT, 44)
-                g.head.say(kit.FANFARE, 72)
-            }
-        }
-        let hit: i32 = hit_garland(g, py, ox, g.shot_x >> 8, g.shot_y >> 8)
-        if hit != -1 {
-            // Thorns snatch away a flower tossed straight into them!
-            if hit >= 0 && cell_at(g, hit) == CELL_THORN {
-                g.shot_on = 0
-                g.reload = RELOAD_TIME
-                g.streak = 0
-                g.misses += 1
-                g.sparks.burst(mut g.head, g.shot_x >> 8, g.shot_y >> 8, 10, 260, 't')
-                g.sparks.burst(mut g.head, g.shot_x >> 8, g.shot_y >> 8, 6, 200, flower_colour(g.shot_kind))
-                show_banner(mut g, NOTE_THORN, 30)
-                g.head.say(kit.BAD, 52)
-                after_toss_world(mut g)
-                return
-            }
-            land_shot(mut g)
-            return
-        }
-    }
-}
-
-/// Nearest empty grid cell that hangs from the pole (row 0, when not a wheel) or touches an occupied neighbor.
-fn find_snap_cell(g: Game, py: i32, ox: i32, sx: i32, sy: i32) -> i32 {
-    let best: i32 = -1
-    let best_d: i32 = 2_000_000_000
-    let est_r: i32 = kit.clamp((sy - py - 8) / DY, 0, ROWS - 1)
-    let r0: i32 = kit.max(est_r - 2, 0)
-    let r1: i32 = kit.min(est_r + 2, ROWS - 1)
-    for pass in 0i32..2 {
-        let lo: i32 = if pass == 0 { r0 } else { 0 }
-        let hi: i32 = if pass == 0 { r1 } else { ROWS - 1 }
-        for r in lo..hi + 1 {
-            let cy: i32 = cell_y(py, r)
-            for c in 0i32..row_cols(r) {
-                let idx: i32 = cell_idx(r, c)
-                if cell_at(g, idx) == 0 {
-                    let touches: bool = r == 0 && !g.plan.has(NEW_WHEEL)
-                    if !touches {
-                        let nbs: [i32; 6] = hex_neighbors(r, c)
-                        for nb in nbs {
-                            if nb >= 0 && cell_at(g, nb) > 0 { touches = true }
-                        }
-                    }
-                    if touches {
-                        let dx: i32 = sx - cell_x_at(ox, r, c)
-                        let dy: i32 = sy - cy
-                        let d: i32 = dx * dx + dy * dy
-                        if d < best_d {
-                            best_d = d
-                            best = idx
-                        }
-                    }
-                }
-            }
-        }
-        if best >= 0 { return best }
-    }
-    best
-}
-
-fn flower_colour(kind: i32) -> u8 {
-    let cols: [u8; 9] = b"ROWMYCGYt"
-    cols[kit.clamp(kind - 1, 0, 8).to_u64()]
-}
-
-fn spawn_fall(mut g: Game, kind: i32, x: i32, y: i32, is_drop: i32) {
-    let slot: u64 = 0
-    for i in 0..24 {
-        if g.falls[i].kind == 0 {
-            slot = i
-            break
-        }
-    }
-    let bx: i32 = match g.head.below(3) {
-        0 => 32
-        1 => 60
-        _ => 158
-    }
-    g.falls[slot] = Fall {
-        kind
-        x: x * 256
-        y: y * 256
-        vx: kit.clamp((bx - x) * 4 + g.head.between(-120, 120), -420, 420)
-        vy: if is_drop == 1 { g.head.between(-180, -40) } else { g.head.between(-320, -140) }
-        spin: g.head.below(256)
-    }
-}
-
-fn step_falls(mut g: Game) {
-    for i in 0..24 {
-        let f: Fall = g.falls[i]
-        if f.kind > 0 {
-            f.x += f.vx
-            f.y += f.vy
-            f.vy += 26
-            f.spin = (f.spin + 11) & 255
-            let fx: i32 = f.x >> 8
-            if fx < PLAY_LEFT + 6 {
-                f.x = (PLAY_LEFT + 6) * 256
-                f.vx = kit.abs(f.vx) / 2
-            }
-            if fx > PLAY_RIGHT - 6 {
-                f.x = (PLAY_RIGHT - 6) * 256
-                f.vx = -kit.abs(f.vx) / 2
-            }
-            if (f.y >> 8) >= 132 {
-                let b: u64 = if fx < 46 { 0 } else { if fx < 110 { 1 } else { 2 } }
-                g.basket_fill[b] = kit.min(g.basket_fill[b] + 1, 12)
-                g.basket_hop[b] = 7
-                g.sparks.burst(mut g.head, fx, 130, 4, 150, flower_colour(f.kind))
-                f.kind = 0
-            }
-            g.falls[i] = f
-        }
-    }
-}
-
-/// Pops any cells marked in `to_pop`, rings touched bells, chases adjacent bees, and drops unanchored cells.
-fn land_shot(mut g: Game) {
-    g.shot_on = 0
-    g.reload = RELOAD_TIME
-    let py: i32 = pole_y(g)
-    let ox: i32 = pole_ox(g)
-    let sx: i32 = g.shot_x >> 8
-    let sy: i32 = g.shot_y >> 8
-    let snap: i32 = find_snap_cell(g, py, ox, sx, sy)
-    if snap < 0 { return }
-    let kind: i32 = g.shot_kind
-    g.grid[snap.to_u64()] = kind.to_u8()
-    g.meta[snap.to_u64()] = META_NONE
-
-    // If tossing a two-flower bunch, place its twin in the nearest free touching neighbor!
-    let snap2: i32 = -1
-    if g.shot_bunch > 0 {
-        let best_d: i32 = 2_000_000_000
-        let nbs: [i32; 6] = hex_neighbors(snap / COLS, snap % COLS)
-        for nb in nbs {
-            if nb >= 0 && cell_at(g, nb) == 0 {
-                let dx: i32 = sx - cell_x_at(ox, nb / COLS, nb % COLS)
-                let dy: i32 = sy - cell_y(py, nb / COLS)
-                let d: i32 = dx * dx + dy * dy
-                if d < best_d {
-                    best_d = d
-                    snap2 = nb
-                }
-            }
-        }
-        if snap2 >= 0 {
-            g.grid[snap2.to_u64()] = g.shot_bunch.to_u8()
-            g.meta[snap2.to_u64()] = META_NONE
-        }
-    }
-
-    // Collect matched cells from main flower (and bunch twin), plus any brass bell row clears.
-    let clear_mask: [u8; 112] = [0; 112]
-    let matched: i32 = 0
-    let s1: [u8; 112] = [0; 112]
-    let n1: i32 = flood_same(g, snap, kind, mut s1)
-    if n1 >= 3 {
-        matched += n1
-        for i in 0..110 { if s1[i] == 1 { clear_mask[i] = 1 } }
-    }
-    if snap2 >= 0 {
-        let s2: [u8; 112] = [0; 112]
-        let n2: i32 = flood_same(g, snap2, g.shot_bunch, mut s2)
-        if n2 >= 3 {
-            for i in 0..110 {
-                if s2[i] == 1 && clear_mask[i] == 0 {
-                    clear_mask[i] = 1
-                    matched += 1
-                }
-            }
-        }
-    }
-
-    // Check if either placed flower landed next to a Brass Bell (rings and drops its whole row!).
-    let bell_rang: bool = false
-    for p_idx in 0i32..2 {
-        let at: i32 = if p_idx == 0 { snap } else { snap2 }
-        if at >= 0 {
-            let nbs: [i32; 6] = hex_neighbors(at / COLS, at % COLS)
-            for nb in nbs {
-                if nb >= 0 && cell_at(g, nb) == CELL_BELL {
-                    bell_rang = true
-                    let br: i32 = nb / COLS
-                    for c in 0i32..row_cols(br) {
-                        let ri: i32 = cell_idx(br, c)
-                        let rk: i32 = cell_at(g, ri)
-                        if rk > 0 && rk != CELL_HUB && clear_mask[ri.to_u64()] == 0 {
-                            clear_mask[ri.to_u64()] = 1
-                            matched += 1
-                        }
-                    }
-                    // Also clear the tossing flower that struck the bell.
-                    if clear_mask[at.to_u64()] == 0 {
-                        clear_mask[at.to_u64()] = 1
-                        matched += 1
-                    }
-                }
-            }
-        }
-    }
-
-    // Chase away any bees sitting on neighbors of the newly placed flower(s).
-    let chased_bee: bool = false
-    for p_idx in 0i32..2 {
-        let at: i32 = if p_idx == 0 { snap } else { snap2 }
-        if at >= 0 {
-            let nbs: [i32; 6] = hex_neighbors(at / COLS, at % COLS)
-            for nb in nbs {
-                if nb >= 0 && g.meta[nb.to_u64()] == META_BEE {
-                    g.meta[nb.to_u64()] = META_NONE
-                    chased_bee = true
-                    g.sparks.burst(mut g.head, cell_x_at(ox, nb / COLS, nb % COLS), cell_y(py, nb / COLS), 8, 260, 'Y')
-                }
-            }
-        }
-    }
-    if chased_bee && matched == 0 { g.head.say(kit.SWISH, 76) }
-
-    if matched > 0 {
-        g.streak += 1
-        g.misses = 0
-        let dropped_kinds: [i32; 7] = [0; 7]
-        for at in 0i32..CELLS {
-            if clear_mask[at.to_u64()] == 1 {
-                let k: i32 = cell_at(g, at)
-                g.grid[at.to_u64()] = 0
-                g.meta[at.to_u64()] = META_NONE
-                if is_flower(k) { dropped_kinds[k.to_u64()] += 1 }
-                let ax: i32 = cell_x_at(ox, at / COLS, at % COLS)
-                let ay: i32 = cell_y(py, at / COLS)
-                if is_flower(k) || k == CELL_LEAF { spawn_fall(mut g, k, ax, ay, 0) }
-                g.sparks.burst(mut g.head, ax, ay, 5, 220, flower_colour(k))
-            }
-        }
-        // Drop anything no longer anchored to row 0 (or hub on wheel days).
-        let none: [u8; 112] = [0; 112]
-        let anc: [u8; 112] = [0; 112]
-        flood_anchored(g, none, mut anc)
-        let drops: i32 = 0
-        for at in 0i32..CELLS {
-            let k: i32 = cell_at(g, at)
-            if k > 0 && k != CELL_HUB && anc[at.to_u64()] == 0 {
-                g.grid[at.to_u64()] = 0
-                g.meta[at.to_u64()] = META_NONE
-                drops += 1
-                if is_flower(k) { dropped_kinds[k.to_u64()] += 1 }
-                let ax: i32 = cell_x_at(ox, at / COLS, at % COLS)
-                let ay: i32 = cell_y(py, at / COLS)
-                if is_flower(k) || k == CELL_LEAF { spawn_fall(mut g, k, ax, ay, 1) } else { g.sparks.burst(mut g.head, ax, ay, 7, 240, flower_colour(k)) }
-            }
-        }
-        let pts: i32 = (matched * 10 + drops * 20) * kit.min(g.streak, 4) + (if bell_rang { 60 } else { 0 })
-        add_score(mut g, pts)
-        show_points(mut g, cell_x_at(ox, snap / COLS, snap % COLS), cell_y(py, snap / COLS) + 10, pts, if drops > 0 || bell_rang { 'Y' } else { 'W' })
-        if bell_rang {
-            show_banner(mut g, NOTE_BELL, 38)
-            g.head.say(kit.GOOD, 79)
-            g.head.say(kit.NOTE, 84)
-        } else {
-            g.head.say(kit.PICK, 62 + kit.min(g.streak * 3, 22))
-            if drops >= 3 { g.head.say(kit.NOTE, 76 + kit.min(drops, 12)) }
-            if g.streak >= 3 && g.banner_left == 0 { show_banner(mut g, NOTE_CHAIN, 32) }
-        }
-        apply_order(mut g, dropped_kinds)
-        if g.tally > 0 || g.scene > 0 { return }
-    } else {
-        g.streak = 0
-        if !chased_bee { g.misses += 1 }
-        g.head.say(kit.KNOCK, 52)
-    }
-
-    // Bring forward the second pole when the front pole is nearly empty on Two Poles days.
-    if g.has_back == 1 && count_flowers(g) <= 2 {
-        bring_back_pole(mut g)
-        return
-    }
-    if count_flowers(g) == 0 {
-        start_day_clear(mut g)
-        return
-    }
-    after_toss_world(mut g)
-}
-
-/// Runs post-toss world updates: bud countdowns, wheel rotation, wind shift, pole drop, and danger check.
-fn after_toss_world(mut g: Game) {
-    let py: i32 = pole_y(g)
-    let ox: i32 = pole_ox(g)
-    // Open buds after 3 tosses!
-    let bloomed: bool = false
-    for at in 0i32..CELLS {
-        let m: u8 = g.meta[at.to_u64()]
-        if m >= 1 && m <= 3 {
-            g.meta[at.to_u64()] = m - 1
-            if m == 1 {
-                bloomed = true
-                g.sparks.burst(mut g.head, cell_x_at(ox, at / COLS, at % COLS), cell_y(py, at / COLS), 6, 200, flower_colour(cell_at(g, at)))
-            }
-        }
-    }
-    if bloomed { g.head.say(kit.TICK, 78) }
-
-    // Turn the garland wheel by one sixth-turn on Wheel days.
-    if g.plan.has(NEW_WHEEL) { rotate_wheel(mut g) }
-
-    // Flip wind gently every 4 tosses on Wind days.
-    if g.plan.has(NEW_WIND) && g.day_shots % 4 == 0 { g.wind_dir = -g.wind_dir }
-
-    // Drop the pole if miss limit reached.
-    if g.misses >= g.plan.drop_limit {
-        g.misses = 0
-        g.pole_rows += 1
-        g.pole_slide = DY
-        g.shaking = 7
-        g.head.say(kit.THUD, 44)
-    }
-
-    // Keep loaded and next flowers valid for what hangs on the pole.
-    if count_kind(g, g.cur_kind) == 0 { g.cur_kind = pick_present_kind(mut g) }
-    if count_kind(g, g.next_kind) == 0 { g.next_kind = pick_present_kind(mut g) }
-    if g.cur_bunch > 0 && count_kind(g, g.cur_bunch) == 0 { g.cur_bunch = pick_present_kind(mut g) }
-    if g.next_bunch > 0 && count_kind(g, g.next_bunch) == 0 { g.next_bunch = pick_present_kind(mut g) }
-
-    check_danger(mut g)
-}
-
-fn rotate_wheel(mut g: Game) {
-    let lg: u8 = g.grid[WHEEL_INNER[5].to_u64()]
-    let lm: u8 = g.meta[WHEEL_INNER[5].to_u64()]
-    for k in 0i32..5 {
-        let i: u64 = (5 - k).to_u64()
-        let prev: u64 = (4 - k).to_u64()
-        g.grid[WHEEL_INNER[i].to_u64()] = g.grid[WHEEL_INNER[prev].to_u64()]
-        g.meta[WHEEL_INNER[i].to_u64()] = g.meta[WHEEL_INNER[prev].to_u64()]
-    }
-    g.grid[WHEEL_INNER[0].to_u64()] = lg
-    g.meta[WHEEL_INNER[0].to_u64()] = lm
-
-    // Outer ring turns by 2 slots to match the 60-degree inner turn.
-    for _ in 0..2 {
-        let og: u8 = g.grid[WHEEL_OUTER[11].to_u64()]
-        let om: u8 = g.meta[WHEEL_OUTER[11].to_u64()]
-        for k in 0i32..11 {
-            let i: u64 = (11 - k).to_u64()
-            let prev: u64 = (10 - k).to_u64()
-            g.grid[WHEEL_OUTER[i].to_u64()] = g.grid[WHEEL_OUTER[prev].to_u64()]
-            g.meta[WHEEL_OUTER[i].to_u64()] = g.meta[WHEEL_OUTER[prev].to_u64()]
-        }
-        g.grid[WHEEL_OUTER[0].to_u64()] = og
-        g.meta[WHEEL_OUTER[0].to_u64()] = om
-    }
-    g.wheel_angle = (g.wheel_angle + 1) % 6
-}
-
-fn bring_back_pole(mut g: Game) {
-    let py: i32 = pole_y(g)
-    let ox: i32 = pole_ox(g)
-    for at in 0i32..CELLS {
-        let k: i32 = cell_at(g, at)
-        if is_flower(k) { spawn_fall(mut g, k, cell_x_at(ox, at / COLS, at % COLS), cell_y(py, at / COLS), 1) }
-        g.grid[at.to_u64()] = g.back_grid[at.to_u64()]
-        g.back_grid[at.to_u64()] = 0
-        g.meta[at.to_u64()] = META_NONE
-    }
-    g.has_back = 0
-    g.pole_rows = 0
-    g.pole_slide = 16
-    g.misses = 0
-    g.danger = 0
-    g.cur_kind = pick_present_kind(mut g)
-    g.next_kind = pick_present_kind(mut g)
-    show_banner(mut g, NOTE_POLE2, 46)
-    g.head.say(kit.GOOD, 74)
-    g.sparks.burst(mut g.head, 96, 30, 14, 280, 'Y')
-}
-
-fn apply_order(mut g: Game, got: [i32; 7]) {
-    let hit: bool = false
-    if g.ord_k1 > 0 && g.ord_n1 > 0 && got[g.ord_k1.to_u64()] > 0 {
-        g.ord_n1 = kit.max(g.ord_n1 - got[g.ord_k1.to_u64()], 0)
-        hit = true
-    }
-    if g.ord_k2 > 0 && g.ord_n2 > 0 && got[g.ord_k2.to_u64()] > 0 {
-        g.ord_n2 = kit.max(g.ord_n2 - got[g.ord_k2.to_u64()], 0)
-        hit = true
-    }
-    if g.ord_k1 > 0 && g.ord_n1 > 0 && count_kind(g, g.ord_k1) == 0 && g.has_back == 0 { g.ord_n1 = 0 }
-    if g.ord_k2 > 0 && g.ord_n2 > 0 && count_kind(g, g.ord_k2) == 0 && g.has_back == 0 { g.ord_n2 = 0 }
-    if hit { g.ord_flash = 16 }
-
-    if (g.ord_k1 > 0 || g.ord_k2 > 0) && g.ord_n1 == 0 && g.ord_n2 == 0 {
-        g.orders_done += 1
-        g.day_orders += 1
-        add_score(mut g, 100)
-        show_points(mut g, 96, 72, 100, 'Y')
-        if g.pole_rows > 0 {
-            g.pole_rows -= 1
-            g.pole_slide = -DY
-        }
-        g.misses = 0
-        g.head.say(kit.GOOD, 72)
-        g.sparks.burst(mut g.head, 96, 26, 14, 280, 'Y')
-        // Filling all orders of the day finishes the day right away!
-        if g.day_orders >= g.plan.orders {
-            start_day_clear(mut g)
-            return
-        }
-        show_banner(mut g, NOTE_ORDER, 36)
-        if count_flowers(g) > 0 { make_order(mut g) }
-    }
-}
-
-fn start_day_clear(mut g: Game) {
-    let won_level: i32 = g.level()
-    // Shower any remaining hanging flowers into the baskets to celebrate.
-    let py: i32 = pole_y(g)
-    let ox: i32 = pole_ox(g)
-    for at in 0i32..CELLS {
-        let k: i32 = cell_at(g, at)
-        if is_flower(k) { spawn_fall(mut g, k, cell_x_at(ox, at / COLS, at % COLS), cell_y(py, at / COLS), 1) }
-        g.grid[at.to_u64()] = 0
-        g.meta[at.to_u64()] = META_NONE
-    }
-    let height_bonus: i32 = kit.max(6 - g.pole_rows, 0) * 30
-    let shot_bonus: i32 = kit.max(28 - g.day_shots, 0) * 10
-    g.tally_bonus = 150 + height_bonus + shot_bonus
-    g.tally_shown = 0
-    g.danger = 0
-    g.bird_on = 0
-    g.banner = NOTE_NONE
-    g.banner_left = 0
-    // Count up `g.head.level` at the exact moment the day is won!
-    g.head.level += 1
-    g.head.mark = g.head.level
-    g.head.say(kit.FANFARE, 64)
-    g.sparks.burst(mut g.head, 60, 64, 14, 340, 'Y')
-    g.sparks.burst(mut g.head, 132, 64, 14, 340, 'M')
-    if won_level == kit.LEVELS {
-        add_score(mut g, g.tally_bonus + 1000)
-        g.scene = 1
-        g.tally = 0
-    } else {
-        g.tally = TALLY_TIME
-    }
-}
-
-fn check_danger(mut g: Game) {
+/// A new row comes when there is little left, and room for it.
+fn needs_row(g: Game) -> bool {
     let low: i32 = lowest_row(g)
-    if low < 0 {
-        g.danger = 0
-        g.strain = 0
-        return
-    }
-    let py: i32 = POLE_TOP + g.pole_rows * DY
-    let bottom: i32 = py + 12 + low * DY
-    g.danger = if bottom > DANGER_Y - 14 { 1 } else { 0 }
-    if bottom <= DANGER_Y { g.strain = 0 }
+    (how_many(g) < g.plan.least || low < 2) && row_y(g, low + 2) < LINE_Y
 }
 
-/// Rope-strain countdown while a flower hangs past y 117: lets a player make a clutch save before a prop snaps.
-fn step_strain(mut g: Game) {
-    let low: i32 = lowest_row(g)
-    if low < 0 {
-        g.strain = 0
+/// Mostly a kind that hangs there, and often one that somebody waits for.
+fn next_flower(mut g: Game) -> i32 {
+    if g.head.chance(38, 100) {
+        let one: Guest = g.guests[g.head.below(4).to_u64()]
+        if one.does == WAITS { return one.kind }
+    }
+    for _ in 0..8 {
+        let kind: i32 = cell_at(g, g.head.below(CELLS)) & 15
+        if kind >= 1 && kind <= PEA { return kind }
+    }
+    g.head.between(1, g.plan.kinds)
+}
+
+// ---- What a flower does when it has come up ----
+
+fn land(mut g: Game, at: i32, kind: i32) {
+    let bell: i32 = NOWHERE
+    for side in 0i32..6 {
+        let to: i32 = beside(g, at, side)
+        if to >= 0 {
+            if cell_at(g, to) == BELL { bell = to }
+            if cell_at(g, to) >= BEE {
+                // The bee has had enough of it.
+                g.cells[to.to_u64()] = (cell_at(g, to) - BEE).to_u8()
+                win(mut g, 10)
+                g.sparks.burst(mut g.head, cell_x(g, to) >> 8, cell_y(g, to) >> 8, 4, 300, 'Y')
+            }
+        }
+    }
+    let gone: [u8; 120] = [0; 120]
+    let n: i32 = together(g, at, kind, mut gone)
+    if n < 3 {
+        gone = [0; 120]
+        n = 0
+    }
+    if bell >= 0 {
+        // It rings, and shakes down everything around it.
+        gone[bell.to_u64()] = 1
+        for side in 0i32..6 {
+            let to: i32 = beside(g, bell, side)
+            if to >= 0 && g.cells[to.to_u64()] != 0 { gone[to.to_u64()] = 1 }
+        }
+        g.lift += 8 * UNIT
+        win(mut g, 100)
+        g.head.say(kit.NOTE, 88)
+    }
+    if n == 0 && bell < 0 {
+        g.chain = 0
+        g.head.say(kit.KNOCK, 60)
         return
     }
-    let py: i32 = POLE_TOP + g.pole_rows * DY
-    if py + 12 + low * DY <= DANGER_Y {
-        g.strain = 0
+    g.chain += 1
+    let stays: [u8; 120] = [0; 120]
+    held(g, gone, mut stays)
+    let counts: [i32; 9] = [0; 9]
+    let all: i32 = 0
+    for i in 0i32..CELLS {
+        let one: i32 = cell_at(g, i) & 15
+        if one != 0 && stays[i.to_u64()] == 0 {
+            all += 1
+            counts[one.to_u64()] += 1
+            let to: i32 = if one <= PEA { who_wants(g, one, counts[one.to_u64()]) } else { NOWHERE }
+            let_fall(mut g, i, one, to)
+        }
+    }
+    for i in 0i32..CELLS { if stays[i.to_u64()] == 0 { g.cells[i.to_u64()] = 0 } }
+    let points: i32 = all * 10 + kit.max(all - n, 0) * 10 + kit.min(g.chain - 1, 8) * 10
+    win(mut g, points)
+    g.points.show(cell_x(g, at) >> 8, cell_y(g, at) >> 8, points, 'Y')
+    g.head.say(kit.PICK, 64 + kit.min(g.chain, 10) * 2)
+    for kind in 1i32..PEA + 1 { if counts[kind.to_u64()] > 0 { deliver(mut g, kind, counts[kind.to_u64()]) } }
+    if how_many(g) == 0 {
+        // A bare pole, for a moment.
+        win(mut g, 500)
+        g.drop = 0
+        g.lift = 0
+        g.head.say(kit.FANFARE, 72)
+        for _ in 0..3 { hang_row(mut g) }
+    }
+}
+
+/// The place where flower number `n` of this kind goes, or NOWHERE. Mr Dixit lets the others go first.
+fn who_wants(g: Game, kind: i32, n: i32) -> i32 {
+    let left: i32 = n
+    for i in 1i32..5 {
+        let spot: i32 = i & 3
+        let one: Guest = g.guests[spot.to_u64()]
+        if one.does == WAITS && one.kind == kind {
+            left -= one.need
+            if left <= 0 { return spot }
+        }
+    }
+    NOWHERE
+}
+
+fn deliver(mut g: Game, kind: i32, n: i32) {
+    let left: i32 = n
+    for i in 1u64..5 {
+        let spot: u64 = i & 3
+        if g.guests[spot].does == WAITS && g.guests[spot].kind == kind && left > 0 {
+            let some: i32 = kit.min(left, g.guests[spot].need)
+            left -= some
+            g.guests[spot].need -= some
+            if g.guests[spot].need == 0 { fill(mut g, spot) }
+        }
+    }
+}
+
+fn fill(mut g: Game, spot: u64) {
+    let one: Guest = g.guests[spot]
+    g.guests[spot].does = GLAD
+    g.guests[spot].time = 0
+    g.head.mark += 1
+    if spot == 0 {
+        win(mut g, 5)
+        g.visits += 1
+        g.friend = kit.min(g.friend + 1, 1 + g.is_turned)
+        g.dixit_in = 1500
+        g.head.say(kit.NOTE, 76)
         return
     }
-    g.danger = 1
+    win(mut g, one.most * 25 * (1 + one.is_wedding))
+    g.lift += (4 + one.most) * UNIT
+    g.gate += 1
+    g.head.say(if g.gate < GATE { kit.GOOD } else { kit.FANFARE }, 76)
+    if g.gate < GATE { return }
+    // The wedding gate is finished.
+    g.gate = 0
+    g.petals = PETALS
+    g.lift += 14 * UNIT
+    win(mut g, 300)
+}
+
+fn win(mut g: Game, points: i32) { g.head.score += points.to_u32() }
+
+/// A flower comes loose. It flies to a place in a bow, or just falls.
+fn let_fall(mut g: Game, at: i32, kind: i32, spot: i32) {
+    let x: i32 = cell_x(g, at)
+    let y: i32 = cell_y(g, at)
+    let to_x: i32 = if spot < 0 { x + (at % 5 - 2) * 1400 } else { SPOT_X[spot.to_u64()] * 256 }
+    let to_y: i32 = if spot < 0 { 150 * 256 } else { 116 * 256 }
+    let steps: i32 = 30 + at % 7
+    g.falls[g.next_fall.to_u64()] = Fall { kind, x, y, vx: (to_x - x) / steps, vy: (to_y - y) / steps - 40 * steps / 2, left: steps }
+    g.next_fall = (g.next_fall + 1) % 40
+}
+
+fn move_falls(mut g: Game) {
+    for i in 0..40 {
+        if g.falls[i].left > 0 {
+            g.falls[i].left -= 1
+            g.falls[i].x += g.falls[i].vx
+            g.falls[i].y += g.falls[i].vy
+            g.falls[i].vy += 40
+        }
+    }
+}
+
+// ---- The pole ----
+
+fn move_pole(mut g: Game) {
+    if g.lift > 0 {
+        let by: i32 = kit.min(g.lift, 1100)
+        g.lift -= by
+        g.drop = kit.max(g.drop - by, 0)
+    }
+    let sink: i32 = g.plan.sink
+    // He holds it, or a train goes over the bridge and shakes it.
+    if g.hold > 0 {
+        g.hold -= 1
+        sink = sink / 3
+    } else {
+        if g.train_in < 0 { sink = sink * 2 }
+    }
+    if g.head.help == 1 { sink = sink * 4 / 5 }
+    // The first seconds are for looking.
+    if g.age > 240 { g.drop += sink }
+    // While she is away nothing breaks.
+    let is_low: bool = row_y(g, lowest_row(g)) > LINE_Y
+    if !is_low || g.away > 0 {
+        g.strain = kit.max(g.strain - 3, 0)
+        return
+    }
     g.strain += 1
-    if g.strain % 20 == 1 { g.head.say(kit.TICK, 70) }
-    if g.strain < g.plan.strain { return }
+    if g.strain >= STRAIN { give_way(mut g) }
+}
 
+/// Something has to hold the pole now: Mr Dixit, or one of the props, and that breaks.
+fn give_way(mut g: Game) {
     g.strain = 0
-    if g.props > 0 {
-        g.props -= 1
-        g.pole_rows = kit.max(g.pole_rows - 1, 0)
-        g.pole_slide = -DY
-        let ox: i32 = pole_ox(g)
-        let cut_from: i32 = kit.max(low - 2, 3)
-        for r in cut_from..ROWS {
-            for c in 0i32..row_cols(r) {
-                let idx: i32 = cell_idx(r, c)
-                let k: i32 = cell_at(g, idx)
-                if k > 0 && k != CELL_HUB {
-                    g.grid[idx.to_u64()] = 0
-                    g.meta[idx.to_u64()] = META_NONE
-                    if is_flower(k) { spawn_fall(mut g, k, cell_x_at(ox, r, c), cell_y(py, r), 1) }
-                }
-            }
-        }
-        g.misses = 0
-        g.danger = 0
-        g.rescue = 46
-        g.shaking = 10
-        show_banner(mut g, NOTE_PROP, 44)
-        g.head.say(kit.BAD, 50)
-        g.head.say(kit.THUD, 42)
+    if g.friend > 0 {
+        g.friend -= 1
+        g.hold = HOLDS
+        g.lift += 30 * UNIT
+        g.head.say(kit.GOOD, 60)
         return
     }
-    g.dying = 1
-    g.shaking = 12
-    g.head.say(kit.BAD, 48)
+    g.props -= 1
+    g.broke = 0
+    g.chain = 0
+    g.head.say(kit.BAD, 60)
+    // The lowest rows fall down.
+    for at in 4 * COLS..CELLS {
+        let one: i32 = cell_at(g, at) & 15
+        if one != 0 { let_fall(mut g, at, one, NOWHERE) }
+        g.cells[at.to_u64()] = 0
+    }
+    g.lift += 26 * UNIT
+    if g.props <= 0 {
+        g.dying = DYING
+        g.head.say(kit.THUD, 48)
+    }
+}
+
+// ---- The customers ----
+
+fn invite(mut g: Game, spot: u64) {
+    // Everybody wants something else, as far as that is possible.
+    let kind: i32 = g.head.between(1, g.plan.kinds)
+    for _ in 0..6 {
+        let is_taken: bool = false
+        for one in g.guests { if one.does != EMPTY && one.kind == kind { is_taken = true } }
+        if is_taken { kind = g.head.between(1, g.plan.kinds) }
+    }
+    let is_wedding: i32 = if g.wedding_in < 0 { 1 } else { 0 }
+    let most: i32 = g.head.between(3, g.plan.size) + is_wedding
+    // And nobody stands there twice.
+    let who: i32 = g.head.below(GUESTS)
+    for _ in 0..GUESTS { for one in 1..SPOTS { if g.guests[one].who == who { who = (who + 1) % GUESTS } } }
+    g.guests[spot] = Guest { does: COMES, time: 0, who, kind, need: most, most, patience: g.plan.patience, is_wedding }
+}
+
+fn step_guest(mut g: Game, spot: u64) {
+    g.guests[spot].time += 1
+    let time: i32 = g.guests[spot].time
+    match g.guests[spot].does {
+        COMES => {
+            if time >= 40 {
+                g.guests[spot].does = WAITS
+                g.guests[spot].time = 0
+            }
+        }
+        WAITS => {
+            if spot == 0 { return }
+            g.guests[spot].patience -= 1
+            if g.guests[spot].patience > 0 { return }
+            // On the way out this one pulls at the pole.
+            g.guests[spot].does = CROSS
+            g.guests[spot].time = 0
+            g.drop += 5 * UNIT
+            g.head.say(kit.THUD, 50)
+        }
+        GLAD | CROSS => {
+            if time >= 70 {
+                g.guests[spot].does = EMPTY
+                g.guests[spot].time = 0
+            }
+        }
+        _ => {
+            // The third customer comes after the first quarter of a minute.
+            if spot > 0 && time > 30 && (spot < 3 || g.age > 900) { invite(mut g, spot) }
+        }
+    }
+}
+
+/// What the morning brings: Mr Dixit, trains, bells and a wedding.
+fn happen(mut g: Game) {
+    g.bell_in -= 1
+    g.train_in -= 1
+    if g.train_in < -TRAIN_LONG { g.train_in = TRAIN_EVERY }
+    if g.train_in == -1 { g.head.say(kit.KNOCK, 40) }
+    g.wedding_in -= 1
+    if g.wedding_in < -WEDDING_LONG { g.wedding_in = WEDDING_EVERY }
+    if g.is_nail == 1 {
+        g.nail_time += 1
+        return
+    }
+    if g.guests[0].does != EMPTY || g.away > 0 { return }
+    g.dixit_in -= 1
+    if g.dixit_in > 0 { return }
+    if g.visits == 4 && g.is_turned == 0 {
+        // The garland is ready, and he does not come.
+        g.is_nail = 1
+        g.nail_time = 0
+        return
+    }
+    if g.is_turned == 1 && g.visits == 4 {
+        // He is back, with a stick. First he holds the pole.
+        g.visits = 5
+        g.friend = 2
+        g.hold = STICK_HOLDS
+        g.lift += 24 * UNIT
+        g.dixit_in = STICK_HOLDS
+        g.head.say(kit.FANFARE, 67)
+        return
+    }
+    g.guests[0] = Guest { does: COMES, time: 0, who: 0, kind: JASMINE, need: 3, most: 3, patience: 1, is_wedding: 0 }
+}
+
+/// She takes the garland down and goes, when Down is held or a finger rests on it.
+fn ask(mut g: Game) {
+    if g.is_nail == 0 || !(g.head.is_held(kit.DOWN) || is_on_nail(g)) {
+        g.asks = 0
+        return
+    }
+    g.asks += 1
+    if g.asks < ASKS || g.is_flying == 1 { return }
+    g.asks = 0
+    g.is_nail = 0
+    g.away = AWAY
+    g.is_dragged = 0
+    g.early = 0
+    g.head.say(kit.TICK, 60)
+}
+
+fn visit(mut g: Game) {
+    g.away -= 1
+    if g.away == AWAY - HANGS_AT { g.head.say(kit.NOTE, 76) }
+    if g.away == AWAY - HANGS_AT - 50 { g.head.say(kit.NOTE, 83) }
+    if g.away > 0 { return }
+    g.is_turned = 1
+    g.dixit_in = 1200
 }
