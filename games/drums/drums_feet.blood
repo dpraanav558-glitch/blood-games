@@ -1,0 +1,345 @@
+// The street beside the hospital. All drums are silent, and three hundred people keep the beat with their feet alone.
+//
+// Above, the procession walks past the building, and for every step that the player keeps in a row somebody comes to a window
+// with a light. Below, one sees nothing but the feet, close by, on the wet road. A foot touches the ground exactly on the
+// beat: that is the only sign there is.
+
+namespace drums
+
+/// Where the two parts of the picture meet.
+const CUT: i32 = 152
+/// The ground of the feet.
+const FLOOR: i32 = 268
+/// 24 windows in the order in which they light up.
+const WINDOW_ORDER: [u8; 24] = [10, 13, 5, 18, 2, 21, 9, 14, 7, 16, 0, 23, 11, 12, 4, 19, 3, 20, 8, 15, 6, 17, 1, 22]
+
+@overflow(wrap)
+pub fn quiet_street(g: Game, mut pic: [u8]) {
+    let time: i32 = g.time()
+    let b: Bar = g.this_bar()
+    // In the middle of the street the lamps are out.
+    let is_dark: bool = b.tune == 4 || b.tune == 5
+    // How far they have come, in 1/256 of the whole street.
+    let way: i32 = kit.clamp((b.tune * BAR + g.now % BAR) / 450, 0, 256)
+    // The feet first, because the legs go on above the edge of their part.
+    close_up(g, mut pic, time, is_dark)
+    hospital(mut pic, 26 - way * 52 / 256, g.kept, time, is_dark)
+    lamp_posts(mut pic, way, is_dark)
+    for i in 0i32..7 {
+        let own: i32 = kit.hash(i * 3 + 60).to_i32()
+        walker(mut pic, 12 + i * 60 - (if i > 3 { 16 } else { 0 }), 141, 62 + own % 5, own, g.now, true)
+    }
+    walker(mut pic, 208, 146, 76, -1, g.now, false)
+    walker(mut pic, 254, 146, 68, -2, g.now, false)
+    if is_dark { kit.dim(mut pic, 0, 24, 384, CUT - 24, 1) }
+    fill(mut pic, 0, CUT - 2, 384, 4, EDGE)
+    fill(mut pic, 0, CUT, 384, 1, kit.tone(kit.GOLD, 3))
+}
+
+/// Where a foot is in its step, for a turn of 256 that has two beats: how far in front of the body it is, from -256 to 256, how
+/// high the heel is and how high the toes are.
+fn step_of(turn: i32) -> [i32; 3] {
+    let t: i32 = turn & 255
+    if t < 128 {
+        // On the ground: the body goes over it, and in the end the heel comes up. Just after the landing the toes come down.
+        let heel: i32 = if t > 92 { (t - 92) * 5 } else { 0 }
+        let toe: i32 = if t < 10 { (10 - t) * 9 } else { 0 }
+        return [256 - t * 4, heel, toe]
+    }
+    let u: i32 = t - 128
+    let up: i32 = kit.sin(u)
+    let ease: i32 = u * u / 128 * (384 - 2 * u) / 128
+    [ease * 4 - 256, kit.max(180 - u * 2, 0) * 120 / 128 / 2 + up * 100 / 256, up * 90 / 256 + (if u > 90 { (u - 90) * 90 / 38 } else { 0 })]
+}
+
+/// Which part of the two steps the clock is in. The foot with the number 0 lands on the first beat of a bar.
+fn turn_at(now: i32, foot: i32) -> i32 { (now % (BEAT * 2)) * 256 / (BEAT * 2) + foot * 128 }
+
+@overflow(wrap)
+fn hospital(mut pic: [u8], shift: i32, kept: i32, time: i32, is_dark: bool) {
+    sky(mut pic, 0, 0, 384, 40, kit.NIGHT, 4, 18)
+    for i in 0i32..14 { dot(mut pic, (kit.hash(i + 900) % 384).to_i32(), (kit.hash(i + 950) % 20).to_i32(), kit.tone(kit.SAND, 4)) }
+    // The building, with a flat roof and long ledges.
+    let left: i32 = 14 + shift
+    let wide: i32 = 330
+    sky(mut pic, 0, 30, 384, CUT - 30, kit.NIGHT, 14, 8)
+    sky(mut pic, left, 28, wide, 108, kit.NIGHT, 52, 30)
+    fill(mut pic, left - 3, 25, wide + 6, 4, kit.tone(kit.NIGHT, 4))
+    fill(mut pic, left - 3, 29, wide + 6, 1, kit.tone(kit.NIGHT, 1))
+    for f in 0i32..3 {
+        fill(mut pic, left, 54 + f * 25, wide, 2, kit.tone(kit.NIGHT, 4))
+        fill(mut pic, left, 56 + f * 25, wide, 1, kit.tone(kit.NIGHT, 1))
+    }
+    for i in 0i32..24 {
+        let place: i32 = WINDOW_ORDER[i.to_u64()].to_i32()
+        let col: i32 = place % 8
+        let x: i32 = left + 12 + col * 40 + (if col > 3 { 4 } else { 0 })
+        let y: i32 = 33 + place / 8 * 25
+        let is_lit: bool = i < kept
+        fill(mut pic, x - 1, y - 1, 24, 21, kit.tone(kit.NIGHT, 1))
+        if is_lit {
+            sky(mut pic, x, y, 22, 19, kit.GOLD, 84, 70)
+            at_the_window(mut pic, x + 11, y + 19, place, time)
+        } else {
+            sky(mut pic, x, y, 22, 19, kit.BLUE, 8, 20)
+            fill(mut pic, x + 2, y + 3, 1, 9, kit.tone(kit.BLUE, 2))
+        }
+        fill(mut pic, x + 11, y, 1, 19, kit.tone(kit.NIGHT, if is_lit { 3 } else { 2 }))
+        fill(mut pic, x - 2, y + 19, 26, 2, kit.tone(kit.NIGHT, 5))
+    }
+    // The board stands on the roof, where everybody can read it.
+    let c: u8 = if is_dark { kit.tone(kit.SEA, 5) } else { 'W' }
+    let mid: i32 = left + wide / 2
+    fill(mut pic, mid - 40, 20, 2, 7, kit.tone(kit.NIGHT, 1))
+    fill(mut pic, mid + 38, 20, 2, 7, kit.tone(kit.NIGHT, 1))
+    kit.panel(mut pic, mid - 54, 4, 108, 18, kit.tone(kit.SEA, 1), kit.tone(kit.SEA, 5))
+    kit.text_mid(mut pic, mid, 6, "HOSPITAL", c)
+    // The door.
+    fill(mut pic, mid - 24, 108, 48, 30, kit.tone(kit.NIGHT, 1))
+    sky(mut pic, mid - 20, 111, 40, 27, kit.SEA, 60, 44)
+    fill(mut pic, mid - 1, 111, 2, 27, kit.tone(kit.NIGHT, 1))
+    // A low wall along the pavement.
+    sky(mut pic, 0, 128, 384, 14, kit.NIGHT, 34, 24)
+    fill(mut pic, 0, 127, 384, 2, kit.tone(kit.NIGHT, 4))
+    sky(mut pic, 0, 141, 384, CUT - 141, kit.NIGHT, 24, 14)
+}
+
+/// Somebody who has heard the feet: a child, a nurse, an old man, and a hand on the glass.
+@overflow(wrap)
+fn at_the_window(mut pic: [u8], x: i32, foot: i32, own: i32, time: i32) {
+    let c: u8 = kit.tone(kit.WOOD, 1)
+    let sway: i32 = kit.sin(time + own * 40) / 200
+    let high: i32 = if own % 3 == 0 { 9 } else { 14 }
+    disc(mut pic, x - 4 + sway, foot - high, 3, c)
+    fill(mut pic, x - 8, foot - high + 4, 9, high - 4, c)
+    if own % 3 == 1 { fill(mut pic, x - 7 + sway, foot - high - 5, 7, 3, kit.tone(kit.SAND, 7)) }
+    if own % 2 == 0 {
+        disc(mut pic, x + 5 + sway, foot - high + 1, 2, c)
+        line(mut pic, x + 1, foot - 5, x + 5 + sway, foot - high + 2, c)
+    }
+}
+
+@overflow(wrap)
+fn lamp_posts(mut pic: [u8], way: i32, is_dark: bool) {
+    for i in 0i32..4 {
+        let x: i32 = 60 + i * 150 - way
+        if !is_dark {
+            // The light falls down in a cone.
+            for y in 34i32..141 {
+                let wide: i32 = 3 + (y - 34) * 34 / 107
+                for px in kit.max(x + 12 - wide, 0)..kit.min(x + 12 + wide, 384) {
+                    if (px + y) & 1 == 0 { pic[(y * 384 + px).to_u64()] = kit.lighter(pic[(y * 384 + px).to_u64()]) }
+                }
+            }
+        }
+        fill(mut pic, x - 1, 30, 3, 112, kit.tone(kit.NIGHT, 0))
+        line(mut pic, x, 30, x + 10, 27, kit.tone(kit.NIGHT, 0))
+        fill(mut pic, x + 7, 28, 11, 3, kit.tone(kit.NIGHT, 0))
+        fill(mut pic, x + 8, 31, 9, 2, if is_dark { kit.tone(kit.NIGHT, 3) } else { 'z' })
+    }
+}
+
+/// Somebody who walks to the right without a sound, seen from the side. `own` is -1 for Baban and -2 for Gauri.
+@overflow(wrap)
+fn walker(mut pic: [u8], x: i32, foot: i32, high: i32, own: i32, now: i32, is_far: bool) {
+    let who: Who = if own == -1 { who_is(BABAN) } else { if own == -2 { who_is(GAURI) } else { who_is(GROUP + own % 6) } }
+    let dark: i32 = if is_far { 2 } else { 1 }
+    let bob: i32 = kit.abs(kit.cos(turn_at(now, 0))) * high / 256 / 30
+    let hip: i32 = foot - high * 45 / 100 + bob
+    let neck: i32 = foot - high * 76 / 100 + bob
+    let r: i32 = high * 10 / 100
+    let head: i32 = neck - r - high * 2 / 100
+    let far: i32 = high * 17 / 100
+    let leg: i32 = kit.max(high * 45 / 1000, 1)
+    let arm: i32 = kit.max(high * 35 / 1000, 1)
+    let chest: i32 = high * 9 / 100
+    for pass in 0i32..2 {
+        let more: i32 = 1 - pass
+        let edge: bool = pass == 0
+        for i in 0i32..2 {
+            // The far leg first.
+            let s: [i32; 3] = step_of(turn_at(now, 1 - i))
+            let fx: i32 = x + s[0] * far / 256
+            let fy: i32 = foot - s[1] * high / 1600
+            let toe_y: i32 = foot - s[2] * high / 1600
+            let knee_x: i32 = (x + fx) / 2 + high * 4 / 100 + s[1] * high / 3000
+            let knee_y: i32 = (hip + fy) / 2 - s[1] * high / 4000
+            let c: u8 = if edge { EDGE } else { kit.tone(who.low_hue, who.low_shade - dark - 1 + i) }
+            rod(mut pic, x, hip, knee_x, knee_y, leg + 1 + more, leg + more, c)
+            rod(mut pic, knee_x, knee_y, fx, fy - 2, leg + more, kit.max(leg - 1, 1) + more, c)
+            rod(mut pic, fx, fy - 1, fx + high * 8 / 100, toe_y - 1, 1 + more, 1 + more, if edge { EDGE } else { kit.tone(kit.WOOD, 2) })
+        }
+        let top: u8 = if edge { EDGE } else { kit.tone(who.top_hue, who.top_shade - dark) }
+        cloth(mut pic, [x - chest - more, hip - 2, x + chest + more, hip - 2, x + chest + 3 + more, hip + high * 17 / 100 + more, x - chest - 3 - more, hip + high * 17 / 100 + more], top)
+        rod(mut pic, x + 1, neck + chest, x, hip - 2, chest + more, chest + more, top)
+        if !edge { rod(mut pic, x - 2, neck + chest, x - 3, hip - 2, chest / 3, chest / 3, kit.tone(who.top_hue, who.top_shade - dark + 1)) }
+        // The drum, from its end: a round skin.
+        let is_tasha: bool = own == -2
+        let drum_x: i32 = x + chest + high * 5 / 100
+        let drum_y: i32 = hip - high * 6 / 100
+        if is_tasha {
+            flat_egg(mut pic, drum_x, drum_y - 2, high * 13 / 100 + more, 2 + more, if edge { EDGE } else { kit.tone(kit.SAND, 6) })
+            flat_egg(mut pic, drum_x, drum_y + 3, high * 11 / 100 + more, high * 8 / 100 + more, if edge { EDGE } else { kit.tone(kit.GOLD, 2) })
+        } else {
+            disc(mut pic, drum_x, drum_y, high * 13 / 100 + more, if edge { EDGE } else { kit.tone(kit.RED, 3 - dark + 1) })
+            if !edge {
+                disc(mut pic, drum_x, drum_y, high * 11 / 100 - 1, kit.tone(kit.SAND, 6 - dark))
+                disc(mut pic, drum_x, drum_y, high * 4 / 100, kit.tone(kit.WOOD, 2))
+            }
+        }
+        // The sticks rest on the shoulder: nobody plays.
+        let elbow_x: i32 = x + high * 5 / 100
+        let elbow_y: i32 = neck + high * 20 / 100
+        let hand_x: i32 = x + high * 12 / 100
+        let hand_y: i32 = neck + high * 7 / 100
+        rod(mut pic, hand_x, hand_y, hand_x - high * 16 / 100, hand_y - high * 10 / 100, 1 + more - 1, 1 + more - 1, if edge { EDGE } else { kit.tone(kit.SAND, 6 - dark) })
+        rod(mut pic, elbow_x, elbow_y, hand_x, hand_y, arm + more, arm + more, if edge { EDGE } else { kit.tone(kit.SKIN, who.skin - dark + 1) })
+        rod(mut pic, x - 1, neck + high * 5 / 100, elbow_x, elbow_y, arm + 1 + more, arm + more, top)
+        // The head from the side.
+        if who.head == 1 {
+            let swing: i32 = kit.sin(turn_at(now, 0) * 2) * 2 / 256
+            rod(mut pic, x - r, head + 2, x - r - 2 + swing, neck + high * 20 / 100, 2 + more, 1 + more, if edge { EDGE } else { kit.tone(kit.NIGHT, 2) })
+        }
+        disc(mut pic, x, head, r + more, if edge { EDGE } else { who.hair })
+        if !edge {
+            flat_egg(mut pic, x + r / 4, head + 1, r * 4 / 5, r * 4 / 5, kit.tone(kit.SKIN, who.skin - dark + 1))
+            fill(mut pic, x + r, head + 1, 1, 2, kit.tone(kit.SKIN, who.skin - dark + 1))
+            fill(mut pic, x + r / 2, head - 1, 1, 2, EDGE)
+            if who.beard == 1 { fill(mut pic, x + r / 3, head + r / 2, r * 2 / 3 + 1, 2, who.hair) }
+        }
+        if who.head == 0 {
+            flat_egg(mut pic, x - 1, head - r * 2 / 3, r + 1 + more, r * 2 / 3 + more, if edge { EDGE } else { kit.tone(who.head_hue, who.head_shade - dark + 1) })
+            rod(mut pic, x - r, head - 2, x - r - 1, neck + 5, 1 + more, 2 + more, if edge { EDGE } else { kit.tone(who.head_hue, who.head_shade - dark) })
+        }
+    }
+}
+
+/// The lower half: feet, as big as the picture allows.
+@overflow(wrap)
+fn close_up(g: Game, mut pic: [u8], time: i32, is_dark: bool) {
+    sky(mut pic, 0, CUT, 384, 288 - CUT, kit.NIGHT, 26, 8)
+    // Behind the feet the pavement and the far side of the road.
+    sky(mut pic, 0, CUT, 384, 26, kit.NIGHT, 10, 16)
+    fill(mut pic, 0, CUT + 25, 384, 2, kit.tone(kit.NIGHT, 3))
+    let shift: i32 = g.now / 60
+    // The light of the lamps lies on the wet stones and goes by.
+    for i in 0i32..4 {
+        let x: i32 = kit.around(i * 130 - shift, 520) - 70
+        for k in 0i32..12 {
+            let wave: i32 = kit.sin(time * 2 + k * 60 + i * 30) * 5 / 256
+            let wide: i32 = 26 - k + kit.sin(k * 90) * 8 / 256
+            if !is_dark || k % 3 == 0 { fill(mut pic, x + wave - wide / 2, CUT + 32 + k * 9, wide, 2, kit.tone(kit.GOLD, if is_dark { 1 } else { 3 - k / 6 })) }
+        }
+    }
+    for i in 0i32..30 {
+        let own: i32 = kit.hash(i * 5 + 40).to_i32()
+        let y: i32 = CUT + 36 + own % 98
+        let x: i32 = kit.around(own / 7 - shift * (y - CUT + 60) / 110, 420) - 20
+        fill(mut pic, x, y, 14 + y / 24, 1, kit.tone(kit.NIGHT, 3))
+    }
+    // Many others: only shapes.
+    for i in 0i32..6 {
+        let cx: i32 = 26 + i * 70 + (if i % 2 == 0 { 0 } else { 6 })
+        for k in 0i32..2 { one_leg(mut pic, cx, FLOOR - 40, 60, g.now, k, 2 + i % 2, is_dark, 0) }
+    }
+    let last: i32 = last_kept(g)
+    for i in 0i32..2 {
+        // The far foot of both first, then the near one, so that they never hide each other.
+        for who in 0i32..2 {
+            let cx: i32 = if who == 0 { 120 } else { 262 }
+            one_leg(mut pic, cx, FLOOR - 6 + i * 6, 100, g.now, 1 - i, who, is_dark, last)
+        }
+    }
+    let b: Bar = g.this_bar()
+    if b.tune < 3 && g.kept < 6 && b.tune > 0 || (b.tune == 0 && g.now % BAR > BEAT * 2) { shrinking(g, mut pic) }
+    let since: i32 = time - g.stray_at[0]
+    if g.stray_at[0] > 0 && since < 16 {
+        // A sound where none should be.
+        for k in 0i32..9 {
+            let a: i32 = 136 + k * 14
+            line(mut pic, 192 + kit.cos(a) * (10 + since) / 256, 214 + kit.sin(a) * (10 + since) / 256, 192 + kit.cos(a) * (20 + since * 2) / 256, 214 + kit.sin(a) * (20 + since * 2) / 256, kit.tone(kit.RED, 5))
+        }
+    }
+}
+
+/// How many steps of the game ago the last kept step was, or 99.
+fn last_kept(g: Game) -> i32 {
+    let last: i32 = 99
+    for n in g.notes { if n.kind == STEP && (n.state == HIT || n.state == TRUE_HIT) { last = kit.min(last, g.time() - n.mark) } }
+    last
+}
+
+/// While one finds the beat, a ring on the stones closes around the place where the foot will land.
+@overflow(wrap)
+fn shrinking(g: Game, mut pic: [u8]) {
+    let to_go: i32 = BEAT - g.now % BEAT
+    let foot: i32 = (g.now / BEAT + 1) % 2
+    let r: i32 = 16 + to_go * 30 / BEAT
+    for who in 0i32..2 {
+        let cx: i32 = (if who == 0 { 120 } else { 262 }) + 34
+        for k in 0i32..28 { fill(mut pic, cx + kit.cos(k * 9 + 4) * r / 256, FLOOR - foot * 6 + kit.sin(k * 9 + 4) * r / 1024, 2, 1, kit.tone(kit.SAND, 6)) }
+    }
+}
+
+/// A leg from the knee down, 100 for a big one. `kind` is 0 for Baban, 1 for Gauri, and more for shapes in the dark.
+@overflow(wrap)
+fn one_leg(mut pic: [u8], cx: i32, floor: i32, size: i32, now: i32, foot: i32, kind: i32, is_dark: bool, kept_ago: i32) {
+    let turn: i32 = turn_at(now, foot)
+    let s: [i32; 3] = step_of(turn)
+    let x: i32 = cx + s[0] * 34 * size / 25600
+    let heel_y: i32 = floor - s[1] * 30 * size / 25600
+    let toe_y: i32 = floor - s[2] * 26 * size / 25600
+    let is_shape: bool = kind > 1
+    let age: i32 = turn & 255
+    // Where it lands, the water jumps.
+    if age < 60 {
+        let r: i32 = (10 + age / 2) * size / 100
+        let is_kept: bool = !is_shape && kept_ago < 22
+        let c: u8 = if is_kept { kit.tone(kit.GOLD, 7 - age / 16) } else { kit.tone(kit.NIGHT, 6 - age / 20) }
+        for k in 0i32..26 { fill(mut pic, x + 8 * size / 100 + kit.cos(k * 10) * (r + 12) / 256, floor + 2 + kit.sin(k * 10) * r / 900, 2, 1, c) }
+        if age < 26 && !is_shape {
+            for k in 0i32..6 { fill(mut pic, x - 14 + k * 9, floor - (age * (4 + k % 3) / 4 - age * age / 22), 2, 2, c) }
+        }
+    }
+    let dim: i32 = if is_dark { 2 } else { 0 }
+    let knee_x: i32 = cx + (x - cx) / 3 + 10 * size / 100 + s[1] * size / 2400
+    let knee_y: i32 = floor - 118 * size / 100
+    let ankle_x: i32 = x - 6 * size / 100
+    let ankle_y: i32 = heel_y - 14 * size / 100
+    let long: i32 = 26 * size / 100
+    if is_shape {
+        let c: u8 = kit.tone(kit.NIGHT, 1 - dim / 2)
+        rod(mut pic, knee_x, knee_y, ankle_x, ankle_y, 9 * size / 100, 6 * size / 100, c)
+        rod(mut pic, ankle_x, heel_y - 4, x + long, toe_y - 3, 5 * size / 100, 3 * size / 100, c)
+        return
+    }
+    let near: i32 = if foot == 0 { 1 } else { 0 }
+    let hue: i32 = if kind == 0 { kit.SAND } else { kit.GOLD }
+    let shade: i32 = (if kind == 0 { 5 } else { 4 }) + near - dim
+    let skin: i32 = (if kind == 0 { 3 } else { 4 }) + near - dim
+    // The far reflection on the water.
+    for k in 0i32..5 { fill(mut pic, ankle_x - 8 + kit.sin(now / 40 + k * 70) * 3 / 256, floor + 5 + k * 3, 18 - k * 2, 1, kit.tone(hue, 2 - dim / 2)) }
+    rod(mut pic, knee_x, knee_y, ankle_x, ankle_y + 2, 17, 11, EDGE)
+    rod(mut pic, ankle_x, heel_y - 9, x + long, toe_y - 5, 9, 7, EDGE)
+    // The foot: skin, then the sandal below it, and its strap.
+    limb(mut pic, ankle_x, heel_y - 10, x + long - 2, toe_y - 6, 7, 5, kit.SKIN, skin)
+    for i in 0i32..3 { disc(mut pic, x + long + 2 - i * 4, toe_y - 5 - i, 2, kit.tone(kit.SKIN, skin + 1 - i % 2)) }
+    let sole: i32 = if kind == 0 { kit.WOOD } else { kit.PINK }
+    rod(mut pic, ankle_x - 5, heel_y - 1, x + long + 4, toe_y - 1, 2, 2, kit.tone(sole, 3 - dim))
+    rod(mut pic, ankle_x - 5, heel_y - 2, x + long + 4, toe_y - 2, 0, 0, kit.tone(sole, 5 - dim))
+    rod(mut pic, x + 6, (heel_y + toe_y) / 2 - 15, x + 14, (heel_y + toe_y) / 2 - 3, 2, 3, kit.tone(sole, 4 - dim))
+    fill(mut pic, x + 9, (heel_y + toe_y) / 2 - 10, 2, 2, kit.tone(kit.GOLD, 6))
+    // The cloth of the leg, in folds above the ankle.
+    limb(mut pic, knee_x, knee_y, ankle_x, ankle_y - 4, 16, if kind == 0 { 9 } else { 11 }, hue, shade)
+    for i in 0i32..4 {
+        let fy: i32 = ankle_y - 6 - i * 6
+        let fx: i32 = ankle_x + (knee_x - ankle_x) * (ankle_y - fy) / kit.max(ankle_y - knee_y, 1)
+        line(mut pic, fx - 8, fy - 2, fx + 8, fy + (if i % 2 == 0 { 1 } else { -1 }), kit.tone(hue, shade - 1))
+    }
+    if kind == 1 {
+        // Small bells on a silver chain.
+        for i in 0i32..6 { disc(mut pic, ankle_x - 9 + i * 4, ankle_y + 3 + (if i > 0 && i < 5 { 2 } else { 0 }), 1, if (now / 500 + i) % 5 == 0 { 'W' } else { kit.tone(kit.STONE, 6) }) }
+    } else {
+        rod(mut pic, ankle_x - 9, ankle_y - 1, ankle_x + 8, ankle_y + 1, 1, 1, kit.tone(hue, shade - 1))
+    }
+}

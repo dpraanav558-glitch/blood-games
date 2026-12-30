@@ -1,0 +1,560 @@
+// Last Procession: two drums lead a procession through the lanes of Girgaon and down to the sea.
+//
+// Baban plays the dhol on the left and Gauri the tasha on the right. The beats lie as flowers on the road, and the two walk
+// towards them: a flower that reaches a drum is a beat. There is one clock for everything, `now`. It counts 3600 parts to a
+// beat, so every step of the game adds the beats in a minute to it, and the music reads the same clock.
+//
+// A bar of which too little was played puts the crowd out of step, and the third one of these ends the walk. In between his
+// hand forgets some beats, a street has to stay silent, and at the sea she gets the sticks.
+//
+// The bars are in drums_bars, what comes when in drums_plan, the player who does everything right in drums_robot.
+
+namespace drums
+
+/// The clock.
+pub const BEAT: i32 = 3600
+pub const BAR: i32 = 14400
+/// How often the crowd may fall out of step.
+pub const LIVES: i32 = 3
+/// Steps from the last one until the game is over.
+pub const DARK: i32 = 100
+/// How many steps of the quiet street can be kept.
+pub const FEET_ALL: i32 = 24
+
+// What a flower on the road is.
+pub const BEAT_NOTE: i32 = 1
+/// One keeps the button down until its end.
+pub const ROLL: i32 = 2
+/// Nobody plays here.
+pub const REST: i32 = 3
+/// It changes the lane on its way.
+pub const TURN: i32 = 4
+/// One may play it.
+pub const BUD: i32 = 5
+/// A step of three hundred people.
+pub const STEP: i32 = 6
+/// Gauri plays it herself.
+pub const HERS: i32 = 7
+/// He holds out the sticks, and she takes them.
+pub const GIVE: i32 = 8
+pub const TAKE: i32 = 9
+
+// What has become of it.
+pub const OPEN: i32 = 0
+pub const HIT: i32 = 1
+pub const TRUE_HIT: i32 = 2
+pub const LOST: i32 = 3
+/// A roll that is being played.
+pub const HELD: i32 = 4
+/// Lost, but the drum came right after it.
+pub const TOO_LATE: i32 = 5
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Note {
+    /// When, on the clock, and how long a roll is.
+    pub at: i32
+    pub long: i32
+    /// 0 is the left side of the road and 1 the right one.
+    pub lane: i32
+    /// 0 is the low drum and 1 the high one.
+    pub drum: i32
+    pub kind: i32
+    /// 1 when another one comes at the same moment on the other side.
+    pub pair: i32
+    pub bar: i32
+    pub state: i32
+    /// The step of the game in which it was played or lost.
+    pub mark: i32
+}
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    pub head: kit.Head
+    pub points: kit.Floating
+    pub now: i32
+    pub bpm: i32
+    /// She always plays too fast: every good bar makes the music a little quicker, and a lost one slower again.
+    pub heat: i32
+    pub plan: Plan
+    /// The bar that sounds now, the first one of this game, and how many phrases are written.
+    pub bar: i32
+    pub first: i32
+    pub written: i32
+    /// The next bar to be counted.
+    pub judged: i32
+    pub bars: [Bar; 8] = [no_bar(); 8]
+    pub notes: [Note; 96] = [no_note(); 96]
+    pub next_note: i32
+    pub lives: i32
+    pub most: i32
+    /// Bars that can't be lost, just after one was.
+    pub mercy: i32
+    /// Good bars in a row.
+    pub good: i32
+    /// Beats in a row, and the longest row.
+    pub streak: i32
+    pub longest: i32
+    /// Beats on nothing since the last bar was counted.
+    pub strays: i32
+    /// How many sixteenths of a step this player comes too late on average. The game waits for them.
+    pub late: i32
+    /// 1 from the moment when she has the sticks.
+    pub swapped: i32
+    pub given: i32
+    /// The quiet street: steps kept in a row now, at most, and altogether, and what they brought.
+    pub kept: i32
+    pub kept_most: i32
+    pub lamps: i32
+    pub bonus: i32
+    // For the picture: the step of the game in which something happened, or 0.
+    pub struck: [i32; 2] = [0; 2]
+    pub strikes: [i32; 2] = [0; 2]
+    pub stray_at: [i32; 2] = [0; 2]
+    /// His stick came down, and there was no sound.
+    pub slip_at: i32
+    pub lost_at: i32
+    pub gain_at: i32
+    pub place_at: i32
+    pub bonus_at: i32
+    /// What the last beat was: -1 too early, 1 too late, 0 just right.
+    pub off: i32
+    pub off_at: i32
+    pub off_lane: i32
+    pub dying: i32
+}
+
+fn no_bar() -> Bar { Bar.default() }
+
+fn no_note() -> Note { Note.default() }
+
+pub fn Game.time(g: Game) -> i32 { g.head.time.to_i32() }
+
+pub fn Game.this_bar(g: Game) -> Bar { g.bars[(g.bar & 7).to_u64()] }
+
+pub fn Game.phrase(g: Game) -> i32 { g.bar / 4 }
+
+/// How many times its points a beat brings.
+pub fn Game.times(g: Game) -> i32 { if g.streak >= 48 { 4 } else { if g.streak >= 24 { 3 } else { if g.streak >= 10 { 2 } else { 1 } } } }
+
+/// Whether the group plays along: it does as long as the two lead it well.
+pub fn Game.is_together(g: Game) -> bool { g.dying == 0 && (g.streak >= 3 || g.bar < g.first + 2) }
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    // Every word gets a value, whatever lay in the memory before.
+    g = Game.default()
+    g.head.start(seed, wish)
+    g.points.start()
+    let phrase: i32 = kit.min(g.head.level.to_i32() - 1, 2000)
+    g.first = phrase * 4
+    g.bar = g.first
+    g.judged = g.first
+    g.now = g.first * BAR
+    g.plan = plan(phrase + 1)
+    g.bpm = g.plan.bpm
+    g.lives = LIVES + g.head.help.to_i32()
+    g.most = g.lives
+    g.late = 16
+    g.swapped = if phrase > HAND_OVER { 1 } else { 0 }
+    g.written = phrase
+    write(mut g)
+    g.head.tempo = g.bpm.to_u32()
+}
+
+/// Puts the flowers of the next phrase on the road.
+fn write(mut g: Game) {
+    let phrase: i32 = g.written
+    let four: [Bar; 4] = write_phrase(mut g.head, phrase)
+    // Whoever begins later gets a bar to find the beat.
+    if phrase * 4 == g.first && four[0].place != QUIET {
+        four[0].kind = COUNT
+        for i in 0u64..16 { four[0].signs[i] = '.' }
+    }
+    for i in 0i32..4 {
+        let b: Bar = four[i.to_u64()]
+        let number: i32 = phrase * 4 + i
+        g.bars[(number & 7).to_u64()] = b
+        let step: i32 = BAR / b.steps
+        // From the bar in which she has the sticks, the low drum is on her side.
+        let is_swapped: bool = number >= HAND_OVER * 4 + 2
+        for k in 0..b.steps {
+            let sign: u8 = b.signs[k.to_u64()]
+            let at: i32 = number * BAR + k * step
+            let side: i32 = if is_swapped { 1 } else { 0 }
+            if b.kind == FEET {
+                if sign != '.' { put(mut g, at, 0, k / 4 & 1, 0, STEP, 0) }
+                continue
+            }
+            let beat: i32 = if b.kind == SHE { HERS } else { BEAT_NOTE }
+            match sign {
+                'd' => put(mut g, at, 0, side, 0, beat, 0)
+                't' => put(mut g, at, 0, 1 - side, 1, if b.kind == STICKS { TAKE } else { beat }, 0)
+                'B' => {
+                    put(mut g, at, 0, 0, side, beat, 1)
+                    put(mut g, at, 0, 1, 1 - side, beat, 1)
+                }
+                'o' => put(mut g, at, 0, side, 0, REST, 0)
+                'x' => put(mut g, at, 0, 1 - side, 1, REST, 0)
+                // It is the older hand that forgets, and later the youngest one. Both times the beat goes to her.
+                'c' => put(mut g, at, 0, 1, if is_swapped { 0 } else { 1 }, TURN, 0)
+                'b' => put(mut g, at, 0, side, 0, BUD, 0)
+                'p' => put(mut g, at, 0, 1 - side, 1, BUD, 0)
+                'r' | 'R' => {
+                    let long: i32 = 1
+                    while k + long < b.steps && b.signs[(k + long).to_u64()] == '-' { long += 1 }
+                    let is_low: bool = sign == 'r'
+                    // It ends a little before the next beat, so that a hand has time to come up.
+                    put(mut g, at, long * step - step, if is_low { side } else { 1 - side }, if is_low { 0 } else { 1 }, if b.kind == STICKS { GIVE } else { ROLL }, 0)
+                }
+                _ => {}
+            }
+        }
+    }
+    g.written += 1
+}
+
+fn put(mut g: Game, at: i32, long: i32, lane: i32, drum: i32, kind: i32, pair: i32) {
+    g.notes[g.next_note.to_u64()] = Note { at, long, lane, drum, kind, pair, bar: at / BAR, state: OPEN, mark: 0 }
+    g.next_note = (g.next_note + 1) % 96
+}
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    g.points.step()
+    if g.dying > 0 {
+        g.dying = kit.min(g.dying + 1, DARK)
+        if g.dying == DARK { g.head.over = 1 }
+        return
+    }
+    g.now += g.bpm
+    if g.now / BAR > g.bar { next_bar(mut g) }
+    // The tempo goes to its goal so slowly that nobody hears it change.
+    if g.time() % 8 == 0 { g.bpm = kit.toward(g.bpm, wanted_bpm(g), 1) }
+
+    let is_touch: bool = g.head.is_pressed(kit.TOUCH)
+    let both: u32 = kit.UP | kit.DOWN | kit.FIRE | kit.ALT
+    let is_left: bool = g.head.pressed & (kit.LEFT | both) != 0 || (is_touch && g.head.x < kit.WIDE / 2)
+    let is_right: bool = g.head.pressed & (kit.RIGHT | both) != 0 || (is_touch && g.head.x >= kit.WIDE / 2)
+    if is_left { strike(mut g, 0, is_touch) }
+    if is_right { strike(mut g, 1, is_touch) }
+    go_on(mut g)
+    while g.now - how_far(g, g.plan.near + 1) > (g.judged + 1) * BAR { judge(mut g) }
+    g.head.tempo = tempo_now(g)
+}
+
+/// The tempo that the bar asks for. In the quiet street everybody goes slowly.
+fn wanted_bpm(g: Game) -> i32 {
+    let kind: i32 = g.this_bar().kind
+    if g.this_bar().place == QUIET { return if kind == FEET { 80 } else { 104 } }
+    if kind == STICKS { return 84 }
+    g.plan.bpm + g.heat
+}
+
+/// So many steps, on the clock.
+fn how_far(g: Game, steps: i32) -> i32 { steps * g.bpm + g.late * g.bpm / 16 }
+
+/// How many sixteenths of a step a moment on the clock is over. Below 0 it still comes. What this player is always too
+/// late is taken off.
+fn over_by(g: Game, at: i32) -> i32 { (g.now - at) * 16 / g.bpm - g.late }
+
+/// Whether the button of a side is down.
+pub fn Game.is_down(g: Game, lane: i32) -> bool {
+    let own: u32 = if lane == 0 { kit.LEFT } else { kit.RIGHT }
+    if g.head.held & (own | kit.UP | kit.DOWN | kit.FIRE | kit.ALT) != 0 { return true }
+    g.head.is_held(kit.TOUCH) && (g.head.x < kit.WIDE / 2) == (lane == 0)
+}
+
+fn next_bar(mut g: Game) {
+    let old: i32 = g.this_bar().place
+    g.bar += 1
+    let phrase: i32 = g.phrase()
+    if g.bar % 4 == 0 {
+        g.head.level = kit.min(phrase + 1, 9999).to_u32()
+        g.plan = plan(phrase + 1)
+        if g.head.help == 1 { g.plan.near += 2 }
+        if g.this_bar().place != old { g.place_at = g.time() }
+        let is_new: bool = g.this_bar().place != old
+        if old == QUIET && is_new { leave_quiet(mut g) }
+        if g.this_bar().place == QUIET && is_new {
+            g.kept = 0
+            g.kept_most = 0
+            g.lamps = 0
+        }
+    }
+    if g.bar % 4 == 3 { write(mut g) }
+    if g.bar == HAND_OVER * 4 + 2 {
+        g.swapped = 1
+        g.head.say(kit.GOOD, 72)
+    }
+}
+
+/// The drums come back, and every step that was kept in a row counts.
+fn leave_quiet(mut g: Game) {
+    g.bonus = g.kept_most * g.kept_most * 10
+    g.bonus_at = g.time()
+    g.head.score += g.bonus.to_u32()
+    if g.kept_most >= FEET_ALL / 2 {
+        g.head.say(kit.FANFARE, 72)
+        g.lives = kit.min(g.lives + 1, g.most)
+        g.gain_at = g.time()
+    }
+}
+
+/// Somebody strikes the drum on one side.
+fn strike(mut g: Game, lane: i32, is_touch: bool) {
+    let side: u64 = lane.to_u64()
+    g.struck[side] = g.time()
+    g.strikes[side] += 1
+    if g.this_bar().kind == FEET {
+        step_with_them(mut g)
+        return
+    }
+    let found: i32 = best_note(g, lane)
+    if found < 0 {
+        // A turning beat on the side where it came from: the hand comes down, and nothing sounds.
+        for n in g.notes {
+            if n.kind == TURN && n.lane != lane && n.state == OPEN && kit.abs(over_by(g, n.at)) < 16 * 12 {
+                g.slip_at = g.time()
+                return
+            }
+        }
+        if barely(mut g, lane) { return }
+        // While she asks, and while one counts, one may try the drums.
+        let kind: i32 = g.this_bar().kind
+        g.stray_at[side] = g.time()
+        g.head.say(if lane == g.swapped { kit.KNOCK } else { kit.TICK }, 60)
+        if kind == PLAY && g.bar > g.first { g.strays += 1 }
+        return
+    }
+    let at: u64 = found.to_u64()
+    let n: Note = g.notes[at]
+    hit(mut g, found)
+    // One finger can't be on both sides at once, so it plays both drums.
+    if is_touch && n.pair == 1 {
+        for i in 0i32..96 {
+            let m: Note = g.notes[i.to_u64()]
+            if m.pair == 1 && m.at == n.at && m.lane != lane && m.state == OPEN {
+                g.struck[(1 - lane).to_u64()] = g.time()
+                hit(mut g, i)
+            }
+        }
+    }
+}
+
+/// A stroke that came just too late or too early for a beat. It tells the player so, and the game learns from it: with
+/// wireless headphones everybody plays a fifth of a second behind.
+fn barely(mut g: Game, lane: i32) -> bool {
+    for i in 0u64..96 {
+        let n: Note = g.notes[i]
+        if n.kind == 0 || n.kind == HERS || n.kind == STEP || n.kind == REST || n.lane != lane { continue }
+        let off: i32 = over_by(g, n.at)
+        if (n.state == LOST && off > 0 && off < (g.plan.near + 9) * 16) || (n.state == OPEN && off < 0 && off > -(g.plan.near + 5) * 16) {
+            g.off = kit.sign(off)
+            g.off_at = g.time()
+            g.off_lane = lane
+            g.head.say(kit.KNOCK, 50)
+            if n.state == LOST {
+                g.notes[i].state = TOO_LATE
+                learn(mut g, off)
+            } else {
+                g.strays += 1
+            }
+            return true
+        }
+    }
+    false
+}
+
+/// The beat on this side that is nearest in time and near enough, or -1.
+fn best_note(g: Game, lane: i32) -> i32 {
+    let best: i32 = -1
+    let least: i32 = g.plan.near * 16 + 1
+    for i in 0i32..96 {
+        let n: Note = g.notes[i.to_u64()]
+        if n.kind != 0 && n.kind != HERS && n.kind != STEP && n.lane == lane && n.state == OPEN {
+            let off: i32 = kit.abs(over_by(g, n.at))
+            if off < least {
+                least = off
+                best = i
+            }
+        }
+    }
+    best
+}
+
+fn hit(mut g: Game, i: i32) {
+    let at: u64 = i.to_u64()
+    let n: Note = g.notes[at]
+    let off: i32 = over_by(g, n.at)
+    if n.kind == REST {
+        // Into the silence.
+        g.notes[at].state = LOST
+        g.notes[at].mark = g.time()
+        g.strays += 1
+        g.streak = 0
+        g.head.say(kit.KNOCK, 40)
+        return
+    }
+    let is_true: bool = kit.abs(off) <= g.plan.exact * 16
+    g.notes[at].state = if n.kind == ROLL || n.kind == GIVE { HELD } else { if is_true { TRUE_HIT } else { HIT } }
+    g.notes[at].mark = g.time()
+    learn(mut g, off)
+    g.streak += 1
+    g.longest = kit.max(g.longest, g.streak)
+    g.off = if is_true { 0 } else { kit.sign(off) }
+    g.off_at = g.time()
+    g.off_lane = n.lane
+    let points: i32 = (if is_true { 20 } else { 10 }) * g.times()
+    if n.kind == BUD { points *= 2 }
+    g.head.score += points.to_u32()
+    sound(mut g, n.drum, is_true)
+    if n.kind == TAKE && g.given == 1 {
+        g.given = 2
+        g.head.score += 500
+        g.points.show(150, 70, 500, 'Y')
+    }
+}
+
+/// The game finds out how much too late this pair of hands, ears and loudspeakers is, and waits for it.
+fn learn(mut g: Game, off: i32) { g.late = kit.clamp(g.late + off / 10, -32, 200) }
+
+fn sound(mut g: Game, drum: i32, is_true: bool) {
+    if drum == 0 {
+        g.head.say(if is_true { kit.THUD } else { kit.KNOCK }, 48)
+    } else {
+        g.head.say(kit.TICK, 60)
+        if is_true { g.head.say(kit.BOUNCE, 91) }
+    }
+}
+
+/// In the quiet street every press is a step. It does not matter which foot it is.
+fn step_with_them(mut g: Game) {
+    for i in 0u64..96 {
+        let n: Note = g.notes[i]
+        if n.kind == STEP && n.state == OPEN {
+            let off: i32 = over_by(g, n.at)
+            if kit.abs(off) <= (g.plan.near + 1) * 16 {
+                let is_true: bool = kit.abs(off) <= (g.plan.exact + 1) * 16
+                g.notes[i].state = if is_true { TRUE_HIT } else { HIT }
+                g.notes[i].mark = g.time()
+                learn(mut g, off)
+                g.kept += 1
+                g.lamps += 1
+                g.kept_most = kit.max(g.kept_most, g.kept)
+                g.head.score += if is_true { 20u32 } else { 10u32 }
+                g.head.say(kit.TICK, 60)
+                return
+            }
+        }
+    }
+    g.kept = 0
+    g.stray_at[0] = g.time()
+    g.head.say(kit.KNOCK, 40)
+}
+
+/// What happens to the flowers by itself.
+fn go_on(mut g: Game) {
+    for i in 0u64..96 {
+        let n: Note = g.notes[i]
+        if n.kind == 0 { continue }
+        if n.kind == STEP && g.now >= n.at && g.now - n.at < g.bpm {
+            // Three hundred people. It is the only thing that one hears.
+            g.head.say(kit.KNOCK, 40)
+        }
+        if n.state == HELD {
+            let is_done: bool = g.now >= n.at + n.long
+            if is_done || !g.is_down(n.lane) {
+                // Letting go a little early is fine.
+                let is_true: bool = g.now + how_far(g, g.plan.near + 4) >= n.at + n.long
+                g.notes[i].state = if is_true { TRUE_HIT } else { HIT }
+                if n.kind == GIVE { g.given = 1 }
+                if is_true && n.kind == ROLL {
+                    g.head.score += (50 * g.times()).to_u32()
+                    g.points.show(if n.lane == 0 { 62 } else { 130 }, 84, 50 * g.times(), 'z')
+                }
+            } else {
+                // The sticks go very fast.
+                if (g.time() - n.mark) % 5 == 4 {
+                    g.struck[n.lane.to_u64()] = g.time()
+                    g.strikes[n.lane.to_u64()] += 1
+                    g.head.score += (2 * g.times()).to_u32()
+                    if n.kind == ROLL { g.head.say(if n.drum == 0 { kit.KNOCK } else { kit.TICK }, 60) }
+                }
+            }
+            continue
+        }
+        if n.state != OPEN { continue }
+        if n.kind == HERS {
+            if g.now >= n.at {
+                g.notes[i].state = TRUE_HIT
+                g.notes[i].mark = g.time()
+                g.struck[1] = g.time()
+                g.strikes[1] += 1
+            }
+            continue
+        }
+        if over_by(g, n.at) > g.plan.near * 16 {
+            g.notes[i].mark = g.time()
+            if n.kind == REST {
+                // The gap was left open.
+                g.notes[i].state = TRUE_HIT
+                g.streak += 1
+                g.head.score += (20 * g.times()).to_u32()
+            } else {
+                g.notes[i].state = LOST
+                if n.kind == STEP { g.kept = 0 }
+                if n.kind == BEAT_NOTE || n.kind == ROLL || n.kind == TURN { g.streak = 0 }
+            }
+        }
+    }
+}
+
+/// A bar is over. Was it still a procession?
+fn judge(mut g: Game) {
+    let number: i32 = g.judged
+    let kind: i32 = g.bars[(number & 7).to_u64()].kind
+    g.judged += 1
+    let all: i32 = 0
+    let got: i32 = 0
+    for n in g.notes {
+        if n.bar == number && (n.kind == BEAT_NOTE || n.kind == ROLL || n.kind == TURN) {
+            // Two beats at the same moment weigh as much as one.
+            let weight: i32 = 2 - n.pair
+            all += weight
+            if n.state != LOST && n.state != OPEN && n.state != TOO_LATE { got += weight }
+        }
+    }
+    let strays: i32 = g.strays
+    g.strays = 0
+    if kind != PLAY || all == 0 { return }
+    g.mercy = kit.max(g.mercy - 1, 0)
+    // Four strokes on nothing weigh as much as one beat that is missing.
+    let share: i32 = (got * 2 - strays) * 50 / all
+    if share >= 100 { g.heat = kit.min(g.heat + 1, 16) }
+    if share >= g.plan.need {
+        g.head.mark += 1
+        if share >= 80 { g.good += 1 }
+        if g.good >= 6 && g.lives < g.most {
+            g.good = 0
+            g.lives += 1
+            g.gain_at = g.time()
+            g.head.say(kit.GOOD, 72)
+        }
+        return
+    }
+    g.good = 0
+    // The first ten seconds are for finding out, and after a lost bar everybody may find each other again.
+    if g.mercy > 0 || number < g.first + 4 { return }
+    g.lives -= 1
+    g.mercy = 2
+    g.heat = kit.max(g.heat - 4, -8)
+    g.lost_at = g.time()
+    g.head.say(kit.BAD, 60)
+    if g.lives <= 0 {
+        g.dying = 1
+        g.head.tempo = g.bpm.to_u32()
+    }
+}
