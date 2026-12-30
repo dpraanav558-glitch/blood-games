@@ -15,17 +15,21 @@ const HIGH: i32 = 188
     let left: i32 = kit.max(x, 0)
     let right: i32 = kit.min(x + w, kit.DOTS_WIDE)
     let base: i32 = 128 + hue * 8
-    for row in kit.max(y, 0)..kit.min(y + h, kit.DOTS_HIGH) {
+    // The lines of the grain bend slowly, so eight dots along them have the same shade.
+    let lines: [i32; 384] = [0; 384]
+    let top: i32 = kit.max(y, 0)
+    for row in top..kit.min(y + h, kit.DOTS_HIGH) {
         let now: i32 = 0
         for col in left..right {
-            // The lines of the grain bend slowly, so eight dots along them have the same shade.
-            if !is_across || (col & 7) == 0 || col == left {
+            if (if is_across { (col & 7) == 0 || col == left } else { (row & 7) == 0 || row == top }) {
                 let along: i32 = if is_across { col >> 3 } else { row >> 3 }
                 let aside: i32 = if is_across { row } else { col }
                 let bent: i32 = aside + ((kit.hash((along + aside / 5) >> 2) & 255) >> 7).to_i32()
                 let line: i32 = (kit.hash(bent * 31 + (along * 8 + bent * 29) / 70) & 31).to_i32() - 16
                 now = mid + line * 5 / 8
+                lines[col.to_u64()] = now
             }
+            if !is_across { now = lines[col.to_u64()] }
             let shade: i32 = (now + SOON[((row & 3) * 4 + (col & 3)).to_u64()].to_i32()) >> 4
             pic[(row * kit.DOTS_WIDE + col).to_u64()] = (base + kit.clamp(shade, 0, 7)).to_u8()
         }
@@ -132,10 +136,11 @@ const HIGH: i32 = 188
 /// Lamplight on a part of the picture, from column `x0` to `x1` and row `y0` to `y1`: one shade lighter, and more so near
 /// the lamp at (`x`, `y`).
 @overflow(wrap) fn glow_on(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, x: i32, y: i32, r: i32) {
+    let part: i32 = 26 * 65536 / (r * r)
     for row in kit.max(y0, y - r)..kit.min(y1, y + r + 1) {
         for col in kit.max(x0, x - r)..kit.min(x1, x + r + 1) {
             let far: i32 = (col - x) * (col - x) + (row - y) * (row - y)
-            let much: i32 = (r * r - far) * 26 / (r * r) + SOON[((row & 3) * 4 + (col & 3)).to_u64()].to_i32()
+            let much: i32 = (((r * r - far) * part) >> 16) + SOON[((row & 3) * 4 + (col & 3)).to_u64()].to_i32()
             if far < r * r && much >= 16 {
                 let at: u64 = (row * kit.DOTS_WIDE + col).to_u64()
                 pic[at] = kit.lighter(pic[at])
