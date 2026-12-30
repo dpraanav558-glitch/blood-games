@@ -35,6 +35,11 @@ fn ink() -> u8 { kit.tone(kit.BLUE, 2) }
     }
     for i in 0..kit.min(g.planes - (if g.dying > 0 { 0 } else { 1 }), 4) { dart_of_paper(mut pic, 369, 70 + i * 30, 192, 13, kit.SEA) }
     if knows(g.page, RED_PEN) || g.dying > 0 { red_pen(mut pic, 18 + (g.pen.x >> 7), 46 + (g.pen.y >> 7), g.pen.state == RESTS) }
+    // Nothing covers the words on the board.
+    for row in 0i32..44 {
+        let at: u64 = (row * 384 + BOARD_X - 4).to_u64()
+        for i in at..at + BOARD_W.to_u64() + 8 { pic[i] = above[i] }
+    }
     if g.phase == LID { lid(mut pic, g.phase_time, is_calm) }
     if g.dying > 60 { tick(mut pic, 110, 150, 130, (g.dying - 60), 6) }
     if g.shaking > 0 && !is_calm { kit.shake(mut pic, (g.shaking & 1) * 4 - 2, 0) }
@@ -79,13 +84,17 @@ fn dart(x: i32, y: i32, angle: i32, size: i32) -> [i32; 8] {
 @overflow(wrap)
 @inline(never)
 fn dart_of_paper(mut pic: [u8], x: i32, y: i32, angle: i32, size: i32, hue: i32) {
-    let edge: [i32; 8] = dart(x, y, angle, size + 3)
-    kit.shape_of(mut pic, edge[0..8], kit.tone(kit.NIGHT, 0))
     let at: [i32; 8] = dart(x, y, angle, size)
+    // The plane of Mrs Salvi has red edges.
+    let edge: u8 = if hue == kit.SAND { kit.tone(kit.RED, 4) } else { kit.tone(kit.NIGHT, 0) }
+    for i in 0..4 {
+        let j: u64 = (i + 1) % 4
+        kit.rod(mut pic, at[i * 2], at[i * 2 + 1], at[j * 2], at[j * 2 + 1], 2, 2, edge)
+    }
     // The first wing is on the left of the way. Whichever is higher or further left gets the light.
     let is_left_light: bool = at[2] + at[3] * 2 < at[6] + at[7] * 2
-    let light: u8 = kit.tone(hue, if hue == kit.SAND { 7 } else { 6 })
-    let dark: u8 = kit.tone(hue, if hue == kit.SAND { 5 } else { 4 })
+    let light: u8 = if hue == kit.SAND { kit.tone(hue, 7) } else { kit.tone(hue, 6) }
+    let dark: u8 = if hue == kit.SAND { kit.tone(kit.RED, 6) } else { kit.tone(hue, 4) }
     kit.shape_of(mut pic, [at[0], at[1], at[2], at[3], at[4], at[5]], if is_left_light { light } else { dark })
     kit.shape_of(mut pic, [at[0], at[1], at[6], at[7], at[4], at[5]], if is_left_light { dark } else { light })
     // The fold in the middle, where Faiz sits.
@@ -120,6 +129,12 @@ fn on_the_page(mut pic: [u8], g: Game, time: i32, is_calm: bool) {
         if m.left > 0 { hatched_disc(mut pic, 18 + (m.x >> 7), 46 + (m.y >> 7), m.n * 2 * kit.min(m.left, 200) / 200, kit.tone(kit.SAND, 4)) }
     }
     for l in g.lines { if l.left > 0 && l.drawn > 0 { red_line(mut pic, l) } }
+    // The shadow of the pen falls on the paper, below everything that floats.
+    if g.pen.state != RESTS {
+        let x: i32 = 18 + (g.pen.x >> 7)
+        let y: i32 = 46 + (g.pen.y >> 7)
+        kit.rod(mut pic, x + 10, y + 12, x + 54, y + 4, 2, 5, kit.tone(kit.SAND, 4))
+    }
     if lies_there(g.page) == BLOT && g.blot.r > 0 { blot(mut pic, g.blot, beat) }
     if lies_there(g.page) == RULER { ruler(mut pic, g.ruler >> 8) }
     // The trail in dashes of a pencil.
@@ -137,6 +152,7 @@ fn on_the_page(mut pic: [u8], g: Game, time: i32, is_calm: bool) {
             if t.twin >= 0 { kit.rod(mut pic, x, y, mx, my, 1, 1, ink()) } else { compass(mut pic, mx, my, x, y) }
         }
     }
+    if g.great.state == FLOATS { great(mut pic, g, true) }
     for t in g.things {
         if t.kind != 0 {
             let r: i32 = size_of_thing(t) * 2
@@ -153,7 +169,7 @@ fn on_the_page(mut pic: [u8], g: Game, time: i32, is_calm: bool) {
         }
     }
     if g.pen.marked >= 0 { underline(mut pic, g) }
-    if g.great.state == IS_WRITTEN || g.great.state == FLOATS { great(mut pic, g, beat) }
+    if g.great.state == IS_WRITTEN || g.great.state == FLOATS { great(mut pic, g, false) }
     if lies_there(g.page) == ERASER && g.eraser.on == 1 { eraser(mut pic, g.eraser) }
     if g.pi_wait == 0 { pi(mut pic, g, time) }
     for s in g.shots {
@@ -318,7 +334,7 @@ fn star(mut pic: [u8], t: Thing, x: i32, y: i32, r0: i32, time: i32) {
 
 /// 97: twice as heavy as the others, with a ring like iron. Around it one sees how often one has flown around.
 @overflow(wrap)
-fn great(mut pic: [u8], g: Game, beat: i32) {
+fn great(mut pic: [u8], g: Game, is_way: bool) {
     let gr: Great = g.great
     let x: i32 = 18 + (gr.x >> 7)
     let y: i32 = 46 + (gr.y >> 7)
@@ -328,13 +344,14 @@ fn great(mut pic: [u8], g: Game, beat: i32) {
         let px: i32 = x + (if k & 1 == 0 { 0 } else { if x < 184 { PAGE_W } else { -PAGE_W } })
         let py: i32 = y + (if k < 2 { 0 } else { if y < 158 { PAGE_H } else { -PAGE_H } })
         if px < LEFT - 56 || px > RIGHT + 56 || py < TOP - 56 || py > FOOT + 56 { continue }
-        // The way around it, in red, as far as it is done.
-        for i in 0i32..32 {
+        // The way around it, in red, as far as it is done. It lies on the paper, below everything.
+        for i in 0i32..(if is_way { 32 } else { 0 }) {
             let a: i32 = i * 8
             let done: i32 = kit.abs(gr.around)
             let is_done: bool = a < done % 256 || done >= AROUND
-            if gr.state == FLOATS { kit.disc(mut pic, px + kit.cos(a) * 52 / 256, py + kit.sin(a) * 52 / 256, if is_done { 2 } else { 1 }, kit.tone(kit.RED, if is_done { 5 } else { 6 })) }
+            kit.disc(mut pic, px + kit.cos(a) * 52 / 256, py + kit.sin(a) * 52 / 256, if is_done { 2 } else { 1 }, kit.tone(kit.RED, if is_done { 5 } else { 6 }))
         }
+        if is_way { continue }
         if part == 256 {
             let shake: i32 = if gr.shake > 0 { (gr.shake & 1) * 2 - 1 } else { 0 }
             hatched_disc(mut pic, px + 6, py + 9, r, kit.tone(kit.SAND, 3))
@@ -382,7 +399,6 @@ fn red_line(mut pic: [u8], l: Line) {
 @inline(never)
 fn red_pen(mut pic: [u8], x: i32, y: i32, is_resting: bool) {
     if y < 20 && is_resting { return }
-    if !is_resting { kit.rod(mut pic, x + 10, y + 12, x + 54, y + 4, 2, 5, kit.tone(kit.SAND, 4)) }
     kit.rod(mut pic, x, y, x + 12, y - 16, 1, 6, 'k')
     kit.rod(mut pic, x + 12, y - 16, x + 50, y - 66, 7, 7, 'k')
     kit.limb(mut pic, x, y, x + 11, y - 15, 0, 4, kit.GOLD, 5)
@@ -485,24 +501,25 @@ fn lid(mut pic: [u8], t: i32, is_calm: bool) {
     let foot: i32 = TOP + (288 - TOP) * open / 256
     kit.fill(mut pic, 0, TOP, 384, foot - TOP, kit.tone(kit.WOOD, 1))
     if foot < 280 {
-        kit.fill(mut pic, 0, foot, 384, 8, 'k')
+        kit.fill(mut pic, 0, foot - 14, 384, 14, kit.tone(kit.WOOD, 4))
+        kit.fill(mut pic, 0, foot - 14, 384, 2, kit.tone(kit.WOOD, 6))
+        kit.fill(mut pic, 0, foot, 384, 6, 'k')
         return
     }
-    under_the_lid(mut pic, TOP, 32)
+    under_the_lid(mut pic, TOP)
 }
 
 /// The wood below the lid from the row `y` on. Everything here was scratched in with the point of a compass.
-fn under_the_lid(mut pic: [u8], y: i32, wide: i32) {
-    wood(mut pic, 0, y, 384, 288 - y, 2)
+fn under_the_lid(mut pic: [u8], y: i32) {
+    wood(mut pic, 0, y, 384, 288 - y, 3)
     for k in 0i32..3 { kit.fill(mut pic, 0, y + 40 + k * 82, 384, 2, kit.tone(kit.WOOD, 0)) }
     carved(mut pic, 192, y + 60, "97 IS MINE")
-    kit.text_mid(mut pic, 193, y + 117, "S.S. 1984", kit.tone(kit.WOOD, 5))
+    kit.text_mid(mut pic, 193, y + 118, "S.S. 1984", kit.tone(kit.WOOD, 6))
     kit.text_mid(mut pic, 192, y + 116, "S.S. 1984", 'k')
-    scratched_plane(mut pic, wide + 34, y + 46, 236, 30)
-    scratched_plane(mut pic, 330, y + 170, 214, 44)
-    scratched_plane(mut pic, 74, y + 180, 228, 38)
-    scratched_plane(mut pic, 336, y + 30, 200, 20)
-    for i in 0i32..4 { for k in 0i32..7 { kit.fill(mut pic, 92 + i * 26 + k * 3, y + 196 - k * (3 + i), 2, 1, 'k') } }
+    deep_plane(mut pic, 56, y + 36, 236, 36)
+    deep_plane(mut pic, 356, y + 146, 214, 62)
+    deep_plane(mut pic, 70, y + 168, 228, 50)
+    deep_plane(mut pic, 342, y + 40, 200, 30)
 }
 
 /// Big letters cut into wood: light at the lower edge, dark in the cut.
