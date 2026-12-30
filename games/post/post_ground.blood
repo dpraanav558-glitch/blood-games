@@ -23,32 +23,40 @@ priv fn crest(mut pic: [u8], x: i32, y: i32, w: i32, light: u8, body: u8, dark: 
 
 /// Deep water. `shift` is how far the current has carried it, in dots.
 @overflow(wrap)
+@inline(never)
 fn deep_water(mut pic: [u8], y: i32, seed: i32, shift: i32, now: i32) {
-    kit.sky(mut pic, 0, y - HIGH, kit.DOTS_WIDE, HIGH, kit.SEA, 34, 22)
+    kit.sky(mut pic, 0, y - HIGH, kit.DOTS_WIDE, HIGH, kit.LEAF, 24, 11)
     // Long low swells below, and small waves on them that come and go.
     for i in 0i32..6 {
         let px: i32 = kit.around(i * 74 + some(seed + i, 50) + shift * 3 / 4, 444) - 30
-        box(mut pic, px, y - 23 + i % 3 * 8, 26, 1, tone(kit.SEA, 1))
-        box(mut pic, px + 6, y - 22 + i % 3 * 8, 30, 1, tone(kit.SEA, 1))
+        box(mut pic, px, y - 23 + i % 3 * 8, 26, 1, tone(kit.LEAF, 0))
+        box(mut pic, px + 6, y - 22 + i % 3 * 8, 30, 1, tone(kit.LEAF, 0))
     }
     for i in 0i32..9 {
         let life: i32 = (now + some(seed * 3 + i, 120)) % 120
         let one: i32 = seed * 5 + i * 7 + (now + some(seed * 3 + i, 120)) / 120 * 13
         let w: i32 = kit.min(3 + life / 6, kit.min(10, (124 - life) / 5))
         let px: i32 = kit.around(some(one, 420) + shift, 420) - 18
-        if w > 2 { crest(mut pic, px, y - 25 + i % 3 * 8 + some(one + 3, 3), w, tone(kit.SEA, 5), tone(kit.SEA, 3), tone(kit.SEA, 0)) }
+        if w > 2 { crest(mut pic, px, y - 25 + i % 3 * 8 + some(one + 3, 3), w, tone(kit.SEA, 6), tone(kit.LEAF, 4), tone(kit.LEAF, 0)) }
+    }
+    // Rings of the rain.
+    for i in 0i32..4 {
+        let t: i32 = now + some(seed + i * 9, 60)
+        let life: i32 = t % 60
+        if life < 40 { ring(mut pic, some(seed * 3 + i * 5 + t / 60, 384), y - 20 + some(i + t / 60, 14), 2 + life / 5, 1 + life / 16, tone(kit.LEAF, if life < 20 { 6 } else { 3 })) }
     }
 }
 
-/// Brown water up to the ankles, with the street under it.
+/// Wet asphalt under water up to the ankles.
 @overflow(wrap)
+@inline(never)
 fn street_water(mut pic: [u8], y: i32, seed: i32, now: i32, has_line: bool) {
-    kit.sky(mut pic, 0, y - HIGH, kit.DOTS_WIDE, HIGH, kit.SAND, 40, 26)
+    kit.sky(mut pic, 0, y - HIGH, kit.DOTS_WIDE, HIGH, kit.NIGHT, 30, 17)
     if has_line {
         // The white line of the lanes, pale under the water.
         for i in 0i32..9 {
             let wave: i32 = kit.sin(now * 2 + i * 40) / 200
-            box(mut pic, i * 48 + 6 + wave, y - 2, 24, 2, tone(kit.SAND, 3))
+            box(mut pic, i * 48 + 6 + wave, y - 3, 22, 2, tone(kit.STONE, 5))
         }
     }
     for i in 0i32..8 {
@@ -58,8 +66,8 @@ fn street_water(mut pic: [u8], y: i32, seed: i32, now: i32, has_line: bool) {
         let py: i32 = y - 25 + some(one + 1, 22)
         let w: i32 = 5 + life / 10
         if life < 140 {
-            box(mut pic, px - w, py, w * 2, 1, tone(kit.SAND, 3))
-            box(mut pic, px - w / 2 + 3, py + 2, w, 1, tone(kit.SAND, 1))
+            box(mut pic, px - w, py, w * 2, 1, tone(kit.NIGHT, 5))
+            box(mut pic, px - w / 2 + 3, py + 2, w, 1, tone(kit.NIGHT, 0))
             if life < 80 { box(mut pic, px - w / 2, py, w / 2, 1, tone(kit.NIGHT, 6)) }
         }
     }
@@ -67,8 +75,9 @@ fn street_water(mut pic: [u8], y: i32, seed: i32, now: i32, has_line: bool) {
 
 /// Where water touches the wall of a kerb above it: a shadow and a moving line of foam.
 @overflow(wrap)
+@inline(never)
 fn shore(mut pic: [u8], y: i32, now: i32, is_deep: bool) {
-    box(mut pic, 0, y - HIGH, kit.DOTS_WIDE, 3, tone(if is_deep { kit.SEA } else { kit.SAND }, if is_deep { 0 } else { 0 }))
+    box(mut pic, 0, y - HIGH, kit.DOTS_WIDE, 3, tone(if is_deep { kit.LEAF } else { kit.NIGHT }, 0))
     for i in 0i32..32 {
         let up: i32 = kit.sin(now * 2 + i * 37) / 128
         box(mut pic, i * 12 + some(i, 5), y - HIGH + 2 + up / 2, 5 + some(i * 3 + now / 40, 6), 1, tone(kit.NIGHT, 7))
@@ -77,16 +86,12 @@ fn shore(mut pic: [u8], y: i32, now: i32, is_deep: bool) {
 
 /// A pavement: wet slabs, puddles, and a kerb that is painted in two colours.
 @overflow(wrap)
+@inline(never)
 fn pavement(mut pic: [u8], y: i32, n: i32, r: Row, now: i32) {
     let top: i32 = y - HIGH
     let part: i32 = part_of(r.stage)
-    let hue: i32 = match part {
-        1 => kit.STONE
-        3 => kit.SKIN
-        5 => kit.WOOD
-        _ => kit.STONE
-    }
-    let base: i32 = if hue == kit.STONE { 4 } else { 5 }
+    let hue: i32 = kit.STONE
+    let base: i32 = 5
     box(mut pic, 0, top, kit.DOTS_WIDE, HIGH, tone(hue, base))
     for line in 0i32..2 {
         let ly: i32 = top + line * 11
@@ -130,6 +135,7 @@ fn pavement(mut pic: [u8], y: i32, n: i32, r: Row, now: i32) {
 
 /// Two rails that shine above brown water.
 @overflow(wrap)
+@inline(never)
 fn rails(mut pic: [u8], y: i32, n: i32, now: i32) {
     kit.sky(mut pic, 0, y - HIGH, kit.DOTS_WIDE, HIGH, kit.STONE, 26, 18)
     for i in 0i32..90 {
@@ -157,6 +163,7 @@ fn rails(mut pic: [u8], y: i32, n: i32, now: i32) {
 
 /// The ground of row `n`.
 @overflow(wrap)
+@inline(never)
 fn ground(mut pic: [u8], g: Game, n: i32, y: i32, now: i32) {
     let r: Row = g.row(n)
     let above: Row = g.row(n + 1)
@@ -168,6 +175,26 @@ fn ground(mut pic: [u8], g: Game, n: i32, y: i32, now: i32) {
         4 => rails(mut pic, y, n, now)
         _ => {}
     }
+    if r.kind == ROAD || r.kind == RIVER {
+        // What burns above lies in the water below.
+        if above.kind == HOUSE { for d in 0i32..3 { glint(mut pic, DOOR_COLUMNS[d.to_u64()] * 32 + 16, y, now) } }
+        if above.kind == GROUND {
+            for c in 0i32..COLUMNS {
+                if above.is_blocked(c) && some(above.seed + c, 7) > 4 { glint(mut pic, c * 32 + 16, y, now) }
+                if above.has(above.roofs, c) && !above.has(above.roofs, c - 1) { glint(mut pic, c * 32 + 30, y, now) }
+            }
+        }
+    }
     let is_wet: bool = r.kind == ROAD || r.kind == RIVER || r.kind == STONES
     if is_wet && (above.kind == GROUND || above.kind == STEPS) { shore(mut pic, y, now, r.kind != ROAD) }
+}
+
+/// The broken streak of a lamp or a door in the water.
+@overflow(wrap)
+@inline(never)
+priv fn glint(mut pic: [u8], x: i32, y: i32, now: i32) {
+    for k in 0i32..7 {
+        let w: i32 = 12 - k + some(x + k, 4)
+        box(mut pic, x - w / 2 + kit.sin(now * 3 + k * 55 + x) / 90, y - HIGH + 4 + k * 3, w, 1, if k < 3 { 'z' } else { 'a' })
+    }
 }

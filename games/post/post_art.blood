@@ -20,6 +20,11 @@ fn paint(g: Game, mut pic: [u8]) {
         if y - HIGH < kit.DOTS_HIGH && y > 0 { ground(mut pic, g, n, y, now) }
     }
     flood(mut pic, g, now)
+    // What he is, dot for dot, so that he can shine through what stands before him.
+    let under: [u8; 4224] = [0; 4224]
+    let him: [u8; 4224] = [0; 4224]
+    let left: i32 = g.x() / 128 - 22
+    let high: i32 = y_of(g, g.deep()) - 89
     // Everything that stands or moves, from the back to the front, and Sadiq between the rows.
     let own: i32 = if g.mode == HOPPING || g.mode == TUMBLING { kit.min(g.from_n, g.to_n) } else { g.feet.n }
     for k in 0..last - first + 2 {
@@ -28,9 +33,14 @@ fn paint(g: Game, mut pic: [u8]) {
         let y: i32 = y_of(g, n * 256)
         if y < 0 || y > kit.DOTS_HIGH + 90 { continue }
         things(mut pic, g, n, y, now)
-        if n == own { postman(mut pic, g, now) }
+        if n == own {
+            keep(pic, mut under, left, high, 44)
+            postman(mut pic, g, now)
+            keep(pic, mut him, left, high, 44)
+        }
         over(mut pic, g, n, y, now)
     }
+    through(mut pic, under, him, left, high, 44)
     g.sparks.paint_fine(mut pic)
     evening(mut pic, g, first, last, now)
     // He belongs to another time, so nothing stands before him.
@@ -44,6 +54,7 @@ fn paint(g: Game, mut pic: [u8]) {
 
 /// The water that has covered the rows behind him, with its front of foam.
 @overflow(wrap)
+@inline(never)
 priv fn flood(mut pic: [u8], g: Game, now: i32) {
     let line: i32 = y_of(g, g.flood) - 6
     if line > kit.DOTS_HIGH + 6 { return }
@@ -85,6 +96,7 @@ priv fn things(mut pic: [u8], g: Game, n: i32, y: i32, now: i32) {
         1 => {
             for c in 0i32..COLUMNS { if r.has_hole(c) { manhole(mut pic, c * 32 + 16, y, now) } }
             if r.item != 0 { gift(mut pic, r.item, r.item_at * 32 + 16, y - 11, now) }
+            mirrored(mut pic, r, y - 6, now)
             traffic(mut pic, r, y - 6, now)
         }
         2 => floats(mut pic, r, y, now, if n == g.feet.n && g.mode == STANDING { g.feet.on } else { -1 }, g.since * 256 / SOFT)
@@ -126,6 +138,7 @@ priv fn over(mut pic: [u8], g: Game, n: i32, y: i32, now: i32) {
 
 /// The dark under a railway bridge, its walls at both sides, and at its far end the beam that says how low it is.
 @overflow(wrap)
+@inline(never)
 priv fn bridge(mut pic: [u8], y: i32, is_end: bool) {
     kit.dim(mut pic, 0, y - HIGH, kit.DOTS_WIDE, HIGH, 1)
     for side in 0i32..2 {
@@ -144,6 +157,7 @@ priv fn bridge(mut pic: [u8], y: i32, is_end: bool) {
 
 /// Somebody under an umbrella who needs a hand, or waits for something.
 @overflow(wrap)
+@inline(never)
 priv fn waiting(mut pic: [u8], r: Row, x: i32, y: i32, now: i32) {
     let w: Wear = passer(r.seed)
     oval(mut pic, x, y, 11, 3, tone(kit.STONE, 2))
@@ -215,6 +229,7 @@ fn postman(mut pic: [u8], g: Game, now: i32) {
 
 /// What he carries over his head or on his shoulders.
 @overflow(wrap)
+@inline(never)
 priv fn carried(mut pic: [u8], x: i32, y: i32, kind: i32, now: i32) {
     match kind {
         1 => {
@@ -251,6 +266,7 @@ priv fn carried(mut pic: [u8], x: i32, y: i32, kind: i32, now: i32) {
 
 /// Up to the chest in the water, with the letter high over his head.
 @overflow(wrap)
+@inline(never)
 priv fn wading(mut pic: [u8], g: Game, x: i32, y: i32, now: i32) {
     let dip: i32 = kit.max(12 - g.t, 0)
     let feet: i32 = y + 16 + dip + kit.sin(now * 3) / 200
@@ -279,6 +295,7 @@ priv fn wading(mut pic: [u8], g: Game, x: i32, y: i32, now: i32) {
 
 /// The boy, in the light of long ago.
 @overflow(wrap)
+@inline(never)
 priv fn boy_paint(mut pic: [u8], g: Game, now: i32) {
     let x: i32 = g.boy.x(g.rows, now) / 128
     let y: i32 = y_of(g, g.boy.deep()) - 9
@@ -304,6 +321,7 @@ priv fn boy_paint(mut pic: [u8], g: Game, now: i32) {
 
 /// Bubbles over those who want something, the name that he reads, and the board with the name of the place.
 @overflow(wrap)
+@inline(never)
 priv fn signs(mut pic: [u8], g: Game, first: i32, last: i32, now: i32) {
     for n in first..last + 1 {
         let r: Row = g.row(n)
@@ -375,6 +393,7 @@ fn address(g: Game) -> str { if g.row(g.feet.n).kind == STEPS { "SADIQ" } else {
 
 /// The letter in the corner: how much of its ink is left is all that counts, and the address is what he looks for.
 @overflow(wrap)
+@inline(never)
 priv fn letter(mut pic: [u8], g: Game, now: i32) {
     let gone: i32 = (FULL - g.ink) * 100 / FULL
     let shiver: i32 = if g.wet_t > 40 && g.head.calm == 0 { ((now / 2) & 1) * 2 - 1 } else { 0 }
@@ -417,5 +436,51 @@ priv fn letter(mut pic: [u8], g: Game, now: i32) {
         box(mut pic, x - 3, y + h + 1, w + 6, 2, 'N')
         box(mut pic, x - 3, y - 3, 2, h + 6, 'N')
         box(mut pic, x + w + 1, y - 3, 2, h + 6, 'N')
+    }
+}
+
+/// The colours of the carts, scooters, vans, taxis and buses in the wet road, with head lamp and tail lamp.
+@overflow(wrap)
+@inline(never)
+priv fn mirrored(mut pic: [u8], r: Row, y: i32, now: i32) {
+    let hue: i32 = [kit.WOOD, kit.RED, kit.SEA, kit.GOLD, kit.RED][kit.clamp(r.thing - 1, 0, 4).to_u64()]
+    let way: i32 = kit.sign(r.v)
+    let h: i32 = r.half * 2
+    for i in 0..r.many {
+        let x: i32 = r.place(i, now) / 128
+        if x < -h - 40 || x > kit.DOTS_WIDE + h + 40 { continue }
+        for k in 0i32..6 {
+            let wave: i32 = kit.sin(now * 4 + k * 60 + i * 90) / 70
+            let py: i32 = y + 2 + k * 2
+            box(mut pic, x - h * 3 / 4 + wave, py, h * 2 / 3, 1, tone(hue, 5 - k / 2))
+            box(mut pic, x + h / 5 - wave, py, h / 3, 1, tone(hue, 4 - k / 2))
+            if r.thing != CART {
+                box(mut pic, x + way * (h + 4) - 5 + k / 2 - wave, py - 3, 11 - k, 1, 'z')
+                box(mut pic, x - way * h - 3 + wave, py, 6 - k / 2, 1, 'R')
+            }
+        }
+    }
+}
+
+/// Keeps a piece of the picture, `w` dots wide and as high as fits into `kept`, with its corner at (`x`, `y`).
+@overflow(wrap)
+@inline(never)
+fn keep(pic: [u8], mut kept: [u8], x: i32, y: i32, w: i32) {
+    for i in 0..kept.len().to_i32() {
+        let px: i32 = x + i % w
+        let py: i32 = y + i / w
+        if px >= 0 && px < kit.DOTS_WIDE && py >= 0 && py < kit.DOTS_HIGH { kept[i.to_u64()] = pic[(py * kit.DOTS_WIDE + px).to_u64()] }
+    }
+}
+
+/// Every second dot of him again, over whatever was painted since: a bus or a roof before him turns see-through there.
+@overflow(wrap)
+@inline(never)
+priv fn through(mut pic: [u8], under: [u8], him: [u8], x: i32, y: i32, w: i32) {
+    for i in 0..him.len().to_i32() {
+        let px: i32 = x + i % w
+        let py: i32 = y + i / w
+        let at: u64 = i.to_u64()
+        if (px + py) & 1 == 0 && under[at] != him[at] && px >= 0 && px < kit.DOTS_WIDE && py >= 0 && py < kit.DOTS_HIGH { pic[(py * kit.DOTS_WIDE + px).to_u64()] = him[at] }
     }
 }
