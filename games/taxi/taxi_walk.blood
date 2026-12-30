@@ -1,0 +1,373 @@
+// The life of the pavement, the flank of the nearest houses, the wet shine, the fog and the necklace of lamps.
+
+namespace taxi
+
+/// Whether something already stands in the light of the new hour: one after the other, never all at once.
+@inline(never)
+fn Game.day(g: Game, seed: i32) -> bool {
+    (if g.hour_part > kit.hash(seed).to_i32() % 240 { g.hour } else { g.old_hour }) == 4
+}
+
+/// A broken streak of light on the wet ground, that trembles as one drives.
+@inline(never)
+@overflow(wrap)
+fn reflect(mut pic: [u8], x: i32, y: i32, long: i32, w: i32, c: u8, time: i32) {
+    for row in 0..long {
+        if row % 3 == 2 { continue }
+        let wob: i32 = kit.hash(x / 8 * 31 + (y + row) / 3 + time / 7).to_i32() % 3 - 1
+        let wide: i32 = kit.max(w - w * row / kit.max(long, 1), 1)
+        let at: i32 = x + wob - wide / 2
+        for k in 0..wide { if (k + row) & 1 == 0 || row < long / 3 { dot(mut pic, at + k, y + row, c) } }
+    }
+}
+
+/// A pool of light whose edges fall apart into dots.
+@inline(never)
+@overflow(wrap)
+fn pool(mut pic: [u8], s: Spot, c: Hues, tone: u64, stone: u64, left: i32, right: i32) {
+    let f: i32 = kit.clamp((right - left) / 7, 1, 24)
+    let kept: [u8; 768] = [0; 768]
+    let base: u64 = (s.y * 384).to_u64()
+    let from: u64 = base + kit.clamp(left, 0, 384).to_u64()
+    let to: u64 = base + kit.clamp(right, 0, 384).to_u64()
+    for at in from..to { kept[at - base] = pic[at] }
+    paint_row(mut pic, s, c, tone, stone, 2, left, right)
+    for at in from..to {
+        let x: i32 = (at - base).to_i32()
+        let in_by: i32 = kit.min(x - left, right - 1 - x)
+        if in_by < f && ((x + s.y * 2) & 3 != 0 || in_by < f / 2) && ((x + s.y) & 1 == 0 || in_by < f / 4) { pic[at] = kept[at - base] }
+    }
+}
+
+/// The joints of the paving stones: lines that run away, and lines across.
+@inline(never)
+@overflow(wrap)
+fn paint_tiles(mut pic: [u8], s: Spot, place: i32, c: u8) {
+    if s.lane < 2600 { return }
+    let right: i32 = s.at(-KERB - 30)
+    if place & 511 < 36 {
+        for x in 0..kit.min(right, 384) { dot(mut pic, x, s.y, c) }
+        return
+    }
+    let across: i32 = -KERB - 30
+    let row: i32 = place / 512 & 1
+    for k in 0i32..few(14) {
+        let x: i32 = s.at(across - k * 130 - row * 65)
+        if x < 0 { return }
+        box(mut pic, x, s.y, 1 + (s.lane >> 15), 1, c)
+    }
+}
+
+/// What happens on the pavement, one thing every few metres.
+@inline(never)
+@overflow(wrap)
+fn paint_walk(g: Game, mut pic: [u8], s: Spot, k: i32, time: i32) {
+    let h: i32 = kit.hash(k * 13 + 3).to_i32()
+    let kind: i32 = (k % 7 + 7) % 7
+    let across: i32 = -KERB - 90 - h % 150
+    let x: i32 = s.at(across)
+    let high: i32 = s.wide(285)
+    if high < 7 || x < -60 || x > 440 { return }
+    let quiet: bool = g.last != 0
+    let u: i32 = kit.max(s.wide(16), 1)
+    let hue: i32 = [kit.RED, kit.GOLD, kit.SEA, kit.PINK, kit.LEAF, kit.BLUE][(h / 7 % 6).to_u64()]
+    let look: kit.Look = mk_look(3 + h % 3, [kit.SHORT_HAIR, kit.LONG_HAIR, kit.BUN, kit.PLAIT][(h / 3 % 4).to_u64()], if h / 5 & 1 == 0 { kit.SHIRT } else { kit.SALWAR }, hue, 4, kit.NIGHT, 3, 0)
+    if x > -40 { shadow(mut pic, x, s.y, u * 6, u + u / 2) }
+    match kind {
+        0 | 3 => {
+            // People on their way, and people who wait for a taxi.
+            if quiet { return }
+            if high < 15 {
+                box(mut pic, x, s.y - high * 2 / 3, u * 2, high * 2 / 3, kit.tone(hue, 4))
+                box(mut pic, x, s.y - high, u * 2, high / 4, kit.tone(kit.SKIN, 3))
+                return
+            }
+            if kind == 0 {
+                let way: i32 = if h & 1 == 0 { 1 } else { -1 }
+                let _: kit.Bones = kit.person(mut pic, x + way * (time / 6 % 40) * u / 4, s.y, high, look, kit.walking(time * 4 + h, 10), way)
+            } else {
+                let _: kit.Bones = kit.person(mut pic, x, s.y, high, look, if h & 2 == 0 { kit.standing(time + h) } else { kit.talking(time + h) }, 1)
+            }
+        }
+        1 => {
+            // The tea seller, with his lamp and his kettle.
+            if quiet { return }
+            kit.glow(mut pic, x + u * 5, s.y - u * 14, kit.min(u * 8, 30))
+            if high >= 15 { let _: kit.Bones = kit.person(mut pic, x - u * 4, s.y - u, high, mk_look(4, kit.SHORT_HAIR, kit.SHIRT, kit.SAND, 5, kit.NIGHT, 3, 0), kit.holding(time), 1) }
+            box(mut pic, x - u * 3, s.y - u * 8, u * 12, u * 8, kit.tone(kit.WOOD, 2))
+            box(mut pic, x - u * 3, s.y - u * 9, u * 12, u + 1, kit.tone(kit.WOOD, 5))
+            disc(mut pic, x + u, s.y - u * 11, u * 2, kit.tone(kit.STONE, 5))
+            box(mut pic, x + u * 3, s.y - u * 12, u * 2, u, kit.tone(kit.STONE, 6))
+            for i in 0i32..few(3) { box(mut pic, x + u * (5 + i), s.y - u * 11, kit.max(u - 1, 1), u * 2, kit.tone(kit.GOLD, 5)) }
+            box(mut pic, x + u * 8, s.y - u * 16, u, u * 7, 'k')
+            box(mut pic, x + u * 7, s.y - u * 16, u * 3, u * 2, kit.tone(kit.GOLD, 7))
+        }
+        2 => kit.dog_asleep(mut pic, x, s.y, s.wide(150), 1, if h & 1 == 0 { kit.SKIN } else { kit.SAND }, 4, kit.BY_DAY, time)
+        4 => {
+            // A stone bench.
+            for i in 0i32..few(2) { box(mut pic, x - u * 9 + i * u * 16, s.y - u * 5, u * 2, u * 5, kit.tone(kit.STONE, 2)) }
+            box(mut pic, x - u * 11, s.y - u * 7, u * 22, u * 2, kit.tone(kit.SAND, 4))
+            box(mut pic, x - u * 11, s.y - u * 7, u * 22, kit.max(u / 2, 1), kit.tone(kit.SAND, 6))
+            if !quiet && high >= 15 { let _: kit.Bones = kit.person(mut pic, x, s.y - u * 2, high, look, kit.sitting(), 1) }
+        }
+        5 => {
+            if quiet { return }
+            // Flowers on one side of the town, roasted corn on the other.
+            if high >= 15 { let _: kit.Bones = kit.person(mut pic, x - u * 5, s.y, high, look, kit.crouching(), 1) }
+            if h & 1 == 0 {
+                for i in 0i32..few(3) {
+                    let bx: i32 = x + i * u * 6 - u * 2
+                    box(mut pic, bx - u * 3, s.y - u * 3, u * 6, u * 3, kit.tone(kit.WOOD, 4))
+                    for j in 0i32..few(5) { disc(mut pic, bx - u * 2 + j * u, s.y - u * 3 - (j & 1) * u, u, kit.tone(if i == 1 { kit.SAND } else { if i == 2 { kit.RED } else { kit.GOLD } }, 5 + (j & 1))) }
+                }
+            } else {
+                kit.glow(mut pic, x + u * 4, s.y - u * 5, kit.min(u * 6, 24))
+                box(mut pic, x + u, s.y - u * 4, u * 7, u * 4, 'k')
+                for i in 0i32..few(6) { box(mut pic, x + u + i * u, s.y - u * 4 - (time / 5 + i) % 3 / 2 * u, u, u, kit.tone(if i & 1 == 0 { kit.RED } else { kit.GOLD }, 5)) }
+                for i in 0i32..few(3) { box(mut pic, x + u * (2 + i * 2), s.y - u * 6, u, u * 2, kit.tone(kit.GOLD, 6)) }
+                for i in 0i32..few(3) { dot(mut pic, x + u * 4 + kit.sin(time * 5 + i * 80) / 40, s.y - u * 7 - (time / 2 + i * 9) % 24, kit.tone(kit.GOLD, 7)) }
+            }
+        }
+        _ => {
+            // A scooter at the kerb.
+            let px: i32 = s.at(-KERB - 50)
+            for i in 0i32..few(2) {
+                disc(mut pic, px - u * 7 + i * u * 14, s.y - u * 3, u * 3, 'k')
+                disc(mut pic, px - u * 7 + i * u * 14, s.y - u * 3, u, kit.tone(kit.STONE, 5))
+            }
+            kit.shape_of(mut pic, [px - u * 10, s.y - u * 4, px - u * 9, s.y - u * 9, px - u * 2, s.y - u * 9, px - u, s.y - u * 4, px + u * 4, s.y - u * 4, px + u * 5, s.y - u * 13, px + u * 7, s.y - u * 12, px + u * 6, s.y - u * 2], kit.tone(hue, 4))
+            box(mut pic, px - u * 7, s.y - u * 11, u * 7, u * 2, 'k')
+            box(mut pic, px + u * 4, s.y - u * 14, u * 4, u, kit.tone(kit.STONE, 6))
+        }
+    }
+}
+
+/// The side of the nearest house, from `left` to the corner at `x0`: round corner, long balconies and lit rooms.
+@inline(never)
+@overflow(wrap)
+fn paint_flank(mut pic: [u8], h: House, s: Spot, left: i32, x0: i32, time: i32) {
+    let top: i32 = s.up(h.high + 40)
+    let cw: i32 = kit.max(s.wide(190), 2)
+    let from: i32 = kit.max(left, 0)
+    box(mut pic, from, top, x0 - cw - from, s.y - top, h.shade)
+    // The corner is round: it turns towards the light of the road.
+    for i in 0i32..few(4) {
+        box(mut pic, x0 - cw + cw * i / 4, top, cw / 4 + 1, s.y - top, [h.shade, h.wall, h.trim, h.wall][i.to_u64()])
+    }
+    let pitch: i32 = kit.max(s.wide(300), 4)
+    let ww: i32 = s.wide(190)
+    for f in 0..h.floors {
+        let y: i32 = s.up(GROUND + f * STOREY + STOREY)
+        let tall: i32 = s.wide(STOREY)
+        for w in 0i32..few(5) {
+            let x: i32 = x0 - cw - (w + 1) * pitch + (pitch - ww) / 2
+            if x + ww < 0 { break }
+            let life: i32 = kit.hash(h.n * 9 + f * 5 + w).to_i32()
+            let is_lit: bool = !h.is_day && life % 5 < 3
+            let wy: i32 = y + tall / 5
+            let wh: i32 = tall * 3 / 5
+            box(mut pic, x - 1, wy - 1, ww + 2, wh + 2, h.trim)
+            box(mut pic, x, wy, ww, wh, if is_lit { kit.tone(if life % 11 == 0 { kit.SEA } else { kit.GOLD }, 5) } else { h.glass })
+            if ww > 9 && is_lit {
+                box(mut pic, x, wy, ww, wh / 6, kit.tone(kit.GOLD, 3))
+                match life / 8 % 3 {
+                    0 => {
+                        // Somebody at home, who moves about.
+                        let px: i32 = x + ww / 3 + kit.sin(time + life) * ww / 1400
+                        disc(mut pic, px, wy + wh / 2, ww / 8, kit.tone(kit.WOOD, 1))
+                        box(mut pic, px - ww / 6, wy + wh / 2 + ww / 8, ww / 3, wh / 2 - ww / 8, kit.tone(kit.WOOD, 1))
+                    }
+                    1 => {
+                        // A curtain in the wind.
+                        for i in 0i32..few(4) { box(mut pic, x + i * ww / 12, wy, ww / 12 + 1, wh - i * wh / 6 + kit.sin(time + i * 30) / 90, kit.tone(kit.PINK, 3 + (i & 1) * 2)) }
+                    }
+                    _ => {
+                        box(mut pic, x + ww * 3 / 5, wy + wh * 3 / 4, ww / 6, wh / 4, kit.tone(kit.RED, 3))
+                        disc(mut pic, x + ww * 3 / 5 + ww / 12, wy + wh * 3 / 5, ww / 8, kit.tone(kit.LEAF, 3))
+                    }
+                }
+                box(mut pic, x + ww / 2, wy, 1, wh, kit.tone(kit.WOOD, 3))
+            }
+        }
+        // The balcony and its eyebrow run along and round the corner.
+        let slab: i32 = kit.max(tall / 12, 1)
+        let rail: i32 = tall / 5
+        box(mut pic, from, y + tall - rail, x0 - cw - from, rail, h.band)
+        box(mut pic, from, y + tall - rail, x0 - cw - from, slab, h.trim)
+        box(mut pic, from, y + tall, x0 - cw - from, slab, h.dark)
+        box(mut pic, from, y, x0 - cw - from, slab, h.trim)
+        box(mut pic, from, y + slab, x0 - cw - from, slab, h.dark)
+        for x in kit.max(x0 - cw, 0)..kit.min(x0 + 2, 384) {
+            let d: i32 = x - (x0 - cw)
+            let dip: i32 = (cw - kit.root(kit.max(cw * cw - d * d, 0))) * 2 / 5
+            column(mut pic, x, y + tall - rail - dip, y + tall - dip, h.band)
+            column(mut pic, x, y + tall - rail - dip, y + tall - rail - dip + slab, h.trim)
+            column(mut pic, x, y - dip, y - dip + slab, h.trim)
+        }
+    }
+    // Stripes on the parapet, and the shop below with its name in light.
+    for i in 0i32..few(3) { box(mut pic, from, top + s.wide(8 + i * 16), x0 - from, kit.max(s.wide(7), 1), h.band) }
+    let shop: i32 = s.up(GROUND - 70)
+    box(mut pic, from, shop, x0 - cw - from, s.y - shop, h.dark)
+    let door: i32 = x0 - cw - pitch
+    let dw: i32 = pitch * 4 / 5
+    if !h.is_day { box(mut pic, door, shop + 2, dw, s.y - shop - 2, kit.tone(kit.GOLD, 4)) }
+    for i in 0i32..few(4) { box(mut pic, door + i * dw / 4, s.y - s.wide(60 + i % 3 * 18), dw / 6, s.wide(60), kit.tone(kit.WOOD, 2)) }
+    for i in 0i32..few(8) { box(mut pic, door + i * dw / 8, shop, dw / 8 + 1, s.wide(34) + (i & 1), kit.tone(if i & 1 == 0 { kit.RED } else { kit.SAND }, 5)) }
+    let name: str = NAMES[((h.n % 10 + 10) % 10).to_u64()]
+    let signs: [u8] = name
+    let wide: i32 = signs.len().to_i32() * 12 + 8
+    let sx: i32 = door + dw / 2 - wide / 2
+    let sy: i32 = shop - 19
+    if s.lane > 7000 {
+        let c: u8 = b"MCOG"[((h.n & 3)).to_u64()]
+        box(mut pic, sx, sy, wide, 19, 'k')
+        kit.frame(mut pic, sx + 1, sy + 1, wide - 2, 17, if h.is_day { kit.darker(c) } else { c })
+        for k in 0..signs.len() { twice_letter(mut pic, sx + 5 + k.to_i32() * 12, sy + 3, signs[k], 2, if h.is_day { 'w' } else { 'W' }) }
+        if !h.is_day { reflect(mut pic, sx + wide / 2, s.y + 2, s.wide(110), 7, c, time) }
+    }
+}
+
+/// A block of concrete with three arms that breaks the waves, and at times the sea goes up in white behind it.
+@inline(never)
+@overflow(wrap)
+fn paint_rock(g: Game, mut pic: [u8], s: Spot, k: i32, time: i32) {
+    let r: i32 = s.wide(52)
+    if r < 2 { return }
+    let h: i32 = kit.hash(k * 11).to_i32()
+    let x: i32 = s.at(SEA_WALL + 150 + h % 110)
+    if x > 410 { return }
+    let y: i32 = s.up(30 + h % 50)
+    let tone: i32 = if g.day(k) { 4 } else { 2 }
+    let light: u8 = kit.tone(kit.STONE, tone + 2)
+    for i in 0i32..few(3) {
+        let to_x: i32 = x + (i - 1) * r
+        let to_y: i32 = y + (if i == 1 { -r } else { r }) * 3 / 4
+        limb(mut pic, x, y, to_x, to_y, r / 2 + 1, r / 4 + 1, kit.STONE, tone)
+        line(mut pic, x - r / 4, y - r / 3, to_x, to_y - r / 4, light)
+    }
+    // Spray, where the tide is high.
+    let age: i32 = (time + h) % (if g.plan.has(TIDE) || g.hour == 2 { 110 } else { 260 })
+    if age < 40 && h % 3 == 0 {
+        let up: i32 = r * 3 * kit.sin(age * 3) / 256
+        for i in 0i32..few(26) {
+            let j: i32 = kit.hash(k + i * 7).to_i32()
+            let px: i32 = x + (j % 13 - 6) * (r + age) / 12
+            let py: i32 = y - r - up * (j / 13 % 16) / 12
+            box(mut pic, px, py, 1 + (i & 1) * (r / 12), 1 + (i % 3 & 1), if i % 3 == 0 { kit.tone(kit.SEA, 6) } else { 'W' })
+        }
+    }
+}
+
+/// One wall of fog across everything behind it. Several of them swallow the far things one after the other.
+@inline(never)
+@overflow(wrap)
+fn fog_wall(mut pic: [u8], s: Spot, k: i32, time: i32) {
+    let top: i32 = kit.max(HORIZON - 16 - s.wide(420), 20)
+    for row in top..kit.min(s.y, 288) {
+        // It thins out above, and every wall fills other dots than the one behind it.
+        let gap: i32 = if row < top + 14 || row > s.y - 5 { 8 } else { 4 }
+        let at: i32 = row * 384 + ((row & 1) * 2 + (row / 2 & 1) + k + kit.sin(row * 2 + time / 2) / 120 & (gap - 1))
+        let c: u8 = kit.tone(kit.STONE, if row < top + 36 { 4 } else { 5 })
+        while at < row * 384 + 384 {
+            pic[at.to_u64()] = c
+            at += gap
+        }
+    }
+}
+
+/// The necklace: a bow of lamps that goes from the end of the road around the water, and swings when the road bends.
+@inline(never)
+@overflow(wrap)
+fn paint_necklace(mut pic: [u8], road: Way_ahead, turn: i32, hour: i32, land: u8, time: i32) {
+    let start: i32 = kit.clamp(road.find(road.far[89]).at(SEA_WALL), 20, 250)
+    let end: i32 = 378 - turn / 3
+    let oldx: i32 = start
+    let oldy: i32 = HORIZON + 2
+    for i in 1i32..few(41) {
+        let x: i32 = start + (end - start) * i / 40
+        let y: i32 = HORIZON + 2 + kit.sin(i * 112 / 40) * 30 / 256
+        // The land that carries them, with its houses.
+        let tall: i32 = 2 + kit.hash(i * 5).to_i32() % 6
+        box(mut pic, oldx, oldy - tall, x - oldx + 1, tall + 2, land)
+        line(mut pic, oldx, oldy + 2, x, y + 2, kit.tone(kit.SAND, 3))
+        oldx = x
+        oldy = y
+    }
+    for i in 0i32..few(34) {
+        let t: i32 = i * 40 / 33
+        let x: i32 = start + (end - start) * t / 40
+        let y: i32 = HORIZON + 1 + kit.sin(t * 112 / 40) * 30 / 256
+        let near: i32 = kit.sin(t * 112 / 40) / 100
+        let gold: u8 = kit.tone(kit.GOLD, if hour == 3 { 5 } else { 6 })
+        for k in 0i32..few(3) + near * 2 {
+            let wob: i32 = kit.hash(i + k * 7 + time / 14).to_i32() % 3 - 1
+            box(mut pic, x + wob, y + 6 + k * 3, 1 + (k + i & 1) + near / 2, 1, kit.tone(kit.GOLD, if k < 2 { 5 } else { 3 }))
+        }
+        dot(mut pic, x - 2, y - 1, kit.tone(kit.GOLD, 4))
+        dot(mut pic, x + 3, y - 1, kit.tone(kit.GOLD, 4))
+        box(mut pic, x - 1, y - 2, 3 + near / 2, 3 + near / 2, gold)
+        box(mut pic, x, y - 1, 1 + near / 2, 1 + near / 2, if (time / 20 + i) % 9 == 0 { 'W' } else { kit.tone(kit.GOLD, 7) })
+    }
+}
+
+/// A number of times that the compiler does not know, so that it writes the body of a loop only once.
+@inline(never)
+fn few(n: i32) -> i32 { kit.min(n, 64) }
+
+// The small brushes of the kit, each one written once only.
+@inline(never)
+fn dot(mut pic: [u8], x: i32, y: i32, c: u8) { kit.dot(mut pic, x, y, c) }
+
+@inline(never)
+fn disc(mut pic: [u8], x: i32, y: i32, r: i32, c: u8) { kit.disc(mut pic, x, y, r, c) }
+
+@inline(never)
+fn line(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, c: u8) { kit.line(mut pic, x0, y0, x1, y1, c) }
+
+@inline(never)
+fn limb(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, hue: i32, mid: i32) { kit.limb(mut pic, x0, y0, x1, y1, r0, r1, hue, mid) }
+
+@inline(never)
+fn rod(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, c: u8) { kit.rod(mut pic, x0, y0, x1, y1, r0, r1, c) }
+
+@inline(never)
+fn panel(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8, edge: u8) { kit.panel(mut pic, x, y, w, h, c, edge) }
+
+@inline(never)
+fn ball(mut pic: [u8], x: i32, y: i32, r: i32, hue: i32, mid: i32) { kit.ball(mut pic, x, y, r, hue, mid) }
+
+@inline(never)
+fn egg(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, hue: i32, mid: i32) { kit.egg(mut pic, x, y, rx, ry, hue, mid) }
+
+@inline(never)
+fn shadow(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32) { kit.shadow(mut pic, x, y, rx, ry) }
+
+@inline(never)
+fn mk_look(skin: i32, hair: i32, wear: i32, top_hue: i32, top_shade: i32, low_hue: i32, low_shade: i32, signs: u32) -> kit.Look {
+    kit.looks(skin, hair, wear, top_hue, top_shade, low_hue, low_shade, signs)
+}
+
+@inline(never)
+fn quad(mut pic: [u8], a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32, hue: u8) {
+    kit.shape_of(mut pic, [a, b, c, d, e, f, g, h], hue)
+}
+
+/// A strip of fog that lets half of the picture through. `kind` is another weave of its dots.
+@inline(never)
+@overflow(wrap)
+fn veil(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, kind: i32) {
+    let c: u8 = if kind == 1 { kit.tone(kit.STONE, 6) } else { kit.tone(kit.VIOLET, 6) }
+    for row in kit.max(y, 0)..kit.min(y + h, 288) {
+        // Its ends are round.
+        let off: i32 = kit.abs((row - y) * 2 - h)
+        let in_by: i32 = off * off * 2 / kit.max(h, 1)
+        let from: i32 = kit.max(x + in_by, 0)
+        let to: i32 = kit.min(x + w - in_by, 384)
+        let at: i32 = row * 384 + from + (from + row & 1)
+        while at < row * 384 + to {
+            pic[at.to_u64()] = c
+            at += 2
+        }
+    }
+}

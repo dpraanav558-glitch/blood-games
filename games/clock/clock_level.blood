@@ -1,0 +1,472 @@
+// The hundred clocks. `plan` says how hard a level is, and `make` builds a clock for it, backwards: first the wheels that
+// make it go, and then it takes some of them out and puts them into the tray, among others that nobody needs.
+
+namespace clock
+
+/// The plate, in steps of the grid. It hangs in its case at the left of the picture.
+const PLATE_X: i32 = 9
+const PLATE_Y: i32 = 9
+const PLATE_WIDE: i32 = 118
+const PLATE_HIGH: i32 = 94
+
+/// Where the pendulum hangs, when a clock has one.
+const BEAT_X: i32 = 113
+const BEAT_Y: i32 = 68
+
+/// Everything that makes a level hard.
+@derive(Copy, Default)
+@repr(C)
+struct Plan {
+    /// Wheels from the spring to the hands, with that of the hands.
+    long: i32
+    /// Wheels of a second train, and what it moves.
+    side: i32
+    side_kind: i32
+    /// How many wheels are missing.
+    gaps: i32
+    /// Pins that lead nowhere, and wheels that nobody needs.
+    traps: i32
+    spare: i32
+    doubles: i32
+    /// Belts, crossed belts or a screw.
+    belt: i32
+    hush: i32
+    broken: i32
+    has_beat: i32
+    is_backwards: i32
+    springs: i32
+    /// Steps that the oil of the lamp burns.
+    oil: i32
+}
+
+// What is new in every eighth level.
+const TWO_HANDS: i32 = 1
+const DOUBLE_WHEEL: i32 = 2
+const ITS_CHIME: i32 = 3
+const BELTS: i32 = 4
+const BAD_TEETH: i32 = 5
+const BACKWARDS: i32 = 6
+const PENDULUM: i32 = 7
+const CUCKOO: i32 = 8
+const SCREWS: i32 = 9
+const TWISTED: i32 = 10
+const TWO_SPRINGS: i32 = 11
+const STATION: i32 = 12
+
+/// The level at which the player finds out that nothing is broken, the first one that has to stay quiet, and the one with
+/// the choice.
+const FOUND: i32 = 25
+const QUIET: i32 = 29
+const CHOICE: i32 = 40
+
+/// How far a level is in its chapter, from 0 to 7. The first ones of a chapter are a little easier.
+@overflow(wrap) fn place_in(level: i32) -> i32 { if level > kit.LEVELS { 7 } else { (level - 1) % 8 } }
+
+// The first eight levels: wheels to the hands, how many are missing, wheels too many, and pins that lead nowhere.
+const FIRST_LONG: [i32; 8] = [2, 2, 3, 3, 2, 3, 3, 4]
+const FIRST_GAPS: [i32; 8] = [1, 1, 2, 2, 2, 2, 3, 3]
+const FIRST_SPARE: [i32; 8] = [0, 1, 0, 1, 1, 2, 2, 2]
+const FIRST_TRAPS: [i32; 8] = [0, 0, 0, 1, 0, 1, 1, 2]
+
+@overflow(wrap) fn plan(level: i32) -> Plan {
+    let p: Plan = Plan.default()
+    let chapter: i32 = kit.chapter(level)
+    let place: i32 = place_in(level)
+    let news: i32 = if level > kit.LEVELS { 1 + (kit.hash(level) % 11).to_i32() } else { chapter }
+    p.springs = 1
+    p.oil = oil(level)
+    // The first eight teach one thing after the other.
+    if level <= 8 {
+        p.long = FIRST_LONG[place.to_u64()]
+        p.gaps = FIRST_GAPS[place.to_u64()]
+        p.spare = FIRST_SPARE[place.to_u64()]
+        p.traps = FIRST_TRAPS[place.to_u64()]
+        return p
+    }
+    // Afterwards every chapter begins softly and ends harder than the one before.
+    p.gaps = kit.min(kit.ramp(level, 24, 50) / 10 + (if place > 4 { 1 } else { 0 }) - (if place == 0 { 1 } else { 0 }), 6)
+    p.long = kit.min(p.gaps + (if place > 2 { 1 } else { 0 }), 6)
+    p.spare = kit.min(1 + place / 3 + level / 40, 8 - p.gaps)
+    p.traps = kit.min(1 + place / 3 + level / 50, 4)
+    match news {
+        1 => {
+            p.side = 1 + place / 4
+            p.side_kind = SECONDS
+        }
+        2 => p.doubles = 1
+        3 => {
+            p.side = 1 + place / 3
+            p.side_kind = CHIME
+        }
+        4 => p.belt = BELT
+        5 => p.broken = 1 + place / 4
+        6 => {
+            p.is_backwards = 1
+            p.doubles = if place > 3 { 1 } else { 0 }
+        }
+        7 => p.has_beat = 1
+        8 => {
+            p.side = 1 + place / 3
+            p.side_kind = BIRD
+        }
+        9 => p.belt = SCREW
+        10 => p.belt = CROSSED
+        11 => {
+            p.springs = 2
+            p.side = 2
+            p.side_kind = if place & 1 == 0 { SECONDS } else { CHIME }
+        }
+        _ => {
+            p.side = 2
+            p.side_kind = BIRD
+            p.belt = BELT
+            p.has_beat = 1
+        }
+    }
+    if p.belt > 0 {
+        p.gaps = kit.max(p.gaps, 2)
+        p.long = kit.max(p.long, 3)
+    }
+    // Sudha's clock must not strike at night.
+    if level >= QUIET && level < 33 {
+        p.side = 0
+        p.side_kind = 0
+        p.hush = 1 + (level - QUIET) / 2
+    }
+    // Things from before come again, but never too many at once.
+    if place > 1 && level > 32 && news < STATION {
+        if p.side == 0 && p.belt == 0 && kit.has(level, TWO_HANDS, 40) {
+            p.side = 1
+            p.side_kind = SECONDS
+        }
+        if p.belt == 0 && p.side == 0 && kit.has(level, BELTS, 35) { p.belt = BELT }
+        if p.doubles == 0 && p.has_beat == 0 && kit.has(level, DOUBLE_WHEEL, 35) { p.doubles = 1 }
+        if p.side_kind != CHIME && kit.has(level, ITS_CHIME, 45) { p.hush = 1 }
+        if p.broken == 0 && kit.has(level, BAD_TEETH, 40) { p.broken = 1 }
+    }
+    if level == CHOICE {
+        p = Plan { long: 3, side: 2, side_kind: CHIME, gaps: 4, traps: 1, spare: 1, springs: 1, oil: oil(level), ..Plan.default() }
+    }
+    p
+}
+
+/// How long the oil burns.
+@overflow(wrap) fn oil(level: i32) -> i32 { kit.ramp(level, 100, 145) * 60 }
+
+/// The sizes of springs, and of the two rings of a double wheel.
+const BARRELS: [i32; 5] = [6, 6, 9, 9, 12]
+const BIG_RINGS: [i32; 4] = [12, 18, 18, 24]
+const SMALL_RINGS: [i32; 3] = [6, 6, 9]
+
+/// A row of numbers that looks like chance, and is the same for the same seed.
+@derive(Copy, Default)
+struct Dice { seed: u32 }
+
+@overflow(wrap) fn Dice.below(mut d: Dice, count: i32) -> i32 {
+    let s: u32 = d.seed
+    s = s ^ (s << 13)
+    s = s ^ (s >> 17)
+    s = s ^ (s << 5)
+    d.seed = s
+    if count < 1 { return 0 }
+    ((s.to_u64() * count.to_u64()) >> 32).to_i32()
+}
+
+fn Dice.size(mut d: Dice) -> i32 {
+    let n: i32 = d.below(100)
+    if n < 20 { 6 } else { if n < 48 { 9 } else { if n < 74 { 12 } else { if n < 92 { 18 } else { 24 } } } }
+}
+
+@overflow(wrap) fn add_pin(mut z: Works, x: i32, y: i32, kind: i32, wheel: i32) -> i32 {
+    let p: Pin = no_pin()
+    p.x = x
+    p.y = y
+    p.kind = kind
+    p.wheel = wheel
+    p.down = 1
+    p.want_down = 1
+    z.pins[z.many.to_u64()] = p
+    z.many += 1
+    z.many - 1
+}
+
+/// Whether a wheel at a place lies on the plate and keeps clear of everything but pin `but`.
+@overflow(wrap) fn is_clear(z: Works, x: i32, y: i32, wheel: i32, but: i32) -> bool {
+    let r: i32 = kit.max(big_ring(wheel), 4)
+    // A pendulum needs a corner for itself.
+    if z.has_beat == 1 && x + r > BEAT_X - 13 && y + r > BEAT_Y - 10 { return false }
+    if x - r < PLATE_X + 2 || x + r > PLATE_X + PLATE_WIDE - 2 || y - r < PLATE_Y + 2 || y + r > PLATE_Y + PLATE_HIGH - 2 { return false }
+    for i in 0..z.many {
+        if i != but {
+            let p: Pin = z.pins[i.to_u64()]
+            let gap: i32 = r + kit.max(big_ring(p.wheel), 4) + 3
+            if (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y) < gap * gap { return false }
+        }
+    }
+    true
+}
+
+/// Puts a wheel next to pin `from`, so that its teeth touch those of `ring` there. Returns its pin, or -1.
+@overflow(wrap) fn put_beside(mut z: Works, mut d: Dice, from: i32, ring: i32, wheel: i32, kind: i32) -> i32 {
+    if z.many == PINS.to_i32() { return -1 }
+    let p: Pin = z.pins[from.to_u64()]
+    let far: i32 = ring + big_ring(wheel)
+    for _ in 0..24 {
+        let turn: i32 = d.below(256)
+        let dx: i32 = (kit.cos(turn) * far + 128) >> 8
+        let dy: i32 = (kit.sin(turn) * far + 128) >> 8
+        let square: i32 = dx * dx + dy * dy
+        // The places are whole steps, so few directions fit well.
+        if kit.abs(square - far * far) <= far * 2 / 3 && is_clear(z, p.x + dx, p.y + dy, wheel, from) {
+            let m: Meet = meet(p.wheel, wheel, square)
+            if m.how == MESH && m.a == ring { return add_pin(mut z, p.x + dx, p.y + dy, kind, wheel) }
+        }
+    }
+    -1
+}
+
+/// A pin at the other end of a belt that begins at `from`.
+@overflow(wrap) fn put_far(mut z: Works, mut d: Dice, from: i32, belt: i32, wheel: i32, kind: i32) -> i32 {
+    if z.many == PINS.to_i32() { return -1 }
+    let p: Pin = z.pins[from.to_u64()]
+    for _ in 0..24 {
+        let x: i32 = PLATE_X + 8 + d.below(PLATE_WIDE - 16)
+        let y: i32 = PLATE_Y + 8 + d.below(PLATE_HIGH - 16)
+        let square: i32 = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y)
+        if square > 34 * 34 && square < 72 * 72 && is_clear(z, x, y, wheel, -1) {
+            let to: i32 = add_pin(mut z, x, y, kind, wheel)
+            z.pins[to.to_u64()].other = from + 1
+            z.pins[to.to_u64()].belt = if belt == SCREW { SCREW_END } else { belt }
+            z.pins[from.to_u64()].other = to + 1
+            z.pins[from.to_u64()].belt = belt
+            return to
+        }
+    }
+    -1
+}
+
+/// Wheels one after the other, from pin `from` on. The last one gets the kind `last`. Returns its pin, or -1.
+@overflow(wrap) fn walk(mut z: Works, mut d: Dice, from: i32, long: i32, last: i32, double_at: i32, belt_at: i32, belt: i32) -> i32 {
+    let at: i32 = from
+    for k in 1..long + 1 {
+        let ring: i32 = if is_double(z.pins[at.to_u64()].wheel) { small_ring(z.pins[at.to_u64()].wheel) } else { big_ring(z.pins[at.to_u64()].wheel) }
+        let wheel: i32 = d.size()
+        if k == double_at {
+            wheel = double(BIG_RINGS[d.below(4).to_u64()], SMALL_RINGS[d.below(3).to_u64()])
+        }
+        let kind: i32 = if k == long { last } else { FREE }
+        let next: i32 = if k == belt_at { put_far(mut z, mut d, at, belt, wheel, kind) } else { put_beside(mut z, mut d, at, ring, wheel, kind) }
+        if next < 0 { return -1 }
+        at = next
+    }
+    at
+}
+
+/// A speed that fits on a small sign, and that one can count in one's head.
+fn is_readable(p: Pin) -> bool {
+    let up: i32 = kit.abs(p.up)
+    up > 0 && ((up == 1 && p.down <= 16) || (up <= 4 && p.down <= 4))
+}
+
+/// Builds a clock for a level. False when this seed does not lead to one.
+@overflow(wrap) fn make(mut z: Works, level: i32, seed: i32) -> bool {
+    let p: Plan = plan(level)
+    let d: Dice = Dice { seed: kit.hash(seed * 131 + level * 7919) * 65521 + kit.hash(seed + 77) + 1 }
+    z = Works.default()
+    z.beat = 1
+    z.right_beat = 1
+    z.has_beat = p.has_beat
+    if p.has_beat == 1 { z.right_beat = if d.below(2) == 0 { 0 } else { 2 } }
+
+    // The spring, somewhere near a side.
+    let first: i32 = BARRELS[d.below(5).to_u64()]
+    let x: i32 = PLATE_X + 14 + d.below(PLATE_WIDE - 28)
+    let y: i32 = PLATE_Y + 14 + d.below(PLATE_HIGH - 28)
+    let spring: i32 = add_pin(mut z, x, y, SPRING, first)
+    z.pins[0].fixed = 1
+
+    let double_at: i32 = if p.doubles > 0 { 1 + d.below(kit.max(p.long - 1, 1)) } else { 0 }
+    // A belt begins at a wheel that is driven, and ends at one that drives another.
+    let belt_at: i32 = if p.belt > 0 { 2 + d.below(kit.max(p.long - 2, 1)) } else { 0 }
+    if belt_at == double_at + 1 || belt_at == double_at { double_at = 0 }
+    let hands: i32 = walk(mut z, mut d, spring, p.long, HANDS, double_at, belt_at, p.belt)
+    if hands < 0 { return false }
+    if p.side > 0 {
+        let from: i32 = d.below(hands)
+        if p.springs == 2 {
+            let sx: i32 = PLATE_X + 14 + d.below(PLATE_WIDE - 28)
+            let sy: i32 = PLATE_Y + 14 + d.below(PLATE_HIGH - 28)
+            let ring: i32 = BARRELS[1 + d.below(2).to_u64()]
+            if z.many == PINS.to_i32() || !is_clear(z, sx, sy, ring, -1) { return false }
+            from = add_pin(mut z, sx, sy, SPRING, ring)
+            z.pins[from.to_u64()].fixed = 1
+        }
+        if is_double(z.pins[from.to_u64()].wheel) { return false }
+        if walk(mut z, mut d, from, p.side, p.side_kind, 0, 0, 0) < 0 { return false }
+    }
+
+    // The springs turn so that the hands go with the clock. A barber wants them the other way.
+    for i in 0..z.many {
+        if z.pins[i.to_u64()].kind == SPRING { z.pins[i.to_u64()].want_up = if i > 0 && d.below(2) == 0 { -1 } else { 1 } }
+    }
+    z.beat = z.right_beat
+    z.couple()
+    if z.locked == 1 { return false }
+    if (z.pins[hands.to_u64()].up < 0) != (p.is_backwards == 1) {
+        z.pins[0].want_up = -1
+        z.couple()
+    }
+    for i in 0..z.many {
+        let one: Pin = z.pins[i.to_u64()]
+        z.answer[i.to_u64()] = one.wheel
+        if one.kind >= HANDS {
+            if !is_readable(one) { return false }
+            z.pins[i.to_u64()].want_up = one.up
+            z.pins[i.to_u64()].want_down = one.down
+        }
+    }
+
+    // Take wheels out. In the first levels those of the hands stay.
+    let missing: i32 = 0
+    let order: [i32; 16] = [0; 16]
+    let count: i32 = 0
+    for i in 0..z.many {
+        if z.pins[i.to_u64()].kind != SPRING && !(level < 5 && i == hands) {
+            order[count.to_u64()] = i
+            count += 1
+        }
+    }
+    for i in 0..count {
+        let j: i32 = i + d.below(count - i)
+        let one: i32 = order[i.to_u64()]
+        order[i.to_u64()] = order[j.to_u64()]
+        order[j.to_u64()] = one
+    }
+    if count < p.gaps { return false }
+    for i in 0..count {
+        let pin: u64 = order[i.to_u64()].to_u64()
+        if i < p.gaps {
+            z.tray[z.in_tray.to_u64()] = z.pins[pin].wheel
+            z.in_tray += 1
+            z.pins[pin].wheel = 0
+            missing += 1
+        } else {
+            z.pins[pin].fixed = 1
+        }
+    }
+    z.par = missing
+
+    // A chime that has to stay still stands near enough to be driven by mistake.
+    for _ in 0..p.hush {
+        let ring: i32 = BARRELS[2 + d.below(3).to_u64()]
+        let pin: i32 = put_trap(mut z, mut d, ring, HUSH)
+        if pin < 0 { return false }
+        z.pins[pin.to_u64()].fixed = 1
+        z.answer[pin.to_u64()] = ring
+    }
+    for _ in 0..p.traps { if put_trap(mut z, mut d, 0, FREE) < 0 { return false } }
+    for i in 0..p.spare {
+        if z.in_tray < SLOTS.to_i32() {
+            // A broken wheel has the size of one that is needed.
+            let wheel: i32 = if i < p.broken { big_ring(z.tray[d.below(missing).to_u64()]) + BROKEN } else { d.size() }
+            z.tray[z.in_tray.to_u64()] = wheel
+            z.in_tray += 1
+        }
+    }
+    // From the smallest to the biggest, so that they can be compared.
+    for i in 1..z.in_tray {
+        let k: i32 = i
+        while k > 0 && z.tray[k.to_u64()] & 255 < z.tray[(k - 1).to_u64()] & 255 {
+            let one: i32 = z.tray[k.to_u64()]
+            z.tray[k.to_u64()] = z.tray[(k - 1).to_u64()]
+            z.tray[(k - 1).to_u64()] = one
+            k -= 1
+        }
+    }
+    // They have to lie next to each other.
+    let long: i32 = 0
+    for i in 0..z.in_tray { long += slot_wide(z.tray[i.to_u64()]) }
+    z.slots = z.tray
+    z.beat = 1
+    z.couple()
+    long <= TRAY_WIDE && !z.is_right()
+}
+
+/// The tray below the plate, where wheels lie in half their size.
+const TRAY_X: i32 = 7
+const TRAY_WIDE: i32 = 124
+const TRAY_Y: i32 = 128
+
+/// How much room a wheel takes there.
+@overflow(wrap) fn slot_wide(wheel: i32) -> i32 { kit.max(big_ring(wheel), 9) + 4 }
+
+/// The middle of a place in the tray.
+@overflow(wrap) fn Works.slot_x(z: Works, slot: i32) -> i32 {
+    let all: i32 = 0
+    for i in 0..z.in_tray { all += slot_wide(z.slots[i.to_u64()]) }
+    let x: i32 = TRAY_X + (TRAY_WIDE - all) / 2
+    for i in 0..slot { x += slot_wide(z.slots[i.to_u64()]) }
+    x + slot_wide(z.slots[slot.to_u64()]) / 2
+}
+
+/// A pin that no wheel of the answer covers, but that a wheel from the tray would reach. With a `wheel` on it it must
+/// not touch anything yet. Returns the pin, or -1.
+@overflow(wrap) fn put_trap(mut z: Works, mut d: Dice, wheel: i32, kind: i32) -> i32 {
+    if z.many == PINS.to_i32() { return -1 }
+    for _ in 0..30 {
+        let near: Pin = z.pins[d.below(z.many).to_u64()]
+        let ring: i32 = z.answer[d.below(z.many).to_u64()] & 255
+        let far: i32 = kit.max(near.wheel & 255, 6) + (if wheel != 0 { wheel + ring * (1 + d.below(2)) } else { d.size() })
+        let turn: i32 = d.below(256)
+        let x: i32 = near.x + ((kit.cos(turn) * far + 128) >> 8)
+        let y: i32 = near.y + ((kit.sin(turn) * far + 128) >> 8)
+        let is_free: bool = true
+        for i in 0..z.many {
+            let p: Pin = z.pins[i.to_u64()]
+            let gap: i32 = kit.max(z.answer[i.to_u64()] & 255, 6) + (if wheel != 0 { wheel + 3 } else { 5 })
+            if (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y) < gap * gap { is_free = false }
+        }
+        if is_free && is_clear(z, x, y, if wheel != 0 { wheel } else { 5 }, -2) { return add_pin(mut z, x, y, kind, wheel) }
+    }
+    -1
+}
+
+/// How big a sign is, in dots.
+const SIGN_WIDE: i32 = 70
+const SIGN_HIGH: i32 = 16
+
+/// Finds a place for the sign of every goal, where it covers as little as possible.
+@overflow(wrap) fn put_signs(mut z: Works) {
+    for i in 0..z.many {
+        let p: Pin = z.pins[i.to_u64()]
+        if p.kind < HANDS { continue }
+        let best: i32 = 999999
+        for turn in 0i32..32 {
+            let far: i32 = kit.max(z.answer[i.to_u64()] & 255, 8) * 2 + 5
+            let dx: i32 = kit.cos(turn * 8)
+            let dy: i32 = kit.sin(turn * 8)
+            // Far enough out that no corner of the sign lies on the wheel.
+            let x: i32 = p.x * 2 + dx * far / 256 + kit.sign(dx) * kit.min(kit.abs(dx) * 40 / 256 + 4, SIGN_WIDE / 2)
+            let y: i32 = p.y * 2 + dy * far / 256 + kit.sign(dy) * (SIGN_HIGH / 2 + 2)
+            let cost: i32 = kit.abs(dx) / 16
+            if x - SIGN_WIDE / 2 < PLATE_X * 2 + 2 || x + SIGN_WIDE / 2 > (PLATE_X + PLATE_WIDE) * 2 - 2 { cost += 5000 }
+            if y - SIGN_HIGH / 2 < PLATE_Y * 2 + 2 || y + SIGN_HIGH / 2 > (PLATE_Y + PLATE_HIGH) * 2 - 2 { cost += 5000 }
+            if z.has_beat == 1 && x + SIGN_WIDE / 2 > (BEAT_X - 12) * 2 && y + SIGN_HIGH / 2 > (BEAT_Y - 10) * 2 { cost += 3000 }
+            for j in 0..z.many {
+                let q: Pin = z.pins[j.to_u64()]
+                // The nearest place of the sign to the other wheel.
+                let nx: i32 = kit.clamp(q.x * 2, x - SIGN_WIDE / 2, x + SIGN_WIDE / 2) - q.x * 2
+                let ny: i32 = kit.clamp(q.y * 2, y - SIGN_HIGH / 2, y + SIGN_HIGH / 2) - q.y * 2
+                let near: i32 = kit.length(nx, ny)
+                let wheel: i32 = kit.max(z.answer[j.to_u64()] & 255, 5) * 2 + 2
+                if near < 13 { cost += 2500 } else { if near < wheel { cost += (wheel - near) * 24 } }
+                if j < i && q.kind >= HANDS && kit.abs(q.sign_x - x) < SIGN_WIDE + 2 && kit.abs(q.sign_y - y) < SIGN_HIGH + 2 { cost += 4000 }
+            }
+            if cost < best {
+                best = cost
+                z.pins[i.to_u64()].sign_x = kit.clamp(x, PLATE_X * 2 + SIGN_WIDE / 2, (PLATE_X + PLATE_WIDE) * 2 - SIGN_WIDE / 2)
+                z.pins[i.to_u64()].sign_y = kit.clamp(y, PLATE_Y * 2 + SIGN_HIGH / 2, (PLATE_Y + PLATE_HIGH) * 2 - SIGN_HIGH / 2)
+            }
+        }
+    }
+}
