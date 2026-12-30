@@ -4,14 +4,11 @@ namespace show
 
 @export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
     let time: i32 = g.head.time.to_i32()
-    draw_cloth(mut pic, cloth_of(g.level()), if g.head.calm == 1 { 0 } else { time })
-    // The drop cloth sinks into the dusk of the back of the stage.
-    let dusk: [u8; 256] = [0; 256]
-    for i in 0i32..256 {
-        let c: u8 = i.to_u8()
-        dusk[i.to_u64()] = if c >= 128 && c < 224 || c >= 'A' && c <= 'z' { kit.darker(c) } else { c }
+    if g.plan.is_out == 1 && cloth_of(g.level()) == 4 && g.phase != BUILDS {
+        dark_garden(mut pic)
+    } else {
+        draw_cloth(mut pic, cloth_of(g.level()), if g.head.calm == 1 { 0 } else { time })
     }
-    through(mut pic[(TOP * 384).to_u64()..(BACK * 384).to_u64()], dusk)
     draw_boards(mut pic)
     draw_set(mut pic, g, time)
     draw_marks(mut pic, g, time)
@@ -259,7 +256,8 @@ fn draw_one(mut pic: [u8], g: Game, p: u64, is_now: bool, time: i32) {
     let a: Actor = seen_at(g, p)
     let x: i32 = a.x * 2
     let y: i32 = FEET - a.y * 2
-    let high: i32 = tall_of(g.set)
+    // In the dark of the failed bulbs the earlier ones stand a little further back, and so are smaller.
+    let high: i32 = if g.plan.is_out == 1 && !is_now { tall_of(g.set) * 13 / 16 } else { tall_of(g.set) }
     let pose: kit.Pose = if g.song > 0 && p != HER { pose_of(g, p, a, 0) } else { pose_of(g, p, a, time) }
     let way: i32 = if a.face < 0 { -1 } else { 1 }
     if g.is_won == 1 && (g.phase == TOLD || g.phase == FALLS) && a.mode == WALKS {
@@ -297,9 +295,13 @@ fn draw_one(mut pic: [u8], g: Game, p: u64, is_now: bool, time: i32) {
     let was: [u8; 11200] = [0; 11200]
     let x0: i32 = kit.clamp(x - 40, 0, 384 - 80)
     let y0: i32 = kit.clamp(y - high - 26, 0, 288 - 140)
-    for row in 0i32..140 { for i in 0i32..80 { was[(row * 80 + i).to_u64()] = pic[((y0 + row) * 384 + x0 + i).to_u64()] } }
+    for row in 0i32..kit.min(high + 36, 140) {
+        let from: u64 = ((y0 + row) * 384 + x0).to_u64()
+        let k: u64 = (row * 80).to_u64()
+        for i in 0u64..80 { was[k + i] = pic[from + i] }
+    }
     let b: kit.Bones = draw_actor(mut pic, p, x, y, high, way, pose, !is_now, crowned)
-    finish_figure(mut pic, was, x0, y0, is_now)
+    finish_figure(mut pic, was, x0, y0, high, is_now)
     if a.carry > 0 {
         let what: Thing = g.set.things[(a.carry - 1).to_u64()]
         if what.kind == LAMP { draw_lantern(mut pic, b.near_hand_x, b.near_hand_y + 18, time) } else { draw_crown(mut pic, b.near_hand_x, b.near_hand_y, 7) }
@@ -323,19 +325,28 @@ fn draw_one(mut pic: [u8], g: Game, p: u64, is_now: bool, time: i32) {
 /// The one who is played gets a warm edge from the follow spot. An earlier Vasant is an echo: a pale edge instead of the
 /// dark one, lighter clothes, and the stage shows through him.
 @cold @overflow(wrap)
-fn finish_figure(mut pic: [u8], was: [u8; 11200], x0: i32, y0: i32, is_now: bool) {
-    for row in 1i32..140 {
-        for i in 0i32..80 {
-            let k: u64 = (row * 80 + i).to_u64()
-            let at: u64 = ((y0 + row) * 384 + x0 + i).to_u64()
-            let c: u8 = pic[at]
-            if c == was[k] { continue }
+fn finish_figure(mut pic: [u8], was: [u8; 11200], x0: i32, y0: i32, high: i32, is_now: bool) {
+    // What a dot of an echo becomes.
+    let pale: [u8; 256] = [0; 256]
+    if !is_now {
+        for i in 0i32..256 { pale[i.to_u64()] = kit.lighter(i.to_u8()) }
+        let edge: u8 = 'k'
+        pale[edge.to_u64()] = kit.tone(kit.STONE, 6)
+    }
+    let rim: u8 = kit.tone(kit.GOLD, 6)
+    // Only as far down as he reaches.
+    for row in 1i32..kit.min(high + 36, 140) {
+        let from: u64 = ((y0 + row) * 384 + x0).to_u64()
+        let k: u64 = (row * 80).to_u64()
+        let line: [u8; 80] = [0; 80]
+        line.copy_from(pic[from..from + 80])
+        for i in 0u64..80 {
+            let c: u8 = line[i]
+            if c == was[k + i] { continue }
             if is_now {
-                if c == 'k' && pic[at - 384] == was[k - 80] { pic[at] = kit.tone(kit.GOLD, 6) }
+                if c == 'k' && pic[from + i - 384] == was[k + i - 80] { pic[from + i] = rim }
             } else {
-                if (x0 + i + (y0 + row) * 3) & 7 == 0 { pic[at] = was[k] } else {
-                    pic[at] = if c == 'k' { kit.tone(kit.STONE, 6) } else { kit.lighter(c) }
-                }
+                pic[from + i] = if (x0 + i.to_i32() + (y0 + row) * 3) & 7 == 0 { was[k + i] } else { pale[c.to_u64()] }
             }
         }
     }
