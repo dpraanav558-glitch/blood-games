@@ -1,17 +1,17 @@
 // Plays the finished file of a game, looks for faults, and makes pictures of it.
 //
-//   node arcade/tools/play.mjs NAME            all checks, and a sheet of pictures in arcade/out
-//   node arcade/tools/play.mjs NAME --quick    fewer games, for while one works on it
-//   node arcade/tools/play.mjs NAME --levels   only the hundred levels: whether the robot can win each of them.
+//   node tools/play.mjs NAME            all checks, and a sheet of pictures in out
+//   node tools/play.mjs NAME --quick    fewer games, for while one works on it
+//   node tools/play.mjs NAME --levels   only the hundred levels: whether the robot can win each of them.
 //                                              --levels 9-16 plays these, and --levels 9-16 --quick tries each one once
-//   node arcade/tools/play.mjs NAME --music    only the music, with its first notes as text
-//   node arcade/tools/play.mjs NAME --news     a sheet with a moment of the levels 1, 9, 17 ... 97, where something is new
-//   node arcade/tools/play.mjs NAME --at 7:900 one big picture of the robot's game with seed 7 after 900 steps.
+//   node tools/play.mjs NAME --music    only the music, with its first notes as text
+//   node tools/play.mjs NAME --news     a sheet with a moment of the levels 1, 9, 17 ... 97, where something is new
+//   node tools/play.mjs NAME --at 7:900 one big picture of the robot's game with seed 7 after 900 steps.
 //                                              --at 7:900:33 begins with level 33
-//   node arcade/tools/play.mjs NAME --every 60 a sheet with a picture every 60 steps instead of spread over the game
-//   node arcade/tools/play.mjs NAME --moments 3,5,9
+//   node tools/play.mjs NAME --every 60 a sheet with a picture every 60 steps instead of spread over the game
+//   node tools/play.mjs NAME --moments 3,5,9
 //                                              a sheet of the moments just after these sounds (see kit/head.blood)
-//   node arcade/tools/play.mjs NAME --cover    the cover from about.json in big. --cover 7,900,48,36 tries another one
+//   node tools/play.mjs NAME --cover    the cover from about.json in big. --cover 7,900,48,36 tries another one
 //
 // It ends with 1 when something is wrong.
 

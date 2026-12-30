@@ -3,15 +3,19 @@
 import { readFileSync } from "node:fs";
 import { brotliCompressSync, constants, deflateSync } from "node:zlib";
 
-export const WIDE = 192;
-export const HIGH = 144;
+/** The picture. */
+export const WIDE = 384;
+export const HIGH = 288;
+/** The grid of the rules, and of the pointer. */
+export const GRID_WIDE = 192;
+export const GRID_HIGH = 144;
 export const HERE = new URL("..", import.meta.url);
 
 /** The letters of the colours, and what they look like. */
 export const COLOURS = JSON.parse(readFileSync(new URL("colours.json", HERE), "utf8"));
 
 /** The words at the front of the memory of a game, in the order of kit/head.blood. */
-const HEAD = ["score", "mark", "over", "sound", "time", "seed", "calm", "held", "pressed", "x", "y", "level", "tempo"];
+const HEAD = ["score", "mark", "over", "sound", "time", "seed", "calm", "held", "pressed", "x", "y", "level", "tempo", "help"];
 const GUARD = 64;
 const modules = new Map();
 
@@ -36,7 +40,7 @@ export function facts(name) {
 
 /** One game that is being played, from `level` on. `dirt` is what lies in its memory before it begins. */
 export class Play {
-  constructor(name, seed, { calm = 0, dirt = 0, level = 1 } = {}) {
+  constructor(name, seed, { calm = 0, help = 0, dirt = 0, level = 1 } = {}) {
     const instance = new WebAssembly.Instance(load(name).module, {});
     this.game = instance.exports;
     this.game.__wasm_call_ctors?.();
@@ -48,7 +52,7 @@ export class Play {
     this.bytes().fill(0xa5, this.state + this.size, this.state + this.size + GUARD);
     this.bytes().fill(dirt, this.picture, this.picture + WIDE * HIGH);
     this.bytes().fill(0xa5, this.picture + WIDE * HIGH, this.picture + WIDE * HIGH + GUARD);
-    this.game.g_new(this.state, seed >>> 0, calm + level * 256);
+    this.game.g_new(this.state, seed >>> 0, calm + help * 2 + level * 256);
     this.steps = 0;
   }
 
@@ -144,7 +148,7 @@ function crc(bytes) {
 }
 
 /** Many pictures of a game on one sheet, `across` in a row. */
-export function sheet(images, across, zoom = 2) {
+export function sheet(images, across, zoom = 1) {
   const gap = 4;
   const down = Math.ceil(images.length / across);
   const wide = across * (WIDE + gap) + gap;

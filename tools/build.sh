@@ -31,7 +31,7 @@ if find kit games -name "*_tests.blood" | grep -q .; then
     done
 fi
 for name in "$@"; do
-    blood build "$name" --target wasm32-unknown-unknown --emit cdylib --release --opt z --lto full \
+    blood build "$name" --target wasm32-unknown-unknown --emit cdylib --release --opt 2 --lto full \
         -o "built/$name.wasm" 2>&1 | grep -v '^ok' | head -40
     [ "${PIPESTATUS[0]}" = 0 ] || failed=1
     [ -f "built/$name.wasm" ] && echo "$name: $(stat -c %s "built/$name.wasm") bytes"

@@ -1,0 +1,618 @@
+// People, drawn from their bones: a figure in any pose that walks, runs, sits and bats, and a big face for a moment of the
+// story. The same `Look` makes both, so a player knows who is who. Nothing here is a picture that somebody has drawn, so a
+// figure costs no bytes and moves as softly as the game wants.
+
+namespace kit
+
+// What somebody wears.
+pub const SHIRT: i32 = 0
+pub const KURTA: i32 = 1
+pub const SARI: i32 = 2
+/// A shirt with buttons, a belt and shoulder straps.
+pub const UNIFORM: i32 = 3
+/// A shirt over a cloth around the hips.
+pub const LUNGI: i32 = 4
+/// A long shirt over loose trousers, with a scarf.
+pub const SALWAR: i32 = 5
+/// A frock or a school skirt.
+pub const SKIRT: i32 = 6
+/// Vest and shorts.
+pub const VEST: i32 = 7
+
+// Hair.
+pub const SHORT_HAIR: i32 = 0
+pub const LONG_HAIR: i32 = 1
+pub const BUN: i32 = 2
+pub const PLAIT: i32 = 3
+pub const CURLS: i32 = 4
+/// Hair only at the sides.
+pub const THIN: i32 = 5
+pub const BALD: i32 = 6
+
+// What else belongs to a face. Add them up.
+pub const GLASSES: u32 = 1
+pub const MOUSTACHE: u32 = 2
+pub const BEARD: u32 = 4
+pub const BINDI: u32 = 8
+/// A flat cap, white as those of Mumbai's lunch carriers.
+pub const TOPI: u32 = 16
+/// A cap with a peak, in the colour of the clothes.
+pub const CAP: u32 = 32
+pub const TURBAN: u32 = 64
+/// A scarf over the hair.
+pub const VEIL: u32 = 128
+/// Lines around the eyes and the mouth.
+pub const OLD: u32 = 256
+pub const EARRINGS: u32 = 512
+/// A garland of white flowers in the hair.
+pub const FLOWERS: u32 = 1024
+
+/// How somebody looks. Hues are those of tones.blood, shades go from 0 to 7.
+@derive(Copy, Default)
+@repr(C)
+pub struct Look {
+    /// The shade of the skin, from 2 to 6.
+    pub skin: i32
+    pub hair: i32
+    pub hair_hue: i32
+    pub hair_shade: i32
+    pub wear: i32
+    pub top_hue: i32
+    pub top_shade: i32
+    /// Trousers, or the border of a sari and the scarf of a salwar.
+    pub low_hue: i32
+    pub low_shade: i32
+    pub signs: u32
+}
+
+/// Black hair, or grey for somebody old, and the clothes in two hues.
+pub fn looks(skin: i32, hair: i32, wear: i32, top_hue: i32, top_shade: i32, low_hue: i32, low_shade: i32, signs: u32) -> Look {
+    let is_old: bool = signs & OLD != 0
+    Look {
+        skin, hair, hair_hue: if is_old { STONE } else { NIGHT }, hair_shade: if is_old { 5 } else { 1 }
+        wear, top_hue, top_shade, low_hue, low_shade, signs
+    }
+}
+
+/// How the bones stand. An angle of 0 hangs straight down, 64 points forward, 128 up and -64 back; a whole turn is 256.
+/// "Near" is the side towards the one who looks.
+@derive(Copy, Default)
+@repr(C)
+pub struct Pose {
+    /// The upper body: 0 is upright, and more leans forward.
+    pub lean: i32
+    /// Upper arms, and then the lower arms, each as an angle of its own.
+    pub near_arm: i32
+    pub near_hand: i32
+    pub far_arm: i32
+    pub far_hand: i32
+    pub near_leg: i32
+    pub near_foot: i32
+    pub far_leg: i32
+    pub far_foot: i32
+    /// How far the head looks up (above 0) or down.
+    pub nod: i32
+    /// The whole body higher, in hundredths of its height: a jump, a step.
+    pub up: i32
+}
+
+pub fn standing(time: i32) -> Pose {
+    let p: Pose = Pose.default()
+    let breath: i32 = sin(time * 2) / 100
+    p.near_arm = 6 + breath
+    p.near_hand = 12 + breath
+    p.far_arm = -4 - breath
+    p.far_hand = 6
+    p.near_leg = -3
+    p.near_foot = -3
+    p.far_leg = 5
+    p.far_foot = 3
+    p
+}
+
+/// A step after the other. `phase` goes around at 256, which is two steps, and `far` is how wide they are: 20 is a stroll,
+/// 34 a quick walk.
+pub fn walking(phase: i32, far: i32) -> Pose {
+    let p: Pose = Pose.default()
+    let swing: i32 = sin(phase) * far / 256
+    p.near_leg = swing
+    p.far_leg = -swing
+    // The foot that comes forward is lifted.
+    p.near_foot = swing - max(cos(phase), 0) * far / 200
+    p.far_foot = -swing - max(-cos(phase), 0) * far / 200
+    p.near_arm = -swing * 3 / 4
+    p.near_hand = -swing * 3 / 4 + 10
+    p.far_arm = swing * 3 / 4
+    p.far_hand = swing * 3 / 4 + 10
+    p.lean = far / 12
+    p.up = abs(cos(phase)) / 128
+    p
+}
+
+pub fn running(phase: i32) -> Pose {
+    let p: Pose = walking(phase, 46)
+    p.near_hand = p.near_arm + 52
+    p.far_hand = p.far_arm + 52
+    p.near_foot = p.near_leg - 14 - max(cos(phase), 0) * 50 / 256
+    p.far_foot = p.far_leg - 14 - max(-cos(phase), 0) * 50 / 256
+    p.lean = 9
+    p.up = abs(cos(phase)) / 60
+    p
+}
+
+/// On a chair or a wall as high as the knees. The feet are at the same `y` as those of somebody who stands.
+pub fn sitting() -> Pose {
+    let p: Pose = Pose.default()
+    p.near_leg = 62
+    p.near_foot = 2
+    p.far_leg = 58
+    p.far_foot = 6
+    p.near_arm = 14
+    p.near_hand = 48
+    p.far_arm = 10
+    p.far_hand = 44
+    p.up = -21
+    p
+}
+
+/// A pose on the way from one to another: `part` of 256.
+pub fn between(a: Pose, b: Pose, part: i32) -> Pose {
+    let mix = part
+    Pose {
+        lean: a.lean + (b.lean - a.lean) * mix / 256
+        near_arm: a.near_arm + (b.near_arm - a.near_arm) * mix / 256
+        near_hand: a.near_hand + (b.near_hand - a.near_hand) * mix / 256
+        far_arm: a.far_arm + (b.far_arm - a.far_arm) * mix / 256
+        far_hand: a.far_hand + (b.far_hand - a.far_hand) * mix / 256
+        near_leg: a.near_leg + (b.near_leg - a.near_leg) * mix / 256
+        near_foot: a.near_foot + (b.near_foot - a.near_foot) * mix / 256
+        far_leg: a.far_leg + (b.far_leg - a.far_leg) * mix / 256
+        far_foot: a.far_foot + (b.far_foot - a.far_foot) * mix / 256
+        nod: a.nod + (b.nod - a.nod) * mix / 256
+        up: a.up + (b.up - a.up) * mix / 256
+    }
+}
+
+/// Where the joints of a figure are, in dots: for a bat in a hand, a hat, a bag.
+@derive(Copy, Default)
+@repr(C)
+pub struct Bones {
+    pub hip_x: i32
+    pub hip_y: i32
+    pub neck_x: i32
+    pub neck_y: i32
+    pub head_x: i32
+    pub head_y: i32
+    pub head_r: i32
+    pub near_elbow_x: i32
+    pub near_elbow_y: i32
+    pub near_hand_x: i32
+    pub near_hand_y: i32
+    pub far_elbow_x: i32
+    pub far_elbow_y: i32
+    pub far_hand_x: i32
+    pub far_hand_y: i32
+    pub near_knee_x: i32
+    pub near_knee_y: i32
+    pub near_foot_x: i32
+    pub near_foot_y: i32
+    pub far_knee_x: i32
+    pub far_knee_y: i32
+    pub far_foot_x: i32
+    pub far_foot_y: i32
+}
+
+/// The joints of somebody `high` dots high whose feet are at (`x`, `y`). `way` is 1 to look to the right and -1 to the left.
+pub fn bones(x: i32, y: i32, high: i32, pose: Pose, way: i32) -> Bones {
+    let b: Bones = Bones.default()
+    let leg: i32 = high * 23 / 100
+    let arm: i32 = high * 17 / 100
+    let back: i32 = high * 31 / 100
+    b.hip_x = x
+    b.hip_y = y - high * 45 / 100 - high * pose.up / 100
+    b.neck_x = b.hip_x + sin(pose.lean) * back / 256 * way
+    b.neck_y = b.hip_y - cos(pose.lean) * back / 256
+    b.head_r = high * 12 / 100
+    b.head_x = b.neck_x + (sin(pose.lean + 4) * (b.head_r + high * 3 / 100) / 256 + pose.nod * high / 1200) * way
+    b.head_y = b.neck_y - (b.head_r * 7 / 8 + high * 2 / 100)
+    b.near_elbow_x = b.neck_x + sin(pose.near_arm) * arm / 256 * way
+    b.near_elbow_y = b.neck_y + high * 4 / 100 + cos(pose.near_arm) * arm / 256
+    b.near_hand_x = b.near_elbow_x + sin(pose.near_hand) * arm / 256 * way
+    b.near_hand_y = b.near_elbow_y + cos(pose.near_hand) * arm / 256
+    b.far_elbow_x = b.neck_x + sin(pose.far_arm) * arm / 256 * way
+    b.far_elbow_y = b.neck_y + high * 4 / 100 + cos(pose.far_arm) * arm / 256
+    b.far_hand_x = b.far_elbow_x + sin(pose.far_hand) * arm / 256 * way
+    b.far_hand_y = b.far_elbow_y + cos(pose.far_hand) * arm / 256
+    b.near_knee_x = b.hip_x + sin(pose.near_leg) * leg / 256 * way
+    b.near_knee_y = b.hip_y + cos(pose.near_leg) * leg / 256
+    b.near_foot_x = b.near_knee_x + sin(pose.near_foot) * leg / 256 * way
+    b.near_foot_y = b.near_knee_y + cos(pose.near_foot) * leg / 256
+    b.far_knee_x = b.hip_x + sin(pose.far_leg) * leg / 256 * way
+    b.far_knee_y = b.hip_y + cos(pose.far_leg) * leg / 256
+    b.far_foot_x = b.far_knee_x + sin(pose.far_foot) * leg / 256 * way
+    b.far_foot_y = b.far_knee_y + cos(pose.far_foot) * leg / 256
+    b
+}
+
+/// Somebody `high` dots high, with the feet at (`x`, `y`), looking to the right (`way` 1) or to the left (-1). From about 36
+/// dots on one sees who it is; 60 to 90 is good for the hero of a game.
+pub fn person(mut pic: [u8], x: i32, y: i32, high: i32, look: Look, pose: Pose, way: i32) -> Bones {
+    let b: Bones = bones(x, y, high, pose, way)
+    // First a dark edge around everything, and then the body, from the far side to the near one.
+    figure(mut pic, b, high, look, way, true)
+    figure(mut pic, b, high, look, way, false)
+    b
+}
+
+priv fn part(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, hue: i32, mid: i32, is_edge: bool) {
+    if is_edge { rod(mut pic, x0, y0, x1, y1, r0 + 1, r1 + 1, 'k') } else { limb(mut pic, x0, y0, x1, y1, r0, r1, hue, mid) }
+}
+
+priv fn figure(mut pic: [u8], b: Bones, high: i32, k: Look, way: i32, is_edge: bool) {
+    let arm: i32 = max(high * 35 / 1000, 1)
+    let leg: i32 = max(high * 45 / 1000, 1)
+    let chest: i32 = max(high * 85 / 1000, 2)
+    let belly: i32 = max(high * 75 / 1000, 2)
+    let shoulder_y: i32 = b.neck_y + high * 4 / 100
+    let has_sleeves: bool = k.wear != VEST && k.wear != SARI
+    let is_bare: bool = k.wear == LUNGI || k.wear == SKIRT || k.wear == VEST
+    // Arm and leg on the far side, one shade darker.
+    let arm_hue: i32 = if has_sleeves { k.top_hue } else { SKIN }
+    let arm_shade: i32 = if has_sleeves { k.top_shade } else { k.skin }
+    part(mut pic, b.neck_x, shoulder_y, b.far_elbow_x, b.far_elbow_y, arm, arm, arm_hue, arm_shade - 1, is_edge)
+    part(mut pic, b.far_elbow_x, b.far_elbow_y, b.far_hand_x, b.far_hand_y, arm, max(arm - 1, 1), SKIN, k.skin - 1, is_edge)
+    let leg_hue: i32 = if is_bare { SKIN } else { k.low_hue }
+    let leg_shade: i32 = if is_bare { k.skin } else { k.low_shade }
+    let thigh_hue: i32 = if k.wear == LUNGI { k.low_hue } else { if k.wear == VEST || k.wear == SKIRT { k.low_hue } else { leg_hue } }
+    let thigh_shade: i32 = if is_bare { k.low_shade } else { leg_shade }
+    for side in 0i32..2 {
+        let knee_x: i32 = if side == 0 { b.far_knee_x } else { b.near_knee_x }
+        let knee_y: i32 = if side == 0 { b.far_knee_y } else { b.near_knee_y }
+        let foot_x: i32 = if side == 0 { b.far_foot_x } else { b.near_foot_x }
+        let foot_y: i32 = if side == 0 { b.far_foot_y } else { b.near_foot_y }
+        part(mut pic, knee_x, knee_y, foot_x, foot_y - 1, leg, max(leg - 1, 1), leg_hue, leg_shade - 1 + side, is_edge)
+        part(mut pic, b.hip_x, b.hip_y, knee_x, knee_y, leg + 1, leg, thigh_hue, thigh_shade - 1 + side, is_edge)
+        // A foot, or a sandal.
+        let toe: i32 = foot_x + way * high * 5 / 100
+        part(mut pic, foot_x, foot_y - 1, toe, foot_y - 1, max(leg - 1, 1), max(leg - 1, 1), if is_bare || k.wear == SARI { SKIN } else { WOOD }, if is_bare || k.wear == SARI { k.skin - 1 + side } else { 1 + side }, is_edge)
+    }
+    // Cloth around the hips and the legs.
+    let low_y: i32 = max(b.near_foot_y, b.far_foot_y)
+    if k.wear == SARI || k.wear == LUNGI || k.wear == SKIRT || k.wear == KURTA || k.wear == SALWAR {
+        let hem: i32 = match k.wear {
+            2 => low_y - high * 3 / 100
+            4 => low_y - high * 12 / 100
+            6 => low_y - high * 24 / 100
+            _ => b.hip_y + high * 17 / 100
+        }
+        let hue: i32 = if k.wear == LUNGI || k.wear == SKIRT { k.low_hue } else { k.top_hue }
+        let shade: i32 = if k.wear == LUNGI || k.wear == SKIRT { k.low_shade } else { k.top_shade }
+        // The cloth goes with the knees.
+        let part_down: i32 = hem - b.hip_y
+        let back: i32 = min(min(b.far_knee_x, b.near_knee_x), b.hip_x - belly) - high * 2 / 100
+        let front: i32 = max(max(b.far_knee_x, b.near_knee_x), b.hip_x + belly) + high * 2 / 100
+        let sat: bool = b.near_knee_y - b.hip_y < high * 10 / 100
+        if !sat {
+            let low_left: i32 = if k.wear == KURTA || k.wear == SALWAR { (back + b.hip_x - belly) / 2 } else { back }
+            let low_right: i32 = if k.wear == KURTA || k.wear == SALWAR { (front + b.hip_x + belly) / 2 } else { front }
+            let grow_by: i32 = if is_edge { 1 } else { 0 }
+            let cloth: [i32; 8] = [
+                b.hip_x - belly - grow_by, b.hip_y - 2, b.hip_x + belly + grow_by, b.hip_y - 2,
+                low_right + grow_by, hem + grow_by, low_left - grow_by, hem + grow_by,
+            ]
+            shape_of(mut pic, cloth, if is_edge { 'k' } else { tone(hue, shade) })
+            if !is_edge {
+                // Folds, and a border at the hem.
+                for fold in 1i32..4 {
+                    let from_x: i32 = b.hip_x - belly + belly * 2 * fold / 4
+                    let to_x: i32 = low_left + (low_right - low_left) * fold / 4
+                    line(mut pic, from_x, b.hip_y, to_x, hem - 1, tone(hue, shade - 1))
+                    if high > 50 { line(mut pic, from_x + 1, b.hip_y + part_down / 4, to_x + 1, hem - 1, tone(hue, shade + 1)) }
+                }
+                let border: i32 = max(high / 34, 1)
+                if k.wear != KURTA { fill(mut pic, low_left, hem - border + 1, low_right - low_left + 1, border, tone(if k.wear == LUNGI || k.wear == SKIRT { k.top_hue } else { k.low_hue }, if k.wear == LUNGI || k.wear == SKIRT { k.top_shade } else { k.low_shade })) }
+            }
+        }
+    }
+    // The upper body.
+    part(mut pic, b.neck_x, shoulder_y + high * 2 / 100, b.hip_x, b.hip_y - high * 2 / 100, chest, belly, k.top_hue, k.top_shade, is_edge)
+    if !is_edge && high >= 44 { clothes(mut pic, b, high, k, way, chest, belly) }
+    part(mut pic, b.neck_x, b.neck_y, b.head_x, b.head_y, arm + 1, arm + 1, SKIN, k.skin - 1, is_edge)
+    head_of(mut pic, b, k, way, is_edge)
+    // The near arm lies over everything.
+    part(mut pic, b.near_elbow_x, b.near_elbow_y, b.near_hand_x, b.near_hand_y, arm, max(arm - 1, 1), SKIN, k.skin, is_edge)
+    part(mut pic, b.neck_x, shoulder_y, b.near_elbow_x, b.near_elbow_y, arm + 1, arm, arm_hue, arm_shade, is_edge)
+    if !is_edge { ball(mut pic, b.near_hand_x, b.near_hand_y, max(arm, 1), SKIN, k.skin) }
+}
+
+/// Buttons, belts, scarves: what is on the clothes.
+priv fn clothes(mut pic: [u8], b: Bones, high: i32, k: Look, way: i32, chest: i32, belly: i32) {
+    let mid_x: i32 = (b.neck_x + b.hip_x) / 2 + way * chest / 2
+    let mid_y: i32 = (b.neck_y + b.hip_y) / 2
+    match k.wear {
+        3 => {
+            fill(mut pic, b.hip_x - belly, b.hip_y - high * 3 / 100, belly * 2 + 1, max(high / 40, 2), tone(WOOD, 1))
+            fill(mut pic, b.hip_x + way * belly / 2 - 1, b.hip_y - high * 3 / 100, 3, max(high / 40, 2), tone(GOLD, 6))
+            for i in 0i32..3 { fill(mut pic, mid_x, b.neck_y + high * (8 + i * 7) / 100, 2, 2, tone(GOLD, 6)) }
+        }
+        2 | 5 => {
+            // The end of the sari, or the scarf, over the shoulder.
+            rod(mut pic, b.neck_x - way * chest / 2, b.neck_y + high * 3 / 100, b.hip_x + way * belly, b.hip_y - high * 4 / 100, max(high / 40, 1), max(high / 28, 1), tone(k.low_hue, k.low_shade))
+            line(mut pic, b.neck_x - way * chest / 2, b.neck_y + high * 3 / 100, b.hip_x + way * belly, b.hip_y - high * 4 / 100, tone(k.low_hue, k.low_shade + 2))
+        }
+        0 | 1 | 4 => {
+            line(mut pic, mid_x, b.neck_y + high * 5 / 100, mid_x, mid_y + high * 6 / 100, tone(k.top_hue, k.top_shade - 2))
+            fill(mut pic, b.neck_x, b.neck_y + high * 1 / 100, way * 0 + max(high / 20, 2), 2, tone(k.top_hue, k.top_shade + 2))
+        }
+        _ => {}
+    }
+}
+
+priv fn head_of(mut pic: [u8], b: Bones, k: Look, way: i32, is_edge: bool) {
+    let x: i32 = b.head_x
+    let y: i32 = b.head_y
+    let r: i32 = b.head_r
+    let hair_c: i32 = k.hair_shade
+    if is_edge {
+        disc(mut pic, x, y, r + 1, 'k')
+        if k.hair == BUN || k.hair == CURLS { disc(mut pic, x - way * r, y - r / 4, r / 2 + 1, 'k') }
+        if k.hair == CURLS { disc(mut pic, x, y - r / 3, r + 2, 'k') }
+        if k.hair == LONG_HAIR { rod(mut pic, x - way * r / 2, y, x - way * r * 3 / 4, y + r * 7 / 4, r / 2 + 2, r / 3 + 2, 'k') }
+        if k.hair == PLAIT { rod(mut pic, x - way * r * 3 / 4, y + r / 2, x - way * r * 5 / 4, y + r * 3, r / 4 + 1, r / 5 + 1, 'k') }
+        if k.signs & (TOPI | CAP | TURBAN) != 0 { disc(mut pic, x, y - r / 3, r + 1, 'k') }
+        return
+    }
+    // Hair behind the head.
+    if k.hair == LONG_HAIR { limb(mut pic, x - way * r / 2, y, x - way * r * 3 / 4, y + r * 7 / 4, r / 2 + 1, r / 3 + 1, k.hair_hue, hair_c) }
+    if k.hair == PLAIT { limb(mut pic, x - way * r * 3 / 4, y + r / 2, x - way * r * 5 / 4, y + r * 3, max(r / 4, 1), max(r / 5, 1), k.hair_hue, hair_c) }
+    if k.hair == BUN { ball(mut pic, x - way * r, y - r / 4, r / 2, k.hair_hue, hair_c) }
+    if k.hair != BALD { ball(mut pic, x, y, r, k.hair_hue, hair_c) }
+    if k.hair == CURLS { ball(mut pic, x - way * r / 4, y - r / 3, r + 1, k.hair_hue, hair_c) }
+    // The face lies towards the front and lower.
+    egg(mut pic, x + way * max(r / 4, 1), y + max(r / 5, 1), r * 4 / 5, r * 4 / 5, SKIN, k.skin)
+    if k.hair == THIN || k.hair == BALD { egg(mut pic, x + way * r / 8, y - r / 5, r * 4 / 5, r * 3 / 4, SKIN, k.skin) }
+    if k.hair == FLOWERS.to_i32() || k.signs & FLOWERS != 0 { for i in 0i32..4 { fill(mut pic, x - way * r + i - 1, y - r / 2 + i * r / 4, max(r / 4, 2), max(r / 4, 2), tone(SAND, 7)) } }
+    if r >= 5 {
+        // Two eyes, a brow, a nose and a mouth. The far eye is nearer to the edge.
+        let eye_y: i32 = y + r / 8
+        let big: i32 = max(r / 6, 1)
+        fill(mut pic, x + way * (r * 9 / 16) - big / 2, eye_y, big, big + 1, 'k')
+        fill(mut pic, x + way * (r / 12) - big / 2, eye_y, big, big + 1, 'k')
+        if r >= 9 { fill(mut pic, x + way * (r / 12) - big, eye_y - big - 1, big * 2, 1, tone(k.hair_hue, hair_c)) }
+        dot(mut pic, x + way * r, y + r / 2, tone(SKIN, k.skin - 1))
+        fill(mut pic, x + way * (r / 2) - big, y + r * 5 / 8, big * 2, max(big / 2, 1), tone(SKIN, k.skin - 2))
+    }
+    if k.signs & MOUSTACHE != 0 { fill(mut pic, x + way * (r / 2) - r / 3, y + r / 2, r * 2 / 3, max(r / 6, 1), tone(k.hair_hue, hair_c)) }
+    if k.signs & BEARD != 0 { egg(mut pic, x + way * r / 3, y + r * 7 / 8, r * 5 / 8, r / 2, k.hair_hue, hair_c) }
+    if k.signs & BINDI != 0 { fill(mut pic, x + way * (r / 3), y - r / 8, max(r / 7, 1), max(r / 7, 1), tone(RED, 4)) }
+    if k.signs & GLASSES != 0 && r >= 5 {
+        ring(mut pic, x + way * (r * 9 / 16), y + r / 5, max(r / 4, 2), 'k')
+        ring(mut pic, x + way * (r / 12), y + r / 5, max(r / 4, 2), 'k')
+    }
+    if k.signs & VEIL != 0 {
+        rod(mut pic, x - way * r / 2, y - r / 2, x - way * r * 3 / 4, y + r, r * 5 / 8, r * 5 / 8, tone(k.low_hue, k.low_shade))
+        rod(mut pic, x - r / 2, y - r * 3 / 4, x + r / 2, y - r * 3 / 4, r / 3, r / 3, tone(k.low_hue, k.low_shade + 1))
+    }
+    if k.signs & TOPI != 0 {
+        fill(mut pic, x - r, y - r, r * 2 + 1, r * 5 / 8, tone(SAND, 7))
+        fill(mut pic, x - r, y - r * 4 / 8, r * 2 + 1, 1, tone(SAND, 4))
+        fill(mut pic, x - r + 2, y - r - 1, r * 2 - 3, 1, tone(SAND, 6))
+    }
+    if k.signs & CAP != 0 {
+        egg(mut pic, x - way * 1, y - r / 2, r, r * 5 / 8, k.top_hue, k.top_shade)
+        fill(mut pic, if way > 0 { x } else { x - r * 3 / 2 }, y - r / 3, r * 3 / 2, max(r / 5, 1), tone(k.top_hue, k.top_shade - 2))
+    }
+    if k.signs & TURBAN != 0 {
+        egg(mut pic, x, y - r * 5 / 8, r + 1, r * 5 / 8, k.low_hue, k.low_shade)
+        for i in 0i32..3 { line(mut pic, x - r + i * r / 2, y - r / 4, x - r / 4 + i * r / 2, y - r * 9 / 8, tone(k.low_hue, k.low_shade - 1)) }
+    }
+}
+
+// How somebody feels, for a big face.
+pub const CALM: i32 = 0
+pub const HAPPY: i32 = 1
+pub const SAD: i32 = 2
+pub const AMAZED: i32 = 3
+pub const CROSS: i32 = 4
+/// The eyes are closed.
+pub const ASLEEP: i32 = 5
+/// The mouth is open: somebody who talks. Change between this and CALM.
+pub const TALKING: i32 = 6
+
+priv fn blush(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, c: u8) {
+    for dy in -ry..ry + 1 {
+        let half: i32 = rx * root((ry * ry - dy * dy) * 64) / max(ry * 8, 1)
+        for dx in -half..half + 1 {
+            if (dx + dy) & 1 == 0 || abs(dx) < half / 2 { dot(mut pic, x + dx, y + dy, c) }
+        }
+    }
+}
+
+/// A big face with shoulders for a moment of the story. (`x`, `y`) is the middle of the head and `r` half its height: 40 to
+/// 70 fills a scene. `turn` goes from -8 to 8 and turns the head. `time` lets the eyes blink.
+pub fn portrait(mut pic: [u8], x: i32, y: i32, r: i32, k: Look, mood: i32, turn: i32, time: i32) {
+    let rx: i32 = r * 78 / 100
+    let ph: i32 = high_of(pic)
+    let to_side: i32 = turn * r / 22
+    let hair: u8 = tone(k.hair_hue, k.hair_shade)
+    // Hair that falls behind the shoulders.
+    if k.hair == LONG_HAIR || k.hair == PLAIT {
+        egg(mut pic, x, y + r / 2, rx + r / 4, r * 5 / 4, k.hair_hue, k.hair_shade)
+    }
+    if k.hair == BUN { ball(mut pic, x - to_side, y - r, r * 7 / 16, k.hair_hue, k.hair_shade) }
+    if k.hair == CURLS { for i in 0i32..9 { ball(mut pic, x + sin(i * 16 - 64) * rx / 220, y - r / 4 - cos(i * 16 - 64) * r / 270, r * 3 / 8, k.hair_hue, k.hair_shade) } }
+    // Shoulders and neck.
+    let low: i32 = y + r * 5 / 4
+    let body: [i32; 12] = [x - r * 3 / 8, low - r / 5, x + r * 3 / 8, low - r / 5, x + r * 5 / 4, low + r / 4, x + r * 3 / 2, max(ph, low + r), x - r * 3 / 2, max(ph, low + r), x - r * 5 / 4, low + r / 4]
+    shape_of(mut pic, body, tone(k.top_hue, k.top_shade))
+    let shady: [i32; 8] = [x + r * 3 / 8, low - r / 5, x + r * 5 / 4, low + r / 4, x + r * 3 / 2, max(ph, low + r), x + r * 3 / 4, max(ph, low + r)]
+    shape_of(mut pic, shady, tone(k.top_hue, k.top_shade - 1))
+    limb(mut pic, x, y + r / 2, x, low, r * 5 / 16, r * 6 / 16, SKIN, k.skin - 1)
+    egg(mut pic, x, y + r * 7 / 8, rx * 5 / 8, r / 5, SKIN, k.skin - 2)
+    match k.wear {
+        3 => {
+            rod(mut pic, x - r * 9 / 8, low + r / 5, x - r * 5 / 8, low - r / 12, r / 14, r / 14, tone(k.top_hue, k.top_shade - 2))
+            rod(mut pic, x + r * 9 / 8, low + r / 5, x + r * 5 / 8, low - r / 12, r / 14, r / 14, tone(k.top_hue, k.top_shade - 2))
+            for i in 0i32..3 { ball(mut pic, x, low + r / 5 + i * r / 3, max(r / 16, 1), GOLD, 5) }
+        }
+        2 | 5 => {
+            rod(mut pic, x - r * 7 / 8, low + r / 8, x + r / 2, ph + r / 4, r / 3, r / 2, tone(k.low_hue, k.low_shade))
+            line(mut pic, x - r * 5 / 8, low - r / 8, x + r * 7 / 8, ph + r / 8, tone(k.low_hue, k.low_shade + 2))
+            line(mut pic, x - r * 5 / 8, low - r / 8 + 1, x + r * 7 / 8, ph + r / 8 + 1, tone(GOLD, 6))
+        }
+        7 => {
+            let left: [i32; 8] = [x - r * 5 / 4, low + r / 4, x - r * 3 / 4, low, x - r * 5 / 8, ph + r, x - r * 3 / 2, ph + r]
+            shape_of(mut pic, left, tone(SKIN, k.skin))
+            let right: [i32; 8] = [x + r * 5 / 4, low + r / 4, x + r * 3 / 4, low, x + r * 5 / 8, ph + r, x + r * 3 / 2, ph + r]
+            shape_of(mut pic, right, tone(SKIN, k.skin - 1))
+        }
+        _ => {
+            // A collar.
+            let left: [i32; 6] = [x - r * 3 / 8, low - r / 4, x, low + r / 4, x - r / 2, low + r / 4]
+            shape_of(mut pic, left, tone(k.top_hue, k.top_shade + 1))
+            let right: [i32; 6] = [x + r * 3 / 8, low - r / 4, x, low + r / 4, x + r / 2, low + r / 4]
+            shape_of(mut pic, right, tone(k.top_hue, k.top_shade))
+        }
+    }
+    // Ears.
+    egg(mut pic, x - rx - to_side / 3, y + r / 8, r / 8, r / 5, SKIN, k.skin)
+    egg(mut pic, x + rx - to_side / 3, y + r / 8, r / 8, r / 5, SKIN, k.skin - 1)
+    if k.signs & EARRINGS != 0 {
+        ball(mut pic, x - rx - to_side / 3, y + r * 3 / 8, max(r / 14, 2), GOLD, 6)
+        ball(mut pic, x + rx - to_side / 3, y + r * 3 / 8, max(r / 14, 2), GOLD, 5)
+    }
+    // Head and jaw.
+    if k.hair != BALD && k.hair != THIN { egg(mut pic, x, y - r / 7, rx + r / 14, r, k.hair_hue, k.hair_shade) }
+    if k.hair == THIN { egg(mut pic, x, y - r / 12, rx + r / 14, r * 3 / 4, k.hair_hue, k.hair_shade) }
+    egg(mut pic, x + to_side / 3, y + r / 14, rx, r * 15 / 16, SKIN, k.skin)
+    let fx: i32 = x + to_side
+    // Cheeks and the shade under the brows.
+    blush(mut pic, fx - rx / 2, y + r * 3 / 8, r / 5, r / 10, tone(SKIN, k.skin + 1))
+    blush(mut pic, fx + rx / 2, y + r * 3 / 8, r / 5, r / 10, tone(SKIN, k.skin))
+    if k.hair != BALD && k.hair != THIN {
+        // The line of the hair over the forehead, with a parting.
+        let part_x: i32 = x + to_side - (if k.wear == SARI || k.wear == SALWAR || k.wear == SKIRT { 0 } else { rx / 3 })
+        let top_y: i32 = y - r * 9 / 8
+        let left: [i32; 10] = [part_x, top_y + r / 12, part_x, y - r / 2, x - rx * 5 / 8, y - r * 3 / 8, x - rx - r / 16, y - r / 12, x - rx * 7 / 8, y - r * 3 / 4]
+        shape_of(mut pic, left, hair)
+        let right: [i32; 10] = [part_x, top_y + r / 12, part_x, y - r / 2, x + rx * 5 / 8, y - r * 7 / 16, x + rx + r / 16, y - r / 12, x + rx * 7 / 8, y - r * 3 / 4]
+        shape_of(mut pic, right, hair)
+        line(mut pic, x - rx * 5 / 8, y - r * 5 / 8, x - rx / 4, y - r * 7 / 8, shaded(hair, 1))
+        line(mut pic, x - rx * 5 / 8, y - r * 5 / 8 + 1, x - rx / 4, y - r * 7 / 8 + 1, shaded(hair, 1))
+    }
+    if k.signs & FLOWERS != 0 { for i in 0i32..6 { ball(mut pic, x + rx * 7 / 8 + (i & 1) * r / 12, y - r / 3 + i * r / 6, max(r / 12, 2), SAND, 6) } }
+    // Eyes.
+    let eye_y: i32 = y + r / 16
+    let apart: i32 = rx * 7 / 16
+    let is_closed: bool = mood == ASLEEP || (time % 190 > 182)
+    let ew: i32 = max(r / 6, 3)
+    let eh: i32 = if mood == AMAZED { max(r / 7, 3) } else { if mood == HAPPY { max(r / 13, 2) } else { max(r / 10, 2) } }
+    for side in 0i32..2 {
+        let ex: i32 = fx + (if side == 0 { -apart } else { apart })
+        if is_closed {
+            fill(mut pic, ex - ew, eye_y, ew * 2, max(r / 28, 1), tone(SKIN, k.skin - 3))
+            fill(mut pic, ex - ew + 2, eye_y + max(r / 28, 1), ew * 2 - 4, 1, tone(SKIN, k.skin - 2))
+        } else {
+            egg(mut pic, ex, eye_y, ew, eh, SAND, 6)
+            disc(mut pic, ex + turn * ew / 20, eye_y, max(eh - 1, 1), tone(WOOD, 1))
+            disc(mut pic, ex + turn * ew / 20, eye_y, max(eh / 2, 1), 'k')
+            fill(mut pic, ex + turn * ew / 20 - eh / 2, eye_y - eh / 2, max(r / 26, 1), max(r / 26, 1), 'W')
+            // The upper lid.
+            rod(mut pic, ex - ew, eye_y - eh / 3, ex, eye_y - eh, max(r / 40, 0), max(r / 40, 0), 'k')
+            rod(mut pic, ex, eye_y - eh, ex + ew, eye_y - eh / 3, max(r / 40, 0), max(r / 40, 0), 'k')
+        }
+        // The brows say most of the mood.
+        let inner: i32 = match mood {
+            2 => -r / 10
+            4 => r / 12
+            3 => -r / 12
+            _ => 0
+        }
+        let outer: i32 = match mood {
+            2 => r / 14
+            3 => -r / 12
+            _ => 0
+        }
+        let brow_y: i32 = eye_y - r / 5
+        let in_x: i32 = if side == 0 { ex + ew } else { ex - ew }
+        let out_x: i32 = if side == 0 { ex - ew } else { ex + ew }
+        rod(mut pic, in_x, brow_y + inner, out_x, brow_y + outer, max(r / 24, 1), max(r / 36, 0), hair)
+        if k.signs & OLD != 0 {
+            line(mut pic, out_x, eye_y + r / 12, out_x + (if side == 0 { -r / 10 } else { r / 10 }), eye_y + r / 7, tone(SKIN, k.skin - 1))
+            line(mut pic, ex - ew, eye_y + r / 6, ex + ew / 2, eye_y + r / 5, tone(SKIN, k.skin - 1))
+            line(mut pic, fx + (if side == 0 { -r / 4 } else { r / 4 }), y + r * 3 / 8, fx + (if side == 0 { -r * 3 / 8 } else { r * 3 / 8 }), y + r * 5 / 8, tone(SKIN, k.skin - 1))
+        }
+    }
+    if k.signs & BINDI != 0 { disc(mut pic, fx, y - r / 5, max(r / 18, 1), tone(RED, 4)) }
+    // Nose.
+    line(mut pic, fx + to_side / 3, y + r / 10, fx + to_side / 2 + r / 16, y + r * 3 / 8, tone(SKIN, k.skin - 1))
+    egg(mut pic, fx + to_side / 2, y + r * 3 / 8, r / 9, r / 14, SKIN, k.skin)
+    fill(mut pic, fx + to_side / 2 - r / 12, y + r * 3 / 8 + r / 16, r / 6, max(r / 40, 1), tone(SKIN, k.skin - 2))
+    if k.signs & BEARD != 0 {
+        egg(mut pic, fx, y + r * 13 / 16, rx * 3 / 4, r * 3 / 8, k.hair_hue, k.hair_shade)
+        egg(mut pic, fx, y + r * 9 / 16, rx * 5 / 8, r / 5, SKIN, k.skin)
+    }
+    // Mouth.
+    let mouth_y: i32 = y + r * 5 / 8
+    let mw: i32 = r / 4
+    let lip: u8 = tone(RED, max(k.skin - 2, 1))
+    match mood {
+        1 => {
+            egg(mut pic, fx, mouth_y, mw, r / 9, RED, 1)
+            fill(mut pic, fx - mw * 3 / 4, mouth_y - r / 16, mw * 3 / 2, max(r / 18, 1), tone(SAND, 7))
+            shape_of(mut pic, [fx - mw - 1, mouth_y - r / 9 - 1, fx + mw + 1, mouth_y - r / 9 - 1, fx + mw + 1, mouth_y - r / 16, fx - mw - 1, mouth_y - r / 16], tone(SKIN, k.skin))
+            line(mut pic, fx - mw - 2, mouth_y - r / 12, fx - mw + 2, mouth_y - r / 24, tone(SKIN, k.skin - 2))
+            line(mut pic, fx + mw + 2, mouth_y - r / 12, fx + mw - 2, mouth_y - r / 24, tone(SKIN, k.skin - 2))
+        }
+        2 => {
+            rod(mut pic, fx - mw, mouth_y + r / 14, fx, mouth_y, max(r / 40, 0), max(r / 30, 0), lip)
+            rod(mut pic, fx, mouth_y, fx + mw, mouth_y + r / 14, max(r / 30, 0), max(r / 40, 0), lip)
+        }
+        3 => egg(mut pic, fx, mouth_y + r / 24, r / 9, r / 7, RED, 1)
+        6 => {
+            egg(mut pic, fx, mouth_y, mw * 3 / 4, r / 12, RED, 1)
+            fill(mut pic, fx - mw / 2, mouth_y - r / 16, mw, max(r / 24, 1), tone(SAND, 7))
+        }
+        _ => {
+            rod(mut pic, fx - mw, mouth_y, fx + mw, mouth_y, max(r / 34, 0), max(r / 34, 0), lip)
+            fill(mut pic, fx - mw / 2, mouth_y + r / 20 + 1, mw, max(r / 34, 1), tone(SKIN, k.skin + 1))
+        }
+    }
+    if k.signs & MOUSTACHE != 0 {
+        rod(mut pic, fx, mouth_y - r / 9, fx - mw, mouth_y - r / 24, r / 14, max(r / 30, 1), hair)
+        rod(mut pic, fx, mouth_y - r / 9, fx + mw, mouth_y - r / 24, r / 14, max(r / 30, 1), hair)
+    }
+    if k.signs & GLASSES != 0 {
+        for i in 0i32..2 {
+            ring(mut pic, fx - apart, eye_y, r / 4 + i, 'k')
+            ring(mut pic, fx + apart, eye_y, r / 4 + i, 'k')
+        }
+        fill(mut pic, fx - apart + r / 4, eye_y - 1, (apart - r / 4) * 2, 2, 'k')
+        line(mut pic, fx - apart - r / 4, eye_y, x - rx, eye_y - r / 16, 'k')
+        line(mut pic, fx + apart + r / 4, eye_y, x + rx, eye_y - r / 16, 'k')
+        line(mut pic, fx - apart - r / 8, eye_y - r / 10, fx - apart, eye_y - r / 6, 'W')
+        line(mut pic, fx + apart - r / 8, eye_y - r / 10, fx + apart, eye_y - r / 6, 'W')
+    }
+    if k.signs & VEIL != 0 {
+        let v: u8 = tone(k.low_hue, k.low_shade)
+        for i in 0i32..3 { rod(mut pic, x - rx - i, y + r * 5 / 4, x - rx * 3 / 4, y - r * 3 / 4, r / 6, r / 6, shaded(v, -(i & 1))) }
+        rod(mut pic, x - rx * 3 / 4, y - r * 3 / 4, x + rx * 3 / 4, y - r * 3 / 4, r / 4, r / 4, v)
+        rod(mut pic, x + rx * 3 / 4, y - r * 3 / 4, x + rx, y + r * 5 / 4, r / 6, r / 6, shaded(v, -1))
+        rod(mut pic, x - rx * 3 / 4, y - r * 7 / 8, x + rx * 3 / 4, y - r * 7 / 8, r / 16, r / 16, shaded(v, 2))
+    }
+    if k.signs & TOPI != 0 {
+        let cap: [i32; 8] = [x - rx * 7 / 8, y - r * 5 / 4, x + rx * 7 / 8, y - r * 5 / 4, x + rx + 2, y - r / 2, x - rx - 2, y - r / 2]
+        shape_of(mut pic, cap, tone(SAND, 7))
+        line(mut pic, x - rx, y - r / 2, x + rx, y - r / 2, tone(SAND, 4))
+        line(mut pic, x - rx / 2, y - r * 9 / 8, x + rx * 5 / 8, y - r * 5 / 8, tone(SAND, 5))
+    }
+    if k.signs & CAP != 0 {
+        egg(mut pic, x, y - r * 3 / 4, rx + r / 12, r / 2, k.top_hue, k.top_shade)
+        egg(mut pic, x + to_side, y - r * 7 / 16, rx * 7 / 8, r / 8, k.top_hue, k.top_shade - 2)
+        ball(mut pic, x + to_side, y - r * 3 / 4, max(r / 10, 2), GOLD, 5)
+    }
+    if k.signs & TURBAN != 0 {
+        egg(mut pic, x, y - r * 7 / 8, rx + r / 4, r / 2, k.low_hue, k.low_shade)
+        for i in 0i32..5 { rod(mut pic, x - rx + i * rx / 2, y - r / 2, x - rx / 4 + i * rx / 4, y - r * 5 / 4, max(r / 40, 0), max(r / 40, 0), tone(k.low_hue, k.low_shade - 1)) }
+    }
+}
