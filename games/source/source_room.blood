@@ -20,6 +20,8 @@ fn paint_floor(mut pic: [u8], x: i32, y: i32, s: Style, seed: i32) {
         let px: i32 = x + 34 + some(seed + i * 3, 310)
         let py: i32 = y + HUD + 34 + some(seed + i * 5, 186)
         let c: u8 = ink(s.hue, s.shade - 2)
+        // Dust that lies in drifts.
+        if i < 6 { kit.mist(mut pic, px, py + 8, 26 - i * 3, 5, ink(s.hue, s.shade - 1)) }
         kit.line(mut pic, px, py, px + 5, py + 4, c)
         if i & 1 == 0 { kit.line(mut pic, px + 5, py + 4, px + 7, py + 11, c) } else { kit.fill(mut pic, px + 12, py + 2, 2, 1, c) }
     }
@@ -39,16 +41,16 @@ priv fn slab_dot(s: Style, u: i32, v: i32) -> u8 {
             if n == 0 { ink(s.other, 3) } else if n == 1 { ink(s.other, 6) } else if n == 2 { ink(kit.WOOD, 4) } else { plain }
         }
         1 => {
-            // A flower in every slab, and a quarter of a ring in its corners.
+            // A printed tile that thirty thousand feet have worn: dust over it, and the print only in patches.
             let a: i32 = if u < 16 { 15 - u } else { u - 16 }
             let b: i32 = if v < 16 { 15 - v } else { v - 16 }
             if u == 0 || v == 0 { return seam }
+            let n: i32 = some(u * 37 + v * 101, 9)
+            if n < 3 { return if n == 0 { seam } else { plain } }
             let corner: i32 = (16 - a) * (16 - a) + (16 - b) * (16 - b)
-            if corner < 40 { return ink(s.other, 4) }
-            if corner < 64 { return light }
-            if a + b < 3 { return ink(kit.GOLD, 6) }
-            if (a < 3 && b < 9) || (b < 3 && a < 9) { return ink(s.other, 5) }
-            if kit.abs(a - b) < 2 && a < 7 { ink(s.other, 3) } else { plain }
+            if corner < 64 { return ink(s.other, 3) }
+            if a + b < 4 { return ink(s.other, 3) }
+            if kit.abs(a - b) < 2 && a < 7 { ink(kit.WOOD, 4) } else { if corner < 90 { seam } else { plain } }
         }
         2 => {
             let board: i32 = v >> 3
@@ -92,13 +94,17 @@ fn paint_walls(mut pic: [u8], x: i32, y: i32, room: Room, s: Style, level: i32) 
     for cx in 0i32..12 {
         if square(room, cx, 0) == '#' {
             let px: i32 = x + cx * CELL
-            kit.fill(mut pic, px, top, CELL, 18, ink(s.wall, 6))
+            kit.fill(mut pic, px, top, CELL, 18, ink(s.wall, 5))
             kit.fill(mut pic, px, top, CELL, 3, ink(s.wall, 3))
             kit.fill(mut pic, px, top + 18, CELL, 14, ink(s.dado, 3))
             kit.fill(mut pic, px, top + 18, CELL, 1, ink(s.dado, 1))
             kit.fill(mut pic, px, top + 19, CELL, 1, ink(s.dado, 5))
             kit.fill(mut pic, px, top + 29, CELL, 3, ink(kit.WOOD, 1))
-            kit.fill(mut pic, px + some(cx + level, 20), top + 7, 9, 1, ink(s.wall, 5))
+            if age_of(level) == 3 {
+                // Blocks of old stone.
+                for i in 0i32..3 { kit.fill(mut pic, px, top + 5 + i * 8, CELL, 1, ink(kit.STONE, 2))
+                    kit.fill(mut pic, px + 6 + i * 13 % 26, top + 5 + i * 8, 1, 8, ink(kit.STONE, 2)) }
+            } else { kit.fill(mut pic, px + some(cx + level, 20), top + 7, 9, 1, ink(s.wall, 4)) }
             wall_thing(mut pic, px, top, room, cx, level)
         }
     }
@@ -125,7 +131,7 @@ fn paint_walls(mut pic: [u8], x: i32, y: i32, room: Room, s: Style, level: i32) 
     for bit in 0u32..4 { paint_door(mut pic, x, top, room, 1 << bit) }
 }
 
-/// What hangs on the wall behind: a notice, a clock, pipes, a board with switches, a window.
+/// What hangs on the wall behind, by the age of the floor.
 @inline(never)
 @overflow(wrap)
 priv fn wall_thing(mut pic: [u8], x: i32, y: i32, room: Room, cx: i32, level: i32) {
@@ -148,28 +154,46 @@ priv fn wall_thing(mut pic: [u8], x: i32, y: i32, room: Room, cx: i32, level: i3
         return
     }
     if cx == 0 || cx == 11 || cx == room.special_at { return }
-    match some(level * 5 + room.layout * 3 + cx * 7 + room.page, 7) {
-        0 => {
-            kit.fill(mut pic, x + 8, y + 5, 13, 11, ink(kit.SAND, 7))
-            for i in 0i32..3 { kit.fill(mut pic, x + 10, y + 8 + i * 3, 8 - i, 1, ink(kit.STONE, 3)) }
+    let age: i32 = age_of(level)
+    let n: i32 = some(level * 5 + room.layout * 3 + cx * 7 + room.page, 5)
+    if age == 3 {
+        // Arches of the first building, one beside the other.
+        if cx & 1 == 0 || room.layout == BARE {
+            kit.disc(mut pic, x + 16, y + 17, 13, ink(kit.SAND, 4))
+            kit.disc(mut pic, x + 16, y + 18, 10, ink(kit.NIGHT, 1))
+            kit.fill(mut pic, x + 3, y + 17, 27, 15, ink(kit.SAND, 4))
+            kit.fill(mut pic, x + 6, y + 18, 21, 14, ink(kit.NIGHT, 1))
+            kit.fill(mut pic, x + 15, y + 3, 3, 5, ink(kit.SAND, 6))
+            return
         }
-        1 => {
-            kit.disc(mut pic, x + 16, y + 10, 7, ink(kit.WOOD, 1))
-            kit.disc(mut pic, x + 16, y + 10, 5, ink(kit.SAND, 7))
-            kit.line(mut pic, x + 16, y + 10, x + 16, y + 6, 'k')
-            kit.line(mut pic, x + 16, y + 10, x + 19, y + 11, 'k')
-        }
-        2 => {
-            kit.fill(mut pic, x + 12, y + 3, 5, 26, ink(kit.STONE, 3))
-            kit.fill(mut pic, x + 12, y + 3, 2, 26, ink(kit.STONE, 6))
-            kit.fill(mut pic, x + 10, y + 12, 9, 3, ink(kit.STONE, 2))
-        }
-        3 => {
-            kit.fill(mut pic, x + 5, y + 5, 21, 11, ink(kit.WOOD, 2))
-            kit.fill(mut pic, x + 6, y + 6, 19, 9, ink(kit.LEAF, 3))
-            for i in 0i32..3 { kit.fill(mut pic, x + 8 + i * 6, y + 7 + (i & 1) * 2, 4, 5, ink(kit.SAND, 7 - i)) }
-        }
-        _ => {}
+    }
+    if n == 0 && age == 0 {
+        // A tube light.
+        kit.mist(mut pic, x + 2, y + 3, 28, 9, ink(kit.SEA, 7))
+        kit.fill(mut pic, x + 4, y + 6, 24, 3, 'W')
+        kit.fill(mut pic, x + 2, y + 5, 3, 5, ink(kit.STONE, 3))
+        kit.fill(mut pic, x + 27, y + 5, 3, 5, ink(kit.STONE, 3))
+    } else if n < 2 && age > 0 {
+        // A clock that stopped, each at its own hour.
+        kit.disc(mut pic, x + 16, y + 11, 9, ink(kit.WOOD, 1))
+        kit.disc(mut pic, x + 16, y + 11, 7, ink(kit.SAND, 7))
+        kit.line(mut pic, x + 16, y + 11, x + 16 + some(level + cx, 7) - 3, y + 6, 'k')
+        kit.line(mut pic, x + 16, y + 11, x + 20, y + 9 + some(cx * 3 + level, 6), 'k')
+        kit.fill(mut pic, x + 14, y + 20, 5, 6, ink(kit.WOOD, 3))
+    } else if n == 2 && age > 1 {
+        // An old map of Bombay: the island in its sea.
+        kit.fill(mut pic, x + 4, y + 2, 25, 24, ink(kit.WOOD, 2))
+        kit.fill(mut pic, x + 6, y + 4, 21, 20, ink(kit.SAND, 6))
+        kit.fill(mut pic, x + 7, y + 5, 19, 18, ink(kit.SEA, 5))
+        kit.shape_of(mut pic, [x + 14, y + 5, x + 22, y + 5, x + 23, y + 12, x + 19, y + 17, x + 17, y + 23, x + 15, y + 19, x + 11, y + 22, x + 13, y + 13], ink(kit.SAND, 6))
+        kit.line(mut pic, x + 17, y + 8, x + 17, y + 19, ink(kit.RED, 4))
+    } else if n == 3 {
+        kit.fill(mut pic, x + 8, y + 5, 13, 11, ink(kit.SAND, 7))
+        for i in 0i32..3 { kit.fill(mut pic, x + 10, y + 8 + i * 3, 8 - i, 1, ink(kit.STONE, 3)) }
+    } else if n == 4 && age < 2 {
+        kit.fill(mut pic, x + 12, y, 5, 29, ink(kit.STONE, 3))
+        kit.fill(mut pic, x + 12, y, 2, 29, ink(kit.STONE, 6))
+        kit.fill(mut pic, x + 10, y + 12, 9, 3, ink(kit.STONE, 2))
     }
 }
 
@@ -236,7 +260,7 @@ priv fn paint_door(mut pic: [u8], x: i32, top: i32, room: Room, door: u32) {
 /// A steel rack or a wooden one: its top, and when nothing stands before it, what lies in it.
 @inline(never)
 @overflow(wrap)
-fn paint_shelf(mut pic: [u8], x: i32, y: i32, room: Room, cx: i32, cy: i32, s: Style, level: i32) {
+fn paint_shelf(mut pic: [u8], x: i32, y: i32, room: Room, cx: i32, cy: i32, s: Style, level: i32, time: i32) {
     let has_left: bool = square(room, cx - 1, cy) == 'S'
     let has_right: bool = square(room, cx + 1, cy) == 'S'
     let has_front: bool = square(room, cx, cy + 1) == 'S'
@@ -257,13 +281,23 @@ fn paint_shelf(mut pic: [u8], x: i32, y: i32, room: Room, cx: i32, cy: i32, s: S
     }
     if !has_front {
         kit.fill(mut pic, x, y - 2, CELL, 34, edge)
-        for row in 0i32..2 { goods(mut pic, x + 1, y + 13 + row * 16, s, seed + row * 41, level) }
-        for row in 0i32..3 {
+        let is_shut: bool = age_of(level) == 0 && seed & 1 == 0
+        if is_shut {
+            // A steel cupboard with two doors.
+            kit.fill(mut pic, x + 1, y - 1, 30, 32, ink(kit.STONE, 4))
+            kit.fill(mut pic, x + 2, y, 13, 30, ink(kit.STONE, 5))
+            kit.fill(mut pic, x + 17, y, 13, 30, ink(kit.STONE, 4))
+            kit.fill(mut pic, x + 15, y - 1, 1, 32, edge)
+            for i in 0i32..2 { kit.fill(mut pic, x + 12 + i * 6, y + 12, 2, 6, ink(kit.GOLD, 6))
+                kit.fill(mut pic, x + 4 + i * 16, y + 4, 8, 5, ink(kit.SAND, 7)) }
+        } else { for row in 0i32..2 { goods(mut pic, x + 1, y + 13 + row * 16, s, seed + row * 41, level) } }
+        for row in 0i32..(if is_shut { 1 } else { 3 }) {
             kit.fill(mut pic, x, y - 2 + row * 16, CELL, 3, ink(s.rack, 4))
             kit.fill(mut pic, x, y - 2 + row * 16, CELL, 1, ink(s.rack, 6))
         }
         kit.mist(mut pic, x, y + 32, CELL, 4, ink(s.hue, 2))
     }
+    if age_of(level) > 0 && some(seed + 11, 19) < 2 { on_top(mut pic, x + 16, y - 11, some(seed + 11, 19), time) }
     if !has_left {
         kit.fill(mut pic, x, y - 16, 3, if has_front { 32 } else { 48 }, ink(s.rack, 6))
         kit.fill(mut pic, x - 1, y - 16, 1, if has_front { 32 } else { 48 }, edge)
@@ -274,11 +308,32 @@ fn paint_shelf(mut pic: [u8], x: i32, y: i32, room: Room, cx: i32, cy: i32, s: S
     }
 }
 
+/// What somebody left on top of a rack: a sleeping cat, a tea glass.
+@inline(never)
+@overflow(wrap)
+priv fn on_top(mut pic: [u8], x: i32, y: i32, what: i32, time: i32) {
+    if what == 0 {
+        let up: i32 = if time / 40 % 2 == 0 { 0 } else { 1 }
+        kit.egg(mut pic, x, y, 12, 8 + up, kit.NIGHT, 1)
+        kit.egg(mut pic, x, y - 1, 11, 7 + up, kit.GOLD, 4)
+        for i in 0i32..3 { kit.fill(mut pic, x - 2 + i * 4, y - 7 - up, 2, 5, ink(kit.WOOD, 3)) }
+        kit.ball(mut pic, x - 8, y - 1, 6, kit.GOLD, 5)
+        for i in 0i32..2 {
+            let ex: i32 = x - 13 + i * 8
+            kit.shape_of(mut pic, [ex, y - 4, ex + 2, y - 10, ex + 5, y - 5], ink(kit.GOLD, 3))
+            kit.fill(mut pic, x - 12 + i * 6, y - 1, 3, 1, 'k')
+        }
+        kit.rod(mut pic, x + 9, y + 3, x - 4, y + 6, 2, 1, ink(kit.GOLD, 3))
+    } else {
+        kit.tea_glass(mut pic, x + 6, y + 4, 11, kit.BY_DAY)
+    }
+}
+
 /// One row on a shelf, 30 dots wide and 12 high, standing on `y`.
 @inline(never)
 @overflow(wrap)
 fn goods(mut pic: [u8], x: i32, y: i32, s: Style, seed: i32, level: i32) {
-    let kind: i32 = if some(seed + 3, 4) == 0 { some(seed + 8, 4) } else { s.goods }
+    let kind: i32 = if some(seed + 3, 4) == 0 { some(seed + 8, 4) } else if s.goods == 2 && seed & 1 == 0 { 3 } else { s.goods }
     match kind {
         0 | 3 => {
             let at: i32 = 2
@@ -399,4 +454,72 @@ fn paper(mut pic: [u8], x: i32, y: i32, w: i32, h: i32) {
     kit.fill(mut pic, x, y, w, h, ink(kit.SAND, 7))
     kit.fill(mut pic, x, y + h - 2, w, 2, ink(kit.SAND, 5))
     kit.fill(mut pic, x + w - 2, y, 2, h, ink(kit.SAND, 6))
+}
+
+/// The shadows of the racks, which lie away from the lamp and turn with it.
+@inline(never)
+@overflow(wrap)
+fn cast_shadows(mut pic: [u8], room: Room, lx: i32, ly: i32) {
+    for cy in 1i32..7 {
+        for cx in 1i32..11 {
+            let what: u8 = square(room, cx, cy)
+            if what == 'S' || what == 'B' {
+                let x: i32 = cx * CELL
+                let y: i32 = HUD + cy * CELL
+                let dx: i32 = kit.clamp((x + 16 - lx) / 6, -14, 14)
+                let dy: i32 = kit.clamp((y + 16 - ly) / 7, -8, 12)
+                kit.mist(mut pic, x + dx, y + dy, CELL, CELL, ink(kit.NIGHT, 1))
+            }
+        }
+    }
+}
+
+/// White ants have drawn their roads of mud over the oldest rooms.
+@inline(never)
+@overflow(wrap)
+fn termites(mut pic: [u8], seed: i32) {
+    for t in 0i32..3 {
+        let x: i32 = 40 + some(seed + t * 17, 300)
+        let y: i32 = HUD + 14
+        for i in 0i32..34 {
+            x += some(seed + t + i / 3, 5) - 2
+            kit.fill(mut pic, x, y + i * 2, 2, 2, ink(kit.WOOD, 3 + (i & 1)))
+        }
+    }
+}
+
+/// Glints of brass in the dark, on the corners of the racks.
+@inline(never)
+@overflow(wrap)
+fn glints(mut pic: [u8], room: Room, time: i32) {
+    for cy in 1i32..7 {
+        for cx in 1i32..11 {
+            let n: i32 = cx * 13 + cy * 31
+            if square(room, cx, cy) == 'S' && (time / 9 + n) % 7 < 3 {
+                kit.fill(mut pic, cx * CELL + 3 + n % 24, HUD + cy * CELL - 16, 2, 1, ink(kit.GOLD, 6))
+            }
+        }
+    }
+}
+
+/// Light from above onto one table, with dust that turns in it.
+@inline(never)
+@overflow(wrap)
+fn shaft(mut pic: [u8], x: i32, y: i32, time: i32) {
+    for row in HUD..y + 26 {
+        let half: i32 = if row < y { 12 + (row - HUD) / 4 } else { kit.root(kit.max(676 - (row - y) * (row - y), 0)) * 3 / 2 + 4 }
+        for col in x - half..x + half {
+            let in_core: bool = kit.abs(col - x) * 3 < half * 2
+            if (col + row) & 1 == 0 && (in_core || row < y && col & 1 == 0) {
+                let at: u64 = (row * kit.DOTS_WIDE + col).to_u64()
+                pic[at] = if row < y && in_core && row & 3 == 0 { ink(kit.GOLD, 6) } else { kit.lighter(kit.lighter(pic[at])) }
+            }
+        }
+    }
+    kit.lamplight(mut pic, x, y + 6, 66, 70)
+    for i in 0i32..14 {
+        let px: i32 = x - 20 + some(i * 7, 40) + kit.sin(time + i * 40) / 60
+        let py: i32 = HUD + (some(i * 11, 200) + time / 3) % (y - HUD)
+        kit.dot(mut pic, px, py, ink(kit.GOLD, 7))
+    }
 }

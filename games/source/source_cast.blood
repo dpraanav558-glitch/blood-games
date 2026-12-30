@@ -14,7 +14,7 @@ fn daughter() -> kit.Look { kit.looks(5, kit.BUN, kit.SARI, kit.LEAF, 4, kit.GOL
 /// Her father, on the day of the first telephone.
 fn clerk() -> kit.Look { kit.looks(4, kit.SHORT_HAIR, kit.SHIRT, kit.SAND, 7, kit.WOOD, 2, kit.MOUSTACHE) }
 
-const TALL: i32 = 54
+const TALL: i32 = 60
 
 @inline(never)
 @overflow(wrap)
@@ -24,27 +24,127 @@ fn paint_meera(mut pic: [u8], g: Game) {
     let time: i32 = g.head.time.to_i32()
     // Somebody who was just splashed blinks.
     if g.safe > 0 && g.flare == 0 && g.safe & 7 < 3 && g.head.calm == 0 && g.dying == 0 { return }
-    let pose: kit.Pose = if g.steps > 0 { kit.walking(g.steps * 11, 30) } else { kit.standing(time) }
-    // The lamp hand goes ahead, up or down with where she looks.
-    pose.far_arm = if g.face == kit.UP { 74 } else { if g.face == kit.DOWN { 40 } else { 56 } }
+    if (g.face == kit.UP || g.face == kit.DOWN) && g.dying == 0 {
+        paint_walker(mut pic, x, y, g)
+        return
+    }
+    let pose: kit.Pose = if g.steps > 0 { kit.walking(g.steps * 11, 22) } else { kit.standing(time) }
+    pose.far_arm = 56
     pose.far_hand = pose.far_arm + 22 + kit.sin(time * 3) / 100
     // The other one stays back, so that the lamp is free.
     pose.near_arm = pose.near_arm / 2 - 22
     pose.near_hand = pose.near_arm + 12
     if g.swing > 0 {
         let part: i32 = 18 - g.swing
-        let middle: i32 = if g.face == kit.UP { 110 } else { if g.face == kit.DOWN { 22 } else { 62 } }
+        let middle: i32 = 62
         pose.near_arm = middle + 60 - part * 7
         pose.near_hand = pose.near_arm + 10
         pose.lean = 8
     }
     if g.dying > 0 { pose = kit.between(pose, kit.crouching(), kit.min(g.dying * 6, 256)) }
-    kit.shadow(mut pic, x, y - 1, 14, 4)
+    kit.shadow(mut pic, x - g.side * 6, y - 1, 18, 5)
     let b: kit.Bones = kit.person(mut pic, x, y, TALL, meera(), pose, g.side)
+    // The loose end of her dupatta follows late.
+    let flow: i32 = if g.steps > 0 { kit.sin(g.steps * 11 - 70) / 70 } else { kit.sin(time * 2) / 200 }
+    let drag: i32 = if g.steps > 0 { 17 } else { 9 }
+    kit.shape_of(mut pic, [b.head_x - g.side * 2, b.head_y + 10, b.head_x - g.side * drag, b.head_y + 20 + flow, b.head_x - g.side * (drag - 2), b.head_y + 30 + flow, b.head_x - g.side * 3, b.head_y + 16], ink(kit.SAND, 6))
     // The pencil behind her ear.
     kit.line(mut pic, b.head_x - g.side * 7, b.head_y - 7, b.head_x + g.side * 1, b.head_y - 3, ink(kit.GOLD, 6))
     paint_lamp(mut pic, b.far_hand_x, b.far_hand_y, time, g.oil > 0 && g.dying == 0)
-    paint_blotter(mut pic, b.near_hand_x, b.near_hand_y, g)
+    if g.swing > 0 { paint_blotter(mut pic, b.near_hand_x, b.near_hand_y, g) }
+}
+
+/// The middle of the lamp's glass.
+fn lamp_at(g: Game) -> (i32, i32) {
+    let x: i32 = g.x >> 7
+    let y: i32 = g.y >> 7
+    if g.face == kit.UP || g.face == kit.DOWN { (x + g.side * 16, y - 10) } else { (x + g.side * 17, y - 15) }
+}
+
+/// Meera walking towards us or away from us: kurta, dupatta, plait, and the lamp at her side.
+@inline(never)
+@overflow(wrap)
+priv fn paint_walker(mut pic: [u8], x: i32, y: i32, g: Game) {
+    let time: i32 = g.head.time.to_i32()
+    let is_back: bool = g.face == kit.UP
+    let side: i32 = g.side
+    let phase: i32 = g.steps * 11
+    let step: i32 = if g.steps > 0 { kit.sin(phase) * 5 / 256 } else { 0 }
+    let bob: i32 = if g.steps > 0 { kit.abs(step) / 3 } else { time / 40 % 2 }
+    let sway: i32 = if g.steps > 0 { kit.sin(phase - 60) * 3 / 256 } else { kit.sin(time * 2) / 180 }
+    let top: i32 = y - 60 + bob
+    kit.shadow(mut pic, x - side * 6, y - 1, 18, 5)
+    for i in 0i32..2 {
+        let to: i32 = i * 2 - 1
+        let lift: i32 = kit.max(step * to, 0)
+        kit.limb(mut pic, x + to * 5, top + 40, x + to * 5, y - 4 - lift, 5, 3, kit.SAND, 5)
+        kit.fill(mut pic, x + to * 5 - 3, y - 4 - lift, 7, 4, ink(kit.WOOD, 1))
+    }
+    // The kurta, lit from the side of the lamp.
+    let low: i32 = top + 47
+    kit.shape_of(mut pic, [x - 8, top + 17, x + 9, top + 17, x + 12, top + 24, x + 10, top + 31, x + 15 + sway, low + 1, x - 14 + sway, low + 1, x - 10, top + 31, x - 12, top + 24], ink(kit.WOOD, 0))
+    kit.shape_of(mut pic, [x - 7, top + 18, x + 8, top + 18, x + 11, top + 24, x + 9, top + 31, x + 13 + sway, low, x - 12 + sway, low, x - 9, top + 31, x - 11, top + 24], ink(kit.PINK, 4))
+    kit.shape_of(mut pic, [x - side * 4, top + 24, x - side * 11, top + 24, x - side * 9, top + 31, x - side * 12 + sway, low, x - side * 5 + sway, low], ink(kit.PINK, 3))
+    kit.fill(mut pic, x - 11 + sway, low - 3, 24, 2, ink(kit.GOLD, 5))
+    // The arm that is free, or swings the blotter.
+    let free_x: i32 = x - side * 14
+    let free_y: i32 = top + 37 + step / 2
+    if g.swing > 0 {
+        free_x = x - side * 12 + side * (18 - g.swing)
+        free_y = if is_back { top + 6 } else { top + 40 }
+    }
+    kit.limb(mut pic, x - side * 10, top + 21, free_x, free_y, 4, 3, kit.PINK, 4)
+    kit.ball(mut pic, free_x, free_y + 2, 3, kit.SKIN, 5)
+    if g.swing > 0 { paint_blotter(mut pic, free_x, free_y + 5, g) }
+    // The dupatta: across her, and its ends swing after her.
+    let cloth: u8 = ink(kit.SAND, 7)
+    let fold: u8 = ink(kit.SAND, 5)
+    if is_back {
+        kit.shape_of(mut pic, [x - 9, top + 18, x + 9, top + 18, x + 6, top + 24, x, top + 27, x - 6, top + 24], cloth)
+        for i in 0i32..2 {
+            let from: i32 = x - 8 + i * 12
+            kit.shape_of(mut pic, [from, top + 20, from + 5, top + 21, from + 5 + sway * 2, top + 44 - i * 5, from - 1 + sway * 2, top + 45 - i * 5], if i == 0 { cloth } else { fold })
+        }
+    } else {
+        kit.shape_of(mut pic, [x - 9, top + 18, x - 4, top + 18, x, top + 25, x + 4, top + 18, x + 9, top + 18, x + 1, top + 29], cloth)
+        for i in 0i32..2 {
+            let from: i32 = x - 10 + i * 16
+            kit.shape_of(mut pic, [from, top + 19, from + 4, top + 19, from + 5 + sway * 2, top + 41, from - 1 + sway * 2, top + 40], fold)
+        }
+    }
+    // Her head.
+    let hx: i32 = x
+    let hy: i32 = top + 9
+    let hair: u8 = ink(kit.NIGHT, 0)
+    kit.fill(mut pic, hx - 3, hy + 6, 7, 6, ink(kit.SKIN, 4))
+    kit.egg(mut pic, hx, hy, 11, 11, kit.NIGHT, 1)
+    if is_back {
+        for i in 0i32..2 { kit.fill(mut pic, hx - 12 + i * 23, hy, 2, 5, ink(kit.SKIN, 5)) }
+        kit.fill(mut pic, hx + side * 4 - 3, hy - 8, 6, 2, ink(kit.NIGHT, 4))
+        // The plait, and the ribbon at its end.
+        for i in 0i32..6 { kit.ball(mut pic, hx + sway * i / 3, hy + 9 + i * 4, 4 - i / 3, kit.NIGHT, 2) }
+        kit.fill(mut pic, hx + sway * 2 - 3, hy + 32, 7, 3, ink(kit.RED, 5))
+    } else {
+        kit.egg(mut pic, hx, hy + 2, 8, 9, kit.SKIN, 5)
+        kit.shape_of(mut pic, [hx - 9, hy + 1, hx - 8, hy - 8, hx + 8, hy - 8, hx + 9, hy + 1, hx + 4, hy - 5, hx, hy - 4, hx - 5, hy - 3], hair)
+        for i in 0i32..2 {
+            let ex: i32 = hx - 7 + i * 8
+            kit.frame(mut pic, ex, hy - 1, 7, 6, hair)
+            kit.fill(mut pic, ex + 3, hy + 1, 2, 2, hair)
+            kit.fill(mut pic, hx - 9 + i * 17, hy + 6, 2, 2, ink(kit.GOLD, 7))
+        }
+        kit.fill(mut pic, hx - 2, hy + 7, 4, 1, ink(kit.RED, 3))
+        // Her plait over one shoulder.
+        for i in 0i32..5 { kit.ball(mut pic, hx - side * (8 + i / 2) + sway * i / 4, hy + 8 + i * 4, 3, kit.NIGHT, 2) }
+    }
+    // The pencil in her hair.
+    kit.rod(mut pic, hx - side * 12, hy - 6, hx + side * 4, hy - 11, 1, 1, ink(kit.GOLD, 6))
+    // The lamp, held out so that it shows from behind too.
+    let lx: i32 = x + side * 16
+    let ly: i32 = top + 40
+    kit.limb(mut pic, x + side * 9, top + 21, lx, ly, 4, 3, kit.PINK, 5)
+    paint_lamp(mut pic, lx, ly + 1, time, g.oil > 0)
+    kit.ball(mut pic, lx, ly, 3, kit.SKIN, 5)
 }
 
 /// A small storm lamp, hanging from her hand.
