@@ -1,0 +1,207 @@
+// What moves besides the lander: the box on its rope, parts that fly off, cans, the sea, an old probe and falling stars.
+
+namespace landing
+
+// ---- The box on a rope ----
+
+/// The box swings behind when the lander is pushed. When it comes down softly on a free place, it stays there.
+fn rope_step(mut g: Game, push: i32) {
+    if places_left(g) == 0 || g.rope < 0 {
+        g.rope += if g.rope < 0 { 1 } else { 0 }
+        return
+    }
+    if g.rope < ROPE && g.clock & 1 == 0 { g.rope += 1 }
+    g.swing_speed += -g.swing / 700 - push * 2 / 3 - g.swing_speed / 40
+    g.swing = kit.clamp(g.swing + g.swing_speed, -11 * ONE, 11 * ONE)
+    let time: u32 = g.head.time
+    let x: i32 = g.x + g.swing
+    let foot: i32 = g.y / ONE + FOOT + g.rope
+    let most: i32 = box_limit(g.plan)
+    for i in 0i32..4 {
+        let p: Pad = g.pads[i.to_u64()]
+        let y: i32 = pad_y(p, time, g.sea) / ONE
+        let is_above: bool = kit.abs(x - pad_x(p, time)) <= (p.half + 1) * ONE
+        if p.times > 0 && p.is_built == 0 && is_above && foot >= y && foot < y + 7 && g.vy >= 0 {
+            let speed: i32 = speed_on(g, p, g.swing_speed)
+            g.touch = in_cm(speed)
+            if speed > most {
+                break_box(mut g, y - 2)
+            } else {
+                deliver(mut g, i, speed)
+                g.fuel = kit.min(g.fuel + gain(g), MOST)
+            }
+            g.rope = -40
+            g.swing = 0
+            g.swing_speed = 0
+            return
+        }
+    }
+    // It breaks at the rocks, or gets wet.
+    let ground: i32 = kit.min(g.land[kit.clamp(x / ONE, 0, kit.WIDE - 1).to_u64()], g.sea / ONE)
+    let speed: i32 = kit.length(g.vx + g.swing_speed, g.vy)
+    if foot > ground + 1 && speed > most {
+        g.touch = in_cm(speed)
+        break_box(mut g, ground - 2)
+        g.rope = -40
+        g.swing = 0
+        g.swing_speed = 0
+    }
+}
+
+// ---- What flies around ----
+
+/// The lander falls apart.
+fn break_up(mut g: Game, why: i32) {
+    for i in 0i32..13 {
+        let angle: i32 = i * 256 / 13
+        add_piece(mut g, Piece {
+            x: g.x + kit.cos(angle) * ONE / 50
+            y: g.y + kit.sin(angle) * ONE / 50
+            vx: kit.cos(angle) * 9 + g.vx / 3 + g.head.between(-500, 500)
+            vy: kit.sin(angle) * 7 - g.head.between(1800, 3600)
+            angle
+            spin: g.head.between(-5, 5)
+            half: 2 + i % 3
+            left: g.head.between(70, 150)
+            kind: SHARD
+        })
+    }
+    for i in 0i32..2 {
+        let spring: Piece = no_piece()
+        spring.x = g.x
+        spring.y = g.y
+        spring.vx = (i * 2 - 1) * 1500 + g.head.between(-500, 500)
+        spring.vy = -g.head.between(3500, 6500)
+        spring.spin = 5 - i * 10
+        spring.left = 170
+        spring.kind = SPRING
+        add_piece(mut g, spring)
+    }
+    g.ships -= 1
+    g.broken += 1
+    g.row = 0
+    g.head.say(kit.THUD, 48)
+    g.head.say(kit.BAD, 55)
+    say(mut g, why)
+    begin(mut g, BROKEN)
+}
+
+fn dust(mut g: Game, count: i32, fast: i32) {
+    for i in 0..count {
+        let way: i32 = if i & 1 == 0 { 1 } else { -1 }
+        add_piece(mut g, Piece {
+            x: g.x + way * 7 * ONE
+            y: g.y + 6 * ONE
+            vx: way * g.head.between(fast / 2, fast * 2)
+            vy: -g.head.between(fast / 3, fast * 3 / 2)
+            angle: g.head.below(256)
+            spin: 4
+            half: 1
+            left: g.head.between(14, 30)
+            kind: DUST
+        })
+    }
+}
+
+fn add_piece(mut g: Game, piece: Piece) {
+    g.pieces[g.next_piece.to_u64()] = piece
+    g.next_piece = (g.next_piece + 1) % 40
+}
+
+fn pieces_step(mut g: Game) {
+    for i in 0..40 {
+        let p: Piece = g.pieces[i]
+        if p.left > 0 {
+            p.left -= 1
+            p.vy += 90
+            p.x += p.vx
+            p.y += p.vy
+            p.angle += p.spin
+            let ground: i32 = g.land[kit.clamp(p.x / ONE, 0, kit.WIDE - 1).to_u64()] * ONE
+            if p.y > ground && p.vy > 0 {
+                p.y = ground
+                p.vy = if p.kind == SPRING { -p.vy * 4 / 5 } else { -p.vy / 2 }
+                p.vx = p.vx * 3 / 4
+                p.spin = -p.spin * 3 / 4
+            }
+            g.pieces[i] = p
+        }
+    }
+}
+
+/// Cans of fuel. A new one comes somewhere else a while after one was taken.
+fn cans_step(mut g: Game) {
+    for i in 0i32..2 {
+        let at: u64 = i.to_u64()
+        let can: Bend = g.cans[at]
+        if g.can_wait[at] > 0 {
+            g.can_wait[at] -= 1
+            if g.can_wait[at] == 0 { g.cans[at] = new_can(mut g, i) }
+        } else {
+            if can.x > 0 && kit.abs(can.x - g.x / ONE) < 13 && kit.abs(can.y - g.y / ONE) < 14 {
+                g.can_wait[at] = NEXT_CAN
+                g.fuel = kit.min(g.fuel + FULL * 40 / 100, MOST)
+                g.points.show(beside(g), g.y / ONE - 8, 50, 'W')
+                g.head.say(kit.PICK, 72)
+                say(mut g, MORE_FUEL)
+                win(mut g, 50)
+            }
+        }
+    }
+}
+
+fn tide_step(mut g: Game) { if g.plan.has(TIDE) { g.sea = kit.max(g.sea - RISE, SEA_TOP * ONE) } }
+
+/// Once in every world an old probe flies by, from the very first journeys. Who comes close says hello, and it shares its
+/// fuel.
+fn probe_step(mut g: Game) {
+    if g.probe == 0 {
+        if g.phase == FLY && places_left(g) > 0 { g.probe_wait -= 1 }
+        if g.probe_wait < 1 {
+            g.probe = 1
+            g.probe_way = if g.x > kit.WIDE / 2 * ONE { 1 } else { -1 }
+            g.probe_x = (kit.WIDE / 2 - g.probe_way * 119) * ONE
+            g.head.say(kit.NOTE, 52)
+        }
+        return
+    }
+    if g.probe == 3 { return }
+    g.probe_x += g.probe_way * 1700
+    g.probe_y = 42 + kit.sin(g.head.time.to_i32()) * 6 / 256
+    if kit.abs(g.probe_x - kit.WIDE / 2 * ONE) > 121 * ONE { g.probe = 3 }
+    if g.probe == 1 && kit.abs(g.x - g.probe_x) < 26 * ONE && kit.abs(g.y / ONE - g.probe_y) < 18 {
+        g.probe = 2
+        g.fuel = kit.min(g.fuel + FULL / 4, MOST)
+        g.points.show(beside(g), g.y / ONE - 8, 300, 'W')
+        g.head.say(kit.NOTE, 64)
+        g.head.say(kit.NOTE, 76)
+        say(mut g, HELLO)
+        win(mut g, 300)
+    }
+}
+
+/// A dotted line says where a star will fall, long before. True when one has hit the lander.
+fn star_step(mut g: Game) -> bool {
+    if !g.plan.has(STARS) { return false }
+    g.star_wait -= 1
+    if g.star_wait > WARNING { return false }
+    if g.star_wait == WARNING {
+        g.star = Bend { x: g.head.between(20, 170) * ONE, y: TOP * ONE }
+        g.star_vx = g.head.between(-2600, 2600)
+        g.head.say(kit.TICK, 72)
+    }
+    if g.star_wait > 0 { return false }
+    g.star.x += g.star_vx
+    g.star.y += STAR_SPEED
+    let x: i32 = g.star.x / ONE
+    let y: i32 = g.star.y / ONE
+    // Who stands on the ground is safe.
+    if g.phase == FLY && kit.length(x - g.x / ONE, y - g.y / ONE) < 9 {
+        break_up(mut g, HIT_STAR)
+        g.star_wait = STAR_GAP
+        return true
+    }
+    let ground: i32 = kit.min(g.land[kit.clamp(x, 0, kit.WIDE - 1).to_u64()], g.sea / ONE)
+    if y >= ground || x < 0 || x >= kit.WIDE { g.star_wait = STAR_GAP }
+    false
+}

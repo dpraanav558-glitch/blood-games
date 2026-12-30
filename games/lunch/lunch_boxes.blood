@@ -1,0 +1,394 @@
+// Everything that is about the boxes: the stands at the station, the doors, the blue box, uncle Namdev and the crow.
+
+namespace lunch
+
+// What is in a place on the bicycle.
+const FULL: i32 = 1
+/// The blue box on its way to its door.
+const BLUE: i32 = 2
+/// The blue box on its way back to Namdev.
+const BACK: i32 = 3
+/// What he has cooked for his mother, on the last days.
+const HERS: i32 = 4
+
+// What the blue box does.
+const NO_BLUE: i32 = 0
+/// It stands beside Namdev under his tree.
+const WAITS: i32 = 1
+const ABOARD: i32 = 2
+/// Its door has seen it, and now it goes back.
+const SHOWN: i32 = 3
+const HOME: i32 = 4
+/// Nobody has taken it, so Namdev carries it himself.
+const WALKS: i32 = 5
+const WALKED: i32 = 6
+
+/// Steps until a stand has its next box.
+const PACKING: i32 = 40
+/// How fast Namdev walks with his knee, in 1/256 of a step of the grid.
+const LIMP: i32 = 52
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Box {
+    /// 0 when the place is free.
+    kind: i32
+    sign: i32
+    /// Steps until it is cold.
+    heat: i32
+}
+
+fn no_box() -> Box { Box.default() }
+
+/// The next boxes come to the stands that are free.
+fn pack_on(mut g: Game) {
+    for i in 0..3 {
+        if g.ready[i] < 0 && g.next != g.end {
+            g.packing[i] = kit.max(g.packing[i] - 1, 0)
+            if g.packing[i] == 0 {
+                g.ready[i] = g.queue[(g.next & 31).to_u64()]
+                g.next += 1
+                g.packing[i] = PACKING
+                if g.time > 5 { g.head.say(kit.KNOCK, 72) }
+            }
+        }
+    }
+}
+
+/// The first free place of the bicycle, or 9.
+fn free_slot(g: Game) -> u64 {
+    for i in 0..SLOTS { if g.boxes[i].kind == 0 { return i } }
+    9
+}
+
+fn count_of(g: Game, kind: i32) -> i32 {
+    let count: i32 = 0
+    for b in g.boxes { if b.kind == kind { count += 1 } }
+    count
+}
+
+fn has_kind(g: Game, kind: i32) -> bool { count_of(g, kind) > 0 }
+
+/// Takes and hands over what there is at the square that one rides past.
+fn visit(mut g: Game) {
+    meet_uncle(mut g)
+    let at: i32 = -1
+    if g.gone <= REACH { at = g.at }
+    if g.gone >= SQUARE - REACH { at = g.to }
+    if at < 0 { return }
+    for i in 0..3 { if g.stands[i] == at { visit_stand(mut g, i) } }
+    for i in 0i32..g.plan.doors { if g.doors[i.to_u64()].street == at { visit_door(mut g, i) } }
+    if at == g.bench {
+        put_back(mut g)
+        if g.blue == WAITS { take_blue(mut g) }
+    }
+    if g.plan.has(BLUE_BOX) && at == g.doors[BLUE_DOOR].street { show_blue(mut g) }
+    if at == g.lost_at && g.crow == 0 && free_slot(g) < 3 {
+        g.boxes[free_slot(g)] = g.lost
+        g.lost_at = -1
+        g.head.say(kit.PICK, 67)
+        tell(mut g, FOUND)
+    }
+}
+
+@inline(never)
+fn visit_stand(mut g: Game, i: u64) {
+    put_back(mut g)
+    let slot: u64 = free_slot(g)
+    if g.ready[i] < 0 || slot > 2 { return }
+    g.boxes[slot] = Box { kind: FULL, sign: g.ready[i], heat: g.plan.heat }
+    g.ready[i] = -1
+    g.packing[i] = PACKING
+    let full: i32 = count_of(g, FULL)
+    g.head.say(kit.PICK, 64 + full * 4)
+    g.sparks.burst(mut g.head, mid_x(g.stands[i]), mid_y(g.stands[i]) - 10, 6, 200, ink_of(g.boxes[slot].sign))
+    if full == 3 {
+        g.is_full_round = 1
+        g.round = 0
+    }
+}
+
+fn visit_door(mut g: Game, i: i32) {
+    for slot in 0..SLOTS {
+        if g.boxes[slot].kind == FULL && g.boxes[slot].sign == i { hand_over(mut g, slot) }
+    }
+}
+
+/// How warm a box is: 2 hot, 1 warm, 0 cold.
+fn warmth(g: Game, b: Box) -> i32 { if b.heat * 2 > g.plan.heat { 2 } else { if b.heat > 0 { 1 } else { 0 } } }
+
+@inline(never)
+fn hand_over(mut g: Game, slot: u64) {
+    let b: Box = g.boxes[slot]
+    let warm: i32 = warmth(g, b)
+    let door: Door = g.doors[b.sign.to_u64()]
+    g.boxes[slot] = no_box()
+    g.wanted -= 1
+    g.head.mark += 1
+    g.doors[b.sign.to_u64()].left -= 1
+    g.doors[b.sign.to_u64()].happy = 90
+    if warm == 2 {
+        g.row += 1
+        g.round += 1
+    } else {
+        g.row = 0
+        g.is_hot_day = 0
+    }
+    // Hot ones in a row are worth more and more.
+    let points: i32 = 10 + warm * 10 + kit.clamp(g.row - 1, 0, 7) * 10
+    win(mut g, mid_x(door.house), mid_y(door.house) - 6, points)
+    g.head.say(kit.NOTE, 67 + kit.min(g.row, 8) * 2)
+    g.sparks.burst(mut g.head, mid_x(door.house), mid_y(door.house), 12, 330, ink_of(b.sign))
+    if count_of(g, FULL) == 0 {
+        if g.is_full_round == 1 && g.round >= 3 {
+            g.head.score += 50
+            g.head.say(kit.GOOD, 72)
+            tell(mut g, ALL_HOT)
+        }
+        g.is_full_round = 0
+        g.round = 0
+    }
+}
+
+@inline(never)
+fn win(mut g: Game, x: i32, y: i32, points: i32) {
+    g.head.score += points.to_u32()
+    g.prize = points
+    g.prize_x = x
+    g.prize_y = y
+    g.prize_left = 50
+}
+
+/// Boxes cool down, in the rain twice as fast. A cold one is worth less, but somebody still waits for it.
+fn cool(mut g: Game) {
+    let loss: i32 = if g.plan.has(RAIN) { 2 } else { 1 }
+    for b in mut g.boxes { if b.kind == FULL || b.kind == BLUE { b.heat = kit.max(b.heat - loss, 0) } }
+}
+
+/// The colour of a sign. Blue belongs to the blue box alone.
+fn ink_of(sign: i32) -> u8 {
+    let list: [u8; 6] = [kit.tone(kit.RED, 4), kit.tone(kit.GOLD, 5), kit.tone(kit.LEAF, 4), kit.tone(kit.PINK, 4), kit.tone(kit.NIGHT, 1), kit.tone(kit.VIOLET, 4)]
+    list[kit.clamp(sign, 0, 5).to_u64()]
+}
+
+/// The school shuts its door. A box that has not come by then has come too late.
+@inline(never)
+fn school_step(mut g: Game) {
+    for i in 0..g.plan.doors.to_u64() {
+        let closes: i32 = g.doors[i].closes
+        if closes > 0 && g.doors[i].left > 0 {
+            if closes - g.time < 300 && closes > g.time && g.time % 30 == 0 { g.head.say(kit.TICK, 79) }
+            if g.time == closes {
+                let sign: i32 = i.to_i32()
+                for b in mut g.boxes { if b.kind == FULL && b.sign == sign { b = no_box() } }
+                for r in mut g.ready { if r == sign { r = -1 } }
+                if g.lost_at >= 0 && g.lost.sign == sign { g.lost_at = -1 }
+                g.doors[i].left = 0
+                g.wanted -= 1
+                g.late += 1
+                g.row = 0
+                g.is_hot_day = 0
+                g.head.say(kit.BAD, 60)
+                tell(mut g, DOOR_SHUT)
+            }
+        }
+    }
+}
+
+// ---- The blue box ----
+
+fn place_blue(mut g: Game) {
+    g.blue = if g.plan.has(BLUE_BOX) { WAITS } else { NO_BLUE }
+    g.carried = 0
+    g.uncle = no_mover()
+    g.crow = 0
+    g.lost = no_box()
+    g.lost_at = -1
+}
+
+/// Namdev puts it onto the bicycle when there is a place for it.
+@inline(never)
+fn take_blue(mut g: Game) {
+    let slot: u64 = free_slot(g)
+    if slot > 2 {
+        if g.words_left == 0 { tell(mut g, NO_PLACE) }
+        return
+    }
+    g.boxes[slot] = Box { kind: BLUE, sign: BLUE_DOOR.to_i32(), heat: g.plan.heat }
+    g.blue = ABOARD
+    g.head.say(kit.PICK, 55)
+    g.head.say(kit.KNOCK, 55)
+    tell(mut g, BLUE_TAKEN)
+}
+
+/// The door opens as wide as a hand. Up to day 39 the box comes back as it was. On day 40 it comes back empty and washed.
+/// After that somebody stands in the door and takes it, and there is a glass of tea.
+@inline(never)
+fn show_blue(mut g: Game) {
+    for slot in 0..SLOTS {
+        if g.boxes[slot].kind == BLUE {
+            let door: Door = g.doors[BLUE_DOOR]
+            g.carried = 1
+            g.doors[BLUE_DOOR].happy = 150
+            g.blue = SHOWN
+            // It earns nothing, and one sees it.
+            win(mut g, mid_x(door.house), mid_y(door.house) - 6, 0)
+            if g.day < WASHED {
+                g.boxes[slot] = Box { kind: BACK, sign: BLUE_DOOR.to_i32(), heat: 0 }
+                g.head.say(kit.KNOCK, 50)
+                g.head.say(kit.NOTE, 55)
+                tell(mut g, BLUE_BACK)
+            } else {
+                g.head.say(kit.GOOD, 72)
+                g.head.say(kit.NOTE, 79)
+                g.sparks.burst(mut g.head, mid_x(door.house), mid_y(door.house), 16, 360, 'c')
+                if g.day == WASHED {
+                    g.boxes[slot] = Box { kind: BACK, sign: BLUE_DOOR.to_i32(), heat: 1 }
+                    tell(mut g, BLUE_EMPTY)
+                } else {
+                    g.wind = WIND
+                    if g.plan.has(HIS_BOX) {
+                        g.boxes[slot] = Box { kind: HERS, sign: BLUE_DOOR.to_i32(), heat: g.plan.heat }
+                        tell(mut g, FOR_HER)
+                    } else {
+                        g.boxes[slot] = no_box()
+                        g.blue = HOME
+                        tell(mut g, TEA)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The blue box goes back to Namdev or to the station.
+@inline(never)
+fn put_back(mut g: Game) {
+    for slot in 0..SLOTS {
+        let kind: i32 = g.boxes[slot].kind
+        if kind == BACK || kind == HERS {
+            g.boxes[slot] = no_box()
+            g.blue = HOME
+            g.head.say(kit.KNOCK, 60)
+            if kind == HERS {
+                // It is on the train to her. Nothing is worth more.
+                g.hearts = kit.min(g.hearts + 1, MOST_HEARTS)
+                g.head.say(kit.FANFARE, 72)
+            }
+        }
+    }
+}
+
+/// The third part of the hour is over, and the blue box still stands there: so Namdev gets up. Whoever comes past him can
+/// still take it from him.
+@inline(never)
+fn uncle_step(mut g: Game) {
+    if g.blue == WAITS {
+        if g.time * 3 > g.long && apart(g.at, g.bench) > 2 {
+            g.blue = WALKS
+            g.uncle = Mover { kind: UNCLE, at: g.bench, to: g.bench, way: kit.RIGHT, gone: 0, speed: LIMP, wait: 0, stuck: 0, turns: 0, aside: 0 }
+            tell(mut g, HE_WALKS)
+        }
+        return
+    }
+    let u: Mover = g.uncle
+    if u.kind == 0 { return }
+    let place: u64 = if g.blue == WALKS { BLUE_DOOR } else { BENCH }
+    if u.gone == 0 {
+        if u.at == (if place == BENCH { g.bench } else { g.doors[BLUE_DOOR].street }) {
+            if place == BENCH {
+                // He sits down again.
+                g.uncle = no_mover()
+            } else {
+                g.blue = WALKED
+                g.doors[BLUE_DOOR].happy = 150
+                g.head.say(kit.KNOCK, 50)
+            }
+            return
+        }
+        let way: u32 = way_down(g, u.at, g.fields[place * 96..place * 96 + 96])
+        // He waits at the gate as everybody does.
+        if way == 0 || (square(g, beside(u.at, way)) == 'x' && is_barred(g)) { return }
+        u.way = way
+        u.to = beside(u.at, way)
+    }
+    // One step is long and one is short.
+    u.gone += if g.time / 20 & 1 == 0 { u.speed * 3 / 2 } else { u.speed / 2 }
+    if u.gone >= SQUARE {
+        u.gone = 0
+        u.at = u.to
+    }
+    g.uncle = u
+}
+
+fn meet_uncle(mut g: Game) {
+    if g.blue != WALKS { return }
+    let me: Place = g.place()
+    let he: Place = place_of(g.uncle.at, g.uncle.way, g.uncle.gone)
+    if kit.abs(me.x - he.x) < 10 && kit.abs(me.y - he.y) < 10 { take_blue(mut g) }
+}
+
+// ---- The crow ----
+
+/// Steps that one can stand before a crow comes, until it has a box, and until it lands with it.
+const CROW_WAITS: i32 = 75
+const CROW_DIVES: i32 = 36
+const CROW_FLIES: i32 = 50
+
+/// A crow comes to a bicycle that stands still, takes a box and drops it a few streets away. At the station Namdev's friends
+/// keep them off.
+@inline(never)
+fn crow_step(mut g: Game) {
+    if g.crow < 0 {
+        g.crow += 1
+        return
+    }
+    if g.crow >= CROW_DIVES {
+        // It is on its way with the box.
+        g.crow += 1
+        if g.crow > CROW_DIVES + CROW_FLIES {
+            g.crow = 0
+            g.head.say(kit.THUD, 67)
+        }
+        return
+    }
+    if !g.plan.has(CROWS) || g.lost_at >= 0 || count_of(g, FULL) == 0 || apart(g.at, g.stands[1]) < 3 {
+        if g.crow > 0 { g.crow = -30 }
+        return
+    }
+    if g.crow > 0 && g.still == 0 {
+        g.crow = -30
+        return
+    }
+    if g.crow == 0 && g.still > CROW_WAITS {
+        g.crow = 1
+        g.head.say(kit.SWISH, 60)
+        return
+    }
+    if g.crow == 0 { return }
+    g.crow += 1
+    if g.crow < CROW_DIVES { return }
+    let to: i32 = place_for_crow(mut g)
+    if to < 0 {
+        g.crow = -30
+        return
+    }
+    let last: u64 = 0
+    for i in 0..SLOTS { if g.boxes[i].kind == FULL { last = i } }
+    g.lost = g.boxes[last]
+    g.boxes[last] = no_box()
+    g.lost_at = to
+    g.is_full_round = 0
+    g.head.say(kit.BOUNCE, 84)
+    tell(mut g, CROW_TOOK)
+}
+
+/// Somewhere in the street, three to five squares away.
+fn place_for_crow(mut g: Game) -> i32 {
+    for _ in 0..40 {
+        let at: i32 = g.head.below(SQUARES)
+        let far: i32 = apart(at, g.at)
+        if square(g, at) == '.' && is_street(g, at) && far > 2 && far < 6 && !is_wanted(g, at) { return at }
+    }
+    -1
+}

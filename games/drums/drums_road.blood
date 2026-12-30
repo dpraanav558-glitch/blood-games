@@ -1,0 +1,330 @@
+// The road in front of the two: their lanes, the flowers on them, and the rings where a flower is a beat.
+
+namespace drums
+
+/// Where a flower meets the drum, and how far below that the picture ends.
+pub const RING_Y: i32 = 176
+const REACH: i32 = 112
+/// How much of the clock one sees coming: a little more than three beats.
+const VIEW: i32 = 11520
+
+/// How far down the road a moment lies that still comes, in 1/256 of what one sees. A bit slower near the drums, as on a real
+/// road.
+fn road_y(ahead: i32) -> i32 {
+    let u: i32 = ahead * 256 / VIEW
+    if u < 0 { return RING_Y + u * REACH / 380 }
+    RING_Y + REACH * (u * (200 + u * 56 / 256) / 256) / 256
+}
+
+/// The middle of a lane in a row of the picture.
+fn lane_x(lane: i32, y: i32) -> i32 {
+    let wide: i32 = 66 + (y - RING_Y) * 32 / REACH
+    if lane == 0 { MIDDLE - wide } else { MIDDLE + wide }
+}
+
+/// How big things are in a row, in 1/16.
+fn size_at(y: i32) -> i32 { 16 + (y - RING_Y) * 7 / REACH }
+
+/// How far from the middle the houses stand on the road in this row.
+fn edge_of(y: i32) -> i32 { kit.min((y - EYES) * 192 / 104, MIDDLE) }
+
+/// Half of the width of a lane in a row: narrow far away, wide in front.
+fn lane_wide(y: i32) -> i32 { 9 + (y - 150) * 18 / 138 }
+
+/// Which dot of a lane's border a row belongs to: the dots are longer in front.
+fn road_dot(y: i32) -> i32 { kit.root((y - 100) * 64) / 5 }
+
+fn shade_of(y: i32, is_wet: bool) -> i32 { (if is_wet { 18 } else { 8 }) + (y - 116) * 22 / 172 }
+
+fn low_side(g: Game) -> i32 { g.swapped }
+
+/// The stones of the road, and the two lanes with their borders of coloured powder.
+@overflow(wrap)
+pub fn road(g: Game, mut pic: [u8], place: i32) {
+    let is_wet: bool = place == RAIN
+    let is_sea: bool = place == SEA
+    let hue: i32 = if is_sea { kit.SEA } else { if is_wet { kit.NIGHT } else { kit.VIOLET } }
+    if is_sea { shallows(mut pic, g.now, g.time()) } else {
+        // It is as wide as the houses leave it.
+        for y in 116i32..288 {
+            let off: i32 = edge_of(y)
+            if off < MIDDLE { sky(mut pic, MIDDLE - off, y, off * 2, 1, hue, shade_of(y, is_wet), 0) }
+        }
+        sky(mut pic, 0, 200, 384, 88, hue, shade_of(200, is_wet), shade_of(288, is_wet))
+    }
+    // The seams go with the flowers, one in each half beat.
+    let half: i32 = BEAT / 2
+    let first: i32 = g.now / half - 3
+    for i in 0i32..12 {
+        let at: i32 = (first + i) * half
+        let y: i32 = road_y(at - g.now)
+        if y < 140 || y > 287 || is_sea { continue }
+        let is_bar: bool = at % BAR == 0
+        let is_beat: bool = at % BEAT == 0
+        let c: u8 = kit.tone(hue, if is_beat { 3 } else { 2 })
+        let off: i32 = edge_of(y)
+        span(mut pic, MIDDLE - off, MIDDLE + off, y, c)
+        if is_bar { span(mut pic, MIDDLE - off, MIDDLE + off, y + 1, c) }
+    }
+    for lane in 0i32..2 {
+        let is_low: bool = lane == low_side(g)
+        let border: i32 = if is_low { kit.GOLD } else { kit.SEA }
+        for y in (if is_sea { 176i32 } else { 150i32 })..288 {
+            let x: i32 = lane_x(lane, y)
+            let wide: i32 = lane_wide(y)
+            let light: u8 = kit.tone(hue, (if y & 1 == 0 { 2 } else { 3 }) - (if is_sea { 1 } else { 0 }))
+            span(mut pic, x - wide, x + wide, y, light)
+            // Borders of powder dots, which are bigger where they are nearer.
+            if (road_dot(y) + g.now / 900) % 2 == 0 {
+                let big: i32 = 1 + (y - 150) / 60
+                fill(mut pic, x - wide - big, y, big + 1, 1, kit.tone(border, 5))
+                fill(mut pic, x + wide, y, big + 1, 1, kit.tone(border, 4))
+            }
+        }
+    }
+    for i in 0i32..6 {
+        let at: i32 = (g.now / BEAT - 1 + i) * BEAT
+        let y: i32 = road_y(at - g.now)
+        if y < 152 || y > 286 { continue }
+        for lane in 0i32..2 {
+            let x: i32 = lane_x(lane, y)
+            let wide: i32 = lane_wide(y) - 2
+            span(mut pic, x - wide, x + wide, y, kit.tone(hue, 5))
+            if at % BAR == 0 { span(mut pic, x - wide, x + wide, y + 1, kit.tone(kit.SAND, 5)) }
+        }
+    }
+    // Petals and powder that others have left.
+    for i in 0i32..26 {
+        let own: i32 = kit.hash(i * 31 + 5).to_i32()
+        let long: i32 = 16000
+        let ahead: i32 = kit.around(own * 7 - g.now, long) - 3000
+        let y: i32 = road_y(ahead)
+        let x: i32 = MIDDLE + (own / 8 % 380 - 190) * size_at(y) / 18
+        if y > 140 {
+            let c: u8 = kit.tone([kit.PINK, kit.GOLD, kit.PINK, kit.RED][(own % 4).to_u64()], 3 + own / 4 % 3)
+            fill(mut pic, x, y, 3, 2, c)
+        }
+    }
+}
+
+/// The rings in front of the drums: rangoli that lies on the road, a line of chalk and petals of powder around it. They
+/// breathe with the beat.
+@overflow(wrap)
+pub fn rings(g: Game, mut pic: [u8]) {
+    let in_beat: i32 = g.now % BEAT
+    let pulse: i32 = if in_beat < 900 { 3 - in_beat / 300 } else { 0 }
+    for lane in 0i32..2 {
+        let x: i32 = lane_x(lane, RING_Y)
+        let since: i32 = g.time() - g.struck[lane.to_u64()]
+        let is_struck: bool = g.struck[lane.to_u64()] > 0 && since < 7
+        let is_low: bool = lane == low_side(g)
+        let hue: i32 = if is_low { kit.GOLD } else { kit.SEA }
+        let c: u8 = if is_struck { 'W' } else { kit.tone(kit.SAND, 7) }
+        let rx: i32 = 18 + pulse
+        let ry: i32 = 7 + pulse / 2
+        if is_struck { flat_egg(mut pic, x, RING_Y, rx - 3, ry - 2, kit.tone(hue, 5)) }
+        // The chalk line, with a dark edge under it so that it stands out on every ground.
+        for i in 0i32..48 {
+            let a: i32 = i * 256 / 48
+            let px: i32 = x + kit.cos(a) * rx / 256
+            let py: i32 = RING_Y + kit.sin(a) * ry / 256
+            fill(mut pic, px - 1, py + 1, 3, 2, EDGE)
+            fill(mut pic, px - 1, py - 1, 3, 2, c)
+        }
+        for i in 0i32..12 {
+            let a: i32 = i * 256 / 12 + g.now / 225
+            let px: i32 = x + kit.cos(a) * (rx + 6) / 256
+            let py: i32 = RING_Y + kit.sin(a) * (ry + 4) / 256
+            flat_egg(mut pic, px, py, 2, 1, kit.tone(if i % 2 == 0 { hue } else { kit.PINK }, 6))
+        }
+        for i in 0i32..4 { fill(mut pic, x + [-7i32, 6, -1, -1][i.to_u64()], RING_Y + [-1i32, -1, -4, 2][i.to_u64()], 3, 2, kit.tone(hue, 5)) }
+    }
+}
+
+// --------------------------------------------------------------------------------------------------------------- Flowers
+
+/// A marigold: many small petals around each other. It is the low drum.
+@overflow(wrap)
+pub fn marigold(mut pic: [u8], x: i32, y: i32, r: i32, turn: i32, hue: i32, shade: i32) {
+    let ry: i32 = r * 4 / 5
+    flat_egg(mut pic, x, y + 1, r + 2, ry + 2, EDGE)
+    for i in 0i32..10 {
+        let a: i32 = turn + i * 256 / 10
+        disc(mut pic, x + kit.cos(a) * (r - 1) / 256, y + kit.sin(a) * (ry - 1) / 256, kit.max(r / 4, 1), kit.tone(hue, shade - 1 + (i & 1)))
+    }
+    flat_egg(mut pic, x, y, r - 1, ry - 1, kit.tone(hue, shade))
+    for i in 0i32..8 {
+        let a: i32 = turn + 14 + i * 32
+        disc(mut pic, x + kit.cos(a) * (r / 2 + 1) / 256, y + kit.sin(a) * (ry / 2 + 1) / 256, kit.max(r / 6, 1), kit.tone(hue, shade + 1))
+    }
+    flat_egg(mut pic, x, y, r / 3, ry / 3, kit.tone(hue, shade - 1))
+    fill(mut pic, x - r / 3, y - ry / 2, 2, 1, kit.tone(hue, shade + 2))
+}
+
+/// A jasmine flower: five long white petals like a star. It is the high drum.
+@overflow(wrap)
+pub fn jasmine(mut pic: [u8], x: i32, y: i32, r: i32, turn: i32, hue: i32, shade: i32) {
+    for pass in 0i32..2 {
+        for i in 0i32..5 {
+            let a: i32 = turn + 192 + i * 256 / 5
+            let to_x: i32 = x + kit.cos(a) * r / 256
+            let to_y: i32 = y + kit.sin(a) * r * 4 / 1280
+            let mid_x: i32 = (x + to_x) / 2
+            let mid_y: i32 = (y + to_y) / 2
+            if pass == 0 {
+                rod(mut pic, x, y + 1, mid_x, mid_y + 1, r / 5 + 2, r / 3 + 1, EDGE)
+                rod(mut pic, mid_x, mid_y + 1, to_x, to_y + 1, r / 3 + 1, 2, EDGE)
+            } else {
+                rod(mut pic, x, y, mid_x, mid_y, r / 5 + 1, r / 3, kit.tone(hue, shade))
+                rod(mut pic, mid_x, mid_y, to_x, to_y, r / 3, 1, kit.tone(hue, shade))
+                line(mut pic, x, y, mid_x, mid_y, kit.tone(hue, shade - 2))
+            }
+        }
+    }
+    disc(mut pic, x, y, kit.max(r / 5, 1), kit.tone(kit.PINK, 4))
+}
+
+/// The flower of a drum.
+@overflow(wrap)
+fn flower(mut pic: [u8], x: i32, y: i32, r: i32, turn: i32, drum: i32) {
+    if drum == 0 { marigold(mut pic, x, y, r, turn, kit.GOLD, 4) } else { jasmine(mut pic, x, y, r + 2, turn, kit.SAND, 7) }
+}
+
+/// An empty ring: here nobody plays.
+@overflow(wrap)
+fn empty_ring(mut pic: [u8], x: i32, y: i32, r: i32, turn: i32, c: u8) {
+    for i in 0i32..16 {
+        let a: i32 = turn + i * 16
+        let px: i32 = x + kit.cos(a) * (r + 1) / 256
+        let py: i32 = y + kit.sin(a) * (r + 1) * 4 / 1280
+        disc(mut pic, px, py + 1, 2, EDGE)
+    }
+    for i in 0i32..16 {
+        let a: i32 = turn + i * 16
+        disc(mut pic, x + kit.cos(a) * (r + 1) / 256, y + kit.sin(a) * (r + 1) * 4 / 1280, 1, if i % 4 == 3 { kit.tone(kit.BLUE, 5) } else { c })
+    }
+}
+
+/// Everything that lies on the lanes, the farthest from the drums last, so that the next beat is on top.
+@overflow(wrap)
+pub fn flowers(g: Game, mut pic: [u8]) {
+    // From the bottom of the picture up: 96 flowers are in the list in the order in which they come.
+    for back in 0i32..96 {
+        let i: i32 = (g.next_note + 95 - back) % 96
+        let n: Note = g.notes[i.to_u64()]
+        if n.kind == 0 || n.kind == STEP { continue }
+        let ahead: i32 = n.at - g.now
+        if ahead > VIEW + 1200 || ahead + n.long < -3000 { continue }
+        one_flower(g, mut pic, n, ahead)
+    }
+}
+
+@overflow(wrap)
+fn one_flower(g: Game, mut pic: [u8], n: Note, ahead: i32) {
+    let time: i32 = g.time()
+    if n.kind == ROLL || n.kind == GIVE {
+        garland(g, mut pic, n, ahead)
+        return
+    }
+    if n.state == HIT || n.state == TRUE_HIT {
+        if n.kind != REST { return }
+    }
+    let y: i32 = road_y(ahead)
+    if y > 300 { return }
+    let r: i32 = 9 * size_at(y) / 16
+    let x: i32 = lane_x(n.lane, y)
+    let turn: i32 = ahead / 60
+    if n.state == LOST || n.state == TOO_LATE {
+        // Trodden flat.
+        if ahead > -2600 && n.kind != REST { flat_egg(mut pic, x, y, r, r / 2, kit.tone(kit.WOOD, 2)) }
+        return
+    }
+    match n.kind {
+        3 => {
+            if n.state == OPEN || time - n.mark < 14 {
+                let more: i32 = if n.state == TRUE_HIT { (time - n.mark) / 2 } else { 0 }
+                empty_ring(mut pic, x, y, r + more, turn, kit.tone(kit.SAND, 7))
+            }
+        }
+        4 => {
+            // It lies on his side, without colour, and rolls over to hers.
+            let part: i32 = kit.clamp((8200 - ahead) * 256 / 4200, 0, 256)
+            let soft: i32 = part * part / 256 * (768 - 2 * part) / 256
+            let from: i32 = lane_x(1 - n.lane, y)
+            let mid: i32 = from + (x - from) * soft / 256
+            let hop: i32 = kit.sin(part / 2) * 9 / 256
+            // A trail of chalk shows where it goes.
+            if part < 256 {
+                for k in 1i32..8 {
+                    let later: i32 = ahead - (ahead - 4000) * k / 8
+                    let q: i32 = kit.clamp((8200 - later) * 256 / 4200, 0, 256)
+                    let ty: i32 = road_y(later)
+                    let tx: i32 = lane_x(1 - n.lane, ty) + (lane_x(n.lane, ty) - lane_x(1 - n.lane, ty)) * (q * q / 256 * (768 - 2 * q) / 256) / 256
+                    if ahead > 4000 { fill(mut pic, tx - 1, ty, 3, 2, kit.tone(kit.SAND, 6)) }
+                }
+            }
+            flat_egg(mut pic, mid, y + 2, r, r / 2, EDGE)
+            if part < 160 { marigold(mut pic, mid, y - hop, r, turn * 3, kit.STONE, 4) } else { flower(mut pic, mid, y - hop, r, turn, n.drum) }
+        }
+        5 => {
+            // A bud: green, small, and for those who like more.
+            disc(mut pic, x, y + 1, r / 2 + 1, EDGE)
+            disc(mut pic, x, y, r / 2, kit.tone(kit.LEAF, 5))
+            disc(mut pic, x - 1, y - 1, kit.max(r / 4, 1), kit.tone(if n.drum == 0 { kit.GOLD } else { kit.SAND }, 6))
+        }
+        7 => {
+            // Hers: only a drawing of a flower.
+            if n.state == OPEN {
+                empty_ring(mut pic, x, y, r - 3, turn, kit.tone(kit.PINK, 5))
+                disc(mut pic, x, y, 2, kit.tone(kit.PINK, 6))
+            }
+        }
+        9 => {
+            sticks(mut pic, x, y - 2, 12)
+        }
+        _ => {
+            if n.pair == 1 && n.lane == 0 {
+                let other: i32 = lane_x(1, y)
+                rod(mut pic, x, y + 1, other, y + 1, 2, 2, EDGE)
+                for k in 0i32..11 { disc(mut pic, x + (other - x) * k / 10, y + kit.sin(k * 128 / 10) * 4 / 256, 2, if k % 2 == 0 { kit.tone(kit.GOLD, 5) } else { kit.tone(kit.PINK, 5) }) }
+            }
+            flower(mut pic, x, y, if n.pair == 1 { r + 2 } else { r }, turn, n.drum)
+        }
+    }
+}
+
+/// Two crossed drumsticks.
+@overflow(wrap)
+fn sticks(mut pic: [u8], x: i32, y: i32, r: i32) {
+    rod(mut pic, x - r, y - r / 2, x + r, y + r / 2, 3, 3, EDGE)
+    rod(mut pic, x + r, y - r / 2, x - r, y + r / 2, 3, 3, EDGE)
+    limb(mut pic, x - r, y - r / 2, x + r, y + r / 2, 2, 2, kit.WOOD, 5)
+    limb(mut pic, x + r, y - r / 2, x - r, y + r / 2, 2, 2, kit.WOOD, 6)
+}
+
+/// A roll is a garland along the lane. What is played already is gone.
+@overflow(wrap)
+fn garland(g: Game, mut pic: [u8], n: Note, ahead: i32) {
+    if n.state == HIT || n.state == TRUE_HIT { return }
+    let is_held: bool = n.state == HELD
+    let many: i32 = kit.max(n.long / 620, 2)
+    for back in 0..many + 1 {
+        let k: i32 = many - back
+        let at: i32 = ahead + n.long * k / many
+        if is_held && at < 0 { continue }
+        if at > VIEW + 1200 || at < -2000 { continue }
+        let y: i32 = road_y(at)
+        let x: i32 = lane_x(n.lane, y) + kit.sin(k * 50) * 4 / 256
+        let r: i32 = 5 * size_at(y) / 16
+        let is_dead: bool = n.state == LOST || n.state == TOO_LATE
+        flat_egg(mut pic, x, y + 1, r + 2, r, EDGE)
+        let hue: i32 = if is_dead { kit.WOOD } else { if n.drum == 0 { kit.GOLD } else { kit.SAND } }
+        let shade: i32 = if is_dead { 2 } else { if n.drum == 0 { 4 + (k & 1) } else { 6 + (k & 1) } }
+        flat_egg(mut pic, x, y, r + 1, r - 1, kit.tone(hue, shade))
+        fill(mut pic, x - r / 2, y - r / 2, r / 2 + 1, 1, kit.tone(hue, shade + 1))
+    }
+    if is_held || n.state == LOST || n.state == TOO_LATE { return }
+    let y: i32 = road_y(ahead)
+    if y > 300 { return }
+    if n.kind == GIVE { sticks(mut pic, lane_x(n.lane, y), y, 12) } else { flower(mut pic, lane_x(n.lane, y), y, 8 * size_at(y) / 16, ahead / 60, n.drum) }
+}

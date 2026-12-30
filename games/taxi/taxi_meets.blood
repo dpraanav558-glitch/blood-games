@@ -1,0 +1,249 @@
+// What happens when the car gets near something, or is on it.
+
+namespace taxi
+
+// What the picture may say.
+const NO_WORD: i32 = 0
+const CLOSE: i32 = 1
+const BUMP: i32 = 2
+const SMOOTH: i32 = 3
+const OUCH: i32 = 4
+const MISSED_IN: i32 = 5
+const MISSED_OUT: i32 = 6
+const NO_TIME: i32 = 7
+const CAUGHT: i32 = 8
+const RED_LIGHT: i32 = 9
+const GREEN_WAVE: i32 = 10
+const WET: i32 = 11
+const MUSIC: i32 = 12
+const WOOF: i32 = 13
+const AWAKE: i32 = 14
+const PAAN: i32 = 15
+const MISSED_STALL: i32 = 16
+const SALUTE: i32 = 17
+const PERFECT: i32 = 18
+
+/// Steps that a green and a red light last.
+const GREEN: i32 = 330
+const RED: i32 = 200
+/// Steps of a wave: it swells, it lies on the road, and it runs off.
+const SWELLS: i32 = 80
+const LIES: i32 = 150
+const DRY: i32 = 250
+
+fn meet(mut g: Game, i: u64, before: i32) {
+    let t: Thing = g.things[i]
+    let away: i32 = t.z - g.z
+    if away > VIEW || away + t.long < -4 * M { return }
+    let x: i32 = g.across()
+    let is_crossed: bool = before < t.z && g.z >= t.z
+    match t.kind {
+        HOLE => if is_crossed && kit.abs(x - t.x) < 92 { jolt(mut g, if g.v > GENTLE { 9 } else { 4 }, 30) }
+        BREAKERS => if is_crossed {
+            if g.v > GENTLE + 150 {
+                jolt(mut g, 6 + (g.v - GENTLE) / 110, 56)
+            } else {
+                g.lift_v = 16
+                g.say(kit.GOOD, 67)
+                win(mut g, 50)
+                tell(mut g, SMOOTH, 60)
+            }
+        }
+        DOG => dog(mut g, i, before)
+        CART => if away < 3 * M && away > -2 * M && x < -330 && g.safe == 0 { bump(mut g, 10, 1) }
+        WORKS => works(mut g, i, before)
+        POLICE => police(mut g, i, before)
+        TIDE => tide(mut g, i)
+        PARADE => parade(mut g, i)
+        LIGHTS => light(mut g, i, before)
+        BALLOON => balloon(mut g, i)
+        _ => {}
+    }
+}
+
+/// The car hits something in the road.
+@inline(never)
+fn jolt(mut g: Game, by: i32, high: i32) {
+    hurt(mut g, by)
+    g.chain = 0
+    g.ouch = 0
+    g.lift_v = high
+    g.v = g.v * 7 / 8
+    g.doll_v += high * 4
+    g.say(kit.BAD, 45)
+    g.sparks.burst(mut g.head, car_x(g), 132, 8, 420, 'O')
+    if by > 5 && g.last == 0 { tell(mut g, OUCH, 60) }
+    if g.last == RIDING { g.doze = kit.max(g.doze - 260, 0) }
+}
+
+/// The car touches something, and both go apart. `side` is where it is pushed to. To say sorry costs time.
+@inline(never)
+fn bump(mut g: Game, by: i32, side: i32) {
+    hurt(mut g, by)
+    g.chain = 0
+    g.ouch = 0
+    g.safe = 50
+    g.vx = side * 190
+    g.v = kit.min(g.v, 800)
+    g.lift_v = 24
+    g.doll_v -= side * 160
+    if g.last == 0 && g.clock > 0 { g.clock = kit.max(g.clock - SORRY, 1) }
+    g.say(kit.BAD, 40)
+    // A horn.
+    g.say(kit.NOTE, 65)
+    g.sparks.burst(mut g.head, car_x(g) - side * 18, 118, 12, 520, 'Y')
+    tell(mut g, BUMP, 60)
+    if g.last == RIDING { g.doze = 0 }
+}
+
+/// Steps that a bump costs.
+const SORRY: i32 = 120
+
+/// The dog always gets away, but nobody in the car likes it.
+fn dog(mut g: Game, i: u64, before: i32) {
+    let t: Thing = g.things[i]
+    if t.t > 0 {
+        g.things[i].t = t.t + 1
+        // It trots to the kerb on its side.
+        if t.t > 14 { g.things[i].x = kit.max(t.x - 7, -KERB - 90) }
+        return
+    }
+    if before < t.z - 2 * M && g.z >= t.z - 2 * M && kit.abs(g.across() - t.x) < 104 {
+        g.things[i].t = 15
+        hurt(mut g, 12)
+        g.chain = 0
+        g.ouch = 0
+        g.v = g.v * 3 / 4
+        g.say(kit.BAD, 70)
+        tell(mut g, WOOF, 70)
+        if g.last == RIDING { g.doze = kit.max(g.doze - 260, 0) }
+    }
+}
+
+/// Cones close a lane, with a barrier in front of them.
+fn works(mut g: Game, i: u64, before: i32) {
+    let t: Thing = g.things[i]
+    if kit.abs(g.across() - t.x) > 146 { return }
+    if before < t.z && g.z >= t.z {
+        bump(mut g, 15, if t.x < 0 { 1 } else { -1 })
+        return
+    }
+    // One cone every five metres.
+    if g.z > t.z && g.z < t.z + t.long && before / (5 * M) != g.z / (5 * M) {
+        hurt(mut g, 2)
+        g.chain = 0
+        g.say(kit.KNOCK, 55)
+        g.sparks.burst(mut g.head, car_x(g), 128, 4, 600, 'O')
+    }
+}
+
+/// Two barriers, and one lane is open at each of them: first `x`, and then the other one.
+fn police(mut g: Game, i: u64, before: i32) {
+    let t: Thing = g.things[i]
+    for line in 0i32..2 {
+        let z: i32 = t.z + line * ZIGZAG
+        if before < z && g.z >= z {
+            let gap: i32 = if line == 0 { t.x } else { -LANE - t.x }
+            if kit.abs(g.across() - gap) > 126 {
+                g.things[i].done = 1
+                bump(mut g, 10, if g.across() < gap { 1 } else { -1 })
+            } else {
+                g.say(kit.TICK, 66)
+                if line == 1 && g.things[i].done == 0 {
+                    win(mut g, 200)
+                    g.say(kit.GOOD, 69)
+                    tell(mut g, SALUTE, 80)
+                }
+            }
+        }
+    }
+}
+
+/// A wave comes over the wall and washes over the right and the middle lane.
+fn tide(mut g: Game, i: u64) {
+    let t: i32 = g.things[i].t + 1
+    if t >= DRY { t = 0 }
+    g.things[i].t = t
+    let at: Thing = g.things[i]
+    if t == SWELLS && at.z - g.z < 90 * M { g.say(kit.SWISH, 40) }
+    let is_there: bool = g.z > at.z && g.z < at.z + at.long
+    if is_there && is_flooded(t) && g.across() > -140 {
+        g.v = kit.min(g.v, 1300)
+        g.vx = kit.max(g.vx - 40, -200)
+        if at.done == 0 {
+            g.things[i].done = 1
+            hurt(mut g, 12)
+            g.chain = 0
+            g.ouch = 0
+            g.say(kit.BAD, 50)
+            g.say(kit.SWISH, 50)
+            g.sparks.burst(mut g.head, car_x(g), 126, 16, 600, 'W')
+            tell(mut g, WET, 70)
+        }
+    }
+}
+
+fn is_flooded(t: i32) -> bool { t >= SWELLS && t < LIES }
+
+/// A wedding: the groom on his horse, a band and people with lamps. It takes two lanes, and everybody likes the music.
+fn parade(mut g: Game, i: u64) {
+    g.things[i].z += 9
+    let away: i32 = g.things[i].z - g.z
+    if away > -20 * M && away < 45 * M && g.things[i].t < 300 && g.head.time % 6 == 0 {
+        g.things[i].t += 6
+        if g.has_rider == 1 { g.smile = kit.min(g.smile + 1, FULL) }
+        if g.things[i].done == 0 {
+            g.things[i].done = 1
+            tell(mut g, MUSIC, 100)
+        }
+    }
+    if g.safe == 0 && away < 4 * M && away > -18 * M && g.across() < 176 { bump(mut g, 10, 1) }
+}
+
+/// A light turns green just when somebody comes who does not hurry too much.
+fn light(mut g: Game, i: u64, before: i32) {
+    let t: Thing = g.things[i]
+    if t.t > 1 { g.things[i].t = t.t - 1 }
+    if t.t == 1 { g.things[i].t = GREEN + RED }
+    if t.t == 0 {
+        // It has just come into sight.
+        g.things[i].t = GREEN + (t.z - g.z) / (g.plan.top * 3 / 4 / 16)
+        g.things[i].done = 1
+    }
+    if before < t.z && g.z >= t.z && t.done == 1 {
+        g.things[i].done = 2
+        if is_green(t) {
+            g.greens += 1
+            g.say(kit.PICK, 64 + kit.min(g.greens, 6) * 3)
+            win(mut g, 50 * kit.min(g.greens, 6))
+            tell(mut g, GREEN_WAVE, 70)
+        } else {
+            g.greens = 0
+            g.chain = 0
+            g.ouch = 0
+            hurt(mut g, 20)
+            g.say(kit.BAD, 62)
+            tell(mut g, RED_LIGHT, 90)
+        }
+    }
+}
+
+fn is_green(t: Thing) -> bool { t.t < GREEN }
+
+/// Somebody has let a balloon go. It drifts from the sea to the houses, and who catches it wins a little time.
+fn balloon(mut g: Game, i: u64) {
+    let t: Thing = g.things[i]
+    let away: i32 = t.z - g.z
+    if away > 130 * M { return }
+    g.things[i].t += 1
+    g.things[i].x = 420 - t.t * 3
+    if kit.abs(away) < 4 * M && kit.abs(g.across() - t.x) < 130 {
+        g.things[i].kind = 0
+        if g.has_rider == 1 { g.smile = kit.min(g.smile + 10, FULL) }
+        if g.last == 0 { g.clock = kit.min(g.clock + 180, MOST_CLOCK) }
+        win(mut g, 200)
+        g.say(kit.FANFARE, 72)
+        g.sparks.burst(mut g.head, car_x(g), 100, 16, 480, 'M')
+        tell(mut g, CAUGHT, 100)
+    }
+}
