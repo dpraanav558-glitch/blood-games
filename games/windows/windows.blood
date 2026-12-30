@@ -91,6 +91,8 @@ pub struct Game {
     /// Steps that the fireflies still keep their light in, and steps until they can do it again.
     dim: i32
     breath: i32
+    /// 1 while a firefly that holds its light in is before the window of a sleeper.
+    within: i32
     /// How often a sleeper was touched in this house, which one was the last, and steps that everybody says hush.
     woken: i32
     noisy: i32
@@ -101,7 +103,7 @@ pub struct Game {
     /// Steps since something was touched, and landings on the leaf since the last window.
     lonely: i32
     misses: i32
-    /// 1 when the washing line hangs behind the girl. It catches one firefly in each house.
+    /// 1 when the washing line hangs behind the girl. It catches one firefly in each of the first houses.
     line: i32
     swing: i32
     /// The window at the other end of a wire that glows, or -1, and how many steps it still glows.
@@ -150,13 +152,15 @@ fn start_house(mut g: Game) {
     for t in mut g.trails { t = 0 }
     g.clock = 0
     g.short = 0
-    g.line = 1
+    // After the first houses it is late, and the washing is taken in.
+    g.line = if g.house.level < 5 { 1 } else { 0 }
     g.misses = 0
     g.lonely = 0
     g.hot = -1
     g.glows = 0
     g.dim = 0
     g.breath = 0
+    g.within = 0
     g.woken = 0
     g.noisy = 0
     g.hush = 0
@@ -270,10 +274,11 @@ fn wait_for_it(mut g: Game) {
 /// With the button a firefly keeps its light in, and flies through everything without waking anybody.
 fn keep_light_in(mut g: Game) {
     if g.dim > 0 {
-        // Inside of a dark window it waits until it is through.
+        // It holds its light in until it is past somebody who sleeps, and then it shines again at once.
         let is_inside: bool = false
-        for f in g.flies { if f.is_there == 1 && touched(g.dark, f.x >> 8, f.y >> 8) >= 0 { is_inside = true } }
-        if g.dim > 1 || !is_inside { g.dim -= 1 }
+        for f in g.flies { if f.is_there == 1 && is_over_sleeper(g, f) { is_inside = true } }
+        g.dim = if is_inside { kit.max(g.dim - 1, 1) } else { if g.within == 1 { 0 } else { g.dim - 1 } }
+        g.within = if is_inside { 1 } else { 0 }
         if g.dim == 0 {
             g.breath = BREATH
             g.head.say(kit.TICK, 76)
@@ -283,8 +288,14 @@ fn keep_light_in(mut g: Game) {
     g.breath = kit.max(g.breath - 1, 0)
     if g.breath == 0 && can_dim(g) && is_wanted(g) {
         g.dim = DIM
+        g.within = 0
         g.head.say(kit.KNOCK, 50)
     }
+}
+
+fn is_over_sleeper(g: Game, f: Fly) -> bool {
+    let place: i32 = touched(g.dark, f.x >> 8, f.y >> 8)
+    place >= 0 && is_sleeper(g.house.kinds[place.to_u64()])
 }
 
 fn leave_trail(mut g: Game) {
