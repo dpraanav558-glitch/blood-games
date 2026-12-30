@@ -1,0 +1,226 @@
+// The ledges: where they are, what they are made of, and who sits on them.
+
+namespace ledges
+
+/// The whole way around, in 1/256.
+const WORLD: i32 = 49152
+/// The row of the grid on which the height of the camera is.
+const FOOT: i32 = 128
+
+// What a ledge is. 0 is an empty place in the list.
+const FIRM: i32 = 1
+/// Red laterite that holds for one hop.
+const CRUMBLE: i32 = 2
+/// A plank on ropes that swings to and fro.
+const PLANK: i32 = 3
+/// Red mud that swallows a part of the hop.
+const MUD: i32 = 4
+/// A bent bamboo that throws her high.
+const BAMBOO: i32 = 5
+/// A wide place where somebody waits.
+const REST: i32 = 6
+const TOP: i32 = 7
+/// The floor of the valley.
+const GROUND: i32 = 8
+/// A cushion of flowers on the way down.
+const SOFT: i32 = 9
+
+// Who sits on a wide ledge.
+const NOBODY: i32 = 0
+const LANGUR: i32 = 1
+const DOG: i32 = 2
+const MULE: i32 = 3
+const SHRINE: i32 = 4
+const OLD_BELL: i32 = 5
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Ledge {
+    /// The left end in 1/256, the height in steps, and how wide it is. 0 when there is none.
+    x: i32
+    y: i32
+    w: i32
+    kind: i32
+    /// How fast a plank goes.
+    vx: i32
+    /// Steps until broken stone holds again, or since a bamboo has thrown.
+    t: i32
+    /// 1 for a tuft of grass, 2 for a rare flower, and where it stands.
+    item: i32
+    item_x: i32
+    /// Who sits here, and whether they have been met.
+    who: i32
+    met: i32
+    /// 1 for the way up, 0 for a side step.
+    is_main: i32
+    seed: i32
+}
+
+fn no_ledge() -> Ledge { Ledge.default() }
+
+/// The shortest way around, for a distance in 1/256.
+fn nearest(d: i32) -> i32 { kit.around(d + WORLD / 2, WORLD) - WORLD / 2 }
+
+fn wrap_dx(from: i32, to: i32) -> i32 { kit.around(to - from + 96, 192) - 96 }
+
+@inline(never)
+fn add_ledge(mut g: Game, one: Ledge) -> i32 {
+    let i: i32 = g.count & 31
+    let l: Ledge = one
+    l.seed = g.count
+    // Whoever sat on the ledge that was here before is gone too.
+    for f in mut g.foes { if f.kind == CRAB && f.on == i { f.kind = 0 } }
+    g.ledges[i.to_u64()] = l
+    g.count += 1
+    i
+}
+
+/// Begins a mountain at one of its parts. `y` is 0 at its foot.
+fn begin_climb(mut g: Game, part: i32) {
+    for l in mut g.ledges { l = no_ledge() }
+    for f in mut g.foes { f = no_foe() }
+    let y: i32 = part * STAGE
+    let is_foot: bool = part == 0
+    let one: Ledge = Ledge { x: if is_foot { 0 } else { 38 * 256 }, y, w: if is_foot { 192 } else { 116 }, kind: if is_foot { GROUND } else { REST }, met: 1, is_main: 1, ..Ledge.default() }
+    let _: i32 = add_ledge(mut g, one)
+    g.way_x = 96
+    g.way_y = y
+    g.way_kind = FIRM
+    g.foe_y = y + 90
+    g.stone_in = 150
+    g.eagle_in = 200
+    g.gx = 96 * 256
+    g.gy = y * 256
+    g.vx = 0
+    g.vy = 0
+    g.face = 1
+    g.cam_y = y * 256
+    g.best_y = y
+    g.plan = plan(g.stage())
+    g.cloud_y = g.cam_y - 30 * 256
+    g.awake = 0
+    g.since = 0
+    g.safe = 30
+    grow_way(mut g)
+    start(mut g, CLIMB)
+}
+
+/// Builds the way a bit further than one can see.
+fn grow_way(mut g: Game) {
+    while g.way_y < PEAK && g.way_y < (g.cam_y >> 8) + 190 { next_ledge(mut g) }
+}
+
+fn next_ledge(mut g: Game) {
+    let part: i32 = g.way_y / STAGE
+    let p: Plan = plan(g.peak * PARTS + 1 + part)
+    let rest: i32 = (part + 1) * STAGE
+    let most: i32 = if g.way_kind == MUD { 27 } else { 46 }
+    let left: i32 = rest - g.way_y
+    let is_first: bool = g.way_y % STAGE == 0
+    let dy: i32 = if g.way_kind == MUD { g.between(20, 26) } else { g.between(p.gap - 4, p.gap + 4) }
+    if left <= most {
+        add_rest(mut g, part, rest)
+        return
+    }
+    if left - dy < 20 { dy = left / 2 }
+    let y: i32 = g.way_y + dy
+    let is_kind: bool = is_first || is_over_bamboo(g, y)
+    let kind: i32 = kind_for(mut g, p, is_kind, rest - y)
+    let w: i32 = match kind {
+        BAMBOO => 26
+        PLANK => p.wide - 2
+        MUD => p.wide + 4
+        _ => p.wide + (if is_first { 14 } else { if is_kind || y % STAGE < 110 { 8 } else { 0 } })
+    }
+    let side: i32 = if g.chance(50) { 1 } else { -1 }
+    let shift: i32 = g.between(p.side * 2 / 5, p.side)
+    let x: i32 = kit.clamp(kit.around(g.way_x + side * shift, 192) - w / 2, 5, 187 - w)
+    // The first one after a wide ledge leaves whoever sits there in sight.
+    if is_first && part > 0 { x = if g.way_x < 96 { 10 } else { 62 } }
+    // The edge of the picture can push it too far away or too near. Then it goes to the other side.
+    let off: i32 = kit.abs(wrap_dx(g.way_x, x + w / 2))
+    if !is_first && (off > p.side + 6 || off < p.side / 4) { x = kit.clamp(kit.around(g.way_x - side * shift, 192) - w / 2, 5, 187 - w) }
+    let one: Ledge = Ledge { x: x * 256, y, w, kind, is_main: 1, ..Ledge.default() }
+    if kind == PLANK { one.vx = side * p.speed }
+    if (kind == FIRM || kind == MUD) && g.chance(30) { put_tuft(mut one) }
+    let i: i32 = add_ledge(mut g, one)
+    g.way_x = x + w / 2
+    g.way_y = y
+    g.way_kind = kind
+    if y >= g.foe_y { place_foe(mut g, p, i, one) }
+    // Now and then there is a side step with something to eat, on the other side.
+    if g.count % 3 == 0 && rest - y > 40 && y % STAGE > 50 { add_side(mut g, p, x + w / 2, y, w) }
+}
+
+/// Whether somebody may come down here from high up, thrown by a bamboo.
+fn is_over_bamboo(g: Game, y: i32) -> bool {
+    for l in g.ledges { if l.kind == BAMBOO && l.w > 0 && y > l.y && y < l.y + 150 { return true } }
+    false
+}
+
+fn put_tuft(mut l: Ledge) {
+    l.item = 1
+    l.item_x = l.w / 2
+}
+
+fn add_side(mut g: Game, p: Plan, mid: i32, y: i32, w: i32) {
+    let wide: i32 = kit.clamp(p.wide - 2, 26, 38)
+    let x: i32 = kit.clamp(kit.around(mid + 96 + g.between(-16, 16), 192) - wide / 2, 5, 187 - wide)
+    if kit.abs(x + wide / 2 - mid) < (w + wide) / 2 + 12 { return }
+    let one: Ledge = Ledge { x: x * 256, y: y + g.between(-5, 5), w: wide, kind: FIRM, ..Ledge.default() }
+    put_tuft(mut one)
+    if g.chance(12) { one.item = 2 }
+    let _: i32 = add_ledge(mut g, one)
+}
+
+fn kind_for(mut g: Game, p: Plan, is_first: bool, left: i32) -> i32 {
+    // After something odd comes firm rock at first.
+    if is_first || !g.chance(p.odd) || (g.way_kind != FIRM && g.chance(60)) { return FIRM }
+    let list: [i32; 4] = [0; 4]
+    let many: i32 = 0
+    if p.has(CRUMBLES) { list[many.to_u64()] = CRUMBLE; many += 1 }
+    if p.has(PLANKS) { list[many.to_u64()] = PLANK; many += 1 }
+    if p.has(MUDS) { list[many.to_u64()] = MUD; many += 1 }
+    if p.has(BAMBOOS) && left > 130 { list[many.to_u64()] = BAMBOO; many += 1 }
+    if many == 0 { FIRM } else { list[g.head.below(many).to_u64()] }
+}
+
+fn add_rest(mut g: Game, part: i32, y: i32) {
+    let is_top: bool = part == PARTS - 1
+    let at: u64 = (part % 6).to_u64()
+    let who: i32 = if is_top { NOBODY } else { if g.peak == 0 { [LANGUR, DOG, MULE, SHRINE, DOG, LANGUR][at] } else { if g.peak & 1 == 1 { [LANGUR, MULE, DOG, SHRINE, LANGUR, MULE][at] } else { [DOG, SHRINE, LANGUR, MULE, DOG, SHRINE][at] } } }
+    // In the cloud lies an old bell, until she has found it.
+    if !is_top && part >= 4 && g.bell == 0 { who = OLD_BELL }
+    let w: i32 = if is_top { 132 } else { 116 }
+    let x: i32 = if is_top { 30 } else { if g.way_x > 96 { 14 } else { 62 } }
+    let one: Ledge = Ledge { x: x * 256, y, w, kind: if is_top { TOP } else { REST }, who, is_main: 1, ..Ledge.default() }
+    if who == SHRINE {
+        one.item = 1
+        one.item_x = 92
+    }
+    let _: i32 = add_ledge(mut g, one)
+    g.way_x = x + w / 2
+    g.way_y = y
+    g.way_kind = FIRM
+    g.foe_y = kit.max(g.foe_y, y + 150)
+}
+
+fn step_ledges(mut g: Game) {
+    for l in mut g.ledges {
+        if l.t > 0 { l.t -= 1 }
+        if l.kind == PLANK { swing(mut l) }
+    }
+}
+
+fn swing(mut l: Ledge) {
+    l.x += l.vx
+    let most: i32 = (187 - l.w) * 256
+    if l.x < 5 * 256 {
+        l.x = 5 * 256
+        l.vx = kit.abs(l.vx)
+    }
+    if l.x > most {
+        l.x = most
+        l.vx = -kit.abs(l.vx)
+    }
+}
