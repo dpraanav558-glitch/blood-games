@@ -167,9 +167,9 @@ export function levelFaults(type, points, extra = 0) {
 /** Whether every age group, and the beginners, have a good start. `groups` are { name, good, count }, with good out of a
  * hundred. Chance gets the benefit of the doubt. */
 export function startFaults(groups, what) {
-  return groups
-    .filter((one) => one.good + luck(FAIR.start, one.count) < FAIR.start)
-    .map((one) => `Of the ${one.name}, only ${round(one.good)} of 100 ${what}, and 90 should: the start is too hard for them.`);
+  const weak = groups.filter((one) => one.good + luck(FAIR.start, one.count) < FAIR.start);
+  if (!weak.length) return [];
+  return [`The start is too hard: ${FAIR.start} of 100 should ${what}, and only ${list(weak.map((one) => `${round(one.good)} of the ${one.name}`))} do.`];
 }
 
 /** How many of a hundred lose in each window, of those who still play. `runs` are { seconds, over }. */

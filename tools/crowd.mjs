@@ -10,7 +10,8 @@
 // The way of playing comes from `mode` ("levels" or "run") and `type` in about.json; --mode and --type say something else.
 // --seed 2 is another crowd. --workers 1 leaves one half of a small computer to others.
 //
-// Who the players are is in tools/people.mjs, and what is fair in tools/fair.mjs. It ends with 1 when something is unfair.
+// Who the players are is in tools/people.mjs, and what is fair in tools/fair.mjs. It ends with 1 when something is unfair,
+// and with 2 when a game can't be played.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
@@ -30,7 +31,12 @@ function work() {
 
 /** One game of one player, with what the statistics need. */
 function one(table, who, type, seed, stride, { level = 1, tries = level, help = 0, round = 0, most, isRun = false }) {
-  const end = play(table, who, { type, level, seed: seed * 1000 + round, tries, help, most, isRun, stride });
+  let end;
+  try {
+    end = play(table, who, { type, level, seed: seed * 1000 + round, tries, help, most, isRun, stride });
+  } catch (error) {
+    throw new Error(`player ${who.id} at level ${level}, after ${(table.time / SECOND).toFixed(1)} s: ${error.message}`);
+  }
   const causes = {};
   for (const hurt of end.hurts) causes[hurt.why] = (causes[hurt.why] ?? 0) + 1;
   return { id: who.id, age: who.age, kind: who.kind, won: end.won, stuck: end.stuck, over: end.over, seconds: end.steps / SECOND, score: end.score, causes, steps: end.steps };
@@ -55,6 +61,10 @@ class Pool {
   constructor(size, data) {
     this.waiting = [];
     this.free = [];
+    // This one only ever ends with an error: when a game stops in a worker.
+    let stop;
+    this.broken = new Promise((_, no) => (stop = no));
+    this.broken.catch(() => {});
     this.workers = Array.from({ length: size }, () => {
       const worker = new Worker(new URL(import.meta.url), { workerData: data });
       worker.on("message", (answer) => {
@@ -64,10 +74,7 @@ class Pool {
         if (next) this.give(worker, next);
         else this.free.push(worker);
       });
-      worker.on("error", (error) => {
-        console.error(`${data.name} stopped: ${error.message}`);
-        process.exit(2);
-      });
+      worker.on("error", stop);
       return worker;
     });
   }
@@ -111,7 +118,7 @@ const add = (list) => {
 const byKind = (games, is) => KINDS.map((_, kind) => share(games.filter((game) => game.kind === kind), is));
 const byAge = (games, is) => AGES.map((age, i) => {
   const own = games.filter((game) => game.age === i);
-  return { name: `people from ${age.from} to ${age.to}`, good: share(own, is), count: own.length };
+  return { name: `people from ${age.from} to ${age.to} years`, good: share(own, is), count: own.length };
 });
 
 async function checkLevels(pool, { type, count, levels, isQuick, isPart }) {
@@ -219,6 +226,7 @@ async function checkRun(pool, { type, count, isQuick }) {
 // ---- What is printed ----
 
 const cell = (value, wide) => String(value).padStart(wide);
+const faultsOf = ({ faults }) => `${faults.length} fault${faults.length === 1 ? "" : "s"}`;
 const percent = (value, wide = 9) => cell(Math.round(value), wide);
 
 function printLevels({ points, extra }) {
@@ -250,19 +258,19 @@ function print(result) {
   else printLevels(result);
   if (result.extra) console.log(`This was a quick look. By chance a number may be off by ${Math.round(result.extra)} points, which are not counted as a fault.`);
   for (const one of result.faults) console.log(`UNFAIR ${one}`);
-  console.log(result.faults.length ? `${result.faults.length} faults` : "It is fair.");
+  console.log(result.faults.length ? faultsOf(result) : "It is fair.");
   console.log(`${(result.steps / 1e6).toFixed(1)} million steps, ${result.cpu.toFixed(0)} s of computing in ${result.took.toFixed(0)} s`);
 }
 
 function printLine(result) {
   const start = `${result.name.padEnd(9)}${result.mode.padEnd(7)}${result.type.padEnd(8)}`;
   if (result.mode === "run") {
-    console.log(`${start}typical ${clock(result.typical)} of ${clock(result.goal)}, best tenth ${clock(result.best)}, beginners with a minute ${Math.round(result.minute[0])}, ${result.faults.length} faults`);
+    console.log(`${start}typical ${clock(result.typical)} of ${clock(result.goal)}, best tenth ${clock(result.best)}, beginners with a minute ${Math.round(result.minute[0])}, ${faultsOf(result)}`);
     return;
   }
   const off = result.points.reduce((sum, one) => sum + Math.abs(one.won - one.goal), 0) / result.points.length;
   const wins = result.points.map((one) => cell(Math.round(one.won), 4)).join("");
-  console.log(`${start}${wins}  off by ${cell(Math.round(off), 2)}, ${result.faults.length} faults`);
+  console.log(`${start}${wins}  off by ${cell(Math.round(off), 2)}, ${faultsOf(result)}`);
 }
 
 // ---- Some games in detail ----
@@ -305,11 +313,12 @@ function about(name) {
 }
 
 async function check(name, settings) {
+  if (!existsSync(new URL(`built/${name}.wasm`, HERE))) throw new Error(`there is no built/${name}.wasm. Build it first: bash tools/build.sh ${name}`);
   const own = about(name);
   const mode = settings.mode ?? own.mode ?? "levels";
   const type = settings.type ?? own.type ?? "react";
-  if (!TYPES.includes(type)) throw new Error(`${name}: there is no type "${type}", only ${TYPES.join(", ")}`);
-  if (!["levels", "run"].includes(mode)) throw new Error(`${name}: there is no mode "${mode}", only levels and run`);
+  if (!TYPES.includes(type)) throw new Error(`there is no type "${type}", only ${TYPES.join(", ")}`);
+  if (!["levels", "run"].includes(mode)) throw new Error(`there is no mode "${mode}", only levels and run`);
   const { count, seed } = settings;
   const [start, used] = [performance.now(), process.cpuUsage()];
   // A slow robot is asked less often, or the check would take an hour. For timing every step counts.
@@ -321,8 +330,7 @@ async function check(name, settings) {
   }
   const pool = new Pool(settings.workers, { name, type, seed, count, stride });
   const work = { ...settings, type };
-  const result = mode === "run" ? await checkRun(pool, work) : await checkLevels(pool, work);
-  pool.close();
+  const result = await Promise.race([mode === "run" ? checkRun(pool, work) : checkLevels(pool, work), pool.broken]).finally(() => pool.close());
   const now = process.cpuUsage(used);
   return { name, mode, type, count, seed, stride, ...result, cpu: (now.user + now.system) / 1e6, took: (performance.now() - start) / 1000 };
 }
@@ -358,9 +366,17 @@ async function main() {
     ? readdirSync(new URL("built/", HERE)).filter((file) => file.endsWith(".wasm")).map((file) => file.slice(0, -5)).filter((one) => existsSync(new URL(`games/${one}/about.json`, HERE)))
     : [name];
   const results = [];
+  let isBroken = false;
   if (flag("--all") && !flag("--json")) console.log(`Wins of 100 at the levels ${settings.levels.join(", ")}`);
   for (const one of names) {
-    const result = await check(one, settings);
+    let result;
+    try {
+      result = await check(one, settings);
+    } catch (error) {
+      console.error(`${one} stopped: ${error.message}`);
+      isBroken = true;
+      continue;
+    }
     if (!result) return;
     results.push(result);
     if (flag("--json")) continue;
@@ -368,7 +384,7 @@ async function main() {
     else print(result);
   }
   if (flag("--json")) console.log(JSON.stringify(flag("--all") ? results : results[0]));
-  process.exitCode = results.some((one) => one.faults.length) ? 1 : 0;
+  process.exitCode = isBroken ? 2 : results.some((one) => one.faults.length) ? 1 : 0;
 }
 
 if (isMainThread) await main();

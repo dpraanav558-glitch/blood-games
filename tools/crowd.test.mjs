@@ -82,7 +82,7 @@ test("advice needs one cause that stands out", () => {
 
 test("an age group that has no fair start", () => {
   const faults = startFaults([{ name: "people from 18 to 24", good: 97, count: 129 }, { name: "people from 59 to 65", good: 80, count: 129 }], "win level 1");
-  assert.deepEqual(faults, ["Of the people from 59 to 65, only 80 of 100 win level 1, and 90 should: the start is too hard for them."]);
+  assert.deepEqual(faults, ["The start is too hard: 90 of 100 should win level 1, and only 80 of the people from 59 to 65 do."]);
   assert.deepEqual(startFaults([{ name: "x", good: 88, count: 43 }], "win level 1"), [], "chance gets the benefit of the doubt");
 });
 
@@ -299,4 +299,20 @@ test("the limits are those of the plan", () => {
   assert.equal(FAIR.off(61), 12);
   assert.equal(FAIR.wall, 35);
   assert.equal(FAIR.window, 20);
+});
+
+test("wrong decisions are made as often as they should be, also when they are planned ahead", () => {
+  // The light of this game can be seen coming, so every answer is found some steps before its time.
+  const table = new Table(lights(12));
+  for (const [type, what, low, high] of [["react", "wrong button", 4, 11], ["plan", "wrong way", 5, 14], ["think", "wrong answer", 2, 8]]) {
+    let [wrong, all] = [0, 0];
+    for (const who of crowd(150)) {
+      play(table, { ...who, slips: 0 }, { type, level: 1, seed: 3, isRun: true, most: 3600, log: (_, name) => {
+        if (name === what) wrong += 1;
+        if (name === "[fire]") all += 1;
+      } });
+    }
+    const percent = (100 * wrong) / (wrong + all);
+    assert.ok(percent > low && percent < high, `${type}: ${percent}`);
+  }
 });

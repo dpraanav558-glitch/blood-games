@@ -206,6 +206,7 @@ export class Table {
   get score() { return this.words[this.head]; }
   get over() { return this.words[this.head + 2]; }
   get sound() { return this.words[this.head + 3]; }
+  get time() { return this.words[this.head + 4]; }
   get level() { return this.words[this.head + 11]; }
 
   /** Whether the last step made a sound of this kind (see kit/head.blood). */
@@ -303,6 +304,8 @@ export function play(table, who, { type, level, seed, tries = 1, help = 0, most 
   let [held, x, y] = [0, 96, 72];
   // What they are about to do: when, what, how much too late, why, and how far beside the place.
   let [due, act, late, why, miss] = [-1, 0, 0, "", 1];
+  // The button that they will take by mistake instead of it, or 0.
+  let wrong = 0;
   // When the hand is free again, when they look ahead again, whether they see the end of what they did themselves, and
   // whether they have just thought about it.
   let [free, look, isOwn, hasThought] = [0, 0, true, false];
@@ -339,8 +342,7 @@ export function play(table, who, { type, level, seed, tries = 1, help = 0, most 
       if (t >= nextSlip) {
         // Half of the slips are a wrong button, the others are a moment of sleep.
         const isAsleep = dice.is(0.5);
-        const wrong = other(held, known, dice);
-        instead(t, isAsleep ? held : wrong, Math.round(isAsleep ? dice.between(15, 45) : dice.between(5, 15)), isAsleep ? "asleep" : "wrong button");
+        instead(t, isAsleep ? held : other(held, known, dice), Math.round(isAsleep ? dice.between(15, 45) : dice.between(5, 15)), isAsleep ? "asleep" : "wrong button");
         const tired = 1 + Math.max(0, t / MINUTE - who.patience) * 0.25;
         nextSlip = until + next(MINUTE / (who.slips * less * tired));
       } else if (t >= nextLook) {
@@ -363,7 +365,7 @@ export function play(table, who, { type, level, seed, tries = 1, help = 0, most 
         const down = act & BUTTONS & ~held;
         const isUp = down === 0;
         // A button that they have just used needs no new decision.
-        const isNew = !isUp && t - downs[31 - Math.clz32(down)] > 45;
+        const isNew = !isUp && t + k - downs[31 - Math.clz32(down)] > 45;
         const isTurn = (down & ARROWS) !== 0 && isBack(down, downs, t);
         const isSurprise = isNews || (isTime && isFresh && !isOwn && k < again - every);
         let pause = 0;
@@ -388,22 +390,26 @@ export function play(table, who, { type, level, seed, tries = 1, help = 0, most 
           }
           const isChoice = who.clumsy && !isUp && (type === "think" || (isNew && (!isSurprise || !way.thinks)));
           const isWrong = isChoice && dice.is((isNew ? often(way.errs[0]) : 0) + (type === "think" && row <= shown ? forgets(row, who.span) : 0));
-          const wrong = isWrong ? other(act & BUTTONS, known, dice) : 0;
-          const length = isWrong ? long(way.errs) : 0;
-          const isCareful = way.thinks && type !== "think" && dice.is(0.4 + 0.5 * who.skill);
           // With a finger, a mistake is a wrong place.
           const isAstray = isWrong && (act & TOUCH) !== 0;
           miss = isAstray ? 12 : 1;
-          if (isWrong && !isAstray && k < 8 && !(isCareful && table.hurts(wrong, x, y, length))) {
-            instead(t, wrong, length, type === "think" ? "wrong answer" : way.thinks ? "wrong way" : "wrong button");
-          } else {
-            if (isSurprise || (isNew && !dice.is(sight))) [late, why] = [reaction(!isUp), "surprised"];
-            else [late, why] = [shift(isUp), "timing"];
-            due = Math.max(free, t, t + k + late);
-          }
+          // The wrong button comes when the right one would have come, and not at once.
+          wrong = isWrong && !isAstray ? other(act & BUTTONS, known, dice) : 0;
+          if (isSurprise || (isNew && !dice.is(sight))) [late, why] = [reaction(!isUp), "surprised"];
+          else [late, why] = [shift(isUp), "timing"];
+          due = Math.max(free, t, t + k + late);
           hasThought = false;
         }
       }
+    }
+    if (due >= 0 && t >= due && t >= until && wrong) {
+      const length = long(way.errs);
+      // Who has time to think sees that a wrong way would hurt at once, the better ones more often.
+      const isCareful = way.thinks && type !== "think" && dice.is(0.4 + 0.5 * who.skill);
+      if (!isCareful || !table.hurts(wrong, x, y, length)) {
+        instead(t, wrong, length, type === "think" ? "wrong answer" : way.thinks ? "wrong way" : "wrong button");
+      }
+      wrong = 0;
     }
     if (due >= 0 && t >= due && t >= until) {
       const down = act & BUTTONS & ~held;
