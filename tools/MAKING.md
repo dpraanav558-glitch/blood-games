@@ -46,7 +46,8 @@ all of it before you begin, it is short.
 
 It paints moment `number` (1 to 5) of the story, `time` steps after it began. It knows nothing about a running game. The page
 stops the game, shows the scene, writes its two lines below the picture and goes on after one press. So a scene is a picture
-with a little movement and no words of the story in it. Fill the whole picture. Show who it is about: faces, hands, one thing
+with a little movement and no words of the story in it. It must paint every dot, and look the same whatever was there before.
+The story book shows it small too, as it is after 90 steps with `calm`. Fill the whole picture. Show who it is about: faces, hands, one thing
 that matters. Every one of the five has another view: near, far, over a shoulder, from above.
 
 ## story.json
@@ -68,6 +69,12 @@ that matters. Every one of the five has another view: near, far, over a shoulder
   means. No long dashes.
 - `at` is when a moment opens. In a score run it is a score: 0 for the first, and then about what a typical player reaches in
   the 2nd, 5th, 10th and 20th run. In a level game it is a level: 1, 9, 17, 29 and 41.
+- The first moment comes before the very first game. In a level game the others come when `head.level` reaches them, in the
+  middle of the playing: so let the level go up at a quiet place. In a run one moment comes after the game is over, when the
+  best score has reached it.
+- `place` has at most 60 letters, a name 32, and `who` 120. `who` goes on after the name, as in "Salim drives a taxi", without
+  a dot.
+- `means` and `later` stay here. The page never shows them.
 
 ## about.json
 
@@ -76,7 +83,11 @@ As before, with these:
 - `"mode"`: `"run"` or `"levels"`.
 - `"type"`: `"react"`, `"timing"`, `"plan"`, `"explore"` or `"think"`. The simulated players follow it.
 - `"level"`: the word for a level. In a run it is `""`, and the picture shows no level number.
-- `"cover"`: `[seed, steps, left, top]`, a piece of 96 by 72 steps of the grid.
+- `"cover"`: `[seed, steps, left, top]`, a piece of 96 by 72 steps of the grid. That is 192 by 144 dots of the picture.
+- `"music"`: the tempo, and an instrument for `lead`, `second` and `bass`. The old machines: square, pulse, thin, triangle,
+  saw, soft, pluck, bell, flute, organ, string. From here: sitar, santoor, harmonium, shehnai, sarangi, bansuri, and tanpura
+  for a drone, with long notes. Drums in `kit.drum`: k s h t c p, on the tabla n (na), g (ge) and i (tin), on the dhol d (low)
+  and D (high), and m for the manjira.
 
 ## A run and a level game
 
@@ -115,7 +126,10 @@ node tools/crowd.mjs NAME         whether it is fair
 
 - **Look at your pictures**, often, and at full size: `node tools/play.mjs NAME --at 7:900` makes one big picture. Ask of each
   one: would I believe that this is a finished game from 1993?
-- A step and its picture together take at most 2.5 ms here, and a file has at most 180,000 bytes.
+- A step and its picture together take at most 2.5 ms here, a file has at most 180,000 bytes, and a game needs at most
+  1,000,000 bytes of memory.
+- `node tools/list.mjs` puts everything into the list for the page and the server. `node tools/serve.mjs` shows the page with
+  working high scores.
 - Whole numbers decide everything. `g_paint` and `g_scene` never change anything.
 
 ## Traps
