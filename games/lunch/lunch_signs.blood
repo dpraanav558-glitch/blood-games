@@ -1,0 +1,243 @@
+// The signs of the doors, the boxes, the strip on top with the clock and the carrier, the cards and the short words.
+
+namespace lunch
+
+/// What is new, and what one has to know about it.
+const NEWS: [str; 13] = [
+    "", "THE BLUE BOX", "THE LOCAL TRAIN", "RAIN", "CROWS", "HANDCARTS", "SLEEPY COWS", "ONE WAY", "MOVING STALLS", "THE HILL", "THE SCHOOL BELL",
+    "A WEDDING", "HE COOKED TODAY",
+]
+const HINTS: [str; 13] = [
+    "", "IT TAKES A PLACE AND EARNS NOTHING", "THE LAMPS BLINK BEFORE THE GATES SHUT", "WATER IS SLOW, AND LUNCH COOLS QUICKLY",
+    "KEEP MOVING, OR THEY TAKE A BOX", "NOBODY CAN OVERTAKE IN A LANE", "WAIT AND RING, OR RIDE AROUND", "FOLLOW THE ARROWS",
+    "SEE WHERE THEY GO NEXT", "SLOW UP, QUICK DOWN", "ONE DOOR CLOSES EARLY", "THEY DANCE, YOU GO AROUND", "BRING HIS BOX TO THE STATION",
+]
+const LETTERS: str = "APKMST"
+
+/// The sign of a door: a shape, a colour and a letter. `r` is half its height. Number 6 is the blue one.
+@inline(never)
+@overflow(wrap)
+fn paint_sign(mut pic: [u8], x: i32, y: i32, r: i32, sign: i32) {
+    for pass in 0i32..2 {
+        let q: i32 = if pass == 0 { r } else { r - 2 }
+        let c: u8 = if pass == 0 { 'k' } else { if sign > 5 { kit.tone(kit.BLUE, 4) } else { ink_of(sign) } }
+        match sign {
+            0 => kit.disc(mut pic, x, y, q, c)
+            1 => kit.shape_of(mut pic, [x, y - q - 4 + pass, x + q + 4 - pass, y + q, x - q - 4 + pass, y + q], c)
+            2 => kit.fill(mut pic, x - q, y - q, q * 2 + 1, q * 2 + 1, c)
+            3 => kit.shape_of(mut pic, [x, y - q - 2, x + q + 2, y, x, y + q + 2, x - q - 2, y], c)
+            4 => {
+                let at: [i32; 20] = [0; 20]
+                for i in 0i32..10 {
+                    let far: i32 = if i & 1 == 0 { q + 4 } else { q * 7 / 8 }
+                    at[(i * 2).to_u64()] = x + kit.sin(i * 256 / 10) * far / 256
+                    at[(i * 2 + 1).to_u64()] = y - kit.cos(i * 256 / 10) * far / 256
+                }
+                kit.shape_of(mut pic, at, c)
+            }
+            5 => kit.shape_of(mut pic, [x - q / 2 - 1, y - q, x + q / 2 + 1, y - q, x + q + 1, y, x + q / 2 + 1, y + q, x - q / 2 - 1, y + q, x - q - 1, y], c)
+            _ => kit.disc(mut pic, x, y, q, c)
+        }
+    }
+    if sign > 5 {
+        kit.disc(mut pic, x, y, r / 3, 'w')
+        return
+    }
+    let letters: [u8] = LETTERS
+    let dark: bool = sign == 1
+    let one: str = LETTERS[sign.to_u64()..sign.to_u64() + 1]
+    let low: i32 = if sign == 1 { 2 } else { 0 }
+    if letters.len() > 0 { kit.tiny(mut pic, x - 3, y - 5 + low, one, if dark { 'k' } else { 'W' }) }
+}
+
+/// A round steel box with its handle. `kind` and `sign` say what is painted on it. (`x`, `y`) is the middle of its foot.
+@inline(never)
+@overflow(wrap)
+fn paint_tin(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, b: Box) {
+    let is_blue: bool = b.kind != FULL
+    let hue: i32 = if is_blue { kit.BLUE } else { kit.STONE }
+    let half: i32 = w / 2
+    kit.fill(mut pic, x - half + 3, y - h - 4, w - 6, 5, 'k')
+    kit.fill(mut pic, x - half + 5, y - h - 2, w - 10, 3, kit.tone(kit.STONE, 6))
+    kit.panel(mut pic, x - half - 1, y - h - 1, w + 2, h + 2, 'k', 'k')
+    for dx in 0..w {
+        let far: i32 = kit.abs(dx * 16 / w - 5)
+        let c: u8 = kit.tone(hue, (if is_blue { 5 } else { 7 }) - far / 3)
+        kit.fill(mut pic, x - half + dx, y - h, 1, h, c)
+    }
+    for k in 1i32..3 { kit.fill(mut pic, x - half, y - h + h * k / 3, w, 1, kit.tone(hue, 2)) }
+    // Up to day 39 it is as heavy as it was. Empty and washed it shines.
+    if b.kind == BACK && b.heat > 0 {
+        kit.fill(mut pic, x - half + 2, y - h - 3, w - 4, 4, 'k')
+        kit.fill(mut pic, x - half + 3, y - h - 2, w - 6, 2, 'w')
+    }
+    if b.kind == HERS { kit.disc(mut pic, x, y - h / 2, 4, kit.tone(kit.GOLD, 5)) }
+}
+
+/// The three places of the carrier on the strip.
+@overflow(wrap)
+fn paint_carrier(g: Game, mut pic: [u8]) {
+    kit.panel(mut pic, 270, 1, 113, 29, kit.tone(kit.WOOD, 3), 'k')
+    for i in 0i32..3 {
+        let x: i32 = 273 + i * 37
+        kit.fill(mut pic, x, 3, 34, 25, kit.tone(kit.WOOD, 1))
+        kit.fill(mut pic, x, 27, 34, 1, kit.tone(kit.WOOD, 5))
+        let b: Box = g.boxes[i.to_u64()]
+        if b.kind > 0 {
+            paint_tin(mut pic, x + 13, 27, 23, 19, b)
+            if b.kind == FULL { paint_sign(mut pic, x + 13, 17, 8, b.sign) }
+            // How warm it is.
+            if b.kind == FULL {
+                let long: i32 = 21 * b.heat / kit.max(g.plan.heat, 1)
+                kit.fill(mut pic, x + 28, 5, 4, 21, 'k')
+                kit.fill(mut pic, x + 29, 26 - long, 2, long, if warmth(g, b) == 2 { kit.tone(kit.GOLD, 5) } else { kit.tone(kit.SEA, 5) })
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+fn paint_strip(g: Game, mut pic: [u8]) {
+    kit.fill(mut pic, 0, 0, 384, 31, kit.tone(kit.SAND, 7))
+    kit.fill(mut pic, 0, 28, 384, 1, kit.tone(kit.RED, 4))
+    kit.fill(mut pic, 0, 30, 384, 2, 'k')
+    kit.text(mut pic, 6, 2, "DAY", 'k')
+    kit.count(mut pic, 46, 2, g.day, -1, 'k')
+    for i in 0i32..kit.max(MOST_HEARTS, g.hearts) {
+        let is_there: bool = i < g.hearts
+        if is_there { kit.double(mut pic, 6 + i * 17, 17, HEART, 1) } else { kit.double_dyed(mut pic, 6 + i * 17, 17, HEART, 1, 0, kit.tone(kit.SAND, 4)) }
+    }
+    // The station clock. The last fifth of the hour is red on its dial.
+    let minute: i32 = kit.min(g.time * 60 / kit.max(g.long, 1), 60)
+    let is_red: bool = g.phase == RIDE && is_late(g) && g.head.time / 16 & 1 == 0
+    kit.disc(mut pic, 118, 14, 14, 'k')
+    kit.disc(mut pic, 118, 14, 12, 'W')
+    for m in 48i32..60 { kit.line(mut pic, 118 + kit.sin(m * 256 / 60) * 8 / 256, 14 - kit.cos(m * 256 / 60) * 8 / 256, 118 + kit.sin(m * 256 / 60) * 11 / 256, 14 - kit.cos(m * 256 / 60) * 11 / 256, 'p') }
+    let a: i32 = minute * 256 / 60
+    let hour: i32 = minute * 256 / 720
+    kit.rod(mut pic, 118, 14, 118 + kit.sin(hour) * 6 / 256, 14 - kit.cos(hour) * 6 / 256, 1, 1, 'k')
+    kit.line(mut pic, 118, 14, 118 + kit.sin(a) * 11 / 256, 14 - kit.cos(a) * 11 / 256, 'R')
+    kit.line(mut pic, 119, 14, 119 + kit.sin(a) * 10 / 256, 14 - kit.cos(a) * 10 / 256, 'R')
+    let ink: u8 = if is_red { 'R' } else { 'k' }
+    kit.text(mut pic, 138, 7, if minute == 60 { "1:00" } else { "12:" }, ink)
+    if minute < 60 {
+        kit.count(mut pic, 174, 7, minute / 10, 0, ink)
+        kit.count(mut pic, 186, 7, minute % 10, 0, ink)
+    }
+    kit.count(mut pic, 216, 2, g.wanted, 0, 'k')
+    kit.tiny(mut pic, 212, 18, if g.wanted == 1 { "WAITS" } else { "WAIT" }, 'd')
+    paint_carrier(g, mut pic)
+}
+
+const HEART: str = """
+    .rr.rr.
+    rprrrrr
+    rrrrrrr
+    .rrrrr.
+    ..rrr..
+    ...r...
+    """
+
+@inline(never)
+@overflow(wrap)
+fn paint_words(g: Game, mut pic: [u8]) {
+    if g.words_left == 0 { return }
+    let words: str = match g.words {
+        ALL_HOT => "ALL HOT! +50"
+        BLUE_TAKEN => "CARRY IT ANYWAY"
+        BLUE_BACK => "IT COMES BACK FULL"
+        BLUE_EMPTY => "EMPTY. AND WASHED."
+        TEA => "HE ATE! TEA FOR THE ROAD"
+        NO_PLACE => "NO PLACE FOR THE BLUE BOX"
+        BUMPED => "CAREFUL!"
+        CROW_TOOK => "A CROW TOOK A BOX!"
+        FOUND => "GOT IT BACK"
+        DOOR_SHUT => "THE SCHOOL HAS CLOSED"
+        FOR_HER => "FOR HIS MOTHER"
+        _ => "NAMDEV CARRIES IT HIMSELF"
+    }
+    let w: i32 = words.len().to_i32() * kit.TINY + 14
+    let up: i32 = kit.max(g.words_left - 92, 0)
+    let is_blue: bool = g.words == BLUE_TAKEN || g.words == BLUE_BACK || g.words == BLUE_EMPTY || g.words == TEA || g.words == HE_WALKS || g.words == NO_PLACE || g.words == FOR_HER
+    kit.panel(mut pic, 192 - w / 2, 266 + up * 2, w, 18, 'k', 'k')
+    kit.fill(mut pic, 192 - w / 2 + 2, 268 + up * 2, w - 4, 14, if is_blue { kit.tone(kit.BLUE, 3) } else { kit.tone(kit.SAND, 7) })
+    kit.tiny_mid(mut pic, 193, 270 + up * 2, words, if is_blue { 'W' } else { 'k' })
+}
+
+/// A sheet of paper over the map, with a red line.
+@inline(never)
+@overflow(wrap)
+fn paint_paper(mut pic: [u8], y: i32, h: i32) {
+    kit.fill(mut pic, 38, y + 4, 316, h, kit.tone(kit.WOOD, 2))
+    kit.panel(mut pic, 34, y, 316, h, kit.tone(kit.SAND, 7), 'k')
+    kit.frame(mut pic, 37, y + 3, 310, h - 6, kit.tone(kit.RED, 4))
+}
+
+/// The card of the morning: the day, the quarter, and what is new.
+@inline(never)
+@overflow(wrap)
+fn paint_card(g: Game, mut pic: [u8]) {
+    let is_new: bool = kit.is_new(g.day)
+    let h: i32 = if is_new { 112 } else { 62 }
+    let slide: i32 = kit.max(12 - g.clock, 0)
+    let y: i32 = 92 - (if g.head.calm == 1 { 0 } else { slide * slide })
+    paint_paper(mut pic, y, h)
+    let name: str = QUARTERS[quarter_of(g.day).to_u64()]
+    kit.title_mid(mut pic, 192, y + 9, name, kit.tone(kit.RED, 3), kit.tone(kit.SAND, 4))
+    kit.tiny_mid(mut pic, 192, y + 44, if g.day == 1 { "FOLLOW THE SIGNS ON THE LIDS" } else { if g.day == WASHED { "THE FORTIETH TIME" } else { "ONE O'CLOCK MEANS ONE O'CLOCK" } }, 'k')
+    if is_new {
+        let what: u64 = kit.chapter(g.day).to_u64()
+        kit.fill(mut pic, 60, y + 60, 264, 1, 'k')
+        kit.text_mid(mut pic, 192, y + 69, NEWS[what], if what == 1 || what == 12 { kit.tone(kit.BLUE, 4) } else { 'k' })
+        kit.tiny_mid(mut pic, 192, y + 91, HINTS[what], 'd')
+    }
+}
+
+/// The end of a day: everybody has eaten, or not. Namdev looks at the boxes.
+@inline(never)
+@overflow(wrap)
+fn paint_end(g: Game, mut pic: [u8]) {
+    let slide: i32 = kit.max(12 - g.clock, 0)
+    let y: i32 = 84 + (if g.head.calm == 1 { 0 } else { slide * slide })
+    paint_paper(mut pic, y, 122)
+    kit.fill(mut pic, 42, y + 8, 84, 106, kit.tone(kit.LEAF, 5))
+    kit.portrait(mut pic, 84, y + 52, 30, namdev(), if g.missing > 0 { kit.SAD } else { if g.carried == 1 { kit.HAPPY } else { kit.CALM } }, 3, g.head.time.to_i32())
+    // The portrait goes on below: the rest of the paper covers it.
+    for row in y + 114..288 {
+        if row >= 0 { for col in 34i32..136 { kit.dot(mut pic, col, row, kit.look(g.town, col, row)) } }
+    }
+    kit.fill(mut pic, 38, y + 122, 98, 4, kit.tone(kit.WOOD, 2))
+    kit.fill(mut pic, 34, y + 114, 102, 7, kit.tone(kit.SAND, 7))
+    kit.fill(mut pic, 34, y + 114, 1, 8, 'k')
+    kit.fill(mut pic, 34, y + 121, 102, 1, 'k')
+    kit.fill(mut pic, 37, y + 118, 99, 1, kit.tone(kit.RED, 4))
+    kit.fill(mut pic, 37, y + 114, 1, 4, kit.tone(kit.RED, 4))
+    kit.frame(mut pic, 41, y + 7, 86, 108, 'k')
+    if g.missing > 0 {
+        kit.text_mid(mut pic, 236, y + 14, "ONE O'CLOCK", kit.tone(kit.RED, 3))
+        kit.tiny_mid(mut pic, 236, y + 36, if g.missing == 1 { "ONE STILL WAITS" } else { "SOME STILL WAIT" }, 'k')
+        for i in 0i32..kit.min(g.missing, 5) {
+            let is_out: bool = g.clock > 20 + i * 14
+            kit.double_dyed(mut pic, 170 + i * 28, y + 58, HEART, 1, 0, if is_out { kit.tone(kit.SAND, 4) } else { kit.tone(kit.RED, 4) })
+            if is_out { kit.line(mut pic, 172 + i * 28, y + 56, 182 + i * 28, y + 72, 'k') }
+        }
+    } else {
+        kit.text_mid(mut pic, 236, y + 14, "ALL FED", kit.tone(kit.LEAF, 3))
+        kit.tiny_mid(mut pic, 236, y + 36, "MINUTES LEFT", 'k')
+        kit.count_edged(mut pic, 212, y + 50, g.bonus, 0, kit.tone(kit.GOLD, 5), 'k')
+        if g.is_hot_day == 1 { kit.tiny_mid(mut pic, 236, y + 70, "EVERY BOX HOT +100", kit.tone(kit.RED, 3)) }
+    }
+    if g.plan.has(BLUE_BOX) {
+        // No points for it. Only a blue dot in his notebook for every day in a row.
+        if g.carried == 1 {
+            for i in 0i32..kit.min(g.blue_days, 12) {
+                kit.disc(mut pic, 148 + i * 16, y + 102, 5, 'k')
+                kit.disc(mut pic, 148 + i * 16, y + 102, 3, kit.tone(kit.BLUE, 5))
+            }
+            kit.tiny(mut pic, 142, y + 84, "THE ROUND IS COMPLETE", kit.tone(kit.BLUE, 3))
+        } else {
+            for i in 0i32..12 { kit.ring(mut pic, 148 + i * 16, y + 102, 4, kit.tone(kit.SAND, 4)) }
+            kit.tiny(mut pic, 142, y + 84, if g.blue == WALKED { "HE CARRIED IT HIMSELF" } else { "THE BLUE BOX WAITED" }, 'd')
+        }
+    }
+}
