@@ -1,153 +1,211 @@
-// Root to Root: the figs are ripe on the other side of the river, and langurs do not swim.
+// Root to Root: the figs are ripe on the other side of the river at Hampi, and langurs do not swim.
 //
 // A langur swings through old banyan trees, from hanging root to hanging root. While the button is held he keeps the root
-// in his hand, or takes the next one that he can reach. When it is let go he flies on. A grove ends at a lit fig tree.
-// There are a hundred of them, and every eighth one brings something new.
+// in his hand, or takes the next one that he can reach. When it is let go he flies on.
 //
-// The rules are here. roots_swing.blood moves the langur, roots_plan.blood grows the groves.
+// A run is made of crossings. The way out ends at a fig tree, and that feels like the goal. But he does not eat: he ties
+// the figs to his tail and turns around. The way home is heavier, the river rises, every root tears after a while, and the
+// last gap is too wide for everybody. There the turtle lifts itself out of the water. On the bank sit the old ones, whose
+// arms are not long enough any more, and every fig that arrives is for one of them. Then comes the next, wider crossing.
+//
+// The rules are here. roots_swing.blood moves the langur, roots_plan.blood grows the roots.
 
 namespace roots
 
-const METRE: i32 = 10
 const HEARTS: i32 = 3
-/// Where the first root grows.
-const FIRST: i32 = 72
-/// The points that bring one more heart, once.
-const EXTRA_AT: u32 = 5000
+/// Where the first root grows, and where he sits before it.
+const FIRST: i32 = 102
+const SEAT: i32 = 58
+/// How high his hands are when he sits, and how far behind the goal he comes to sit.
+const SEAT_Y: i32 = 60
+const SEAT_X: i32 = 24
 /// Steps from the last splash to the end of the game.
-const GOODBYE: i32 = 80
+const GOODBYE: i32 = 100
 /// Steps under water, and until the turtle has brought him back.
 const UNDER: i32 = 34
 const CARRIED: i32 = 84
-/// How high above the water his hands are when he sits on the turtle.
-const RIDES: i32 = 23
-/// How long the points are counted, and the scene after the last grove.
-const COUNTED: i32 = 90
-const SCENE_LONG: i32 = 540
-/// For so many steps at the start of a game a splash costs nothing.
-const DRY: u32 = 900
+/// On the first way out a splash costs nothing, as long as it does not take longer than this.
+const DRY: u32 = 2400
 /// How many joints the tail has.
-const TAIL: i32 = 11
+const TAIL: i32 = 12
+/// How many figs one can tie to it, and steps from one to the next.
+const MOST_FIGS: i32 = 8
+const TIE_TIME: i32 = 14
+/// Steps before the first fig, and after the last one.
+const BEFORE: i32 = 34
+const AFTER: i32 = 60
+/// Steps in which the roots of a new leg come down.
+const GROWS: i32 = 40
 
 // What goes on.
-const CARD: i32 = 0
-const SWINGING: i32 = 1
-const WET: i32 = 2
-const HOME: i32 = 3
-const SCENE: i32 = 4
-const LOST: i32 = 5
+const SWINGING: i32 = 0
+const WET: i32 = 1
+/// At the fig tree, and on the bank at home.
+const TIES: i32 = 2
+const SHARES: i32 = 3
+const LOST: i32 = 4
 
-// What a short sign says.
-const LEAP: i32 = 1
-const CLOSE: i32 = 2
-const HIGH_FIVE: i32 = 3
-const ONE_MORE: i32 = 4
-const TORE: i32 = 5
-
-/// Points that float up from where they were won.
-@derive(Copy, Default)
-@repr(C)
-pub struct Earned {
-    x: i32
-    y: i32
-    n: i32
-    left: i32
-}
+// What the turtle says.
+const NOTHING: i32 = 0
+const SAYS_HOLD: i32 = 1
+const SAYS_LET_GO: i32 = 2
+const TOO_SOON: i32 = 3
+const TOO_LATE: i32 = 4
+const BACKWARDS: i32 = 5
+const NO_HANDS: i32 = 6
+const TIRED: i32 = 7
+const WATCH_OUT: i32 = 8
+const MY_BACK: i32 = 9
+const AND_BACK: i32 = 10
+const ONE_FOOT: i32 = 11
+const WELL: i32 = 12
+const SORRY: i32 = 13
+const RISING: i32 = 14
+const LAST_WORDS: i32 = 15
+const LEAP: i32 = 16
 
 @derive(Default)
 @repr(C)
 pub struct Game {
     head: kit.Head
     sparks: kit.Sparks
-    points: Earned
+    points: kit.Floating
     plan: Plan
     phase: i32
-    /// Steps in this phase, and steps that one has swung in this grove.
+    /// Steps in this phase, and steps that one has swung in this leg.
     clock: i32
     time: i32
-    /// The grove that is played. `head.level` counts on as soon as it is won.
-    grove: i32
-    roots: [Root; 60] = [no_root(); 60]
-    gaps: [Gap; 60] = [no_gap(); 60]
-    figs: [Fig; 240] = [no_fig(); 240]
+    /// Even legs go out, odd ones go home. `way` is 1 on the way out and -1 on the way home.
+    leg: i32
+    way: i32
+    /// How many roots the legs before this one had.
+    passed: i32
+    /// Which place of the river has the number 0 of this leg. On the way home the numbers count back from it.
+    land: i32
+    roots: [Root; 34] = [no_root(); 34]
+    gaps: [Gap; 34] = [no_gap(); 34]
+    flowers: [Flower; 136] = [no_flower(); 136]
+    /// How many roots have grown, and how many this leg needs.
     count: i32
-    /// Where the fig tree stands.
+    want: i32
+    /// The root that grows now, and how many attempts it has taken.
+    next: Root
+    tries: i32
+    /// Where he has to be: at the fig tree, or on the bank.
     goal: i32
     body: Body
+    /// How he moved when he let go.
+    left_vx: i32
+    left_vy: i32
     /// 1 while he sits and looks around, until somebody presses.
     sits: i32
     hearts: i32
-    has_extra: i32
+    /// 1 when the turtle still has its back for the first fall of this crossing.
+    saves: i32
     /// Steps that he looks hurt.
     hurt: i32
-    /// The furthest metre of this grove, and how often he fell in.
+    /// The furthest metre of this leg, and how often he fell in on this crossing.
     furthest: i32
     falls: i32
-    /// Figs without missing one.
+    /// Figs on his tail, and those that the old ones have got this time.
+    figs: i32
+    shared: i32
+    /// Flowers without missing one.
     row: i32
-    /// The left edge of the picture, in 1/256 of a dot.
+    /// The left edge of the picture, in 1/256 of a step of the grid.
     view: i32
-    tail_x: [i32; 11] = [0; 11]
-    tail_y: [i32; 11] = [0; 11]
-    /// The moth of light: 0 before it comes, 1 while it flies, 2 after that.
+    tail_x: [i32; 12] = [0; 12]
+    tail_y: [i32; 12] = [0; 12]
+    /// The moth at the lamp: 0 before it comes, 1 while it flies, 2 after that.
     moth: i32
     moth_x: i32
-    /// The other langur, and whether there was a high five already.
-    friend: i32
-    is_met: i32
-    sign: i32
-    sign_left: i32
+    /// Where the turtle swims, in this leg, and steps that its back is out of the water.
+    turtle_x: i32
+    risen: i32
+    says: i32
+    says_left: i32
     shaking: i32
-    /// What the grove was worth: time, dry feet, hearts.
-    for_time: i32
-    for_dry: i32
-    for_hearts: i32
+    /// 1 when letting go now would work. Only looked at while one learns to swing.
+    is_good: i32
 }
-
-fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
 
 @export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
 
-@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) { new_game(mut g, seed, wish) }
+
+fn new_game(mut g: Game, seed: u32, wish: u32) {
     g.head.start(seed, wish)
     g.sparks.start(9)
-    g.points = Earned.default()
-    g.hearts = HEARTS
-    g.has_extra = 0
+    g.points.start()
+    g.hearts = HEARTS + g.head.help.to_i32()
+    g.leg = 0
+    g.passed = 0
+    // The page always begins at the beginning. The checks may begin later.
+    let skip: i32 = (g.head.level.to_i32() - 1) * ROOTS_A_STAGE
+    while g.passed + roots_of(g.leg) <= skip && g.leg < 200 {
+        g.passed += roots_of(g.leg)
+        g.leg += 1
+    }
+    g.head.level = stage_of(g.passed).to_u32()
+    g.land = 0
+    g.falls = 0
+    g.saves = 1
+    g.shared = 0
+    g.hurt = 0
+    g.shaking = 0
+    g.figs = if is_home(g.leg) { figs_of(g.leg) } else { 0 }
+    g.turtle_x = 90 * ONE
+    g.risen = 0
+    g.says = SAYS_HOLD
+    g.says_left = 600
     begin(mut g)
 }
 
-/// Begins the grove that the head names.
+/// How many figs he ties to his tail: one for each of the old ones, and in later crossings a few more.
+fn figs_of(leg: i32) -> i32 { kit.min(5 + leg / 4, MOST_FIGS) }
+
+/// Begins a leg.
 fn begin(mut g: Game) {
-    g.grove = g.level()
-    g.phase = CARD
-    g.clock = 0
+    g.way = if is_home(g.leg) { -1 } else { 1 }
+    go(mut g, SWINGING)
     g.time = 0
-    grow(mut g)
+    plant(mut g)
     g.body = Body.default()
-    g.body.x = (FIRST - 42) * ONE
-    g.body.y = 60 * ONE
+    g.body.x = SEAT * ONE
+    g.body.y = SEAT_Y * ONE
     take(mut g.body, g.roots[0], 0)
     g.sits = 1
-    g.hurt = 0
     g.furthest = 0
-    g.falls = 0
     g.row = 0
     g.view = 0
+    g.left_vx = 0
+    g.left_vy = 0
     for i in 0i32..TAIL {
         g.tail_x[i.to_u64()] = g.body.x - i * 3 * ONE
-        g.tail_y[i.to_u64()] = g.body.y + (14 + i * 3) * ONE
+        g.tail_y[i.to_u64()] = g.body.y + (14 + i * 2) * ONE
     }
     g.moth = 0
     g.moth_x = 0
-    g.friend = 500 * ONE
-    g.is_met = 0
-    g.sign = 0
-    g.sign_left = 0
-    g.shaking = 0
-    g.for_time = 0
-    g.for_dry = 0
-    g.for_hearts = 0
+    g.is_good = 0
+}
+
+/// The end of a leg: the land stays where it is in the picture, and he turns around.
+fn turn_around(mut g: Game) {
+    let edge: i32 = g.view / ONE
+    if g.way > 0 {
+        // The left edge of the picture is `land + edge`, and will be `land - 191`.
+        g.land += edge + kit.WIDE - 1
+    } else {
+        g.land -= edge + kit.WIDE - 1
+        g.falls = 0
+        g.saves = 1
+        g.shared = 0
+        g.figs = 0
+    }
+    g.passed += g.want
+    g.leg += 1
+    g.turtle_x = kit.clamp((kit.WIDE - 1) * ONE - (g.turtle_x - g.view), 20 * ONE, 170 * ONE)
+    begin(mut g)
 }
 
 /// Gives him a root, as it hangs from its place to his hands.
@@ -156,41 +214,38 @@ fn take(mut b: Body, root: Root, i: i32) {
     b.vy = 0
     b.held = i
     b.last = i
-    b.spoke = 0
     b.worn = 0
     b.dazed = 0
     b.flown = 0
     b.long = kit.length(b.x - root.x * ONE, b.y - root.y * ONE)
 }
 
-/// Whether the one button is down, whichever it is.
-fn holds(g: Game) -> bool { g.head.held & (kit.FIRE | kit.UP | kit.TOUCH | kit.ALT) != 0 }
+/// Whether the one button is down. There is only one thing to do, so every key does it.
+fn holds(g: Game) -> bool { g.head.held & (kit.NEAR - 1) != 0 }
 
-fn presses(g: Game) -> bool { g.head.pressed & (kit.FIRE | kit.UP | kit.TOUCH | kit.ALT) != 0 }
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { one_step(mut g, buttons, x, y) }
 
-@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+fn one_step(mut g: Game, buttons: u32, x: i32, y: i32) {
     g.head.step(buttons, x, y)
     if g.head.over == 1 { return }
     g.sparks.step()
-    if g.points.left > 0 {
-        g.points.left -= 1
-        if g.points.left & 1 == 0 { g.points.y -= 1 }
-    }
-    g.clock += 1
-    g.sign_left = kit.max(g.sign_left - 1, 0)
+    g.points.step()
+    g.clock = kit.min(g.clock + 1, 1_000_000)
+    g.says_left = kit.max(g.says_left - 1, 0)
     g.shaking = kit.max(g.shaking - 1, 0)
     g.hurt = kit.max(g.hurt - 1, 0)
-    g.head.tempo = if g.hearts == 1 && g.phase == SWINGING { 116 } else { 100 }
+    g.risen = kit.max(g.risen - 1, 0)
+    g.head.tempo = if g.hearts == 1 && g.phase == SWINGING { 114 } else { if g.way < 0 { 106 } else { 100 } }
+    grow(mut g)
     match g.phase {
-        CARD => if g.clock > card_long(g) || (g.clock > 10 && presses(g)) { go(mut g, SWINGING) }
         SWINGING => play(mut g)
         WET => get_wet(mut g)
-        HOME => count_up(mut g)
-        SCENE => {
-            if g.clock == 100 { g.head.say(kit.FANFARE, 60) }
-            if g.clock > SCENE_LONG || (g.clock > 120 && presses(g)) { begin(mut g) }
+        TIES => tie(mut g)
+        SHARES => share(mut g)
+        _ => if g.clock > GOODBYE {
+            g.head.over = 1
+            g.head.say(kit.END, 0)
         }
-        _ => if g.clock > GOODBYE { g.head.over = 1 }
     }
     follow(mut g)
 }
@@ -200,13 +255,15 @@ fn go(mut g: Game, phase: i32) {
     g.clock = 0
 }
 
-/// How long the card of a grove stays.
-fn card_long(g: Game) -> i32 { if kit.is_new(g.grove) { 150 } else { if g.grove == 1 { 50 } else { 70 } } }
+fn say(mut g: Game, words: i32, steps: i32) {
+    g.says = words
+    g.says_left = steps
+}
 
 fn play(mut g: Game) {
     // Somebody may leave him sitting there for days.
     g.time = if g.time > 1_000_000 { 0 } else { g.time + 1 }
-    for i in 0..60 {
+    for i in 0..34 {
         if g.roots[i].torn > 0 { g.roots[i].torn -= 1 }
         if g.roots[i].loose > 0 { g.roots[i].loose -= 1 }
         if g.gaps[i].awake > 0 { g.gaps[i].awake -= 1 }
@@ -215,12 +272,19 @@ fn play(mut g: Game) {
         if !holds(g) { return }
         g.sits = 0
         g.body.vx = 160
-        g.body.worn = 0
+        // From the back of the turtle it takes a while until he swings well.
+        g.body.worn = -90
         g.head.say(kit.SWISH, 60)
+        if g.leg == 0 && g.furthest == 0 { say(mut g, SAYS_LET_GO, 420) }
+        if g.leg == 1 && g.furthest == 0 { say(mut g, RISING, 200) }
     }
     let b: Body = g.body
     let before: i32 = b.last
     let what: i32 = swing_on(g, mut b, holds(g), g.time)
+    if what == LET_GO {
+        g.left_vx = g.body.vx
+        g.left_vy = g.body.vy
+    }
     g.body = b
     match what {
         CAUGHT => catch_root(mut g, before)
@@ -228,11 +292,12 @@ fn play(mut g: Game) {
             g.roots[b.last.to_u64()].loose = 60
             g.head.say(kit.SWISH, 64)
         }
+        STEPPED => step_on_turtle(mut g, ONE_FOOT)
         TORN => {
             g.roots[b.last.to_u64()].torn = 240
             g.head.say(kit.THUD, 60)
-            g.sparks.burst(mut g.head, to_picture(g, b.x), b.y / ONE - 12, 10, 260, 'k')
-            tell(mut g, TORE)
+            g.sparks.burst(mut g.head, in_picture(g, b.x), b.y / ONE - 12, 10, 260, kit.tone(kit.WOOD, 4))
+            say(mut g, TIRED, 130)
         }
         STUNG | PUSHED | BUMPED => hit(mut g, what)
         FELL => {
@@ -241,85 +306,123 @@ fn play(mut g: Game) {
         }
         _ => {}
     }
+    if b.held < 0 && b.vy > 0 && b.y > (surface(g, b.x / ONE) - RIDES) * ONE { find_feet(mut g) }
+    g.is_good = if g.leg == 0 && b.held >= 0 && b.held < 7 && b.vx > 0 && b.x > (g.roots[b.held.to_u64()].x - 14) * ONE && arrives(g, 0) { 1 } else { 0 }
     pick(mut g)
     meet_others(mut g)
-    let far: i32 = kit.clamp(b.x / ONE - FIRST, 0, g.goal - FIRST) * g.plan.metres / (g.goal - FIRST)
+    let far: i32 = kit.clamp(b.x / ONE - FIRST, 0, g.goal - FIRST) / 10
     if far > g.furthest {
-        g.head.mark += (far - g.furthest).to_u32()
         win(mut g, far - g.furthest)
         g.furthest = far
     }
     if b.x / ONE >= g.goal { arrive(mut g) }
 }
 
-/// Where a place in the grove is in the picture, for sparks and numbers. They stay where they are when the view goes on.
-fn to_picture(g: Game, x: i32) -> i32 { (x - g.view) / ONE }
-
-fn win(mut g: Game, points: i32) {
-    g.head.score += points.to_u32()
-    if g.has_extra == 0 && g.head.score >= EXTRA_AT {
-        g.has_extra = 1
-        g.hearts = kit.min(g.hearts + 1, HEARTS + 1)
-        g.head.say(kit.FANFARE, 72)
-        tell(mut g, ONE_MORE)
-    }
+/// Where a place of this leg is in the picture, in steps of the grid. On the way home left and right are changed.
+fn in_picture(g: Game, x: i32) -> i32 {
+    let at: i32 = (x - g.view) / ONE
+    if g.way > 0 { at } else { kit.WIDE - 1 - at }
 }
+
+fn win(mut g: Game, points: i32) { g.head.score += points.to_u32() }
 
 /// Points for something that happened to him, with a number that floats up.
-fn earn(mut g: Game, points: i32) {
+fn earn(mut g: Game, points: i32, colour: u8) {
     win(mut g, points)
-    let x: i32 = to_picture(g, g.body.x)
-    if g.plan.has(BACK) { x = kit.WIDE - 1 - x }
-    g.points = Earned { x: kit.clamp(x, 12, kit.WIDE - 13), y: g.body.y / ONE - 10, n: points, left: 45 }
-}
-
-fn tell(mut g: Game, sign: i32) {
-    g.sign = sign
-    g.sign_left = 60
+    g.points.show(in_picture(g, g.body.x), kit.max(g.body.y / ONE - 12, 24), points, colour)
 }
 
 fn catch_root(mut g: Game, before: i32) {
     let now: i32 = g.body.held
+    g.head.level = stage_of(g.passed + now).to_u32()
     g.head.say(kit.KNOCK, 52 + now % 4 * 2)
-    g.sparks.burst(mut g.head, to_picture(g, g.body.x), g.body.y / ONE, 4, 160, 'W')
+    g.sparks.burst(mut g.head, in_picture(g, g.body.x), g.body.y / ONE, 4, 160, 'W')
     if now > before + 1 {
-        earn(mut g, 50 * (now - before - 1))
-        tell(mut g, LEAP)
+        earn(mut g, 50 * (now - before - 1), 'Y')
+        say(mut g, LEAP, 90)
         g.head.say(kit.GOOD, 72)
     }
+}
+
+/// Just over the water: somebody may be there.
+fn find_feet(mut g: Game) {
+    let last: i32 = kit.max(g.body.last, 0)
+    for i in kit.max(last - 1, 0)..kit.min(last + 3, g.count) {
+        let one: Gap = g.gaps[i.to_u64()]
+        if one.kind == CORACLES && one.close == 0 && kit.abs(trouble_x(g, i, g.time) - g.body.x / ONE) < 16 {
+            g.gaps[i.to_u64()].close = 1
+            hop(mut g.body)
+            earn(mut g, 50, 'W')
+            say(mut g, SORRY, 90)
+            g.head.say(kit.BOUNCE, 66)
+            g.sparks.burst(mut g.head, in_picture(g, g.body.x), WATER - 3, 8, 260, 'W')
+            return
+        }
+    }
+    if g.saves == 1 {
+        // The first time in a crossing.
+        g.saves = 0
+        g.falls += 1
+        g.row = 0
+        hop(mut g.body)
+        step_on_turtle(mut g, MY_BACK)
+    }
+}
+
+fn step_on_turtle(mut g: Game, words: i32) {
+    g.turtle_x = g.body.x
+    g.risen = 50
+    g.head.say(kit.BOUNCE, 58)
+    if words == ONE_FOOT { g.head.say(kit.GOOD, 67) }
+    g.sparks.burst(mut g.head, in_picture(g, g.body.x), WATER - 3, 14, 320, kit.tone(kit.SEA, 6))
+    say(mut g, words, 140)
 }
 
 /// Something was in his way.
 fn hit(mut g: Game, what: i32) {
     let at: u64 = g.body.hit.to_u64()
-    // While he leans against a branch he hits it again and again, but that is one bump.
+    // While he leans against a pillar he hits it again and again, but that is one bump.
     if what == BUMPED && g.hurt > 0 { return }
     g.hurt = 30
     g.row = 0
-    let x: i32 = to_picture(g, g.body.x)
+    let x: i32 = in_picture(g, g.body.x)
     let y: i32 = g.body.y / ONE + MIDDLE
     g.gaps[at].close = 2
     if what == BUMPED {
         g.head.say(kit.THUD, 50)
-        g.sparks.burst(mut g.head, x, y, 6, 240, 'k')
+        g.sparks.burst(mut g.head, x, y, 6, 240, kit.tone(kit.STONE, 5))
         return
     }
     g.gaps[at].awake = 110
     g.shaking = 8
     g.head.say(kit.BAD, if what == STUNG { 64 } else { 55 })
     g.sparks.burst(mut g.head, x, y, 12, 380, if what == STUNG { 'Y' } else { 'W' })
+    say(mut g, WATCH_OUT, 110)
 }
 
 fn fall(mut g: Game) {
     // Who has just begun may try the water once or twice.
-    if g.head.time > DRY { g.hearts -= 1 }
+    if g.leg > 0 || g.head.time > DRY { g.hearts -= 1 }
     g.falls += 1
     g.row = 0
-    g.body.y = WATER * ONE
+    let is_torn: bool = g.says == TIRED && g.says_left > 0
+    if g.hearts < 1 { say(mut g, LAST_WORDS, 200) } else { if !is_torn && !(g.says == WATCH_OUT && g.says_left > 0) { say(mut g, advice(g), 170) } }
+    // The river takes a fig.
+    if g.way < 0 && g.figs > 1 { g.figs -= 1 }
+    let level: i32 = surface(g, g.body.x / ONE)
+    g.body.y = level * ONE
     g.head.say(kit.BAD, 50)
     g.head.say(kit.THUD, 40)
-    g.sparks.burst(mut g.head, to_picture(g, g.body.x), WATER - 2, 20, 560, 'W')
+    g.sparks.burst(mut g.head, in_picture(g, g.body.x), level - 2, 20, 560, 'W')
     go(mut g, if g.hearts < 1 { LOST } else { WET })
+}
+
+/// What he did wrong. The turtle is rude, but it is right.
+fn advice(g: Game) -> i32 {
+    if g.left_vx <= 0 { return BACKWARDS }
+    if !holds(g) && g.body.flown > 60 { return NO_HANDS }
+    // Near the lowest point he is fast, and at the top he is slow.
+    if g.left_vx > 190 { TOO_SOON } else { TOO_LATE }
 }
 
 /// Under water, and then on the back of the turtle to the root he had last.
@@ -327,44 +430,47 @@ fn get_wet(mut g: Game) {
     if g.clock == UNDER {
         let to: i32 = g.body.last
         // Not to one that goes away.
-        while to > 0 && is_moving(g.roots[to.to_u64()].kind) { to -= 1 }
+        while to > 0 && g.roots[to.to_u64()].kind == TAILS { to -= 1 }
         g.body.last = to
         g.head.say(kit.KNOCK, 45)
     }
     if g.clock < UNDER { return }
     let at: u64 = g.body.last.to_u64()
-    let goal: i32 = (g.roots[at].x - 34) * ONE
+    let goal: i32 = (g.roots[at].x - 38) * ONE
+    let level: i32 = surface(g, g.body.x / ONE)
     g.body.x += (goal - g.body.x) / 12 + kit.sign(goal - g.body.x)
-    g.body.y = (WATER - RIDES) * ONE + kit.max(CARRIED - 30 - g.clock, 0) * ONE * 2 / 3
+    g.body.y = (level - RIDES) * ONE + kit.max(CARRIED - 30 - g.clock, 0) * ONE * 2 / 3
+    g.turtle_x = g.body.x
+    g.risen = 20
     if g.clock < CARRIED { return }
     g.body.x = goal
-    g.body.y = (WATER - RIDES) * ONE
+    g.body.y = (level - RIDES) * ONE
     for r in mut g.roots { r.torn = 0 }
     take(mut g.body, g.roots[at], g.body.last)
     g.sits = 1
     go(mut g, SWINGING)
 }
 
-/// The figs that he flies through: each one in a row is worth more.
+/// The flowers that he flies through: each one in a row is worth more.
 fn pick(mut g: Game) {
     let x: i32 = g.body.x / ONE
     let y: i32 = g.body.y / ONE + MIDDLE
-    let from: i32 = kit.max(g.body.last - 1, 0) * FIGS
-    for i in from..kit.min(from + 5 * FIGS, MOST_FIGS) {
-        let f: Fig = g.figs[i.to_u64()]
+    let from: i32 = kit.max(g.body.last - 1, 0) * FLOWERS
+    for i in from..kit.min(from + 5 * FLOWERS, MOST_FLOWERS) {
+        let f: Flower = g.flowers[i.to_u64()]
         // From his hands to his feet everything picks. One that he has left behind breaks the row.
         if f.is_there == 1 && f.x < x - 40 && f.x > x - 44 { g.row = 0 }
         if f.is_there == 1 && kit.abs(f.x - x) < 12 && f.y > y - 12 && f.y < y + 22 {
-            g.figs[i.to_u64()].is_there = 0
+            g.flowers[i.to_u64()].is_there = 0
             g.row = kit.min(g.row + 1, 15)
             g.head.say(kit.PICK, 66 + g.row)
-            earn(mut g, 5 + g.row)
-            g.sparks.burst(mut g.head, to_picture(g, f.x * ONE), f.y, 5, 200, 'R')
+            win(mut g, 5 + g.row)
+            g.sparks.burst(mut g.head, in_picture(g, f.x * ONE), f.y, 5, 200, kit.tone(kit.PINK, 5))
         }
     }
 }
 
-/// Near misses, the moth of light, and the friend who comes the other way.
+/// Near misses, and the moth at the lamp.
 fn meet_others(mut g: Game) {
     let x: i32 = g.body.x / ONE
     let y: i32 = g.body.y / ONE + MIDDLE
@@ -375,14 +481,13 @@ fn meet_others(mut g: Game) {
             if one.close == 0 && far < size_of(one.kind) + 4 { g.gaps[i.to_u64()].close = 1 }
             if one.close == 1 && far > size_of(one.kind) + 14 {
                 g.gaps[i.to_u64()].close = 2
-                earn(mut g, 20)
-                tell(mut g, CLOSE)
+                earn(mut g, 20, 'W')
                 g.head.say(kit.NOTE, 79)
             }
         }
     }
 
-    if g.moth == 0 && x > g.goal / 3 {
+    if g.moth == 0 && g.body.last > g.want / 2 {
         g.moth = 1
         g.moth_x = g.view + 210 * ONE
     }
@@ -391,101 +496,86 @@ fn meet_others(mut g: Game) {
         if g.moth_x < g.view - 20 * ONE { g.moth = 2 }
         if kit.abs(g.moth_x / ONE - x) < 14 && kit.abs(moth_y(g) - y) < 15 {
             g.moth = 2
-            earn(mut g, 200)
+            earn(mut g, 200, 'Y')
             g.head.say(kit.GOOD, 76)
-            g.sparks.burst(mut g.head, to_picture(g, g.moth_x), moth_y(g), 16, 380, 'W')
+            g.sparks.burst(mut g.head, in_picture(g, g.moth_x), moth_y(g), 16, 380, 'W')
         }
-    }
-
-    if !g.plan.has(ARMS) { return }
-    g.friend = kit.max(g.friend - 230, -100 * ONE)
-    let next: i32 = g.view + 420 * ONE
-    // He comes again as long as there are roots over there for him.
-    if (g.friend < g.view - 60 * ONE || g.friend < FIRST * ONE) && next < (g.goal - LAST_GAP) * ONE {
-        g.friend = next
-        g.is_met = 0
-    }
-    let at: (i32, i32) = friend_at(g)
-    if g.is_met == 0 && kit.abs(at.0 - x) < 17 && kit.abs(at.1 + MIDDLE - y) < 19 {
-        g.is_met = 1
-        earn(mut g, 100)
-        tell(mut g, HIGH_FIVE)
-        g.head.say(kit.GOOD, 72)
-        g.sparks.burst(mut g.head, to_picture(g, (at.0 + x) * ONE / 2), (at.1 + y) / 2, 12, 340, 'W')
     }
 }
 
 fn moth_y(g: Game) -> i32 { 66 + wave(g.time * 500) * 20 / ONE }
 
-/// Where the other langur has his hands: he swings evenly from root to root.
-fn friend_at(g: Game) -> (i32, i32) {
-    let x: i32 = g.friend / ONE
-    let r: Root = g.roots[friend_root(g).to_u64()]
-    let aside: i32 = kit.clamp(x - r.x, -46, 46)
-    (x, r.y + kit.root(54 * 54 - aside * aside))
-}
-
-/// The root that he has in his hand now: the nearest one.
-fn friend_root(g: Game) -> i32 {
-    let x: i32 = g.friend / ONE
-    let best: i32 = 0
-    for i in 0i32..g.count {
-        if kit.abs(g.roots[i.to_u64()].x - x) < kit.abs(g.roots[best.to_u64()].x - x) { best = i }
-    }
-    best
-}
-
-/// He has reached the fig tree.
+/// He is over: at the fig tree, or on the bank.
 fn arrive(mut g: Game) {
-    g.head.level = kit.min(g.level() + 1, 9999).to_u32()
-    // Every second that is left of 20 steps for a metre.
-    g.for_time = kit.max(g.plan.metres * 20 - g.time, 0) / 60 * 5
-    g.for_dry = if g.falls == 0 { 100 } else { 0 }
-    g.for_hearts = g.hearts * 20
     g.head.say(kit.FANFARE, 67)
-    g.sparks.burst(mut g.head, to_picture(g, g.body.x), g.body.y / ONE, 16, 420, 'W')
+    g.sparks.burst(mut g.head, in_picture(g, g.body.x), g.body.y / ONE, 16, 420, 'W')
     g.body.held = -1
-    go(mut g, HOME)
+    g.head.level = stage_of(g.passed + g.want).to_u32()
+    go(mut g, if g.way > 0 { TIES } else { SHARES })
 }
 
-/// He lands on the branch and dances, while the points are counted.
-fn count_up(mut g: Game) {
+fn sit_down(mut g: Game) {
     let goal_x: i32 = (g.goal + SEAT_X) * ONE
-    let goal_y: i32 = (SEAT_Y - 17) * ONE
     g.body.x += (goal_x - g.body.x) / 6
-    g.body.y += (goal_y - g.body.y) / 6
-    if g.clock == 22 && g.for_time > 0 { count_one(mut g, g.for_time, 67) }
-    if g.clock == 38 && g.for_dry > 0 { count_one(mut g, g.for_dry, 71) }
-    if g.clock == 54 { count_one(mut g, g.for_hearts, 74) }
-    if g.clock < COUNTED { return }
-    if g.grove == kit.LEVELS {
-        go(mut g, SCENE)
-    } else {
-        begin(mut g)
+    g.body.y += (SEAT_Y * ONE - g.body.y) / 6
+}
+
+/// He does not eat a single one. He ties them to his tail, and turns around.
+fn tie(mut g: Game) {
+    sit_down(mut g)
+    let most: i32 = figs_of(g.leg)
+    let t: i32 = g.clock - BEFORE
+    if t >= 0 && t % TIE_TIME == 0 && g.figs < most {
+        g.figs += 1
+        g.head.say(kit.PICK, 60 + g.figs * 2)
+        g.sparks.burst(mut g.head, in_picture(g, g.tail_x[8]), g.tail_y[8] / ONE, 5, 200, kit.tone(kit.VIOLET, 5))
     }
+    if t == most * TIE_TIME { say(mut g, AND_BACK, 150) }
+    if t >= most * TIE_TIME + AFTER { turn_around(mut g) }
 }
 
-fn count_one(mut g: Game, points: i32, note: i32) {
-    win(mut g, points)
-    g.head.say(kit.PICK, note)
+/// Everybody gets a fig.
+fn share(mut g: Game) {
+    sit_down(mut g)
+    let t: i32 = g.clock - BEFORE
+    if t >= 0 && t % TIE_TIME == 0 && g.figs > 0 {
+        g.figs -= 1
+        g.shared += 1
+        g.head.mark += 1
+        earn(mut g, 50 * (g.leg + 1), kit.tone(kit.VIOLET, 6))
+        g.head.say(kit.NOTE, [60i32, 64, 67, 72, 76, 79, 84, 88][(kit.min(g.shared, 8) - 1).to_u64()])
+    }
+    if g.figs > 0 { return }
+    let done: i32 = BEFORE + g.shared * TIE_TIME
+    if g.clock == done {
+        // When not one fig was lost, there is one for him too, and he can go on.
+        if g.hearts < HEARTS && g.shared == figs_of(g.leg) { g.hearts += 1 }
+        say(mut g, WELL, 150)
+        g.head.say(kit.FANFARE, 72)
+    }
+    if g.clock >= done + AFTER + 30 { turn_around(mut g) }
 }
 
-/// The view and the tail follow him.
+/// The view, the tail and the turtle follow him.
 fn follow(mut g: Game) {
-    if g.phase == SCENE { return }
-    let ahead: i32 = 60 * ONE - kit.clamp(g.body.vx * 14, 0, 14 * ONE)
-    let goal: i32 = kit.clamp(g.body.x - ahead, 0, (g.goal - 104) * ONE)
-    let by: i32 = (goal - g.view) / 9
-    g.view += by
+    let ahead: i32 = 56 * ONE - kit.clamp(g.body.vx * 14, 0, 14 * ONE)
+    // At the end he sits as far from the edge as he will at the beginning of the next leg.
+    let goal: i32 = kit.clamp(g.body.x - ahead, 0, (g.goal + SEAT_X - (kit.WIDE - 1 - SEAT)) * ONE)
+    g.view = if (g.phase == TIES || g.phase == SHARES) && g.clock > 30 { kit.toward(g.view, goal, 400) } else { g.view + (goal - g.view) / 9 }
+
+    if g.risen == 0 {
+        let to: i32 = kit.max(g.body.x + (if g.phase == TIES || g.phase == SHARES { -74 } else { 26 }) * ONE, 40 * ONE)
+        g.turtle_x += kit.clamp((to - g.turtle_x) / 30, -260, 260)
+    }
 
     let at: (i32, i32) = hip(g)
     g.tail_x[0] = at.0
     g.tail_y[0] = at.1
     for i in 1i32..TAIL {
         let k: u64 = i.to_u64()
-        // Every joint falls a little and is pulled along by the one before.
+        // Every joint falls a little and is pulled along by the one before. Figs make it fall faster.
         let dx: i32 = g.tail_x[k] - g.tail_x[k - 1]
-        let dy: i32 = g.tail_y[k] + 150 - g.tail_y[k - 1]
+        let dy: i32 = g.tail_y[k] + (if g.figs > 0 { 340 } else { 150 }) - g.tail_y[k - 1]
         // After a jump of the picture they are far apart.
         dx = kit.clamp(dx, -60 * ONE, 60 * ONE)
         dy = kit.clamp(dy, -60 * ONE, 60 * ONE)
@@ -499,11 +589,16 @@ fn follow(mut g: Game) {
     }
 }
 
-/// Where his tail begins, in 1/256 of a dot.
+/// Where his tail begins, in 1/256 of a step of the grid.
 fn hip(g: Game) -> (i32, i32) {
     let b: Body = g.body
-    if b.held < 0 || g.sits == 1 { return (b.x - 6 * ONE, b.y + 13 * ONE) }
-    let top: (i32, i32) = anchor(g, b.held, b.spoke, g.time)
+    if g.sits == 1 || (b.held < 0 && g.phase != SWINGING) { return (b.x - 6 * ONE, b.y + 13 * ONE) }
+    if b.held < 0 {
+        // In the air he is stretched out along his way, as in `paint_hero`.
+        let u: (i32, i32) = if g.hurt > 0 { (kit.cos(-b.flown * 9), kit.sin(-b.flown * 9)) } else { unit(kit.max(b.vx, 160), b.vy / 2) }
+        return (b.x - u.0 * 7, b.y + MIDDLE * ONE - u.1 * 7)
+    }
+    let top: (i32, i32) = anchor(g, b.held, g.time)
     let far: i32 = kit.max(kit.length(b.x - top.0, b.y - top.1) / 16, 1)
     (b.x + (b.x - top.0) * ONE / far, b.y + (b.y - top.1) * ONE / far)
 }

@@ -1,0 +1,511 @@
+// The banyan over the river, and everything that hangs, stands and flies between its roots. And Chiku himself.
+
+namespace roots
+
+/// Half the width of a leaf in each of its rows, from the stalk to the point.
+const LEAF: [i32; 14] = [1, 3, 5, 6, 7, 7, 7, 6, 5, 4, 3, 2, 1, 0]
+
+/// A leaf that hangs down, with a cut along its middle.
+fn leaf(mut pic: [u8], x: i32, y: i32, shade: i32, has_edge: bool) {
+    if has_edge { for row in 0i32..15 { kit.fill(mut pic, x - LEAF[kit.min(row, 13).to_u64()] - 2, y + row, LEAF[kit.min(row, 13).to_u64()] * 2 + 5, 1, 'k') } }
+    for row in 0i32..14 {
+        let half: i32 = LEAF[row.to_u64()]
+        kit.fill(mut pic, x - half, y + row, half + 1, 1, kit.tone(kit.LEAF, shade + 1))
+        kit.fill(mut pic, x + 1, y + row, half, 1, kit.tone(kit.LEAF, shade))
+        if row > 1 && row < 11 { kit.dot(mut pic, x, y + row, kit.tone(kit.LEAF, shade + 3)) }
+    }
+}
+
+/// The crown from which the roots hang: dark leather, and leaves through which the light comes.
+fn paint_crown(mut pic: [u8], s: Stage) { crown_from(mut pic, s.edge, s.time, TOP, 0) }
+
+/// `top` is where the first row of leaves may begin, and `lift` how much higher the whole crown hangs.
+fn crown_from(mut pic: [u8], edge: i32, time: i32, top: i32, lift: i32) {
+    for i in kit.max(edge + 8000, 0) / 27..kit.max(edge + 8000, 0) / 27 + 16 {
+        let seed: i32 = (kit.hash(i * 3 + 1) % 512).to_i32()
+        let x: i32 = i * 27 - 8000 + seed % 9
+        if seed > 90 { leaf(mut pic, x - edge + kit.sin(time * 2 + i * 50) / 200, crown(x / 2) * 2 - 1 - seed % 4 - lift, 1 + seed % 3, true) }
+    }
+    for col in 0i32..kit.DOTS_WIDE {
+        let deep: i32 = crown((col + edge) / 2) * 2 - lift
+        kit.fill(mut pic, col, 0, 1, deep, 'k')
+        kit.dot(mut pic, col, deep - 4, kit.tone(kit.WOOD, 4))
+        if (col + edge) & 7 < 5 { kit.dot(mut pic, col, deep - 5, kit.tone(kit.WOOD, 3)) }
+    }
+    // Rows of leaves inside, brighter near the lamp.
+    for row in 0i32..(if top < 10 { 4 } else { 3 }) {
+        let first: i32 = kit.max(edge + 8000 + row * 9, 0) / 19
+        for i in first..first + 22 {
+            let x: i32 = i * 19 - 8000 - row * 9 - edge
+            let y: i32 = top + 3 + row * 15 - (i & 1) * 5
+            if y + 20 < crown((x + edge) / 2) * 2 - lift {
+                let seed: i32 = (kit.hash(i * 5 + row) % 64).to_i32()
+                leaf(mut pic, x, y, kit.max(3 - kit.abs(x - LAMP_X) / 90, 0) + seed % 2 + 1, false)
+            }
+        }
+    }
+}
+
+/// A hanging root from one place to another, twisted from two strands. `worn` goes up to 16, just before it tears.
+fn strand(mut pic: [u8], kind: i32, from: (i32, i32), to: (i32, i32), worn: i32, time: i32) {
+    let long: i32 = kit.max(kit.length(to.0 - from.0, to.1 - from.1), 1)
+    let skin: (i32, i32) = match kind {
+        5 => (kit.LEAF, 4)
+        9 => (kit.RED, 3)
+        _ => (kit.WOOD, 4)
+    }
+    let r: i32 = if kind == THIN { 1 } else { kit.max(3 - worn / 7, 1) }
+    let steps: i32 = kit.max(long / 7, 1)
+    let last: (i32, i32) = from
+    for layer in 0i32..2 {
+        last = from
+        for i in 1..steps + 1 {
+            // Roots are never quite straight. A young shoot winds like a spring.
+            let bend: i32 = if i == steps { 0 } else { kit.sin(i * (if kind == SPRINGY { 90 } else { 37 }) + from.1 * 3) / (if kind == SPRINGY { 80 } else { 150 }) }
+            let at: (i32, i32) = (from.0 + (to.0 - from.0) * i / steps + bend, from.1 + (to.1 - from.1) * i / steps)
+            if layer == 0 { kit.rod(mut pic, last.0, last.1, at.0, at.1, r + 2, r + 2, 'k') } else {
+                // The nearer it is to tearing, the redder it gets.
+                let c: u8 = if worn > 5 { kit.tone(kit.RED, 2 + kit.min(worn, 15) / 5 + (time >> 2 & 1)) } else { kit.tone(skin.0, skin.1 - (i & 1)) }
+                kit.rod(mut pic, last.0, last.1, at.0, at.1, r, r, c)
+                if i % 3 == 0 { kit.fill(mut pic, at.0 - 1, at.1, 2, 2, kit.tone(kit.GOLD, 6)) }
+            }
+            last = at
+        }
+    }
+    // Fibres that have snapped already.
+    for i in 0..worn / 3 {
+        let at: i32 = 20 + i * 19
+        let x: i32 = from.0 + (to.0 - from.0) * at / 128
+        let y: i32 = from.1 + (to.1 - from.1) * at / 128
+        let way: i32 = if i & 1 == 0 { 1 } else { -1 }
+        kit.rod(mut pic, x, y, x + way * (6 + worn / 3), y - 4 + i, 0, 0, 'k')
+    }
+}
+
+/// The end of a root, where one can take it: a knot with three fibres. It shines when letting go now would lead there.
+fn knot(mut pic: [u8], x: i32, y: i32, is_bright: bool, time: i32) {
+    if is_bright {
+        let r: i32 = 12 + (kit.sin(time * 12) >> 7)
+        kit.shine(mut pic, x, y, r + 12, 2)
+        kit.ring(mut pic, x, y, r, 'W')
+        kit.ring(mut pic, x, y, r + 1, kit.tone(kit.GOLD, 4))
+    }
+    for i in -1i32..2 { kit.rod(mut pic, x, y, x + i * 5, y + 11 - kit.abs(i) * 2, 1, 0, 'k') }
+    kit.disc(mut pic, x, y, 5, 'k')
+    kit.disc(mut pic, x, y, 3, kit.tone(kit.GOLD, if is_bright { 7 } else { 5 }))
+}
+
+fn paint_roots(g: Game, mut pic: [u8], s: Stage) {
+    let grown: i32 = if g.phase == TIES || g.phase == SHARES {
+        // Before he turns around, everything goes up into the tree.
+        let left: i32 = if g.phase == TIES { BEFORE + figs_of(g.leg) * TIE_TIME + AFTER - g.clock } else { if g.figs > 0 { 99 } else { BEFORE + g.shared * TIE_TIME + AFTER + 30 - g.clock } }
+        kit.clamp(left * 256 / GROWS, 0, 256)
+    } else {
+        if g.time < 2 && g.sits == 1 && g.phase == SWINGING && g.body.last == 0 { kit.clamp(g.clock * 256 / GROWS, 0, 256) } else { 256 }
+    }
+    for i in 0i32..g.count {
+        let r: Root = g.roots[i.to_u64()]
+        let x: i32 = s.at(r.x * 2)
+        if x > -60 && x < kit.DOTS_WIDE + 60 {
+            let top: (i32, i32) = anchor(g, i, g.time)
+            let from: (i32, i32) = (s.at(top.0 >> 7), (top.1 >> 7) - 6)
+            let is_mine: bool = g.body.held == i && g.phase == SWINGING
+            if is_mine && g.sits == 0 {
+                let hand: (i32, i32) = (s.at(g.body.x >> 7), g.body.y >> 7)
+                let worn: i32 = if is_tired(g, r) { kit.clamp(g.body.worn, 0, 9999) * 16 / kit.max(g.plan.wear, 1) } else { 0 }
+                hang(mut pic, r.kind, from, hand, worn, s.time)
+                let end: (i32, i32) = (hand.0 - kit.clamp(g.body.vx / 28, -15, 15) * s.way, kit.min(hand.1 + 28, s.river))
+                hang(mut pic, r.kind, hand, end, 0, s.time)
+            } else {
+                // It still swings a little when somebody has let go of it, and a torn one is only a stump that grows again.
+                let swing: i32 = kit.sin(s.time * 2 + i * 60) / 50 + kit.sin(r.loose * 9) * r.loose / 800
+                let long: i32 = kit.min(94 + r.phase % 22, s.river - 10 - from.1)
+                if r.torn > 0 { long = kit.max(80 - r.torn / 2, 12) }
+                long = long * grown / 256
+                if long > 3 {
+                    let end: (i32, i32) = (from.0 + swing * s.way, from.1 + long)
+                    hang(mut pic, r.kind, from, end, 0, s.time)
+                    if r.torn > 0 { frayed(mut pic, end.0, end.1, r.torn) }
+                    if r.kind != TAILS && r.torn == 0 { knot(mut pic, end.0, end.1, g.is_good == 1 && i == g.body.held + 1, s.time) }
+                }
+            }
+        }
+    }
+}
+
+/// A torn end: pale fibres that stick out, and crumbs that fall.
+fn frayed(mut pic: [u8], x: i32, y: i32, torn: i32) {
+    for i in -3i32..4 {
+        kit.rod(mut pic, x + i, y - 2, x + i * 3, y + 9 - kit.abs(i) + (i & 1) * 5, 1, 0, 'k')
+        kit.line(mut pic, x + i, y - 2, x + i * 3, y + 6 - kit.abs(i) + (i & 1) * 5, kit.tone(kit.SAND, 7))
+    }
+    if torn < 40 { for i in 0i32..5 { kit.fill(mut pic, x - 10 + i * 5, y + 8 + torn * (3 + i % 3) / 2, 3, 2, kit.tone(kit.WOOD, 4 + (i & 1))) } }
+}
+
+/// The friends in the tree, in front of the leaves.
+fn paint_friends(g: Game, mut pic: [u8], s: Stage) {
+    for i in 0i32..g.count {
+        let r: Root = g.roots[i.to_u64()]
+        let x: i32 = s.at(r.x * 2)
+        if r.kind == TAILS && x > -60 && x < kit.DOTS_WIDE + 60 {
+            let top: (i32, i32) = anchor(g, i, g.time)
+            paint_friend(mut pic, (s.at(top.0 >> 7), (top.1 >> 7) - 6), s.time + i * 40, s.way)
+        }
+    }
+}
+
+fn hang(mut pic: [u8], kind: i32, from: (i32, i32), to: (i32, i32), worn: i32, time: i32) {
+    if kind != TAILS {
+        strand(mut pic, kind, from, to, worn, time)
+        return
+    }
+    // The tail of a friend, with a tuft at its end.
+    kit.rod(mut pic, from.0, from.1, to.0, to.1, 5, 4, 'k')
+    kit.rod(mut pic, from.0, from.1, to.0, to.1, 3, 2, kit.tone(FRIEND.hue, FRIEND.shade))
+    kit.disc(mut pic, to.0, to.1, 7, 'k')
+    kit.disc(mut pic, to.0, to.1, 5, kit.tone(kit.SAND, 7))
+}
+
+/// A friend who sits in the tree and lets his tail hang down for others.
+fn paint_friend(mut pic: [u8], at: (i32, i32), time: i32, way: i32) {
+    kit.rod(mut pic, at.0 - 30, at.1 + 3, at.0 + 30, at.1 + 1, 6, 5, 'k')
+    holes(mut pic, (at.0 - 28, at.1 + 2), (at.0 + 28, at.1), 7, 2, kit.tone(kit.GOLD, 6))
+    langur(mut pic, Hold { x: at.0 + 4 * way, y: at.1 - 2, size: 12, way: -way }, sitting(kit.max(kit.sin(time * 3), 0) / 60), FRIEND, HAPPY, time)
+}
+
+const FLOWER: str = """
+    .....kkk......
+    ...kkpppkk....
+    ..kpppPPppkkk.
+    .kppPPPPppkppk
+    kpPPkkkPPpkPpk
+    kpPkyyykPPkPpk
+    kppkyWykPPPPpk
+    .kpkyyykPPPppk
+    kpPPkkkPPPPpk.
+    kpPPPPPPPpppk.
+    kppPPkPPpppk..
+    .kpppkppkkk...
+    ..kkkkkk......
+    """
+
+/// Hibiscus flowers along a good way to fly.
+fn paint_flowers(g: Game, mut pic: [u8], s: Stage) {
+    for f in g.flowers {
+        if f.is_there == 1 {
+            let x: i32 = s.at(f.x * 2)
+            if x > -10 && x < kit.DOTS_WIDE + 10 { kit.dyed(mut pic, x - 7, f.y * 2 - 6 + kit.sin(s.time * 3 + f.x * 5) / 200, FLOWER, 1, 'p', 'M') }
+        }
+    }
+}
+
+/// Bees, an owl, a pillar in the river, or a round boat.
+fn paint_trouble(g: Game, mut pic: [u8], s: Stage, i: i32) {
+    let one: Gap = g.gaps[i.to_u64()]
+    let x: i32 = s.at(trouble_x(g, i, g.time) * 2)
+    if x < -60 || x > kit.DOTS_WIDE + 60 { return }
+    let y: i32 = one.y * 2
+    let gold: u8 = kit.tone(kit.GOLD, 5)
+    match one.kind {
+        1 => {
+            // The comb of the rock bees hangs from a branch like half a moon.
+            kit.rod(mut pic, x, crown(one.x) * 2 - 10, x, y - 14, 3, 3, 'k')
+            for row in -14i32..19 {
+                let half: i32 = if row < 0 { 21 } else { 21 * kit.root(19 * 19 - row * row) / 19 }
+                kit.fill(mut pic, x - half - 1, y + row, half * 2 + 3, 1, 'k')
+                if row > -12 && row < 16 && half > 4 { kit.fill(mut pic, x - half + 2, y + row, half * 2 - 3, 1, kit.tone(kit.GOLD, if (row + 14) % 8 < 2 { 2 } else { 4 })) }
+            }
+            for k in 0i32..12 { if k % 4 != 3 || k < 8 { kit.disc(mut pic, x - 12 + k % 4 * 8 + (k / 4 & 1) * 4, y - 7 + k / 4 * 8, 2, kit.tone(kit.GOLD, 7)) } }
+            let angry: i32 = if one.awake > 0 { 3 } else { 1 }
+            for k in 0i32..7 {
+                let t: i32 = s.time * (3 + angry) + k * 37
+                let far: i32 = 24 + k % 3 * 5 * angry
+                let bx: i32 = x + kit.cos(t) * far / 256
+                let by: i32 = y + kit.sin(t * 2 + k * 30) * far / 330
+                kit.fill(mut pic, bx - 2, by - 1, 5, 3, 'k')
+                kit.fill(mut pic, bx, by - 1, 2, 3, 'Y')
+                if s.time + k & 2 == 0 { kit.fill(mut pic, bx - 1, by - 4, 3, 2, 'W') }
+            }
+        }
+        2 => {
+            if one.is_low == 1 {
+                // A pillar of a hall that the river has taken.
+                for row in 0..kit.max(s.river + 24 - y, 0) {
+                    let from_top: i32 = row
+                    let half: i32 = if from_top < 6 { 15 - from_top / 3 } else { if from_top < 26 { 9 } else { if from_top < 32 { 12 } else { 8 + (from_top - 32) / 24 } } }
+                    kit.fill(mut pic, x - half - 2, y + row, half * 2 + 5, 1, 'k')
+                    if row > 1 {
+                        kit.fill(mut pic, x - half, y + row, half * 2 + 1, 1, kit.tone(kit.STONE, 4))
+                        kit.fill(mut pic, x - half, y + row, half / 2, 1, kit.tone(kit.STONE, 5))
+                        kit.fill(mut pic, x + half / 2, y + row, half / 2 + 1, 1, kit.tone(kit.STONE, 3))
+                    }
+                }
+                kit.fill(mut pic, x - 9, y + 26, 19, 2, 'k')
+                for k in 0i32..3 { kit.disc(mut pic, x - 5 + k * 5, y + 16, 1, 'k') }
+            } else {
+                // A dead branch.
+                kit.rod(mut pic, x - 12, crown(one.x) * 2 - 8, x, y - 6, 9, 6, 'k')
+                kit.rod(mut pic, x - 12, crown(one.x) * 2 - 8, x, y - 6, 7, 4, kit.tone(kit.WOOD, 3))
+                kit.rod(mut pic, x - 3, y - 26, x + 16, y - 36, 4, 1, 'k')
+                holes(mut pic, (x - 11, crown(one.x) * 2), (x, y - 6), 6, 2, gold)
+            }
+        }
+        6 => paint_owl(mut pic, x, y, one.awake, s.time, one.is_low == 1, s.river)
+        _ => coracle(mut pic, x, s.river + 6 + kit.sin(s.time * 3 + i * 40) / 130 + (if one.close == 1 { 3 } else { 0 }), one.close == 1, s.time)
+    }
+}
+
+/// A brown wood owl. It wants to sleep, and pushes everybody away who comes too near.
+fn paint_owl(mut pic: [u8], x: i32, y: i32, awake: i32, time: i32, is_low: bool, river: i32) {
+    let is_angry: bool = awake > 0
+    if is_low { kit.rod(mut pic, x, y + 24, x + 3, river + 20, 6, 9, 'k') } else { kit.rod(mut pic, x - 26, y + 26, x + 26, y + 22, 5, 3, 'k') }
+    let beat: i32 = if is_angry { kit.sin(time * 14) / 16 } else { kit.sin(time * 2) / 130 }
+    for way in [-1i32, 1] {
+        let tip_y: i32 = if is_angry { y - 12 + beat } else { y + 20 + beat }
+        let out: i32 = if is_angry { 36 } else { 17 }
+        kit.rod(mut pic, x + 9 * way, y - 4, x + out * way, tip_y, 10, 3, 'k')
+        kit.rod(mut pic, x + 9 * way, y - 4, x + out * way, tip_y, 8, 1, kit.tone(kit.WOOD, 3))
+        // Long feathers, each a slit of light, and dots along the wing.
+        for k in 0i32..4 {
+            let fx: i32 = x + (9 + (out - 9) * (k + 1) / 4) * way
+            let fy: i32 = y - 4 + (tip_y - y + 4) * (k + 1) / 4
+            kit.rod(mut pic, fx, fy, fx + 2 * way, fy + 14 - k * 2, 3, 0, 'k')
+            kit.line(mut pic, fx, fy + 2, fx + way, fy + 9 - k, kit.tone(kit.SAND, 5))
+        }
+        holes(mut pic, (x + 9 * way, y - 6), (x + out * way, tip_y - 1), 4, 2, kit.tone(kit.GOLD, 6))
+    }
+    oval(mut pic, x, y + 3, 17, 23, 'k')
+    oval(mut pic, x, y + 3, 15, 21, kit.tone(kit.WOOD, 4))
+    oval(mut pic, x, y + 10, 11, 13, kit.tone(kit.SAND, 5))
+    for k in 0i32..12 {
+        let fx: i32 = x - 8 + k % 4 * 5 + (k / 4 & 1) * 2
+        let fy: i32 = y + 5 + k / 4 * 6
+        kit.line(mut pic, fx - 2, fy, fx, fy + 2, kit.tone(kit.WOOD, 2))
+        kit.line(mut pic, fx, fy + 2, fx + 2, fy, kit.tone(kit.WOOD, 2))
+    }
+    // The two round dishes of its face, rimmed with points of light.
+    for way in [-1i32, 1] {
+        kit.rod(mut pic, x + 7 * way, y - 16, x + 16 * way, y - 27, 4, 0, 'k')
+        kit.disc(mut pic, x + 7 * way, y - 8, 10, 'k')
+        kit.disc(mut pic, x + 7 * way, y - 8, 8, kit.tone(kit.SAND, 7))
+    }
+    for way in [-1i32, 1] {
+        let ex: i32 = x + 7 * way
+        for k in 0i32..9 { kit.dot(mut pic, ex + kit.cos(k * 28) * 9 / 256, y - 8 + kit.sin(k * 28) * 9 / 256, kit.tone(kit.GOLD, 6)) }
+        if is_angry {
+            kit.disc(mut pic, ex, y - 8, 5, kit.tone(kit.GOLD, 5))
+            kit.disc(mut pic, ex, y - 8, 2, 'k')
+            kit.dot(mut pic, ex - 1, y - 9, 'W')
+            kit.rod(mut pic, ex + 7 * way, y - 17, ex - 5 * way, y - 12, 2, 1, 'k')
+        } else {
+            // Shut, with a lash: it is trying to sleep.
+            oval(mut pic, ex, y - 8, 5, 3, kit.tone(kit.WOOD, 5))
+            kit.fill(mut pic, ex - 5, y - 7, 11, 2, 'k')
+        }
+    }
+    kit.rod(mut pic, x, y - 6, x, y + 2, 3, 0, 'k')
+    kit.rod(mut pic, x, y - 5, x, y, 2, 0, kit.tone(kit.GOLD, 6))
+    for way in [-1i32, 1] { for k in 0i32..3 { kit.fill(mut pic, x + 6 * way - 3 + k * 3, y + 24, 2, 4, kit.tone(kit.GOLD, 4)) } }
+}
+
+/// A round boat of bamboo and hide, and the man who turns it with one paddle.
+fn coracle(mut pic: [u8], x: i32, y: i32, is_cross: bool, time: i32) {
+    let skin: u8 = kit.tone(kit.SKIN, 3)
+    let arm: i32 = kit.sin(time * 3) / 60
+    if !is_cross {
+        kit.rod(mut pic, x + 4, y - 26, x + 16, y - 12, 9, 10, 'k')
+        kit.rod(mut pic, x + 4, y - 26, x + 16, y - 12, 7, 8, skin)
+    }
+    if !is_cross {
+        // His cloth over one shoulder, with a row of light.
+        kit.rod(mut pic, x - 3, y - 27, x + 13, y - 10, 4, 4, 'k')
+        kit.rod(mut pic, x - 3, y - 27, x + 13, y - 10, 2, 2, kit.tone(kit.LEAF, 5))
+        holes(mut pic, (x - 3, y - 27), (x + 13, y - 10), 4, 2, kit.tone(kit.GOLD, 7))
+    }
+    let head: i32 = if is_cross { y - 15 } else { y - 40 }
+    let face_x: i32 = x + 4
+    kit.disc(mut pic, face_x, head, 11, 'k')
+    kit.disc(mut pic, face_x, head, 9, skin)
+    kit.rod(mut pic, face_x - 8, head - 7, face_x + 8, head - 9, 6, 6, 'k')
+    kit.rod(mut pic, face_x - 8, head - 7, face_x + 8, head - 9, 4, 4, kit.tone(kit.RED, 4))
+    kit.line(mut pic, face_x - 8, head - 8, face_x + 8, head - 11, kit.tone(kit.GOLD, 6))
+    kit.rod(mut pic, face_x + 9, head - 9, face_x + 17, head - 2 + arm / 2, 3, 1, kit.tone(kit.RED, 3))
+    for k in 0i32..2 {
+        let ex: i32 = face_x - 6 + k * 7
+        oval(mut pic, ex, head - 1, 3, 2, 'W')
+        kit.fill(mut pic, ex - 2, head - 2, 2, 3, 'k')
+        kit.line(mut pic, ex - 3, head - (if is_cross { 6 } else { 4 }), ex + 3, head - (if is_cross { 3 } else { 4 }), 'k')
+    }
+    kit.rod(mut pic, face_x - 3, head + 4, face_x - 10, head + 2, 2, 0, 'k')
+    kit.rod(mut pic, face_x - 3, head + 4, face_x + 5, head + 2, 2, 0, 'k')
+    if is_cross { oval(mut pic, face_x - 3, head + 7, 3, 2, kit.tone(kit.RED, 2)) }
+    kit.disc(mut pic, face_x + 8, head + 3, 2, kit.tone(kit.GOLD, 7))
+    kit.rod(mut pic, x - 24 + arm, y - 34, x - 32 - arm, y + 14, 3, 5, 'k')
+    kit.rod(mut pic, x - 24 + arm, y - 34, x - 32 - arm, y + 14, 1, 3, kit.tone(kit.WOOD, 5))
+    if !is_cross {
+        kit.rod(mut pic, x, y - 24, x - 25 + arm, y - 20, 4, 3, 'k')
+        kit.rod(mut pic, x, y - 24, x - 25 + arm, y - 20, 2, 2, skin)
+    }
+    for row in 0i32..20 {
+        let half: i32 = 38 - row * row / 18
+        kit.fill(mut pic, x - half - 2, y - 6 + row, half * 2 + 5, 1, 'k')
+        if row > 1 && row < 18 {
+            kit.fill(mut pic, x - half, y - 6 + row, half * 2 + 1, 1, kit.tone(kit.GOLD, 3))
+            for k in 0i32..12 { if (k * 7 + row * 2 + (row / 5 & 1) * 3) % 7 < 3 { kit.fill(mut pic, x - half + k * half / 6, y - 6 + row, 3, 1, kit.tone(kit.GOLD, 5)) } }
+        }
+    }
+    kit.fill(mut pic, x - 38, y - 5, 77, 2, kit.tone(kit.GOLD, 6))
+}
+
+/// The hero, wherever he is.
+fn paint_hero(g: Game, mut pic: [u8], s: Stage) {
+    if g.phase == LOST || (g.phase == WET && g.clock < UNDER) {
+        // Only bubbles are left of him.
+        for i in 0i32..6 {
+            let up: i32 = (g.clock + i * 9) % 30
+            if g.clock < 70 { kit.ring(mut pic, s.at(g.body.x >> 7) + i * 9 - 22, s.river - up, 2 + i % 3, 'W') }
+        }
+        return
+    }
+    paint_tail(g, mut pic, s)
+    let b: Body = g.body
+    let hand: (i32, i32) = (s.at(b.x >> 7), b.y >> 7)
+    let h: Hold = Hold { x: hand.0, y: hand.1, size: 16, way: s.way }
+    if g.phase == TIES || g.phase == SHARES {
+        if g.clock < 14 {
+            langur(mut pic, h, flying((256, 40), 0), CHIKU, HAPPY, s.time)
+            return
+        }
+        // At the tree he looks back at his tail, and at last he turns around.
+        let is_turned: bool = g.phase == TIES && g.clock > BEFORE + figs_of(g.leg) * TIE_TIME + 10
+        let hop: i32 = if g.phase == SHARES && g.figs == 0 && g.head.calm == 0 { kit.abs(kit.sin(g.clock * 9)) / 40 } else { 0 }
+        langur(mut pic, Hold { x: hand.0, y: hand.1 + 38 - hop, size: 16, way: if is_turned { -s.way } else { s.way } }, sitting(if hop > 0 { 9 } else { 2 }), CHIKU, if g.phase == SHARES { HAPPY } else { CARE }, s.time)
+        return
+    }
+    if g.phase == WET || g.sits == 1 {
+        let p: Pose = sitting(0)
+        // One hand keeps the root.
+        p.hand = (12, -38)
+        p.elbow = (13, -26)
+        langur(mut pic, Hold { x: hand.0 - 12 * s.way, y: hand.1 + 38, size: 16, way: s.way }, p, CHIKU, if g.phase == WET || g.hurt > 0 { HURT } else { CALM }, s.time)
+        return
+    }
+    if b.held >= 0 {
+        let top: (i32, i32) = anchor(g, b.held, g.time)
+        let is_red: bool = is_tired(g, g.roots[b.held.to_u64()]) && b.worn > g.plan.wear * 2 / 3
+        let u: (i32, i32) = unit(b.x - top.0, b.y - top.1)
+        let p: Pose = hanging(u, kit.clamp(b.vx / 25, -16, 16))
+        // Just after the catch he draws himself together.
+        if b.worn < 14 {
+            let tuck: i32 = 14 - b.worn
+            p.knee = beside(p.knee, u, -tuck / 2, tuck / 3)
+            p.foot = beside(p.foot, u, -tuck, tuck / 3)
+            p.far_knee = beside(p.far_knee, u, -tuck / 2, tuck / 3)
+            p.far_foot = beside(p.far_foot, u, -tuck, 0)
+        }
+        // His face: fear when the root gives, effort where the swing pulls hardest, care with the figs.
+        let face_now: i32 = if is_red { SCARED } else { if g.hurt > 0 { HURT } else { if kit.abs(b.vx) > 330 || b.worn < 10 { EFFORT } else { if g.way < 0 { CARE } else { if b.vx > 120 { HAPPY } else { CALM } } } } }
+        langur(mut pic, h, p, CHIKU, face_now, s.time)
+        return
+    }
+    // After a sting he tumbles.
+    let u: (i32, i32) = unit(kit.max(b.vx, 160), b.vy / 2)
+    if g.hurt > 0 { u = (kit.cos(-b.flown * 9), kit.sin(-b.flown * 9)) }
+    langur(mut pic, h, flying(u, kit.sin(s.time * 12) / 60), CHIKU, if b.vy > 260 { SCARED } else { if g.hurt > 0 { HURT } else { HAPPY } }, s.time)
+}
+
+/// The longest line in the picture, with a tuft at its end, and the figs that he ties to it.
+fn paint_tail(g: Game, mut pic: [u8], s: Stage) {
+    for layer in 0i32..2 {
+        for i in 1i32..TAIL {
+            let k: u64 = i.to_u64()
+            let r: i32 = if i < 5 { 3 } else { 2 }
+            kit.rod(mut pic, s.at(g.tail_x[k - 1] >> 7), g.tail_y[k - 1] >> 7, s.at(g.tail_x[k] >> 7), g.tail_y[k] >> 7, r + 1 - layer * 2, r + 1 - layer * 2, if layer == 0 { 'k' } else { kit.tone(CHIKU.hue, 4 + (i & 1)) })
+        }
+    }
+    let end: (i32, i32) = (s.at(g.tail_x[11] >> 7), g.tail_y[11] >> 7)
+    kit.disc(mut pic, end.0, end.1, 5, 'k')
+    kit.disc(mut pic, end.0, end.1, 3, kit.tone(kit.SAND, 7))
+    for i in 0..g.figs {
+        let k: u64 = (11 - i).to_u64()
+        let x: i32 = s.at(g.tail_x[k] >> 7)
+        let y: i32 = g.tail_y[k] >> 7
+        let low: i32 = x + (if i & 1 == 0 { 6 } else { -6 }) + kit.sin(s.time * 6 + i * 53) / 90
+        let drop: i32 = 3 + (i & 1) * 3
+        kit.line(mut pic, x, y, low, y + drop, 'k')
+        fig(mut pic, low, y + drop - 1, 5)
+    }
+}
+
+/// The turtle swims along, and lifts itself out when somebody needs its back.
+fn paint_turtle(g: Game, mut pic: [u8], s: Stage) {
+    let x: i32 = s.at(g.turtle_x >> 7)
+    let is_carrying: bool = g.phase == WET && g.clock > UNDER
+    if g.sits == 1 && (g.body.last > 0 || g.falls > 0) || is_carrying {
+        turtle(mut pic, s.at(g.body.x >> 7) - 10 * s.way, (g.body.y >> 7) + 38, 14, s.way, GRUMPY, s.time)
+        return
+    }
+    let up: i32 = kit.min(g.risen, 12)
+    let y: i32 = s.river + 4 - up + kit.sin(s.time * 2) / 128
+    turtle(mut pic, x, y, 12, s.way, if g.risen > 0 { PUSHING } else { if g.phase == SHARES { PLEASED } else { GRUMPY } }, s.time)
+}
+
+/// Before a gust its leaves come by slowly, and then they fly.
+fn paint_wind(g: Game, mut pic: [u8], s: Stage) {
+    let whole: i32 = g.plan.still + WARNS + BLOWS
+    let t: i32 = g.time % whole - g.plan.still
+    if t < 0 || g.phase != SWINGING { return }
+    let way: i32 = gust_way(g, g.time) * s.way
+    let is_strong: bool = t >= WARNS
+    let gone: i32 = if is_strong { WARNS * 2 + (t - WARNS) * 7 } else { t * 2 }
+    for i in 0i32..(if is_strong { 16 } else { 8 }) {
+        let x: i32 = kit.around(i * 121 + way * gone, 420) - 18
+        let y: i32 = 84 + i * 59 % 146 + kit.sin(gone * 2 + i * 40) / 30
+        kit.rod(mut pic, x, y, x + 9 * way, y + (kit.sin(gone * 3 + i * 70) >> 6), 3, 0, 'k')
+        kit.rod(mut pic, x, y, x + 7 * way, y + (kit.sin(gone * 3 + i * 70) >> 6), 2, 0, kit.tone(kit.LEAF, 3 + (i & 1)))
+        if is_strong { kit.fill(mut pic, if way > 0 { x - 30 } else { x + 12 }, y, 20, 1, kit.tone(kit.SAND, 7)) }
+    }
+}
+
+/// Rain, cut as slanting slits: long bright ones in front, fine ones behind, and rings where they reach the river.
+fn paint_rain(mut pic: [u8], s: Stage) {
+    let fall: i32 = s.time * 8
+    for i in 0i32..90 {
+        let y: i32 = kit.around(i * 83 + fall + (i & 1) * fall / 3, 250) + TOP
+        let x: i32 = kit.around(i * 117 - y / 3 - s.edge, 410) - 6
+        let long: i32 = if i & 1 == 0 { 7 } else { 4 }
+        for k in 0i32..long { kit.fill(mut pic, x - k, y + k * 3, 1, 3, kit.tone(kit.SAND, if i % 3 == 0 { 7 } else { 5 })) }
+    }
+    for i in 0i32..14 {
+        let t: i32 = (s.time + i * 7) % 24
+        let x: i32 = kit.around(i * 149 + (s.time + i * 7) / 24 * 61 - s.edge, 400) - 8
+        let y: i32 = s.river + 6 + i * 29 % 44
+        let r: i32 = 2 + t / 3
+        kit.fill(mut pic, x - r, y, 3, 1, kit.tone(kit.SEA, 7))
+        kit.fill(mut pic, x + r - 2, y, 3, 1, kit.tone(kit.SEA, 7))
+        if t < 6 { kit.fill(mut pic, x, y - 5 + t, 1, 3, 'W') }
+    }
+}
+
+/// A moth has come to the lamp. On the cloth its shadow is much bigger than itself.
+fn paint_moth(mut pic: [u8], x: i32, y: i32, way: i32, time: i32) {
+    let beat: i32 = kit.sin(time * 14)
+    for row in -44i32..45 {
+        let wide: i32 = kit.root(kit.max(44 * 44 - row * row, 0)) * (170 + beat / 3) / 256 - (if kit.abs(row - 6) < 7 { 12 } else { 0 })
+        veil(mut pic, x * 5 / 4 - 48 - wide, y + row, wide * 2, 1)
+    }
+    for side in [-1i32, 1] {
+        let up: i32 = 10 + beat / 40
+        for layer in 0i32..2 {
+            let e: i32 = if layer == 0 { 2 } else { 0 }
+            kit.rod(mut pic, x, y, x + 13 * side, y - up, 2 + e, 7 + e, if layer == 0 { 'k' } else { kit.tone(kit.GOLD, 6) })
+            kit.rod(mut pic, x, y + 3, x + 9 * side, y + 8, 2 + e, 5 + e, if layer == 0 { 'k' } else { kit.tone(kit.RED, 5) })
+        }
+        kit.disc(mut pic, x + 13 * side, y - up, 3, 'k')
+        kit.disc(mut pic, x + 13 * side, y - up, 1, 'W')
+        holes(mut pic, (x + 4 * side, y - 2), (x + 16 * side, y - up - 2), 3, 2, kit.tone(kit.SAND, 7))
+        holes(mut pic, (x + 3 * side, y + 4), (x + 11 * side, y + 10), 2, 2, kit.tone(kit.GOLD, 7))
+        kit.line(mut pic, x, y - 5, x + 5 * side - 4 * way, y - 13, 'k')
+    }
+    kit.rod(mut pic, x, y - 5, x, y + 9, 2, 1, 'k')
+}
