@@ -1,0 +1,277 @@
+// The place of a day: where the tigress drinks and sleeps, where the grass is tall, and what stands in between. And the
+// questions about it: how far, whether something hides somebody, and where the smell goes.
+
+namespace tiger
+
+@inline(never)
+@overflow(wrap)
+fn make_day(mut g: Game) {
+    let level: i32 = g.level()
+    g.plan = plan(level)
+    if g.head.help == 1 { g.plan.light = g.plan.light * 6 / 5 }
+    g.head.mark = g.head.level
+    g.goes(PLAY)
+    g.why = 0
+    // Every day has a place of its own, also for somebody who begins with it.
+    for _ in 0..level % 7 { let _ = g.head.next() }
+    g.place = g.head.below(4096)
+    g.film_all = g.plan.film + g.head.help.to_i32()
+    g.film = g.film_all
+    g.got = 0
+    g.chances = g.plan.chances + g.head.help.to_i32()
+    g.light = g.plan.light
+    g.flash = if g.plan.air == kit.AT_NIGHT { 1 } else { 0 }
+    g.aim = 0
+    g.rest = 30
+    g.run = 0
+    g.still = 0
+    g.vigil = 0
+    g.shot = Shot.default()
+    g.album = Album.default()
+    g.jeep = -1
+    g.jeep_left = 500
+    let is_left: bool = g.head.below(2) == 0
+
+    // Her round goes over all spots, and begins at the far end.
+    g.many_spots = g.plan.spots
+    let gap: i32 = 168 / (g.many_spots - 1)
+    let first: i32 = g.head.below(4)
+    for i in 0..g.many_spots {
+        let away: i32 = 38 + i * gap + g.head.between(-7, 7)
+        g.spots[i.to_u64()] = Spot {
+            x: if is_left { WORLD - away } else { away }
+            y: g.head.between(72, 96)
+            kind: if level == 1 { i } else { (first + i) & 3 }
+        }
+    }
+    make_grass(mut g)
+    make_things(mut g)
+
+    // Sunita begins in the tall grass in front, far from her.
+    let start: Clump = g.clumps[g.many_spots.to_u64()]
+    g.x = start.x * 256
+    g.y = start.y * 256
+    g.side = if g.x < WORLD * 128 { 1 } else { -1 }
+    make_beasts(mut g)
+
+    let goes_to: i32 = if level == 1 { 1 } else { 0 }
+    let to: Spot = g.spots[goes_to.to_u64()]
+    g.cat = Tigress.default()
+    g.cat.to = goes_to
+    g.cat.way = if to.x > start.x { -1 } else { 1 }
+    if level < 3 {
+        // At first she is there already.
+        g.cat.x = to.x * 256
+        g.cat.y = to.y * 256
+        settle(mut g)
+    } else {
+        g.cat.x = if to.x > WORLD / 2 { (WORLD + 30) * 256 } else { -30 * 256 }
+        g.cat.y = to.y * 256
+        g.cat.mode = WALK
+        g.cat.left = 400
+    }
+    // First it blows from her to Sunita.
+    g.wind = if g.plan.wind == 0 { 0 } else { if level < 9 || g.head.below(3) > 0 { if to.x > start.x { -1 } else { 1 } } else { if to.x > start.x { 1 } else { -1 } } }
+    g.wind_left = 600
+    g.cam = cam_goal(g)
+
+    let words: i32 = if kit.is_new(level) { SAY_NEW } else {
+        match level {
+            1 => SAY_CREEP
+            WINDY => SAY_WIND
+            PATIENT => SAY_BIRD
+            _ => 0
+        }
+    }
+    tell(mut g, words, if words == 0 { 0 } else { 240 })
+}
+
+/// Tall grass near every spot, and a row of it in front to creep from one to the next. The one after those of the spots
+/// is the first one.
+@inline(never)
+@overflow(wrap)
+priv fn make_grass(mut g: Game) {
+    let n: i32 = g.many_spots
+    for i in 0..n {
+        let one: Spot = g.spots[i.to_u64()]
+        let side: i32 = if one.x < 60 { 1 } else { if one.x > WORLD - 60 { -1 } else { if g.head.below(2) == 0 { 1 } else { -1 } } }
+        g.clumps[i.to_u64()] = Clump {
+            x: one.x + side * g.head.between(16, 32)
+            y: kit.min(one.y + g.head.between(13, 19), 116)
+            r: g.head.between(15, 18)
+            is_burnt: 0
+        }
+    }
+    let is_left: bool = g.spots[0].x > WORLD / 2
+    for i in 0i32..5 {
+        let at: i32 = 22 + i * 49 + g.head.between(-7, 7)
+        g.clumps[(n + i).to_u64()] = Clump {
+            x: if is_left { at } else { WORLD - at }
+            y: g.head.between(119, 130)
+            r: g.head.between(14, 18)
+            is_burnt: if g.plan.burnt == 1 && i > 0 && i & 1 == 1 { 1 } else { 0 }
+        }
+    }
+    g.many_clumps = n + 5
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn make_things(mut g: Game) {
+    g.many_things = 0
+    for i in 0i32..5 {
+        for _ in 0..12 {
+            let x: i32 = g.head.between(14, WORLD - 14)
+            let y: i32 = g.head.between(68, 124)
+            let is_free: bool = clump_near(g, x, y, 7) < 0
+            for s in 0..g.many_spots.to_u64() { if kit.abs(g.spots[s].x - x) < 26 && kit.abs(g.spots[s].y - y) < 16 { is_free = false } }
+            for k in 0..g.many_things.to_u64() { if apart(x, y, g.things[k].x, g.things[k].y) < 34 { is_free = false } }
+            if is_free {
+                g.things[g.many_things.to_u64()] = Thing { x, y, r: 7, kind: (g.place + i) % 3 }
+                g.many_things += 1
+                break
+            }
+        }
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn make_beasts(mut g: Game) {
+    g.beasts = [no_beast(); 2]
+    let many: u64 = 0
+    for kind in [LANGURS, DEER, PORCUPINE] {
+        let is_here: i32 = if kind == LANGURS { g.plan.langurs } else { if kind == DEER { g.plan.deer } else { g.plan.porcupine } }
+        if is_here == 1 && many < 2 {
+            for _ in 0..12 {
+                let x: i32 = g.head.between(60, WORLD - 60)
+                let y: i32 = if kind == LANGURS { g.head.between(92, 108) } else { g.head.between(100, 116) }
+                if kit.abs(x - (g.x >> 8)) > 56 && (many == 0 || kit.abs(x - g.beasts[0].x) > 50) {
+                    g.beasts[many] = Beast { kind, x: x * 256, y: y * 256, way: 1, call: 0 }
+                    many += 1
+                    break
+                }
+            }
+        }
+    }
+}
+
+/// How far two places are from each other, on the ground.
+@overflow(wrap)
+fn apart(x0: i32, y0: i32, x1: i32, y1: i32) -> i32 { kit.length(x1 - x0, (y1 - y0) * 2) }
+
+fn from_cat(g: Game) -> i32 { apart(g.x >> 8, g.y >> 8, g.cat.x >> 8, g.cat.y >> 8) }
+
+/// The tall grass at a place that hides somebody, or -1.
+fn clump_at(g: Game, x: i32, y: i32) -> i32 { clump_near(g, x, y, 0) }
+
+@inline(never)
+@overflow(wrap)
+fn clump_near(g: Game, x: i32, y: i32, more: i32) -> i32 {
+    for i in 0..g.many_clumps {
+        let one: Clump = g.clumps[i.to_u64()]
+        let off_x: i32 = x - one.x
+        let off_y: i32 = (y - one.y) * 2
+        let r: i32 = one.r + more
+        if (one.is_burnt == 0 || more > 0) && off_x * off_x + off_y * off_y < r * r { return i }
+    }
+    -1
+}
+
+/// Whether a termite hill or a tree stands between two places.
+@inline(never)
+@overflow(wrap)
+fn is_blocked(g: Game, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
+    let dx: i32 = x1 - x0
+    let dy: i32 = (y1 - y0) * 2
+    let all: i32 = kit.max(dx * dx + dy * dy, 1)
+    let far: i32 = kit.root(all)
+    for i in 0..g.many_things.to_u64() {
+        let one: Thing = g.things[i]
+        let ex: i32 = one.x - x0
+        let ey: i32 = (one.y - y0) * 2
+        let along: i32 = ex * dx + ey * dy
+        if along > 0 && along < all && kit.abs(ex * dy - ey * dx) < 6 * far { return true }
+    }
+    false
+}
+
+/// Whether the wind carries a smell from one place to the other: a cone that gets wider.
+@overflow(wrap)
+fn is_downwind(g: Game, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
+    let dx: i32 = (x1 - x0) * g.wind
+    dx > 4 && dx < 120 && kit.abs(y1 - y0) * 2 < 14 + dx / 3
+}
+
+@inline(never)
+fn wind_step(mut g: Game) {
+    if g.plan.turning == 0 { return }
+    g.wind_left -= 1
+    if g.wind_left > 0 { return }
+    // A lull between two winds.
+    if g.wind == 0 {
+        g.wind = if g.wind_left < -100 { 1 } else { 0 }
+        if g.wind == 1 {
+            if g.place & 1 == 1 { g.wind = -1 }
+            g.place = g.place ^ 1
+            g.wind_left = 620
+            g.head.say(kit.SWISH, 50)
+        }
+    } else {
+        g.wind = 0
+        g.wind_left = 0
+    }
+}
+
+/// Tourists come along the track in front, and she goes on to the next spot. While they are near nobody hears a step.
+@inline(never)
+@overflow(wrap)
+fn jeep_step(mut g: Game) {
+    if g.plan.jeep == 0 { return }
+    if g.jeep >= 0 {
+        g.jeep += 1
+        if g.jeep % 20 == 0 { g.head.say(kit.KNOCK, 36) }
+        if g.jeep == 150 && g.cat.mode == BUSY { g.cat.stay = 0 }
+        if g.jeep > 330 {
+            g.jeep = -1
+            g.jeep_left = 1100
+        }
+        return
+    }
+    g.jeep_left -= 1
+    if g.jeep_left <= 0 { g.jeep = 0 }
+}
+
+/// Langurs, deer and porcupines call when somebody comes too near too quickly, and then she looks up.
+@inline(never)
+@overflow(wrap)
+fn beast_step(mut g: Game, i: u64) {
+    let one: Beast = g.beasts[i]
+    if one.call > 0 {
+        one.call += 1
+        if one.call > 200 { one.call = 0 }
+    }
+    let far: i32 = apart(g.x >> 8, g.y >> 8, one.x >> 8, one.y >> 8)
+    let is_moving: bool = g.still == 0
+    let is_upset: bool = if one.kind == LANGURS { is_moving && far < 24 } else {
+        if one.kind == DEER { is_moving && far < 30 && (g.run > LOUD || clump_at(g, g.x >> 8, g.y >> 8) < 0) } else { is_moving && far < 18 }
+    }
+    if one.call == 0 {
+        if one.kind == PORCUPINE {
+            one.x += one.way * 95
+            if one.x < 50 * 256 || one.x > (WORLD - 50) * 256 { one.way = -one.way }
+        } else {
+            // They look to where she is.
+            if g.cat.mode != AWAY { one.way = if g.cat.x > one.x { 1 } else { -1 } }
+        }
+        if is_upset {
+            one.call = 1
+            g.cat.alarm += 170
+            g.head.say(kit.BOUNCE, if one.kind == LANGURS { 80 } else { 60 })
+            startle(mut g)
+        }
+    } else {
+        if one.kind == PORCUPINE && one.call > 40 { one.x += one.way * 95 }
+    }
+    g.beasts[i] = one
+}

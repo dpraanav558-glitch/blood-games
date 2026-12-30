@@ -1,0 +1,200 @@
+// The tigress: her round through the place, and what she notices. She never hunts anybody. When she knows that somebody is
+// there, she is gone, and the last time she makes a charge that stops a few steps before Sunita.
+
+namespace tiger
+
+fn Game.cat_does(mut g: Game, mode: i32, left: i32) {
+    g.cat.mode = mode
+    g.cat.time = 0
+    g.cat.left = left
+}
+
+@inline(never)
+@overflow(wrap)
+fn cat_step(mut g: Game) {
+    g.cat.time += 1
+    g.cat.left -= 1
+    let to: Spot = g.spots[g.cat.to.to_u64()]
+    match g.cat.mode {
+        AWAY => if g.cat.left <= 0 { come_back(mut g) }
+        WALK => {
+            if go(mut g, to.x * 256, to.y * 256, 72) {
+                settle(mut g)
+            } else {
+                if g.cat.left <= 0 { prick(mut g, g.plan.warn) }
+            }
+        }
+        BUSY => {
+            g.cat.stay -= 1
+            if g.cat.stay <= 0 {
+                g.cat.to = (g.cat.to + 1) % g.many_spots
+                g.again = 0
+                g.cat_does(WALK, g.head.between(g.plan.busy * 3 / 4, g.plan.busy * 5 / 4) + 40)
+            } else {
+                if g.cat.left <= 0 { prick(mut g, g.plan.warn) }
+            }
+        }
+        PRICK => if g.cat.left <= 0 {
+            g.cat_does(LOOK, g.plan.look)
+        }
+        LOOK => if g.cat.left <= 0 {
+            let is_there: bool = g.cat.x >> 8 == to.x && g.cat.y >> 8 == to.y
+            g.cat_does(if is_there { BUSY } else { WALK }, g.head.between(g.plan.busy * 3 / 4, g.plan.busy * 5 / 4))
+        }
+        LEAVE => {
+            let edge: i32 = if g.cat.way > 0 { (WORLD + 40) * 256 } else { -40 * 256 }
+            if go(mut g, edge, g.cat.y, 620) { g.cat_does(AWAY, 170) }
+        }
+        _ => {}
+    }
+    pose_step(mut g)
+}
+
+/// Moves her towards a place. True when she is there.
+@inline(never)
+@overflow(wrap)
+fn go(mut g: Game, to_x: i32, to_y: i32, fast: i32) -> bool {
+    let dx: i32 = to_x - g.cat.x
+    let dy: i32 = to_y - g.cat.y
+    let far: i32 = kit.root((dx >> 4) * (dx >> 4) + (dy >> 3) * (dy >> 3)) * 16
+    if far <= fast {
+        g.cat.x = to_x
+        g.cat.y = to_y
+        return true
+    }
+    g.cat.x += dx / 16 * fast / (far / 16)
+    g.cat.y += dy / 16 * fast / (far / 16)
+    if kit.abs(dx) > 512 { g.cat.way = kit.sign(dx) }
+    // Her legs go as far as she does.
+    g.cat.phase = (g.cat.phase + fast) & 65535
+    false
+}
+
+/// She is at a spot and stays for a while.
+fn settle(mut g: Game) {
+    g.cat.stay = g.head.between(520, 760)
+    g.again = 0
+    g.cat_does(BUSY, g.head.between(g.plan.busy, g.plan.busy * 5 / 4))
+}
+
+fn come_back(mut g: Game) {
+    // From the side that is farther from Sunita, to the spot next to it.
+    let is_right: bool = g.x < WORLD * 128
+    let best: i32 = 0
+    for i in 0..g.many_spots {
+        let is_nearer: bool = if is_right { g.spots[i.to_u64()].x > g.spots[best.to_u64()].x } else { g.spots[i.to_u64()].x < g.spots[best.to_u64()].x }
+        if is_nearer { best = i }
+    }
+    g.cat.to = best
+    g.again = 0
+    g.cat.alarm = 0
+    g.cat.x = if is_right { (WORLD + 30) * 256 } else { -30 * 256 }
+    g.cat.y = g.spots[best.to_u64()].y * 256
+    g.cat_does(WALK, 400)
+}
+
+fn prick(mut g: Game, warn: i32) {
+    g.cat_does(PRICK, warn)
+    g.head.say(kit.NOTE, 74)
+    if g.level() < 3 && g.words_left < 30 { tell(mut g, SAY_FREEZE, 110) }
+}
+
+/// Something made a noise: she looks up, if she does not already.
+fn startle(mut g: Game) {
+    if g.cat.mode == WALK || g.cat.mode == BUSY { prick(mut g, kit.max(g.plan.warn, 24)) }
+}
+
+/// Her head, her body and her face go to where they should be, a little with every step.
+@inline(never)
+fn pose_step(mut g: Game) {
+    let kind: i32 = g.spots[g.cat.to.to_u64()].kind
+    let is_busy: bool = g.cat.mode == BUSY
+    let is_looking: bool = g.cat.mode == PRICK || g.cat.mode == LOOK
+    let rests: bool = (kind == SHADE || kind == ROCK) && (is_busy || (is_looking && g.cat.stay > 0 && g.cat.x >> 8 == g.spots[g.cat.to.to_u64()].x))
+    let dip: i32 = if is_busy && kind == WATER { 100 } else { if is_busy && rests { 40 } else { 0 } }
+    g.cat.dip = kit.toward(g.cat.dip, dip, 5)
+    g.cat.lie = kit.toward(g.cat.lie, if rests { 100 } else { 0 }, 4)
+    g.cat.turn = kit.toward(g.cat.turn, if is_looking { 100 } else { 0 }, 7)
+}
+
+/// What she notices in this step.
+@inline(never)
+@overflow(wrap)
+fn watch(mut g: Game) {
+    let mode: i32 = g.cat.mode
+    g.cat.smells = 0
+    if mode == AWAY || mode == LEAVE || mode == CHARGE { return }
+    let x: i32 = g.x >> 8
+    let y: i32 = g.y >> 8
+    let cat_x: i32 = g.cat.x >> 8
+    let cat_y: i32 = g.cat.y >> 8
+    let far: i32 = apart(x, y, cat_x, cat_y)
+    let is_moving: bool = g.still == 0
+    let is_hidden: bool = clump_at(g, x, y) >= 0 || is_blocked(g, x, y, cat_x, cat_y)
+    let is_masked: bool = g.jeep > 60 && g.jeep < 280
+    let much: i32 = 0
+    let near: i32 = kit.clamp(175 - far, 20, 140)
+    if mode == LOOK {
+        if is_moving { much += (if is_hidden { 12 } else { 25 }) * near / 100 } else {
+            if !is_hidden { much += 2 * near / 100 }
+        }
+    } else {
+        let is_loud: bool = g.run > LOUD || (g.plan.leaves == 1 && clump_at(g, x, y) < 0)
+        if is_moving && is_loud && far < 72 && g.plan.rain == 0 && mode != PRICK { much += 3 }
+    }
+    if far < 16 { much += 4 }
+    if is_masked { much /= 2 }
+    if g.wind != 0 && is_downwind(g, x, y, cat_x, cat_y) {
+        much += 2
+        g.cat.smells = 1
+    }
+    if much == 0 {
+        g.cat.alarm = kit.max(g.cat.alarm - (if is_moving { 1 } else { 3 }), 0)
+        return
+    }
+    let before: i32 = g.cat.alarm
+    g.cat.alarm += (much * g.plan.keen + 50) / 100
+    if before < 500 && g.cat.alarm >= 500 {
+        g.head.say(kit.KNOCK, 72)
+        startle(mut g)
+    }
+    if g.cat.alarm >= KNOWN { noticed(mut g) }
+}
+
+/// She knows. Twice she only goes away for a while.
+@inline(never)
+fn noticed(mut g: Game) {
+    g.cat.alarm = KNOWN
+    g.chances -= 1
+    g.aim = 0
+    g.lock = 1
+    g.head.say(kit.BAD, 50)
+    if g.chances <= 0 {
+        g.cat_does(CHARGE, 0)
+        lose(mut g, CHARGED)
+        return
+    }
+    g.cat.way = if g.cat.x > g.x { 1 } else { -1 }
+    g.cat.stay = 0
+    g.cat_does(LEAVE, 0)
+    tell(mut g, SAY_GONE, 150)
+}
+
+/// The charge: in three leaps towards her, and then she stops.
+@inline(never)
+@overflow(wrap)
+fn charge_step(mut g: Game) {
+    g.cat.time += 1
+    g.cat.turn = 0
+    g.cat.dip = 0
+    g.cat.lie = 0
+    let side: i32 = if g.cat.x > g.x { 1 } else { -1 }
+    if g.cat.time > 14 && g.cat.time < 60 {
+        if go(mut g, g.x + side * 34 * 256, g.y - 512, 700) && g.cat.time < 58 {
+            g.cat.time = 60
+            g.head.say(kit.THUD, 30)
+        }
+    }
+    if g.cat.time > 60 { g.cat.turn = 100 }
+    g.cat.way = -side
+}

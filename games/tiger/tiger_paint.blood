@@ -1,0 +1,439 @@
+// The picture while one plays: the forest row after row from the far end to the near one, what one sees through the
+// camera, and the strip above with the stripes, the film and the tracks.
+
+namespace tiger
+
+/// Sunita: khaki green, a cap, and a red scarf that is easy to find in the grass.
+fn sunita() -> kit.Look { kit.looks(4, kit.BUN, kit.UNIFORM, kit.LEAF, 2, kit.LEAF, 1, kit.CAP | kit.NOSE_PIN) }
+
+/// The old guard who wrote the twelve.
+fn baban() -> kit.Look { kit.looks(3, kit.THIN, kit.UNIFORM, kit.SAND, 3, kit.SAND, 2, kit.OLD | kit.MOUSTACHE) }
+
+const HIDE_X: i32 = 8
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    match g.part {
+        ALBUM => paint_album(g, mut pic)
+        VIGIL => paint_vigil(g, mut pic)
+        _ => {
+            field(g, mut pic)
+            if g.head.calm == 0 && g.why == CHARGED && g.cat.time > 58 && g.cat.time < 74 { kit.shake(mut pic, kit.sin(g.cat.time * 60) / 90, 0) }
+            if g.aim > 0 { finder(g, mut pic) }
+            if g.shot.time > 0 && g.aim == 0 { print(g, mut pic) }
+            strip(g, mut pic)
+            words(g, mut pic)
+        }
+    }
+}
+
+/// The animal of the picture from the one of the rules.
+@inline(never)
+@overflow(wrap)
+fn cat_of(one: Tigress, x: i32, y: i32, size: i32, time: i32) -> Cat {
+    let gait: i32 = if one.mode == WALK { STROLL } else { if one.mode == LEAVE || (one.mode == CHARGE && one.time > 14 && one.time < 60) { RACE } else { STAND } }
+    Cat {
+        x, y, size, way: one.way, gait
+        phase: (if gait == RACE { one.phase * 16 / (size * 9) } else { one.phase * 13 / (size * 3) }) & 255
+        dip: one.dip, lie: one.lie, turn: one.turn, time, seed: HER, young: 0
+        mood: if one.mode == CHARGE { 1 } else { 0 }
+        is_up: 1
+    }
+}
+
+/// How long her body is in the picture in a row of the ground.
+fn cat_size(y: i32) -> i32 { 86 * size_at(y) / 100 }
+
+@inline(never)
+@overflow(wrap)
+fn field(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    let shift: i32 = left_side(g) * 2
+    let air: i32 = g.plan.air
+    backdrop(mut pic, air, shift, g.place, g.light * 100 / kit.max(g.plan.light, 1), time)
+    tree_rows(mut pic, shift, g.place, air)
+    ground(mut pic, shift, g.place, g.plan.leaves == 1, air)
+    if g.plan.jeep == 1 { track(mut pic, shift) }
+
+    // Her pool, her rock and her trees lie behind everybody.
+    for row in FAR..NEAR + 3 {
+        for i in 0..g.many_spots.to_u64() {
+            let one: Spot = g.spots[i]
+            if one.y - 2 == row && one.kind != ROCK { spot(mut pic, one.x * 2 - shift, one.y * 2, size_at(one.y), one.kind, g.wind, air, time) }
+            if one.y - 1 == row && one.kind == ROCK { spot(mut pic, one.x * 2 - shift, one.y * 2, size_at(one.y), one.kind, g.wind, air, time) }
+        }
+        for i in 0..g.many_things.to_u64() {
+            let one: Thing = g.things[i]
+            if one.y == row { thing(mut pic, one.x * 2 - shift, one.y * 2, size_at(one.y), one.kind, g.wind, air, time) }
+        }
+        for i in 0..g.many_clumps.to_u64() {
+            let one: Clump = g.clumps[i]
+            let x: i32 = one.x * 2 - shift
+            if x > -60 && x < 444 && (one.y - one.r / 4 == row || one.y + one.r / 4 + 2 == row) {
+                let is_in: bool = kit.abs((g.x >> 8) - one.x) < one.r && kit.abs((g.y >> 8) - one.y) * 2 < one.r && g.still < 12
+                tall_grass(mut pic, x, one.y * 2, one.r, size_at(one.y), one.y + one.r / 4 + 2 == row, one.is_burnt, g.wind, if is_in { 6 } else { 0 }, air, time + i.to_i32() * 40)
+            }
+        }
+        if g.cat.mode != AWAY && kit.clamp(g.cat.y >> 8, FAR, NEAR + 2) == row { tigress(g, mut pic, shift, time) }
+        for one in g.beasts {
+            if one.kind > 0 && one.y >> 8 == row {
+                let x: i32 = (one.x >> 7) - shift
+                match one.kind {
+                    LANGURS => langurs(mut pic, x, one.y >> 7, size_at(row), one.way, one.call, air, time)
+                    DEER => deer(mut pic, x, one.y >> 7, size_at(row), one.way, one.call, time)
+                    _ => porcupine(mut pic, x, one.y >> 7, size_at(row), one.way, one.call, time)
+                }
+            }
+        }
+        if (g.y >> 8) == row { guard(g, mut pic, shift, time) }
+    }
+    if g.jeep >= 0 { jeep(mut pic, g.jeep * 2 - 100, 282, time) }
+    rain_over(mut pic, air, time)
+    if air == kit.IN_MIST { mist(mut pic, time) }
+    if g.wind != 0 { seeds(g, mut pic, shift, time) }
+    foreground(mut pic, shift, g.wind, air, time)
+    if g.cat.mode != AWAY && g.cat.mode != LEAVE && g.part == PLAY { eye(g, mut pic, shift) }
+    // The flash.
+    if g.shot.is_flash == 1 && g.shot.time > 0 && g.shot.time < 7 && g.head.calm == 0 { kit.shine(mut pic, (g.x >> 7) - shift, (g.y >> 7) - 30, 190, 40) }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn tigress(g: Game, mut pic: [u8], shift: i32, time: i32) {
+    let row: i32 = g.cat.y >> 8
+    let size: i32 = cat_size(row)
+    let kind: i32 = g.spots[g.cat.to.to_u64()].kind
+    let x: i32 = (g.cat.x >> 3) - shift * 16
+    let y: i32 = (g.cat.y >> 3) - (if kind == ROCK { g.cat.lie * size * 4 / 100 } else { 0 })
+    if x < -160 * 16 || x > 544 * 16 { return }
+    kit.shadow(mut pic, (x >> 4) + 6, y / 16 + 1, size * 62 / 100, kit.max(size / 11, 3))
+    big_cat(mut pic, whole(), cat_of(g.cat, x, y, size, time))
+    // Her cubs keep close to her, now and then in the open.
+    if g.plan.cubs == 1 && g.cat.mode != LEAVE && g.cat.mode != CHARGE {
+        for i in 0i32..2 {
+            let one: Tigress = g.cat
+            one.dip = 0
+            one.lie = if g.cat.lie > 50 && i == 0 { 100 } else { 0 }
+            one.turn = if i == 1 && g.cat.turn > 50 { 100 } else { 0 }
+            one.phase = g.cat.phase * 2 + i * 9000
+            let off: i32 = -g.cat.way * (size * (62 + i * 34) / 100) * 16
+            big_cat(mut pic, whole(), young(cat_of(one, x + off, y + (4 + i * 5) * 16, size * 40 / 100, time + i * 70)))
+        }
+    }
+}
+
+fn young(c: Cat) -> Cat {
+    let one: Cat = c
+    one.young = 1
+    one
+}
+
+/// Sunita: she creeps bent down, walks upright, and holds the camera before her face.
+@inline(never)
+@overflow(wrap)
+priv fn guard(g: Game, mut pic: [u8], shift: i32, time: i32) {
+    let x: i32 = (g.x >> 7) - shift
+    let y: i32 = g.y >> 7
+    let s: i32 = size_at(g.y >> 8)
+    let high: i32 = 70 * s / 100
+    let way: i32 = if g.aim > 0 && g.cat.mode != AWAY { if g.cat.x > g.x { 1 } else { -1 } } else { g.side }
+    let steps: i32 = (g.x + g.y) / 64
+    let low: kit.Pose = kit.crouching()
+    let is_moving: bool = g.still == 0
+    let pose: kit.Pose = low
+    if is_moving {
+        let walk: kit.Pose = kit.walking(steps * way, if g.run > LOUD { 30 } else { 22 })
+        walk.lean += 14
+        pose = if g.run > LOUD { walk } else { kit.between(low, walk, 110) }
+    }
+    if g.aim > 0 {
+        pose = low
+        pose.near_arm = 44
+        pose.near_hand = 132
+        pose.far_arm = 50
+        pose.far_hand = 128
+    }
+    kit.shadow(mut pic, x + 3, y + 1, 17 * s / 100, 4)
+    let b: kit.Bones = kit.person(mut pic, x, y, high, sunita(), pose, way)
+    // The red scarf, and the camera on its strap.
+    let lens: Lens = whole()
+    stroke(mut pic, lens, (b.neck_x - 3 * way) * 16, (b.neck_y + 1) * 16, (b.neck_x + 3 * way) * 16, (b.neck_y + 3) * 16, 34 * s / 100 + 6, 30 * s / 100 + 6, flat(kit.tone(kit.RED, 4)), 0)
+    stroke(mut pic, lens, (b.neck_x - 4 * way) * 16, (b.neck_y + 2) * 16, (b.neck_x - 9 * way) * 16, (b.neck_y + 8) * 16 + kit.sin(time * 3) / 16, 26, 14, flat(kit.tone(kit.RED, 3)), 0)
+    if g.aim > 0 {
+        let cx: i32 = b.head_x + way * (b.head_r + 1)
+        kit.fill(mut pic, cx - 5, b.head_y - 3, 10, 8, 'k')
+        kit.fill(mut pic, cx - 4, b.head_y - 2, 8, 2, kit.tone(kit.STONE, 5))
+        kit.fill(mut pic, if way > 0 { cx + 5 } else { cx - 8 }, b.head_y - 2, 3, 6, kit.tone(kit.STONE, 2))
+    } else {
+        kit.fill(mut pic, b.neck_x + way * 4 - 4, b.neck_y + 9 * s / 100, 8, 6, 'k')
+        kit.fill(mut pic, b.neck_x + way * 4 - 2, b.neck_y + 11 * s / 100, 3, 3, kit.tone(kit.STONE, 5))
+    }
+    if g.plan.patience > 0 && g.still > g.plan.patience - 40 {
+        // It comes down in a bow, and then it sits there.
+        let far: i32 = kit.max(g.plan.patience - g.still, 0)
+        let wave: i32 = if far > 0 { kit.sin(time * 40) / 60 } else { 0 }
+        bird(mut pic, b.head_x + far * 2, b.head_y - b.head_r - 1 - far + wave, if far > 0 { -1 } else { way }, time)
+    }
+}
+
+/// Seeds in the wind, and a trail of them that begins at Sunita: that is where her smell goes.
+@inline(never)
+@overflow(wrap)
+priv fn seeds(g: Game, mut pic: [u8], shift: i32, time: i32) {
+    for i in 0i32..22 {
+        let dice: i32 = kit.hash(i * 19 + 3).to_i32()
+        let x: i32 = kit.around(dice % 560 + g.wind * time * (3 + i % 3) / 4 - shift, 420) - 18
+        let y: i32 = 60 + dice / 5 % 210 + kit.sin(time + i * 37) / 32
+        kit.fill(mut pic, x, y, 2, 2, kit.tone(kit.SAND, 7))
+        kit.fill(mut pic, x - g.wind * 3, y + 1, 2, 1, kit.tone(kit.SAND, 5))
+    }
+    let from_x: i32 = (g.x >> 7) - shift
+    let from_y: i32 = (g.y >> 7) - 14
+    for i in 0i32..18 {
+        let far: i32 = kit.around(time * 5 / 4 + i * 13, 234)
+        let wide: i32 = 5 + far / 7
+        let y: i32 = from_y + (kit.hash(i * 7 + (time * 5 / 4 + i * 13) / 234).to_i32() % (wide * 2 + 1)) - wide + kit.sin(far * 2 + i * 30) / 80
+        let c: u8 = if g.cat.smells == 1 { kit.tone(kit.RED, 6) } else { 'W' }
+        let x: i32 = from_x + g.wind * (8 + far)
+        kit.fill(mut pic, x, y, if far < 120 { 3 } else { 2 }, 2, c)
+        kit.fill(mut pic, x - g.wind * 4, y + 1, 3, 1, if g.cat.smells == 1 { kit.tone(kit.RED, 4) } else { kit.tone(kit.SAND, 6) })
+    }
+}
+
+/// Mist lies in long bands over the ground.
+@inline(never)
+@overflow(wrap)
+priv fn mist(mut pic: [u8], time: i32) {
+    for i in 0i32..7 {
+        let y: i32 = 96 + i * 26
+        let x: i32 = kit.around(i * 131 + time * (1 + i % 2) / 5, 620) - 230
+        for k in 0i32..9 {
+            let long: i32 = 210 - kit.abs(k - 4) * 34
+            for px in kit.max(x + 105 - long / 2, 0)..kit.min(x + 105 + long / 2, 384) {
+                if (px + k * 3) & 3 != k & 1 { pic[((y + k) * 384 + px).to_u64()] = kit.lighter(kit.lighter(pic[((y + k) * 384 + px).to_u64()])) }
+            }
+        }
+    }
+}
+
+/// An eye over her head: the more she knows, the wider it opens.
+@inline(never)
+@overflow(wrap)
+priv fn eye(g: Game, mut pic: [u8], shift: i32) {
+    if g.cat.alarm < 40 && g.cat.mode != LOOK { return }
+    let size: i32 = cat_size(g.cat.y >> 8)
+    let x: i32 = kit.clamp((g.cat.x >> 7) - shift + g.cat.way * size * 6 / 10, 18, 366)
+    let y: i32 = (g.cat.y >> 7) - size * 11 / 10 - (if g.head.calm == 0 && g.cat.alarm > 600 { g.head.time.to_i32() / 4 & 1 } else { 0 })
+    let lens: Lens = whole()
+    let open: i32 = 3 + kit.clamp(g.cat.alarm * 6 / KNOWN, 0, 6)
+    egg(mut pic, lens, x * 16, y * 16, 15 * 16, (open + 4) * 16, flat('k'), 0)
+    egg(mut pic, lens, x * 16, y * 16, 12 * 16, (open + 1) * 16, flat(if g.cat.alarm > 600 { kit.tone(kit.RED, 4) } else { kit.tone(kit.GOLD, 6) }), 0)
+    egg(mut pic, lens, x * 16, y * 16, 3 * 16, kit.max(open, 1) * 16, flat('k'), 0)
+    if open > 3 { kit.fill(mut pic, x - 5, y - open / 2, 2, 2, 'W') }
+}
+
+// ------------------------------------------------------------------------------------------------------------- The camera
+
+const VIEW: Lens = Lens { left: 104, top: 28, right: 280, bottom: 122 }
+
+/// What lies behind her in a picture.
+@inline(never)
+@overflow(wrap)
+fn view(mut pic: [u8], v: Lens, moved: i32, wind: i32, time: i32) {
+    let w: i32 = v.right - v.left
+    let h: i32 = v.bottom - v.top
+    kit.sky(mut pic, v.left, v.top, w, h * 5 / 10, kit.LEAF, 100, 74)
+    for i in 0i32..9 {
+        let dice: i32 = kit.hash(i * 3 + 40).to_i32()
+        let x: i32 = v.left + kit.around(i * 34 + moved / 3, w + 60) - 30
+        egg(mut pic, v, x * 16, (v.top + h * 4 / 10 + dice % 10) * 16, (20 + dice % 12) * 16, (14 + dice % 9) * 16, [kit.tone(kit.LEAF, 1), kit.tone(kit.LEAF, 2), kit.tone(kit.LEAF, 3), kit.tone(kit.LEAF, 4), 'h', 'L', 'j', 'j'], 56 + dice % 20)
+        stroke(mut pic, v, x * 16, v.top * 16, (x + 3) * 16, (v.top + h * 6 / 10) * 16, 26, 34, flat(kit.tone(kit.WOOD, 2)), 0)
+    }
+    kit.sky(mut pic, v.left, v.top + h * 5 / 10, w, h - h * 5 / 10, kit.SAND, 92, 58)
+    blades(mut pic, v, v.top + h * 56 / 100, 22, moved / 2, wind, time, 5)
+}
+
+/// A row of blades inside a frame.
+@inline(never)
+@overflow(wrap)
+fn blades(mut pic: [u8], v: Lens, y: i32, high: i32, moved: i32, wind: i32, time: i32, light: i32) {
+    for i in 0..(v.right - v.left + 20) / 3 {
+        let dice: i32 = kit.hash(i * 13 + high).to_i32()
+        let x: i32 = v.left + kit.around(i * 3 + dice % 5 + moved, v.right - v.left + 20) - 10
+        let h: i32 = high * (60 + dice % 60) / 100
+        let bend: i32 = wind * 5 + kit.sin(time * 2 + i * 9) / 100 + dice % 7 - 3
+        let c: i32 = light - 1 + dice % 3
+        blade(mut pic, v, x, y, h, bend, [kit.tone(kit.SAND, kit.min(c - 1, 7)), kit.tone(kit.SAND, kit.min(c, 7)), kit.tone(kit.SAND, kit.min(c, 7)), kit.tone(kit.SAND, kit.min(c + 1, 7))])
+    }
+}
+
+/// Her picture in a frame: as big as she is near.
+@inline(never)
+@overflow(wrap)
+fn portrait_of(mut pic: [u8], v: Lens, one: Tigress, near: i32, sway_x: i32, sway_y: i32, wind: i32, air: i32, time: i32, has_cubs: bool) {
+    view(mut pic, v, sway_x, wind, time)
+    if air != kit.BY_DAY && v.top > 0 { kit.wash(mut pic, v.left, v.top, v.right - v.left, v.bottom - v.top, air) }
+    let size: i32 = 48 + near * mix(42, 68, one.lie) / 92
+    let x: i32 = ((v.left + v.right) / 2 + sway_x - one.way * size / 8) * 16
+    let y: i32 = (v.bottom - 12 + sway_y) * 16
+    let c: Cat = cat_of(one, x, y, size, time)
+    egg(mut pic, v, x, y + 8, size * 11, size * 2, flat(kit.tone(kit.SAND, 2)), 0)
+    big_cat(mut pic, v, c)
+    if has_cubs {
+        c.young = 1
+        c.size = size * 4 / 10
+        c.x = x - one.way * size * 11
+        c.y = y + 48
+        c.dip = 0
+        big_cat(mut pic, v, c)
+    }
+    blades(mut pic, v, v.bottom + 2, 15, sway_x * 3 / 2, wind, time, 6)
+}
+
+/// The view through the camera while the button is down.
+@inline(never)
+@overflow(wrap)
+priv fn finder(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    let v: Lens = VIEW
+    let breath: i32 = g.plan.breath
+    let near: i32 = if g.cat.mode == AWAY { 0 } else { worth(g, g.x >> 8, g.y >> 8, g.cat.x >> 8, g.cat.y >> 8) }
+    let is_sharp: i32 = sharp(g, g.aim)
+    frame_of(mut pic, v, 'k', kit.tone(kit.STONE, 2))
+    if g.cat.mode == AWAY || g.cat.mode == LEAVE { view(mut pic, v, 0, g.wind, time) } else {
+        portrait_of(mut pic, v, g.cat, near, kit.sin(g.aim * 2) * breath / 1400, kit.sin(g.aim * 3) * breath / 1800, g.wind, g.plan.air, time, g.plan.cubs == 1)
+        if is_blocked(g, g.x >> 8, g.y >> 8, g.cat.x >> 8, g.cat.y >> 8) {
+            stroke(mut pic, v, (v.left + 96) * 16, v.top * 16, (v.left + 90) * 16, v.bottom * 16, 26 * 16, 30 * 16, [kit.tone(kit.WOOD, 0), kit.tone(kit.WOOD, 1), kit.tone(kit.WOOD, 1), kit.tone(kit.WOOD, 2), kit.tone(kit.WOOD, 3), kit.tone(kit.WOOD, 3), kit.tone(kit.WOOD, 4), kit.tone(kit.WOOD, 4)], 50)
+        }
+    }
+    if is_sharp < 96 { unsharp(mut pic, v, (104 - is_sharp) / 9) }
+    // The marks of the frame, and the stripes that this picture would bring.
+    for side in [0i32, 1] {
+        let x: i32 = if side == 0 { v.left + 8 } else { v.right - 9 }
+        let w: i32 = if side == 0 { 12 } else { -11 }
+        for y in [v.top + 7, v.bottom - 8] {
+            kit.fill(mut pic, kit.min(x, x + w), y, 12, 1, 'W')
+            kit.fill(mut pic, x, if y < 60 { y } else { y - 7 }, 1, 8, 'W')
+        }
+    }
+    let now: i32 = if g.cat.mode == AWAY || g.cat.mode == LEAVE { 0 } else { stripes_now(g, quality(g, g.aim)) }
+    plate(mut pic, (v.left + v.right) / 2, v.bottom + 4, now, g.head.time.to_i32())
+}
+
+/// A small tag of hide with room for three stripes.
+@inline(never)
+@overflow(wrap)
+fn plate(mut pic: [u8], x: i32, y: i32, now: i32, time: i32) {
+    kit.panel(mut pic, x - 27, y, 54, 19, 'k', kit.tone(kit.WOOD, 3))
+    for i in 0i32..3 { one_stripe(mut pic, x - 25 + i * 17, y + 2, 15, i < now) }
+}
+
+/// One field of hide: orange with a black stripe when it is won, and empty paper when it is not.
+@inline(never)
+@overflow(wrap)
+fn one_stripe(mut pic: [u8], x: i32, y: i32, h: i32, is_there: bool) {
+    let v: Lens = Lens { left: x, top: y, right: x + 15, bottom: y + h }
+    if !is_there {
+        kit.fill(mut pic, x, y, 15, h, kit.tone(kit.WOOD, 1))
+        stroke(mut pic, v, (x + 9) * 16, (y - 1) * 16, (x + 5) * 16, (y + h - 3) * 16, 30, 10, flat(kit.tone(kit.WOOD, 2)), 0)
+        return
+    }
+    kit.fill(mut pic, x, y, 15, h, 'o')
+    kit.fill(mut pic, x, y, 15, h / 3, kit.tone(kit.GOLD, 5))
+    kit.fill(mut pic, x, y + h - 3, 15, 3, 'E')
+    stroke(mut pic, v, (x + 10) * 16, (y - 2) * 16, (x + 5) * 16, (y + h - 3) * 16, 52, 12, flat('k'), 0)
+}
+
+fn frame_of(mut pic: [u8], v: Lens, c: u8, edge: u8) {
+    kit.panel(mut pic, v.left - 5, v.top - 5, v.right - v.left + 10, v.bottom - v.top + 10, c, edge)
+}
+
+/// Dots that are pushed aside, the more the less sharp a picture is.
+@inline(never)
+@overflow(wrap)
+fn unsharp(mut pic: [u8], v: Lens, much: i32) {
+    if much < 1 { return }
+    let far: i32 = much * 2 + 1
+    for y in v.top..v.bottom {
+        let row: i32 = y * 384
+        for x in v.left..v.right {
+            let n: i32 = (x * 37 + y * 73 + (x * y >> 3)) % far - much
+            let from: i32 = kit.clamp(x + n, v.left, v.right - 1)
+            let from_y: i32 = kit.clamp(y + (n * 5 + x) % (much + 1), v.top, v.bottom - 1)
+            pic[(row + x).to_u64()] = pic[(from_y * 384 + from).to_u64()]
+        }
+    }
+}
+
+/// The picture that was just taken. It comes out, stays a moment and slides away.
+@inline(never)
+@overflow(wrap)
+priv fn print(g: Game, mut pic: [u8]) {
+    if g.shot.time > 86 { return }
+    let away: i32 = if g.shot.time > 74 { (g.shot.time - 74) * (g.shot.time - 74) } else { 0 }
+    let v: Lens = VIEW
+    v.top -= away
+    v.bottom -= away
+    frame_of(mut pic, v, kit.tone(kit.SAND, 7), kit.tone(kit.SAND, 3))
+    if v.bottom < 30 { return }
+    let near: i32 = kit.clamp(g.shot.q, 0, 92)
+    portrait_of(mut pic, v, g.shot.cat, near, 0, 0, 0, if g.shot.is_flash == 1 { kit.BY_DAY } else { g.plan.air }, 60, g.plan.cubs == 1)
+    if g.shot.stripes == 0 && v.top > 0 { unsharp(mut pic, v, 6) }
+    if g.shot.time < 5 { for y in v.top..v.bottom { if y & 1 == 0 { row_of(mut pic, v, v.left, v.right, y, 'W') } } }
+    if away == 0 { plate(mut pic, (v.left + v.right) / 2, v.bottom + 4, g.shot.stripes, 0) }
+}
+
+// -------------------------------------------------------------------------------------------------------- The strip above
+
+/// A strap of leather: the hide with the stripes of the day, the film, and the tracks that say how often she may be met.
+@inline(never)
+@overflow(wrap)
+fn strip(g: Game, mut pic: [u8]) {
+    kit.fill(mut pic, 0, 0, 384, 21, kit.tone(kit.WOOD, 1))
+    kit.fill(mut pic, 0, 0, 384, 1, kit.tone(kit.WOOD, 3))
+    kit.fill(mut pic, 0, 20, 384, 1, 'k')
+    for x in 0i32..48 { kit.fill(mut pic, x * 8 + 2, 18, 4, 1, kit.tone(kit.WOOD, 4)) }
+    for i in 0..g.plan.need { one_stripe(mut pic, HIDE_X + i * 15, 2, 14, i < g.got) }
+    kit.frame(mut pic, HIDE_X - 1, 1, g.plan.need * 15 + 2, 16, 'k')
+    // The film: a dark frame for every picture that is left.
+    let x: i32 = 330 - g.film_all * 13
+    kit.fill(mut pic, x - 3, 2, g.film_all * 13 + 5, 15, 'k')
+    for i in 0..g.film_all {
+        let is_left: bool = i < g.film
+        kit.fill(mut pic, x + i * 13, 5, 11, 9, if is_left { kit.tone(kit.SAND, 6) } else { kit.tone(kit.STONE, 1) })
+        if is_left { kit.fill(mut pic, x + i * 13, 5, 11, 3, kit.tone(kit.SAND, 7)) }
+        for k in 0i32..3 {
+            kit.fill(mut pic, x + 1 + i * 13 + k * 4, 3, 2, 1, kit.tone(kit.STONE, 5))
+            kit.fill(mut pic, x + 1 + i * 13 + k * 4, 15, 2, 1, kit.tone(kit.STONE, 5))
+        }
+    }
+    let all: i32 = g.plan.chances + g.head.help.to_i32()
+    for i in 0..all { paw_mark(mut pic, 376 - (all - 1 - i) * 13, 11, if i < g.chances { kit.tone(kit.SAND, 7) } else { kit.tone(kit.WOOD, 2) }) }
+}
+
+/// The track of a paw.
+@inline(never)
+fn paw_mark(mut pic: [u8], x: i32, y: i32, c: u8) {
+    kit.fill(mut pic, x - 3, y, 6, 4, c)
+    kit.fill(mut pic, x - 2, y - 1, 4, 6, c)
+    kit.fill(mut pic, x - 5, y - 3, 2, 3, c)
+    kit.fill(mut pic, x - 2, y - 6, 2, 3, c)
+    kit.fill(mut pic, x + 1, y - 6, 2, 3, c)
+    kit.fill(mut pic, x + 4, y - 3, 2, 3, c)
+}
+
+/// One line on a slip of paper at the lower edge.
+@inline(never)
+@overflow(wrap)
+fn words(g: Game, mut pic: [u8]) {
+    if g.words_left == 0 { return }
+    let text: str = say(g.words, g.level())
+    let long: i32 = text.len().to_i32()
+    if long == 0 { return }
+    let w: i32 = long * kit.TINY + 16
+    let up: i32 = kit.min(g.words_left * 3, 22)
+    let y: i32 = 288 - up
+    kit.fill(mut pic, 192 - w / 2 + 2, y + 2, w, 18, 'k')
+    kit.fill(mut pic, 192 - w / 2, y, w, 18, kit.tone(kit.SAND, 6))
+    kit.fill(mut pic, 192 - w / 2, y, w, 1, kit.tone(kit.SAND, 7))
+    kit.tiny_mid(mut pic, 192, y + 4, text, if g.words == SAY_FREEZE || g.words == SAY_LIGHT || g.words == SAY_GONE || g.words == SAY_CHARGE { kit.tone(kit.RED, 2) } else { kit.tone(kit.WOOD, 1) })
+}

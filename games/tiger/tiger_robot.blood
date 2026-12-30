@@ -1,0 +1,202 @@
+// What a patient guard would do: creep from one patch of tall grass to the next, stop when her ears go up, and take
+// pictures only from where they are worth something.
+
+namespace tiger
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { wish(g) }
+
+fn wish(g: Game) -> u32 {
+    match g.part {
+        ALBUM => album_robot(g)
+        VIGIL => if g.vigil < ALL_THERE + 20 || g.shot.time > 0 || g.lock == 1 || g.aim > 45 { 0 } else { kit.FIRE }
+        PLAY => field_robot(g)
+        _ => 0
+    }
+}
+
+fn album_robot(g: Game) -> u32 {
+    if g.album.answered > 0 || g.album.time < 70 || g.head.held != 0 { return 0 }
+    if g.album.choice != g.album.is_other { return if g.album.is_other == 1 { kit.RIGHT } else { kit.LEFT } }
+    kit.FIRE
+}
+
+@inline(never)
+@overflow(wrap)
+fn field_robot(g: Game) -> u32 {
+    let mode: i32 = g.cat.mode
+    let x: i32 = g.x >> 8
+    let y: i32 = g.y >> 8
+    // The camera is up: wait until it is sharp, and for her face if she is about to look.
+    if g.aim > 0 {
+        if mode == AWAY || mode == LEAVE { return kit.DOWN }
+        let now: i32 = stripes_now(g, quality(g, g.aim))
+        let best: i32 = stripes_now(g, worth(g, x, y, g.cat.x >> 8, g.cat.y >> 8) + (if g.cat.turn > 60 { 10 } else { 0 }))
+        if g.aim > g.plan.focus && now >= best && now > 0 { return 0 }
+        if g.aim > g.plan.focus + 200 { return if now > 0 { 0 } else { kit.DOWN } }
+        return kit.FIRE
+    }
+    // She smells something, or she comes too near: out of the wind, and out of her way.
+    if g.cat.alarm > 250 && mode != LOOK && mode != AWAY && mode != LEAVE && (g.cat.smells == 1 || from_cat(g) < 20) {
+        if g.cat.smells == 1 { return if y < (g.cat.y >> 8) || y > NEAR - 2 { kit.UP } else { kit.DOWN } }
+        return (if y < NEAR - 3 { kit.DOWN } else { 0 }) | (if x < g.cat.x >> 8 { kit.LEFT } else { kit.RIGHT })
+    }
+    if mode == PRICK || mode == LOOK { return if can_shoot(g, x, y) { kit.FIRE } else { 0 } }
+    if can_shoot(g, x, y) { return kit.FIRE }
+    let to: Clump = g.clumps[best_clump(g).to_u64()]
+    let way: u32 = way_to(g, to.x, to.y)
+    if way == 0 { return 0 }
+    // Short steps near her, and near those who tell.
+    if g.run > LOUD - 8 && from_cat(g) < 90 && mode != LEAVE && mode != AWAY { return 0 }
+    if g.run > 0 && g.still > 0 && from_cat(g) < 90 { return 0 }
+    way
+}
+
+/// Whether a picture from here is worth a frame of the film.
+@inline(never)
+@overflow(wrap)
+fn can_shoot(g: Game, x: i32, y: i32) -> bool {
+    if g.rest > 0 || g.film == 0 || g.lock == 1 || g.cat.mode == AWAY || g.cat.mode == LEAVE { return false }
+    if g.still < g.plan.patience { return false }
+    // Her breath may take a little of it.
+    let now: i32 = stripes_now(g, worth(g, x, y, g.cat.x >> 8, g.cat.y >> 8) * 92 / 100)
+    let rest: i32 = g.plan.need - g.got
+    if g.light < 1200 { return now > 0 }
+    // Two stripes are enough when two from every other picture are enough too.
+    if now == 2 && g.again == 0 && g.plan.patience == 0 && g.light > 2700 && g.cat.mode == BUSY && g.cat.stay > 260 {
+        let to: Clump = g.clumps[best_clump(g).to_u64()]
+        if apart(x, y, to.x, to.y) > 14 && worth(g, to.x, to.y, g.cat.x >> 8, g.cat.y >> 8) > 78 { return false }
+    }
+    now > 2 || (now == 2 && rest - 2 <= (g.film - 1) * 2) || (now > 0 && now >= rest)
+}
+
+/// The patch of grass to wait in: near to where she is or goes, not in the wind, and not far to walk.
+@inline(never)
+@overflow(wrap)
+fn best_clump(g: Game) -> i32 {
+    let x: i32 = g.x >> 8
+    let y: i32 = g.y >> 8
+    let best: i32 = 0
+    let least: i32 = 1_000_000
+    let here: i32 = clump_at(g, x, y)
+    for i in 0..g.many_clumps {
+        let one: Clump = g.clumps[i.to_u64()]
+        if one.is_burnt == 0 {
+            let cost: i32 = apart(x, y, one.x, one.y) * (if g.plan.patience > 0 { 1 } else { 2 }) / 3
+            for k in 0..g.many_spots {
+                let spot: Spot = g.spots[k.to_u64()]
+                let is_now: bool = k == g.cat.to
+                let later: i32 = kit.around(k - g.cat.to, g.many_spots)
+                // Who has to wait looks for a place that is good for more than one of them.
+                if is_now || g.plan.patience > 0 {
+                    // When the wind turns, both sides can be the wrong one.
+                    let is_beside: bool = kit.abs(one.y - spot.y) * 2 < 22 + kit.abs(one.x - spot.x) / 3
+                    let bad: i32 = (3 - stripes_of(worth(g, one.x, one.y, spot.x, spot.y))) * 60
+                    if apart(one.x, one.y, spot.x, spot.y) < 26 { bad += 80 }
+                    if g.plan.turning == 1 && is_beside { bad += 90 }
+                    if g.plan.turning == 0 && (is_downwind(g, one.x, one.y - 5, spot.x, spot.y) || is_downwind(g, one.x, one.y + 5, spot.x, spot.y)) { bad += if g.plan.patience > 0 { 150 } else { 300 } }
+                    cost += if g.plan.patience > 0 { bad * [6i32, 6, 2, 1][later.to_u64()] / 6 } else { bad }
+                }
+            }
+            for b in g.beasts {
+                if b.kind != PORCUPINE && b.kind > 0 && apart(one.x, one.y, b.x >> 8, b.y >> 8) < 34 { cost += 200 }
+            }
+            if i == here { cost -= if g.plan.patience > 0 { 60 } else { 20 } }
+            if cost < least {
+                least = cost
+                best = i
+            }
+        }
+    }
+    best
+}
+
+/// The arrows towards a place: straight there, or around what stands in the way and around those who tell.
+@inline(never)
+@overflow(wrap)
+fn way_to(g: Game, to_x: i32, to_y: i32) -> u32 {
+    let x: i32 = g.x >> 8
+    let y: i32 = g.y >> 8
+    for b in g.beasts {
+        // A porcupine goes by, and does not mind whoever is still.
+        if b.kind == PORCUPINE && b.call == 0 && apart(x, y, b.x >> 8, b.y >> 8) < 26 { return 0 }
+    }
+    if kit.abs(to_x - x) < 6 && kit.abs(to_y - y) < 4 { return 0 }
+    // Whoever holds two arrows goes aslant first and then along one side.
+    let at_x: i32 = x
+    let at_y: i32 = y
+    let is_open: bool = true
+    for _ in 0..70 {
+        if kit.abs(to_x - at_x) < 6 && kit.abs(to_y - at_y) < 4 { break }
+        if kit.abs(to_x - at_x) >= 4 { at_x += kit.sign(to_x - at_x) * 4 }
+        if kit.abs(to_y - at_y) >= 3 { at_y += kit.sign(to_y - at_y) * 3 }
+        if is_bad(g, at_x, at_y) {
+            is_open = false
+            break
+        }
+    }
+    if is_open { return arrows(to_x - x, to_y - y) }
+    detour(g, x, y, to_x, to_y)
+}
+
+fn arrows(dx: i32, dy: i32) -> u32 {
+    let way: u32 = 0
+    if kit.abs(dx) > 3 { way = way | (if dx > 0 { kit.RIGHT } else { kit.LEFT }) }
+    if kit.abs(dy) > 2 { way = way | (if dy > 0 { kit.DOWN } else { kit.UP }) }
+    way
+}
+
+/// Whether nobody should walk at a place: something stands there, or somebody would call.
+@overflow(wrap)
+fn is_bad(g: Game, x: i32, y: i32) -> bool {
+    for i in 0..g.many_things.to_u64() { if apart(x, y, g.things[i].x, g.things[i].y) < g.things[i].r + 2 { return true } }
+    for b in g.beasts {
+        let room: i32 = match b.kind {
+            LANGURS => 27
+            DEER => 33
+            _ => 0
+        }
+        if room > 0 && apart(x, y, b.x >> 8, b.y >> 8) < room { return true }
+    }
+    false
+}
+
+const ACROSS: i32 = 30
+const ALONG: i32 = 18
+
+/// The place cut into squares of 8 by 4 steps, and counted from the goal until the way comes to Sunita.
+@inline(never)
+@overflow(wrap)
+fn detour(g: Game, x: i32, y: i32, to_x: i32, to_y: i32) -> u32 {
+    let far: [u8; 540] = [0; 540]
+    for row in 0..ALONG {
+        for col in 0..ACROSS { if is_bad(g, col * 8 + 4, FAR + row * 4 + 1) { far[(row * ACROSS + col).to_u64()] = 255 } }
+    }
+    let here: i32 = kit.clamp((y - FAR) / 4, 0, ALONG - 1) * ACROSS + kit.clamp(x / 8, 0, ACROSS - 1)
+    let goal: i32 = kit.clamp((to_y - FAR) / 4, 0, ALONG - 1) * ACROSS + kit.clamp(to_x / 8, 0, ACROSS - 1)
+    far[here.to_u64()] = 0
+    let line: [u16; 540] = [0; 540]
+    line[0] = goal.to_u16()
+    far[goal.to_u64()] = 1
+    let first: i32 = 0
+    let last: i32 = 1
+    while first < last {
+        let at: i32 = line[first.to_u64()].to_i32()
+        first += 1
+        let col: i32 = at % ACROSS
+        let row: i32 = at / ACROSS
+        for way in 0i32..4 {
+            let to_col: i32 = col + [1i32, -1, 0, 0][way.to_u64()]
+            let to_row: i32 = row + [0i32, 0, 1, -1][way.to_u64()]
+            if to_col >= 0 && to_col < ACROSS && to_row >= 0 && to_row < ALONG {
+                let to: i32 = to_row * ACROSS + to_col
+                if to == here { return arrows(col * 8 + 4 - x, (FAR + row * 4 + 2 - y) * 3 / 2) }
+                if far[to.to_u64()] == 0 {
+                    far[to.to_u64()] = 1
+                    line[last.to_u64()] = to.to_u16()
+                    last += 1
+                }
+            }
+        }
+    }
+    arrows(to_x - x, to_y - y)
+}
