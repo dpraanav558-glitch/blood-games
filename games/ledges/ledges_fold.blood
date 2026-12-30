@@ -1,0 +1,151 @@
+// Folded paper: every hill, ledge, goat and cloud is made of flat pieces with a lit side and a side in the shade, and sharp
+// folds between them. These are the tools for it.
+
+namespace ledges
+
+/// Where a folded figure stands, how big it is (256 is full size), which way it looks and how far it is tilted.
+@derive(Copy, Default)
+struct Put {
+    x: i32
+    y: i32
+    size: i32
+    way: i32
+    /// 256 is a whole turn. It turns around the place `mid` dots above its feet.
+    tilt: i32
+    mid: i32
+}
+
+@inline(never)
+@overflow(wrap)
+fn Put.across(p: Put, x: i32, y: i32) -> i32 {
+    p.x + p.way * ((x * kit.cos(p.tilt) - (y + p.mid) * kit.sin(p.tilt)) / 64 * p.size >> 10)
+}
+
+@inline(never)
+@overflow(wrap)
+fn Put.down(p: Put, x: i32, y: i32) -> i32 {
+    p.y + (((x * kit.sin(p.tilt) + (y + p.mid) * kit.cos(p.tilt)) / 64 - p.mid * 4) * p.size >> 10)
+}
+
+/// One flat piece of a figure. With the colour 0 only its dark edge.
+@inline(never)
+@overflow(wrap)
+fn piece(mut pic: [u8], p: Put, at: [i8], c: u8) {
+    let to: [i32; 24] = [0; 24]
+    let n: u64 = at.len()
+    for i in 0..n / 2 {
+        let x: i32 = at[i * 2].to_i32()
+        let y: i32 = at[i * 2 + 1].to_i32()
+        to[i * 2] = p.across(x, y)
+        to[i * 2 + 1] = p.down(x, y)
+    }
+    if c != 0 {
+        kit.shape_of(mut pic, to[0..n], c)
+        return
+    }
+    for i in 0..n / 2 {
+        let j: u64 = if i * 2 + 2 == n { 0 } else { i * 2 + 2 }
+        let r: i32 = if p.size > 420 { 2 } else { 1 }
+        kit.rod(mut pic, to[i * 2], to[i * 2 + 1], to[j], to[j + 1], r, r, EDGE)
+    }
+}
+
+const EDGE: u8 = 208
+
+/// A leg in two pieces. With the colour 0 only its dark edge.
+@inline(never)
+fn leg(mut pic: [u8], p: Put, at: [i32; 6], r: i32, c: u8, hoof: u8) {
+    let x0: i32 = p.across(at[0], at[1])
+    let y0: i32 = p.down(at[0], at[1])
+    let x1: i32 = p.across(at[2], at[3])
+    let y1: i32 = p.down(at[2], at[3])
+    let x2: i32 = p.across(at[4], at[5])
+    let y2: i32 = p.down(at[4], at[5])
+    let wide: i32 = kit.max(r * p.size / 256, 1)
+    let thin: i32 = kit.max(wide - 1, 1)
+    if c == 0 {
+        kit.rod(mut pic, x0, y0, x1, y1, wide + 1, thin + 1, EDGE)
+        kit.rod(mut pic, x1, y1, x2, y2, thin + 1, thin + 1, EDGE)
+        return
+    }
+    kit.rod(mut pic, x0, y0, x1, y1, wide, thin, c)
+    kit.rod(mut pic, x1, y1, x2, y2, thin, thin, c)
+    kit.fill(mut pic, x2 - thin, y2 - thin, thin * 2 + 1, thin * 2, hoof)
+}
+
+@inline(never)
+fn tri(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, c: u8) { kit.shape_of(mut pic, [x0, y0, x1, y1, x2, y2], c) }
+
+@inline(never)
+fn quad(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, x3: i32, y3: i32, c: u8) { kit.shape_of(mut pic, [x0, y0, x1, y1, x2, y2, x3, y3], c) }
+
+@inline(never)
+fn tone(hue: i32, shade: i32) -> u8 { kit.tone(hue, shade) }
+
+/// A number that looks like chance, from 0 up to `count`, always the same for the same `n`.
+@inline(never)
+fn some(n: i32, count: i32) -> i32 { (kit.hash(n) % count.to_u32()).to_i32() }
+
+/// How early each dot of a square of 4 by 4 changes its colour.
+const SOON: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// One row in a pattern of four dots. 0 leaves what is there.
+@overflow(wrap)
+fn weave(mut pic: [u8], row: i32, from: i32, to: i32, four: [u8; 4]) {
+    let left: i32 = kit.max(from, 0)
+    let right: i32 = kit.min(to, 384)
+    if row < 0 || row > 287 || right <= left { return }
+    weave_part(mut pic[(row * 384 + left).to_u64()..(row * 384 + right).to_u64()], left, four)
+}
+
+@overflow(wrap)
+fn weave_part(mut part: [u8], from: i32, four: [u8; 4]) {
+    let col: i32 = from
+    for p in mut part {
+        let c: u8 = four[(col & 3).to_u64()]
+        if c != 0 { p = c }
+        col += 1
+    }
+}
+
+/// Lets a colour lie over a row like thin paper: `thick` of 16 dots are painted.
+@inline(never)
+@overflow(wrap)
+fn veil(mut pic: [u8], row: i32, from: i32, to: i32, thick: i32, c: u8) {
+    let four: [u8; 4] = [0; 4]
+    for i in 0i32..4 { if SOON[((row & 3) * 4 + i).to_u64()].to_i32() < thick { four[i.to_u64()] = c } }
+    weave(mut pic, row, from, to, four)
+}
+
+/// A mountain of the Sahyadri: a flat top, and under it steps of steep rock and green slopes. The light comes from the
+/// left, and one fold goes down through all of it.
+@inline(never)
+@overflow(wrap)
+fn mesa(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, shade: i32, rock: i32, seed: i32) {
+    let half: i32 = w * (18 + some(seed, 14)) / 100
+    let top: i32 = y - h
+    let fold: i32 = x + half / 3
+    let steps: i32 = 3
+    for k in 0i32..steps {
+        let next: i32 = half + w * (8 + some(seed + k * 5, 8)) / 100
+        let from: i32 = top + h * k / steps
+        let cliff: i32 = from + h / steps * (30 + some(seed + k * 3, 25)) / 100
+        let to: i32 = top + h * (k + 1) / steps + 1
+        let wall: i32 = half + 2 + w / 60
+        let bend: i32 = fold + some(seed + k * 7, w / 8 + 1) - w / 16
+        // The wall of rock, and then the slope under it.
+        quad(mut pic, x - half, from, fold, from, bend, cliff, x - wall, cliff, tone(rock, shade + 1))
+        quad(mut pic, fold, from, x + half, from, x + wall, cliff, bend, cliff, tone(rock, shade - 1))
+        let low: i32 = bend + some(seed + k * 11, w / 6 + 1) - w / 12
+        quad(mut pic, x - wall, cliff, bend, cliff, low, to, x - next, to, tone(hue, shade + 1))
+        quad(mut pic, bend, cliff, x + wall, cliff, x + next, to, low, to, tone(hue, shade - 1))
+        // One fold more on each side: the outer pieces turn away from us.
+        tri(mut pic, x - wall, cliff, x - wall * 2 / 3, cliff, x - next, to, tone(hue, shade + 2))
+        tri(mut pic, x + wall * 2 / 3, cliff, x + wall, cliff, x + next, to, tone(hue, shade - 2))
+        tri(mut pic, x - wall / 3, cliff, bend, cliff, low, to, tone(hue, shade))
+        half = next
+        fold = low
+    }
+    // Grass on the flat top.
+    kit.fill(mut pic, x - w * (18 + some(seed, 14)) / 100, top, w * (18 + some(seed, 14)) / 50, kit.max(h / 40, 1), tone(hue, shade + 2))
+}

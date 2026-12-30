@@ -1,0 +1,224 @@
+// How Kasturi moves: she hops by herself, and only left and right are for the player.
+
+namespace ledges
+
+const GRAV: i32 = 34
+/// A hop goes 55 steps of the grid high.
+const JUMP: i32 = 985
+/// With berries in her belly 72, and out of the mud 33.
+const JUMP_BERRY: i32 = 1120
+const JUMP_MUD: i32 = 765
+const JUMP_BAMBOO: i32 = 1500
+const FALLS: i32 = -760
+/// Under the umbrella.
+const FLOATS: i32 = -330
+const FAST: i32 = 576
+const ACCEL: i32 = 96
+const FRICTION: i32 = 56
+const LEAP: i32 = 100
+/// The picture shows her this far above its foot at most, so that the ledge below stays in sight.
+const ABOVE: i32 = 72
+
+/// -1, 0 or 1: the keys, or the side of her on which the finger is.
+fn steer(g: Game) -> i32 {
+    let way: i32 = g.head.across()
+    if way == 0 && g.head.is_held(kit.TOUCH) {
+        let off: i32 = g.head.x - (g.gx >> 8)
+        if kit.abs(off) > 4 { return kit.sign(off) }
+    }
+    way
+}
+
+@inline(never)
+fn move_across(mut g: Game, most: i32, drift: i32) {
+    let side: i32 = steer(g)
+    if side != 0 {
+        g.vx = kit.clamp(g.vx + side * ACCEL, -most, most)
+        g.face = side
+    } else {
+        g.vx = kit.toward(g.vx, 0, FRICTION)
+    }
+    g.gx = kit.around(g.gx + g.vx + drift, WORLD)
+}
+
+fn fly(mut g: Game) {
+    let drift: i32 = if g.leap > 0 { 0 } else { g.drift() }
+    move_across(mut g, FAST, drift)
+    let before: i32 = g.gy
+    if g.leap > 0 {
+        giant_leap(mut g)
+    } else {
+        g.vy = kit.max(g.vy - GRAV, if g.umbrella > 0 { FLOATS } else { FALLS })
+    }
+    g.gy += g.vy
+    if g.vy <= 0 && g.leap == 0 {
+        land(mut g, before)
+        if g.mode != CLIMB { return }
+    }
+    eat(mut g)
+    rise(mut g)
+}
+
+/// Up through everything, for five tufts of grass. Wherever somebody waits it ends, so that nobody is passed by.
+fn giant_leap(mut g: Game) {
+    g.leap -= 1
+    g.vy = if g.leap > 22 { 560 } else { kit.max(g.vy - GRAV, 0) }
+    if g.leap % 4 == 0 {
+        let at: i32 = g.gx >> 8
+        let high: i32 = g.gy >> 8
+        g.sparkle(at, high, 2, 150, if g.leap % 8 == 0 { 'j' } else { 'Y' })
+    }
+    let over: i32 = (g.gy >> 8) - 14
+    if g.leap < LEAP - 22 && over > STAGE && over % STAGE < 20 {
+        g.leap = 0
+        g.vy = 120
+    }
+}
+
+/// The height counts, and the camera goes up with her.
+fn rise(mut g: Game) {
+    let now: i32 = kit.min(g.gy >> 8, PEAK)
+    if now > g.best_y {
+        let old: i32 = g.stage()
+        g.head.score += (now - g.best_y).to_u32()
+        g.climbed += now - g.best_y
+        g.best_y = now
+        g.head.mark = (g.climbed / METRE).to_u32()
+        let stage: i32 = g.stage()
+        if stage != old {
+            g.head.level = kit.min(stage, 9999).to_u32()
+            g.plan = plan(stage)
+        }
+    }
+    g.cam_y = kit.max(g.cam_y, kit.min(g.gy - ABOVE * 256, (PEAK - 58) * 256))
+}
+
+fn land(mut g: Game, before: i32) {
+    let x: i32 = g.gx >> 8
+    for i in 0..g.ledges.len() {
+        let l: Ledge = g.ledges[i]
+        if l.w == 0 || (l.kind == CRUMBLE && l.t > 0) { continue }
+        let y: i32 = l.y * 256
+        let left: i32 = l.x >> 8
+        if before >= y - 256 && g.gy <= y && x + 7 >= left && x - 7 <= left + l.w {
+            g.gy = y
+            g.landed = 0
+            g.umbrella = if g.umbrella == 1 { 0 } else { g.umbrella }
+            hop(mut g, i, l)
+            return
+        }
+    }
+}
+
+/// What the ledge does with her.
+fn hop(mut g: Game, i: u64, l: Ledge) {
+    let x: i32 = g.gx >> 8
+    if l.kind == TOP {
+        reach_top(mut g)
+        return
+    }
+    if l.who != NOBODY && l.met == 0 {
+        g.ledges[i].met = 1
+        meet(mut g, l.who, l.y)
+    }
+    if g.ready == 1 {
+        g.ready = 0
+        g.leap = LEAP
+        g.vy = 560
+        g.say(kit.FANFARE, 72)
+        g.sparkle(x, l.y, 14, 340, 'G')
+        return
+    }
+    let plain: i32 = if g.berries > 0 { JUMP_BERRY } else { JUMP }
+    match l.kind {
+        CRUMBLE => {
+            g.vy = plain
+            g.ledges[i].t = 160
+            g.say(kit.THUD, 54)
+            g.sparkle(x, l.y, 7, 200, 'E')
+        }
+        BAMBOO => {
+            g.vy = JUMP_BAMBOO
+            g.ledges[i].t = 24
+            g.say(kit.BOUNCE, 79)
+            g.sparkle(x, l.y, 8, 260, 'j')
+        }
+        MUD => {
+            g.vy = JUMP_MUD
+            g.say(kit.KNOCK, 45)
+            g.sparkle(x, l.y, 7, 170, 'E')
+        }
+        _ => {
+            g.vy = plain
+            if g.bell == 0 { g.say(kit.BOUNCE, 60 + l.seed % 3 * 2) }
+            g.sparkle(x, l.y, 3, 120, 'h')
+        }
+    }
+    ring(mut g, l.seed)
+}
+
+/// The old bell rings with every hop, in the tones of the tune.
+fn ring(mut g: Game, n: i32) {
+    if g.bell == 0 { return }
+    g.rung = 0
+    g.say(kit.NOTE, 72 + [0i32, 4, 7, 9, 7, 12, 9, 4][(n & 7).to_u64()])
+}
+
+fn eat(mut g: Game) {
+    let x: i32 = g.gx >> 8
+    let y: i32 = (g.gy >> 8) + 6
+    for i in 0..g.ledges.len() {
+        let l: Ledge = g.ledges[i]
+        if l.w == 0 || l.item == 0 { continue }
+        let ix: i32 = (l.x >> 8) + l.item_x
+        if kit.abs(wrap_dx(x, ix)) > 12 || kit.abs(y - l.y - 6) > 13 { continue }
+        g.ledges[i].item = 0
+        if l.item == 2 {
+            win(mut g, 200, ix, l.y + 14, 'A')
+            g.say(kit.GOOD, 76)
+            g.sparkle(ix, l.y + 6, 14, 300, 'A')
+            continue
+        }
+        g.tufts += 1
+        win(mut g, 20 + g.tufts * 10, ix, l.y + 14, 'j')
+        g.sparkle(ix, l.y + 6, 7, 220, 'h')
+        if g.tufts >= 5 {
+            g.tufts = 0
+            g.ready = 1
+            g.say(kit.GOOD, 79)
+        } else {
+            g.say(kit.PICK, 64 + g.tufts * 3)
+        }
+    }
+}
+
+/// Everybody swears that the grass is best up there, and has something for the way.
+fn meet(mut g: Game, who: i32, y: i32) {
+    g.friend = who
+    g.said = 0
+    match who {
+        LANGUR => {
+            g.berries = 660
+            win(mut g, 100, g.gx >> 8, y + 20, 'P')
+            g.say(kit.GOOD, 72)
+        }
+        DOG => {
+            g.umbrella = 900
+            win(mut g, 100, g.gx >> 8, y + 20, 'P')
+            g.say(kit.GOOD, 67)
+        }
+        // A glass of tea, or a quiet moment at the temple.
+        MULE | SHRINE => {
+            let most: i32 = START_HEARTS + g.head.help.to_i32()
+            if g.hearts < most { g.hearts += 1 }
+            win(mut g, if g.hearts < most { 100 } else { 200 }, g.gx >> 8, y + 20, 'P')
+            g.say(if who == SHRINE { kit.NOTE } else { kit.GOOD }, 64)
+        }
+        OLD_BELL => {
+            g.bell = 1
+            win(mut g, 300, g.gx >> 8, y + 20, 'y')
+            g.say(kit.NOTE, 84)
+        }
+        _ => {}
+    }
+}

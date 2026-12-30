@@ -1,141 +1,133 @@
-// Tests of Ledge by Ledge: rising difficulty across all 100 climbs, guaranteed reachable paths,
-// non-overlapping ledges, intro isolation, ten-second safety, snack super-jump, and robot victory.
+// Tests of Ledge by Ledge: it only gets harder, there is always a way up, the turn comes, and the way down costs nothing.
 
 namespace ledges
 
-/// Everything that makes a climb harder, summed into one number that must rise at every climb 1..100.
-priv fn weight(p: Plan) -> i32 {
-    let fog_w: i32 = if p.fog_near > 0 { 80 - p.fog_near } else { 0 }
-    p.metres * 3 + (50 - p.wide) * 4 + p.gap * 4 + p.speed + p.hazard_pct * 2 + p.guests * 14 + p.wind + p.aval_speed + fog_w
-}
+/// Everything that makes a part harder, in one number.
+priv fn weight(p: Plan) -> i32 { (50 - p.wide) * 6 + p.gap * 6 + p.side + p.cloud * 2 + (30 - p.room) * 2 + p.odd + p.speed + p.wind + (400 - p.every) + (400 - p.pause) }
 
-test "every climb is harder than the one before" {
-    for level in 1i32..100 {
-        assert weight(plan(level + 1)) > weight(plan(level))
-    }
+test "every part is at least as hard as the one before" {
+    for stage in 1i32..100 { assert weight(plan(stage + 1)) >= weight(plan(stage)) }
+    assert weight(plan(7)) > weight(plan(1)) + 200
+    assert weight(plan(30)) > weight(plan(8)) + 100
     assert weight(plan(101)) == weight(plan(100))
-    assert weight(plan(100)) > weight(plan(1)) * 2
 }
 
-test "every main ledge and the summit can be reached" (seed: u64) {
-    let g: Game = Game.default()
-    for level in 1i32..101 {
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
-        assert g.ledge_count >= 5
-        let summit: Ledge = g.ledges[(g.ledge_count - 1).to_u64()]
-        assert summit.kind == L_SUMMIT && summit.y == g.goal_y
-
-        let prev_y: i32 = 0
-        let prev_cx: i32 = 96
-        let prev_kind: i32 = L_FIRM
-        for i in 1i32..g.ledge_count {
-            let l: Ledge = g.ledges[i.to_u64()]
-            if l.is_main == 1 {
-                let dy: i32 = l.y - prev_y
-                let max_dy: i32 = if prev_kind == L_SNOW { 28 } else { 42 }
-                assert dy > 0 && dy <= max_dy
-                let cx: i32 = (l.x >> 8) + l.w / 2
-                if l.kind != L_SUMMIT {
-                    assert kit.abs(wrap_dx(prev_cx, cx)) <= 84
-                }
-                prev_y = l.y
-                prev_cx = cx
-                prev_kind = l.kind
-            }
-        }
-    }
+test "something new comes in each of the first parts, and stays possible" {
+    for stage in 2i32..11 { assert plan(stage).has(stage - 1) }
+    assert plan(1).mix == 0
 }
 
-test "ledges do not overlap each other" (seed: u64) {
-    let g: Game = Game.default()
-    for level in 1i32..101 {
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
-        for i in 0i32..g.ledge_count {
-            let a: Ledge = g.ledges[i.to_u64()]
-            let ax: i32 = a.x >> 8
-            for j in i + 1..g.ledge_count {
-                let b: Ledge = g.ledges[j.to_u64()]
-                let bx: i32 = b.x >> 8
-                let close_y: bool = kit.abs(a.y - b.y) < 10
-                let touch_x: bool = ax < bx + b.w && bx < ax + a.w
-                assert !(close_y && touch_x)
-            }
-        }
-    }
-}
-
-test "what is new appears alone on its first climb" (seed: u64) {
-    let g: Game = Game.default()
-    for what in 1i32..13 {
-        let level: i32 = what * 8 + 1
-        g_new(mut g, seed.to_u32(), level.to_u32() * 256)
-        assert g.plan.features == (1u32 << what.to_u32())
-        let seen: bool = false
-        if what == NEW_WIND { seen = g.wind_dir != 0 }
-        if what == NEW_FOG { seen = g.plan.fog_near > 0 }
-        if what == NEW_AVAL { seen = g.plan.aval_speed > 0 }
-        if what == NEW_BALL { seen = has_feature(g.plan, NEW_BALL) }
-        if what == NEW_BIRD { seen = has_feature(g.plan, NEW_BIRD) }
-        for i in 0i32..g.ledge_count {
-            let k: i32 = g.ledges[i.to_u64()].kind
-            if what == NEW_CRUMBLE && k == L_CRUMBLE { seen = true }
-            if what == NEW_ICE && k == L_ICE { seen = true }
-            if what == NEW_SPRING && k == L_SPRING { seen = true }
-            if what == NEW_SNOW && k == L_SNOW { seen = true }
-            if what == NEW_LANTERN && k == L_LANTERN { seen = true }
-        }
-        for i in 0u64..12 {
-            let k: i32 = g.foes[i].kind
-            if what == NEW_BEE && k == F_BEE { seen = true }
-            if what == NEW_MARMOT && k == F_MARMOT { seen = true }
-        }
-        assert seen
-    }
-}
-
-test "nobody loses nothing in the first ten seconds" (seed: u64) {
-    let g: Game = Game.default()
-    // Climb 1
-    g_new(mut g, seed.to_u32(), 0)
-    for _ in 0..600 { g_step(mut g, 0, 0, 0) }
-    assert g.hearts == START_HEARTS && g.head.over == 0
-    // Climb 100 (even with avalanche active)
-    g_new(mut g, seed.to_u32(), 100u32 * 256)
-    for _ in 0..600 { g_step(mut g, 0, 0, 0) }
-    assert g.hearts == START_HEARTS && g.head.over == 0
-}
-
-test "five tufts of grass trigger a giant jump" {
-    let g: Game = Game.default()
-    g_new(mut g, 7, 0)
-    g.card_steps = 0
-    g.belly = 4
-    // Put a grass tuft right on the starting ledge and collect it.
-    g.ledges[0].item = I_GRASS
-    g.ledges[0].item_x = 44
-    g.gx = 96 * 256
-    g.gy = 2 * 256
-    g.vy = -100
-    g_step(mut g, 0, 0, 0)
-    assert g.super_ready == 1 || g.super_left > 0
-    let was_super: bool = false
-    let highest: i32 = 0
-    for _ in 0..150 {
-        g_step(mut g, 0, 0, 0)
-        was_super = was_super || g.super_left > 0
-        highest = kit.max(highest, g.gy >> 8)
-    }
-    assert was_super && highest > 65
-}
-
-test "the robot reaches the hut on the first climb" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
+priv fn robot_until(mut g: Game, most: i32, wanted: i32) -> i32 {
     let steps: i32 = 0
-    while g.head.level == 1 && steps < 4800 && g.head.over == 0 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
+    while steps < most && g.mode != wanted && g.head.over == 0 {
+        let press: u32 = robot(g)
+        step(mut g, press & 255, 0, 0)
         steps += 1
     }
-    assert g.head.level == 2 && g.head.mark >= 12
+    steps
+}
+
+test "every ledge of the way can be reached from the one before" (seed: u64) {
+    let g: Game = Game.default()
+    for stage in 1i32..40 {
+        g_new(mut g, seed.to_u32() + stage.to_u32(), stage.to_u32() * 256)
+        for _ in 0..24 {
+            let before: i32 = g.way_y
+            let kind: i32 = g.way_kind
+            if before >= PEAK { break }
+            next_ledge(mut g)
+            assert g.way_y > before && g.way_y - before <= (if kind == MUD { 28 } else { 47 })
+            // Whoever waits somewhere sits exactly there.
+            assert before / STAGE == g.way_y / STAGE || g.way_y % STAGE == 0
+        }
+    }
+}
+
+test "nobody loses anything in the first ten seconds" (seed: u64) {
+    let g: Game = Game.default()
+    for stage in 1i32..9 {
+        g_new(mut g, seed.to_u32(), stage.to_u32() * 256)
+        for _ in 0..600 { step(mut g, 0, 0, 0) }
+        assert g.hearts == START_HEARTS && g.head.over == 0
+    }
+}
+
+test "whoever does nothing is taken home by the cloud" {
+    let g: Game = Game.default()
+    g_new(mut g, 5, 0)
+    for _ in 0..7200 { step(mut g, 0, 0, 0) }
+    assert g.head.over == 1
+}
+
+test "five tufts of grass make a giant leap" {
+    let g: Game = Game.default()
+    g_new(mut g, 7, 0)
+    g.tufts = 4
+    g.ledges[0].item = 1
+    g.ledges[0].item_x = 96
+    let highest: i32 = 0
+    for _ in 0..200 {
+        step(mut g, 0, 0, 0)
+        highest = kit.max(highest, g.gy >> 8)
+    }
+    assert highest > 130
+}
+
+test "the bell lies in the cloud, and rings from then on" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 5 * 256)
+    let steps: i32 = 0
+    while g.bell == 0 && steps < 4000 && g.head.over == 0 {
+        g.hearts = 3
+        let press: u32 = robot(g)
+        step(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+    assert g.bell == 1 && g.best_y < STAGE * 6 + 120
+}
+
+test "after the top the way goes down, costs nothing, and ends in the valley" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 7 * 256)
+    let steps: i32 = 0
+    while g.mode != ON_TOP && steps < 6000 {
+        g.hearts = 3
+        let press: u32 = robot(g)
+        step(mut g, press & 255, 0, 0)
+        steps += 1
+    }
+    assert g.mode == ON_TOP
+    g.hearts = 1
+    let _: i32 = robot_until(mut g, 700, DOWN)
+    assert g.mode == DOWN
+    let score: u32 = g.head.score
+    let long: i32 = robot_until(mut g, 3600, VALLEY)
+    assert g.mode == VALLEY && g.hearts == START_HEARTS && long > 1000 && long < 2400
+    // The flowers lie on the way of whoever follows them.
+    assert g.head.score > score + 1400
+    let _: i32 = robot_until(mut g, 400, CLIMB)
+    assert g.mode == CLIMB && g.head.level == 8 && g.best_y < 100
+}
+
+test "whoever presses nothing on the way down arrives as well" {
+    let g: Game = Game.default()
+    g_new(mut g, 3, 7 * 256)
+    reach_top(mut g)
+    for _ in 0..5400 { if g.mode != VALLEY { step(mut g, 0, 0, 0) } }
+    assert g.mode == VALLEY && g.hearts == START_HEARTS
+}
+
+test "the robot finds another way and never gets stuck" (seed: u64) {
+    let g: Game = Game.default()
+    g_new(mut g, seed.to_u32(), 0)
+    let last: i32 = 0
+    let still: i32 = 0
+    for _ in 0..7200 {
+        let press: u32 = robot(g)
+        step(mut g, press & 255, 0, 0)
+        g.hearts = 3
+        if g.mode == CLIMB && g.best_y == last { still += 1 } else { still = 0 }
+        last = g.best_y
+        assert still < 600
+    }
 }
