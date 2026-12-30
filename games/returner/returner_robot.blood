@@ -1,0 +1,597 @@
+// What a careful player would do: look ahead for seven seconds, and go only where nobody will look.
+//
+// Every floor is a row of 48 pieces, four steps wide, and time goes on in ticks of eight steps, which is how long Francis
+// needs for one piece. For every tick the robot knows which pieces somebody will see, because nobody in the house rolls
+// dice. From where he stands it follows all ways at once, as bits, and then goes back from the best end to the first step.
+
+namespace returner
+
+const TICK: i32 = 8
+const TICKS: i32 = 54
+/// Pieces of a way up or down.
+const RUNGS: i32 = 14
+
+/// On tiptoe he comes as far in three ticks as in two.
+fn is_soft_tick(t: i32) -> bool { t % 3 != 0 }
+
+/// How far it is from both ends of every way up to a goal, in steps.
+@derive(Copy)
+@repr(C)
+pub struct Ways {
+    floor: i32
+    x: i32
+    foot: [i32; 8]
+    head: [i32; 8]
+}
+
+fn price_of(l: Link) -> i32 { if l.kind == STAIRS { 54 } else { if l.kind == PIPE { 58 } else { 66 } } }
+
+/// How far it is from one place of a floor to another one.
+fn apart(h: House, floor: i32, a: i32, b: i32) -> i32 {
+    kit.abs(h.miles[(floor * kit.WIDE + a).to_u64()] - h.miles[(floor * kit.WIDE + b).to_u64()]) / 2
+}
+
+/// `mood` makes one kind of way dearer: 1 the pipes, 2 the stairs. For somebody who has waited for too long.
+fn ways_to(h: House, floor: i32, x: i32, mood: i32) -> Ways {
+    let w: Ways = Ways { floor, x, foot: [9999; 8], head: [9999; 8] }
+    for i in 0..h.links_long {
+        let l: Link = h.links[i.to_u64()]
+        if l.floor == floor { w.foot[i.to_u64()] = apart(h, floor, l.foot, x) }
+        if l.floor + 1 == floor { w.head[i.to_u64()] = apart(h, floor, l.head, x) }
+    }
+    for _ in 1..h.floors {
+        for i in 0..h.links_long {
+            let l: Link = h.links[i.to_u64()]
+            let foot: i32 = w.foot[i.to_u64()]
+            let head: i32 = w.head[i.to_u64()]
+            for j in 0..h.links_long {
+                let m: Link = h.links[j.to_u64()]
+                if m.floor == l.floor {
+                    foot = kit.min(foot, apart(h, l.floor, l.foot, m.foot) + w.foot[j.to_u64()])
+                    head = kit.min(head, apart(h, m.floor + 1, l.head, m.head) + w.head[j.to_u64()])
+                }
+                if m.floor + 1 == l.floor { foot = kit.min(foot, apart(h, l.floor, l.foot, m.head) + w.head[j.to_u64()]) }
+                if m.floor == l.floor + 1 { head = kit.min(head, apart(h, m.floor, l.head, m.foot) + w.foot[j.to_u64()]) }
+            }
+            let price: i32 = price_of(l) + (if (mood == 1 && l.kind == PIPE) || (mood == 2 && l.kind == STAIRS) { 160 } else { 0 })
+            w.foot[i.to_u64()] = kit.min(foot, head + price)
+            w.head[i.to_u64()] = kit.min(head, foot + price)
+        }
+    }
+    w
+}
+
+fn far(h: House, w: Ways, floor: i32, x: i32) -> i32 {
+    let least: i32 = if floor == w.floor { apart(h, floor, x, w.x) } else { 9999 }
+    for i in 0..h.links_long {
+        let l: Link = h.links[i.to_u64()]
+        if l.floor == floor { least = kit.min(least, apart(h, floor, l.foot, x) + w.foot[i.to_u64()]) }
+        if l.floor + 1 == floor { least = kit.min(least, apart(h, floor, l.head, x) + w.head[i.to_u64()]) }
+    }
+    least
+}
+
+/// The next button on the shortest way to a place, whoever may be there.
+fn step_to(g: Game, floor: i32, x: i32) -> u32 {
+    let w: Ways = ways_to(g.house, floor, x, 0)
+    let me: i32 = g.me.x >> 8
+    if g.me.link > 0 {
+        let at: u64 = (g.me.link - 1).to_u64()
+        let part: i32 = price_of(g.house.links[at]) * g.me.along / long_of(g.house.links[at])
+        return if w.head[at] + price_of(g.house.links[at]) - part <= w.foot[at] + part { kit.UP } else { kit.DOWN }
+    }
+    if g.me.hide > 0 { return kit.DOWN }
+    let least: i32 = if floor == g.me.floor { apart(g.house, floor, x, me) } else { 9999 }
+    let goal: i32 = x
+    let turn: u32 = 0
+    for i in 0..g.house.links_long {
+        let l: Link = g.house.links[i.to_u64()]
+        if l.floor == g.me.floor && apart(g.house, l.floor, l.foot, me) + w.foot[i.to_u64()] < least && w.head[i.to_u64()] < w.foot[i.to_u64()] {
+            least = apart(g.house, l.floor, l.foot, me) + w.foot[i.to_u64()]
+            goal = l.foot
+            turn = kit.UP
+        }
+        if l.floor + 1 == g.me.floor && apart(g.house, l.floor + 1, l.head, me) + w.head[i.to_u64()] < least && w.foot[i.to_u64()] < w.head[i.to_u64()] {
+            least = apart(g.house, l.floor + 1, l.head, me) + w.head[i.to_u64()]
+            goal = l.head
+            turn = kit.DOWN
+        }
+    }
+    if kit.abs(goal - me) < 3 { return turn }
+    if goal > me { kit.RIGHT } else { kit.LEFT }
+}
+
+/// Where Francis wants to go now, and how many ticks he needs there.
+priv fn wish_of(g: Game, h: House, mood: i32) -> (i32, i32, i32) {
+    let me: i32 = g.me.x >> 8
+    for s in h.spots {
+        if s.kind > 0 && s.done == 2 {
+            for f in g.folk { if f.kind == YOUNG { return (f.floor, f.x >> 8, 0) } }
+        }
+    }
+    let floor: i32 = 0
+    let x: i32 = if h.side > 0 { 3 } else { kit.WIDE - 4 }
+    let ticks: i32 = 0
+    let least: i32 = 9999
+    for s in h.spots {
+        if is_open_for(g, s) {
+            let away: i32 = far(h, ways_to(h, s.floor, s.x, mood), g.me.floor, me)
+            if away < least {
+                least = away
+                floor = s.floor
+                x = s.x
+                // A note can be written in pieces.
+                ticks = if s.kind == NOTE { kit.min((WRITING - s.written) / TICK + 1, 4) } else { if s.grown == 1 { 9 } else { PLACING / TICK + 1 } }
+            }
+        }
+    }
+    if h.letter == 1 && mood == 0 {
+        let to: Ways = ways_to(h, h.letter_floor, h.letter_x, mood)
+        let detour: i32 = far(h, to, g.me.floor, me) + far(h, to, floor, x) - far(h, ways_to(h, floor, x, mood), g.me.floor, me)
+        if detour < (if g.nerves < NERVES { 150 } else { 50 }) { return (h.letter_floor, h.letter_x, 0) }
+    }
+    (floor, x, ticks)
+}
+
+/// After a while without luck another way is worth a try.
+priv fn mood_of(g: Game) -> i32 { if g.clock < 1500 { 0 } else { g.clock / 900 % 3 } }
+
+/// The pieces of a floor from one place to another, as bits.
+priv fn span(from: i32, to: i32) -> u64 {
+    let a: i32 = kit.clamp(from, 0, 191) / 4
+    let b: i32 = kit.clamp(to, 0, 191) / 4
+    if b < a { return 0 }
+    ((1u64 << (b - a + 1).to_u64()) - 1) << a.to_u64()
+}
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+    if g.stage == WON { return if g.stage_time > 90 && g.head.held == 0 { kit.FIRE } else { 0 } }
+    if g.stage == INTRO { return if g.stage_time > 40 { side_button(g.house.side) } else { 0 } }
+    if g.stage != PLAY || g.me.rest > 0 { return 0 }
+    if g.level() == LAST_HOUSE {
+        if g.me.act > 0 { return 0 }
+        return side_button(kit.sign(g.house.spots[0].x - (g.me.x >> 8)))
+    }
+    let wish: (i32, i32, i32) = wish_of(g, g.house, mood_of(g))
+    let danger: [u64; 165] = [0; 165]
+    let soft: [u64; 165] = [0; 165]
+    let is_quiet: bool = foresee(g, mut danger, mut soft)
+    if g.niche.is_open == 1 {
+        let here: u64 = span(g.me.x >> 8, g.me.x >> 8)
+        let is_near: bool = (danger[(3 + g.me.floor).to_u64()] | danger[(9 + g.me.floor).to_u64()] | danger[(15 + g.me.floor).to_u64()]) & here != 0
+        return if is_near { kit.ALT } else { by_hand(g) }
+    }
+    let act: u32 = if is_quiet { walk_on(g, wish) } else { sneak(g, g.house, wish, danger, soft, false) }
+    // On tiptoe where somebody would hear it.
+    let here: u64 = span(g.me.x >> 8, g.me.x >> 8)
+    if act & (kit.LEFT | kit.RIGHT) != 0 && soft[g.me.floor.to_u64()] & here != 0 && g.me.link == 0 { return act | kit.DOWN }
+    if g.me.link > 0 && act != 0 && is_slow(g.house.links[(g.me.link - 1).to_u64()], soft, 0) { return act | kit.ALT }
+    act
+}
+
+fn side_button(way: i32) -> u32 { if way > 0 { kit.RIGHT } else { if way < 0 { kit.LEFT } else { 0 } } }
+
+/// Nobody is awake who could see anything: the shortest way, and the hands on the thing.
+priv fn walk_on(g: Game, wish: (i32, i32, i32)) -> u32 {
+    if g.me.act > 0 { return 0 }
+    let away: i32 = wish.1 - (g.me.x >> 8)
+    if wish.0 == g.me.floor && g.me.link == 0 && g.me.hide == 0 && kit.abs(away) < 3 {
+        return if wish.2 > 0 && g.head.held & kit.FIRE == 0 { kit.FIRE } else { side_button(away) }
+    }
+    step_to(g, wish.0, wish.1)
+}
+
+/// The thing goes to the nearest free squares.
+priv fn by_hand(g: Game) -> u32 {
+    if g.head.held & 63 != 0 { return 0 }
+    let goal: i32 = best_place(g.niche)
+    if goal < 0 { return kit.ALT }
+    if goal % 8 != g.niche.x { return side_button(goal % 8 - g.niche.x) }
+    if goal / 8 != g.niche.y { return if goal / 8 > g.niche.y { kit.DOWN } else { kit.UP } }
+    kit.FIRE
+}
+
+/// Which pieces somebody will see at each tick: three numbers for each, one for each floor. True when there is nobody.
+fn foresee(g: Game, mut danger: [u64], mut soft: [u64]) -> bool {
+    let folk: [Folk; 12] = g.folk
+    let is_quiet: bool = g.house.beam_x == 0
+    let sleep: [u64; 3] = whisper(g)
+    let load: i32 = weight(g) * 2
+    for t in 0i32..TICKS + 1 {
+        let clock: i32 = g.clock + t * TICK
+        let lit: u32 = lamps(g, folk, clock)
+        for k in 0i32..3 { soft[(t * 3 + k).to_u64()] = sleep[k.to_u64()] }
+        for f in mut folk {
+            if f.kind == 0 || f.state == ASLEEP || f.kind == CAT || f.kind == PARROT || f.kind == YOUNG { continue }
+            if t > 0 { drift(mut f, g.plan, TICK) }
+            let at: u64 = (t * 3 + f.floor).to_u64()
+            is_quiet = false
+            if f.kind == DOG {
+                if f.state != ASLEEP && f.state != BACK { danger[at] = danger[at] | span((f.x >> 8) - 48, (f.x >> 8) + 48) }
+                continue
+            }
+            // A board that cries is as bad as a light when somebody is awake.
+            for c in g.house.creaks { if c > 0 && c / 256 == f.floor && kit.abs(c % 256 - (f.x >> 8)) < 19 { danger[at] = danger[at] | span(c % 256 - 2, c % 256 + 2) } }
+            // Somebody who is awake hears a loud step, too.
+            let reach: i32 = (if f.floor == 0 { 18 } else { 24 }) + load
+            soft[at] = soft[at] | span((f.x >> 8) - reach, (f.x >> 8) + reach)
+            if f.kind == NANA || f.kind == FATHER { danger[at] = danger[at] | span((f.x >> 8) - 7, (f.x >> 8) + 7) }
+            let eyes: (i32, i32) = view(g, f, lit)
+            if eyes.1 >= eyes.0 { danger[at] = danger[at] | span(eyes.0 - (if f.face > 0 { 1 } else { 4 }), eyes.1 + (if f.face > 0 { 4 } else { 1 })) }
+        }
+        if g.house.beam_x > 0 && (is_beam(clock) || is_beam(clock + 10)) {
+            let at: u64 = (t * 3 + g.house.beam_floor).to_u64()
+            danger[at] = danger[at] | span(g.house.beam_x - 2, g.house.beam_x + 2)
+        }
+    }
+    is_quiet
+}
+
+/// Where a loud foot would wake somebody, or make a board cry.
+priv fn whisper(g: Game) -> [u64; 3] {
+    let soft: [u64; 3] = [0; 3]
+    let load: i32 = weight(g) * 2
+    for f in g.folk {
+        if f.kind == 0 || f.kind == CAT || f.kind == YOUNG || (f.state != ASLEEP && f.kind != PARROT) { continue }
+        let x: i32 = f.x >> 8
+        let reach: i32 = (if f.floor == 0 { 17 } else { 23 }) + load
+        soft[f.floor.to_u64()] = soft[f.floor.to_u64()] | span(x - reach, x + reach)
+    }
+    for c in g.house.creaks { if c > 0 { soft[(c / 256).to_u64()] = soft[(c / 256).to_u64()] | span(c % 256 - 5, c % 256 + 5) } }
+    soft
+}
+
+/// Whether somebody would hear a loud foot on some stairs.
+priv fn is_slow(l: Link, soft: [u64], t: i32) -> bool {
+    if l.kind != STAIRS { return false }
+    let on: u64 = soft[(t * 3 + l.floor).to_u64()] & span(kit.min(l.foot, l.head), kit.max(l.foot, l.head))
+    (on | (soft[(t * 3 + l.floor + 1).to_u64()] & span(l.head, l.head))) != 0
+}
+
+/// Follows all ways at once, and returns the button for the first step of the best one.
+priv fn sneak(g: Game, h: House, wish: (i32, i32, i32), danger: [u64], soft: [u64], is_shy: bool) -> u32 {
+    let me: i32 = g.me.x >> 8
+    let way: Ways = ways_to(h, wish.0, wish.1, mood_of(g))
+    // Where one can stand, and where one can hide.
+    let ground: [u64; 3] = [0; 3]
+    let cloth: [u64; 3] = [0; 3]
+    for f in 0..h.floors {
+        let to: (i32, i32) = ends(h, f)
+        ground[f.to_u64()] = span(to.0, to.1)
+    }
+    for i in 0..h.hides_long { cloth[h.hides[i.to_u64()].floor.to_u64()] = cloth[h.hides[i.to_u64()].floor.to_u64()] | span(h.hides[i.to_u64()].x, h.hides[i.to_u64()].x) }
+
+    // For each tick: 3 floors, 3 times curtains, and 8 ways up.
+    let seen: [u64; 770] = [0; 770]
+    if g.me.link > 0 {
+        let rung: i32 = kit.clamp(g.me.along * RUNGS / long_of(h.links[(g.me.link - 1).to_u64()]), 0, RUNGS - 1)
+        seen[(5 + g.me.link).to_u64()] = 1u64 << rung.to_u64()
+    } else {
+        seen[(if g.me.hide > 0 { 3 + g.me.floor } else { g.me.floor }).to_u64()] = span(me, me)
+    }
+    let goal: u64 = span(wish.1, wish.1)
+    // Somebody who is looked at already has a moment to get away. Somebody who waits for long dares more.
+    let is_seen: bool = g.me.hide == 0 && g.me.link == 0 && g.seen > 0 && danger[g.me.floor.to_u64()] & span(me, me) != 0
+    let nerve: i32 = kit.max(210 - g.seen, 0) * g.plan.eyes / 256 / TICK
+    let grace: i32 = if is_seen { kit.min(nerve, 4) } else { kit.min((g.me.still + g.me.hidden) / 800, 1) }
+
+    let end: i32 = 0
+    let stay: i32 = 0
+    let is_there: bool = false
+    for t in 1i32..TICKS + 1 {
+        let was: i32 = (t - 1) * 14
+        let now: i32 = t * 14
+        let any: u64 = 0
+        for f in 0i32..3 {
+            let on: u64 = seen[(was + f).to_u64()]
+            let free: u64 = if t <= grace { ground[f.to_u64()] } else { ground[f.to_u64()] & (danger[(t * 3 + f).to_u64()] ^ std.u64.MAX) }
+            let moves: u64 = if is_soft_tick(t) { on } else { on & (soft[(was / 14 * 3 + f).to_u64()] ^ std.u64.MAX) }
+            let behind: u64 = seen[(was + 3 + f).to_u64()]
+            seen[(now + f).to_u64()] = (on | (moves << 1) | (moves >> 1) | behind) & free
+            seen[(now + 3 + f).to_u64()] = behind | (on & cloth[f.to_u64()])
+            any = any | seen[(now + 3 + f).to_u64()]
+        }
+        for i in 0..h.links_long {
+            let l: Link = h.links[i.to_u64()]
+            let on: u64 = seen[(was + 6 + i).to_u64()]
+            let next: u64 = if !is_soft_tick(t) && is_slow(l, soft, t - 1) { on } else { on | (on << 1) | (on >> 1) }
+            let foot: u64 = span(l.foot, l.foot)
+            let head: u64 = span(l.head, l.head)
+            let top: u64 = 1u64 << (RUNGS - 1).to_u64()
+            if seen[(was + l.floor).to_u64()] & foot != 0 { next = next | 1 }
+            if seen[(was + l.floor + 1).to_u64()] & head != 0 { next = next | top }
+            // On the lower half of the stairs one is still in the room.
+            if l.kind != LIFT && t > grace {
+                for r in 0i32..9 {
+                    let x: i32 = l.foot + (l.head - l.foot) * r / RUNGS
+                    if danger[(t * 3 + l.floor).to_u64()] & span(x, x) != 0 { next = next & ((1u64 << r.to_u64()) ^ std.u64.MAX) }
+                }
+                if danger[(t * 3 + l.floor + 1).to_u64()] & head != 0 { next = next & ((3u64 << (RUNGS - 2).to_u64()) ^ std.u64.MAX) }
+            }
+            seen[(now + 6 + i).to_u64()] = next & ((top << 1) - 1)
+            any = any | seen[(now + 6 + i).to_u64()]
+            if on & 1 != 0 { seen[(now + l.floor).to_u64()] = seen[(now + l.floor).to_u64()] | (foot & open_at(danger, t, l.floor, grace)) }
+            if on & top != 0 { seen[(now + l.floor + 1).to_u64()] = seen[(now + l.floor + 1).to_u64()] | (head & open_at(danger, t, l.floor + 1, grace)) }
+        }
+        for f in 0i32..3 { any = any | seen[(now + f).to_u64()] }
+        if any == 0 { break }
+        end = t
+        // There, and long enough.
+        if seen[(now + wish.0).to_u64()] & goal != 0 { stay += 1 } else { stay = 0 }
+        if stay > wish.2 && !is_shy {
+            is_there = true
+            if !has_exit(h, wish, danger, t) { return sneak(g, h, wish, danger, soft, true) }
+            break
+        }
+    }
+    if end == 0 { return away_from(g, wish) }
+
+    // Back from the best end to the first step.
+    let last: End = if is_there { End { floor: wish.0, x: wish.1, part: 0, link: 0, rung: 0 } } else { best_end(g, h, way, seen, end) }
+    let good: [u64; 14] = [0; 14]
+    if last.link > 0 { good[(5 + last.link).to_u64()] = 1u64 << last.rung.to_u64() } else { good[(last.floor + last.part * 3).to_u64()] = span(last.x, last.x) }
+    let t: i32 = end
+    while t > 1 {
+        t -= 1
+        let old: [u64; 14] = good
+        for f in 0i32..3 {
+            let on: u64 = old[f.to_u64()]
+            let near: u64 = (on << 1) | (on >> 1)
+            if !is_soft_tick(t + 1) { near = near & (soft[(t * 3 + f).to_u64()] ^ std.u64.MAX) }
+            good[f.to_u64()] = on | near | (old[(3 + f).to_u64()] & cloth[f.to_u64()])
+            good[(3 + f).to_u64()] = old[(3 + f).to_u64()] | (on & cloth[f.to_u64()])
+        }
+        for i in 0..h.links_long {
+            let l: Link = h.links[i.to_u64()]
+            let on: u64 = old[(6 + i).to_u64()]
+            let top: u64 = 1u64 << (RUNGS - 1).to_u64()
+            let foot: u64 = span(l.foot, l.foot)
+            let head: u64 = span(l.head, l.head)
+            if on & 1 != 0 { good[l.floor.to_u64()] = good[l.floor.to_u64()] | foot }
+            if on & top != 0 { good[(l.floor + 1).to_u64()] = good[(l.floor + 1).to_u64()] | head }
+            let next: u64 = if !is_soft_tick(t + 1) && is_slow(l, soft, t) { on } else { on | (on << 1) | (on >> 1) }
+            if old[l.floor.to_u64()] & foot != 0 { next = next | 1 }
+            if old[(l.floor + 1).to_u64()] & head != 0 { next = next | top }
+            good[(6 + i).to_u64()] = next
+        }
+        for k in 0u64..14 {
+            good[k] = good[k] & seen[t.to_u64() * 14 + k]
+            // From here on these are only the places that lead to the end.
+            seen[t.to_u64() * 14 + k] = good[k]
+        }
+    }
+    if g.me.link == 0 && g.me.hide == 0 && !(is_there && g.me.floor == wish.0 && me / 4 == wish.1 / 4) { last = first_shelter(g, h, last, seen, end) }
+    first_step(g, h, last, wish, good, danger, is_there)
+}
+
+/// Where a plan ends: on a floor, behind a curtain (`part` 1), or on a rung of a way up (`link` from 1).
+@derive(Copy, Default)
+@repr(C)
+pub struct End {
+    floor: i32
+    x: i32
+    part: i32
+    link: i32
+    rung: i32
+}
+
+/// Whether one can still get away from the goal afterwards. Otherwise it is a trap, and he waits for a better time.
+priv fn has_exit(h: House, wish: (i32, i32, i32), danger: [u64], from: i32) -> bool {
+    let on: u64 = span(wish.1, wish.1)
+    let cloth: u64 = 0
+    for i in 0..h.hides_long { if h.hides[i.to_u64()].floor == wish.0 { cloth = cloth | span(h.hides[i.to_u64()].x, h.hides[i.to_u64()].x) } }
+    for i in 0..h.links_long {
+        let l: Link = h.links[i.to_u64()]
+        if l.floor == wish.0 { cloth = cloth | span(l.foot, l.foot) }
+        if l.floor + 1 == wish.0 { cloth = cloth | span(l.head, l.head) }
+    }
+    let to: (i32, i32) = ends(h, wish.0)
+    let ground: u64 = span(to.0, to.1)
+    for t in from + 1..TICKS + 1 {
+        if on & cloth != 0 { return true }
+        let moves: u64 = if is_soft_tick(t) { (on << 1) | (on >> 1) } else { 0 }
+        on = (on | moves) & ground & (danger[(t * 3 + wish.0).to_u64()] ^ std.u64.MAX)
+        if on == 0 { return false }
+    }
+    true
+}
+
+priv fn open_at(danger: [u64], t: i32, floor: i32, grace: i32) -> u64 {
+    if t <= grace { std.u64.MAX } else { danger[(t * 3 + floor).to_u64()] ^ std.u64.MAX }
+}
+
+/// Of all places where he can be in the end, the one nearest to the goal where he can stay for a while.
+priv fn best_end(g: Game, h: House, way: Ways, seen: [u64], end: i32) -> End {
+    let least: i32 = 99999
+    let best: End = End.default()
+    for f in 0..h.floors {
+        for part in 0i32..2 {
+            let bits: u64 = seen[(end * 14 + f + part * 3).to_u64()]
+            for c in 0i32..48 {
+                if bits & (1u64 << c.to_u64()) != 0 {
+                    let x: i32 = c * 4
+                    let price: i32 = near_price(h, way, f, c) + (if part == 1 { 3 } else { trouble(g, f, x) })
+                    if price < least {
+                        least = price
+                        best = End { floor: f, x: x + 2, part, link: 0, rung: 0 }
+                    }
+                }
+            }
+        }
+    }
+    for i in 0..h.links_long {
+        let bits: u64 = seen[(end * 14 + 6 + i).to_u64()]
+        let l: Link = h.links[i.to_u64()]
+        for r in 0i32..RUNGS {
+            if bits & (1u64 << r.to_u64()) != 0 {
+                let part: i32 = price_of(l) * r / RUNGS
+                let price: i32 = kit.min(way.foot[i.to_u64()] + part, way.head[i.to_u64()] + price_of(l) - part) + 6
+                if price < least {
+                    least = price
+                    // From below one comes to it at the foot, and from above at the head.
+                    let is_below: bool = g.me.floor <= l.floor
+                    best = End { floor: if is_below { l.floor } else { l.floor + 1 }, x: if is_below { l.foot } else { l.head }, part: 0, link: i + 1, rung: r }
+                }
+            }
+        }
+    }
+    best
+}
+
+/// How bad it is to stand around at a place.
+priv fn trouble(g: Game, floor: i32, x: i32) -> i32 {
+    let price: i32 = 0
+    for f in g.folk { if is_walker(f.kind) && f.floor == floor && x > f.from - 24 && x < f.to + 24 { price += 9 } }
+    let at: i32 = room_at(g.house, floor, x)
+    if at >= 0 && g.house.rooms[at.to_u64()].lamp == 1 { price += 26 }
+    price
+}
+
+/// Everybody looks: to the nearest curtain, or on and hope.
+priv fn away_from(g: Game, wish: (i32, i32, i32)) -> u32 {
+    if g.me.link > 0 || g.me.hide > 0 { return if g.me.hide > 0 { 0 } else { step_to(g, wish.0, wish.1) } }
+    if hide_here(g) >= 0 { return if g.head.held & kit.UP != 0 { 0 } else { kit.UP } }
+    let me: i32 = g.me.x >> 8
+    let near: i32 = 60
+    let way: i32 = 0
+    for i in 0..g.house.hides_long {
+        let one: Hide = g.house.hides[i.to_u64()]
+        if one.floor == g.me.floor && kit.abs(one.x - me) < near {
+            near = kit.abs(one.x - me)
+            way = kit.sign(one.x - me)
+        }
+    }
+    if way != 0 { return side_button(way) }
+    let light: Folk = g.folk[g.looker.to_u64()]
+    if g.seen > 0 && light.floor == g.me.floor { side_button(kit.sign(g.me.x - light.x)) } else { step_to(g, wish.0, wish.1) }
+}
+
+/// Follows the plan for a few seconds. When it leads back or behind a curtain first, that is where he goes now, and not in
+/// the last moment.
+priv fn first_shelter(g: Game, h: House, last: End, seen: [u64], end: i32) -> End {
+    let way: Ways = ways_to(h, last.floor, last.x, mood_of(g))
+    let floor: i32 = g.me.floor
+    let cell: i32 = (g.me.x >> 8) / 4
+    let start: i32 = near_price(h, way, floor, cell)
+    let most: i32 = start
+    let best: End = last
+    for t in 1i32..kit.min(end, 30) {
+        let on: u64 = seen[(t * 14 + floor).to_u64()]
+        let least: i32 = 99999
+        let next: i32 = -1
+        for by in -1i32..2 {
+            let c: i32 = cell + by
+            if c >= 0 && c < 48 && on & (1u64 << c.to_u64()) != 0 {
+                let price: i32 = near_price(h, way, floor, c)
+                if price < least {
+                    least = price
+                    next = c
+                }
+            }
+        }
+        if next < 0 {
+            // No floor any more: into the curtain, if there is one, or up some stairs.
+            if seen[(t * 14 + 3 + floor).to_u64()] & (1u64 << cell.to_u64()) != 0 { return End { floor, x: cell * 4 + 2, part: 1, link: 0, rung: 0 } }
+            return best
+        }
+        cell = next
+        if least > most {
+            most = least
+            best = End { floor, x: cell * 4 + 2, part: 0, link: 0, rung: 0 }
+        }
+    }
+    best
+}
+
+/// How many ticks a rung stays out of sight.
+priv fn dark_for(l: Link, rung: i32, danger: [u64]) -> i32 {
+    if l.kind == LIFT || (rung > 8 && rung < RUNGS - 2) { return 99 }
+    let floor: i32 = if rung > 8 { l.floor + 1 } else { l.floor }
+    let x: i32 = if rung > 8 { l.head } else { l.foot + (l.head - l.foot) * rung / RUNGS }
+    for t in 1i32..30 { if danger[(t * 3 + floor).to_u64()] & span(x, x) != 0 { return t } }
+    99
+}
+
+priv fn near_price(h: House, way: Ways, floor: i32, cell: i32) -> i32 {
+    kit.min(far(h, way, floor, cell * 4), far(h, way, floor, cell * 4 + 3))
+}
+
+/// The first step towards the end of the plan. As soon as a step is allowed he takes it, and does not wait for the last
+/// moment.
+priv fn first_step(g: Game, h: House, last: End, wish: (i32, i32, i32), good: [u64], danger: [u64], is_there: bool) -> u32 {
+    let me: i32 = g.me.x >> 8
+    let floor: i32 = g.me.floor
+    let way: Ways = ways_to(h, last.floor, last.x, mood_of(g))
+    if g.me.link > 0 {
+        let at: u64 = (g.me.link - 1).to_u64()
+        let l: Link = h.links[at]
+        let rung: i32 = kit.clamp(g.me.along * RUNGS / long_of(l), 0, RUNGS - 1)
+        let on: u64 = good[(5 + g.me.link).to_u64()]
+        let up: bool = if rung == RUNGS - 1 { good[(l.floor + 1).to_u64()] & span(l.head, l.head) != 0 } else { on & (2u64 << rung.to_u64()) != 0 }
+        let down: bool = if rung == 0 { good[l.floor.to_u64()] & span(l.foot, l.foot) != 0 } else { on & ((1u64 << rung.to_u64()) >> 1) != 0 }
+        // A light comes nearer: up or down now, wherever it stays dark for longer.
+        let calm: i32 = dark_for(l, rung, danger)
+        if calm < 12 {
+            let above: i32 = if up { dark_for(l, kit.min(rung + 1, RUNGS - 1), danger) } else { -1 }
+            let below: i32 = if down { dark_for(l, kit.max(rung - 1, 0), danger) } else { -1 }
+            if above > calm && above >= below { return kit.UP }
+            if below > calm { return kit.DOWN }
+        }
+        if last.link == g.me.link {
+            if last.rung == rung { return 0 }
+            return if last.rung > rung { if up { kit.UP } else { 0 } } else { if down { kit.DOWN } else { 0 } }
+        }
+        if way.head[at] < way.foot[at] { return if up { kit.UP } else { if on & (1u64 << rung.to_u64()) == 0 && down { kit.DOWN } else { 0 } } }
+        return if down { kit.DOWN } else { if on & (1u64 << rung.to_u64()) == 0 && up { kit.UP } else { 0 } }
+    }
+    let cell: i32 = me / 4
+    let here: u64 = 1u64 << cell.to_u64()
+    if g.me.hide > 0 {
+        let is_end: bool = last.part == 1 && last.floor == floor && last.x / 4 == cell
+        return if !is_end && good[floor.to_u64()] & here != 0 { kit.DOWN } else { 0 }
+    }
+    // At the goal, and nobody will look for long enough.
+    if is_there && floor == wish.0 && cell == wish.1 / 4 {
+        if g.me.act > 0 { return 0 }
+        if kit.abs(wish.1 - me) > 1 { return side_button(wish.1 - me) }
+        return if wish.2 > 0 && g.head.held & kit.FIRE == 0 { kit.FIRE } else { 0 }
+    }
+    let is_open: bool = good[floor.to_u64()] & here != 0
+    let is_cloth: bool = good[(3 + floor).to_u64()] & here != 0
+    let least: i32 = if is_open { near_price(h, way, floor, cell) } else { 99990 }
+    let act: u32 = 0
+    if is_cloth {
+        // Who waits in the open while a light comes nearer would rather wait behind the curtain.
+        let soon: u64 = 0
+        for t in 1i32..24 { soon = soon | danger[(t * 3 + floor).to_u64()] }
+        if !is_open || (last.part == 1 && last.x / 4 == cell && soon & here != 0) { return if g.head.held & kit.UP != 0 && g.me.still < 2 { 0 } else { kit.UP } }
+    }
+    if cell < 47 && good[floor.to_u64()] & (here << 1) != 0 {
+        let price: i32 = far(h, way, floor, cell * 4 + 4)
+        if price < least {
+            least = price
+            act = kit.RIGHT
+        }
+    }
+    if cell > 0 && good[floor.to_u64()] & (here >> 1) != 0 {
+        let price: i32 = far(h, way, floor, cell * 4 - 1)
+        if price < least {
+            least = price
+            act = kit.LEFT
+        }
+    }
+    for i in 0..h.links_long {
+        let l: Link = h.links[i.to_u64()]
+        let on: u64 = good[(6 + i).to_u64()]
+        let is_end: bool = last.link == i + 1
+        if l.floor == floor && on & 1 != 0 && l.foot / 4 == cell && (is_end || way.head[i.to_u64()] + price_of(l) <= least) {
+            least = way.head[i.to_u64()] + price_of(l)
+            act = kit.UP
+        }
+        if l.floor + 1 == floor && on >> (RUNGS - 1).to_u64() & 1 != 0 && l.head / 4 == cell && (is_end || way.foot[i.to_u64()] + price_of(l) <= least) {
+            least = way.foot[i.to_u64()] + price_of(l)
+            act = kit.DOWN
+        }
+    }
+    act
+}

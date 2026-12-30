@@ -1,0 +1,161 @@
+// From the ninth house on life has grown over the gaps. Where a clock was hangs a wedding now, and nobody may take it down.
+// So the thing has to go somewhere near, where nothing is in its way: the closer to its old place, the better.
+//
+// The wall is a grid of 7 by 4 squares. The household goes on living in the meantime.
+
+namespace returner
+
+const NICHE_WIDE: i32 = 7
+const NICHE_HIGH: i32 = 4
+/// Steps between two squares while a button stays down.
+const AGAIN: i32 = 9
+
+// What has grown there.
+const WEDDING: i32 = 1
+const CHILDREN: i32 = 2
+const DRAWING: i32 = 3
+const VASE: i32 = 4
+const GARLAND: i32 = 5
+const RADIOS: i32 = 6
+const CUP: i32 = 7
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Block {
+    x: i32
+    y: i32
+    w: i32
+    h: i32
+    kind: i32
+}
+
+fn no_block() -> Block { Block.default() }
+
+@derive(Default)
+@repr(C)
+pub struct Niche {
+    is_open: i32
+    spot: i32
+    /// Where the thing is held now, and how big it is.
+    x: i32
+    y: i32
+    w: i32
+    h: i32
+    again: i32
+    blocks: [Block; 8] = [no_block(); 8]
+    many: i32
+    /// Steps that everything still shakes after a clumsy move.
+    shake: i32
+}
+
+/// The first square of the old place.
+const OLD_X: i32 = 2
+const OLD_Y: i32 = 1
+
+/// Whether a box is free of everything that hangs there.
+fn is_clear(n: Niche, x: i32, y: i32, w: i32, h: i32) -> bool {
+    if x < 0 || y < 0 || x + w > NICHE_WIDE || y + h > NICHE_HIGH { return false }
+    for i in 0..n.many {
+        let b: Block = n.blocks[i.to_u64()]
+        if x < b.x + b.w && b.x < x + w && y < b.y + b.h && b.y < y + h { return false }
+    }
+    true
+}
+
+/// The free place that is nearest to where the thing was, as x plus 8 times y. -1 when there is none.
+fn best_place(n: Niche) -> i32 {
+    let best: i32 = -1
+    let least: i32 = 99
+    for y in 0i32..NICHE_HIGH {
+        for x in 0i32..NICHE_WIDE {
+            let far: i32 = kit.abs(x - OLD_X) + kit.abs(y - OLD_Y)
+            if far < least && is_clear(n, x, y, n.w, n.h) {
+                least = far
+                best = x + y * 8
+            }
+        }
+    }
+    best
+}
+
+fn open_niche(mut g: Game, at: i32) {
+    let s: Spot = g.house.spots[at.to_u64()]
+    let n: Niche = Niche.default()
+    n.is_open = 1
+    n.spot = at
+    n.w = squares_wide(s.kind)
+    n.h = squares_high(s.kind)
+    n.x = OLD_X
+    n.y = OLD_Y
+    let salt: i32 = g.level() * 53 + at * 17
+    n.blocks[0] = Block { x: OLD_X, y: OLD_Y, w: 2 + (kit.hash(salt) % 2).to_i32(), h: 2, kind: if g.level() == 9 || kit.hash(salt + 1) % 2 == 0 { WEDDING } else { CHILDREN } }
+    n.many = 1
+    for turn in 0i32..14 {
+        if n.many > g.plan.clutter || n.many > 7 { break }
+        let kind: i32 = DRAWING + (kit.hash(salt + turn * 5 + 2) % 5).to_i32()
+        let w: i32 = if kind == GARLAND || kind == RADIOS { 2 } else { 1 }
+        let h: i32 = if kind == VASE { 2 } else { 1 }
+        let x: i32 = (kit.hash(salt + turn * 5 + 3) % 7).to_i32()
+        let y: i32 = (kit.hash(salt + turn * 5 + 4) % 4).to_i32()
+        if is_clear(n, x, y, w, h) {
+            n.blocks[n.many.to_u64()] = Block { x, y, w, h, kind }
+            n.many += 1
+            // There is always room for the thing.
+            if best_place(n) < 0 { n.many -= 1 }
+        }
+    }
+    g.niche = n
+    g.head.say(kit.SWISH, 64)
+}
+
+/// Where the picture of the wall lies, on the side where Francis is not.
+fn niche_corner(g: Game) -> (i32, i32) {
+    let x: i32 = if g.me.x >> 8 > 96 { 12 } else { 116 }
+    (x, kit.clamp(floor_y(g.me.floor) - 52, 6, 82))
+}
+
+fn niche_step(mut g: Game) {
+    g.niche.shake = kit.max(g.niche.shake - 1, 0)
+    let is_wanted: bool = g.head.is_pressed(kit.FIRE)
+    let dx: i32 = g.head.across()
+    let dy: i32 = g.head.along()
+    if g.head.is_held(kit.TOUCH) {
+        // The thing goes to the finger, and a tap on it lets go.
+        let corner: (i32, i32) = niche_corner(g)
+        let to_x: i32 = kit.clamp((g.head.x - corner.0) / 9, 0, NICHE_WIDE - 1)
+        let to_y: i32 = kit.clamp((g.head.y - corner.1) / 9, 0, NICHE_HIGH - 1)
+        if to_x < g.niche.x { dx = -1 }
+        if to_x >= g.niche.x + g.niche.w { dx = 1 }
+        if to_y < g.niche.y { dy = -1 }
+        if to_y >= g.niche.y + g.niche.h { dy = 1 }
+        if dx == 0 && dy == 0 && g.head.is_pressed(kit.TOUCH) { is_wanted = true }
+    }
+    if g.head.is_pressed(kit.ALT) {
+        g.niche.is_open = 0
+        return
+    }
+    g.niche.again = kit.max(g.niche.again - 1, 0)
+    let is_fresh: bool = g.head.pressed & (kit.LEFT | kit.RIGHT | kit.UP | kit.DOWN) != 0
+    if (dx != 0 || dy != 0) && (is_fresh || g.niche.again == 0) {
+        g.niche.again = AGAIN
+        g.niche.x += dx
+        g.niche.y = kit.clamp(g.niche.y + dy, 0, NICHE_HIGH - g.niche.h)
+        g.head.say(kit.TICK, 60)
+        // Out at the side: he keeps the thing and steps back.
+        if g.niche.x < 0 || g.niche.x + g.niche.w > NICHE_WIDE {
+            g.niche.is_open = 0
+            return
+        }
+    }
+    if !is_wanted { return }
+    if is_clear(g.niche, g.niche.x, g.niche.y, g.niche.w, g.niche.h) {
+        let far: i32 = kit.abs(g.niche.x - OLD_X) + kit.abs(g.niche.y - OLD_Y)
+        g.niche.is_open = 0
+        is_back(mut g, g.niche.spot, kit.max(120 - far * 20, 0))
+    } else {
+        // Something falls over, and that can be heard.
+        g.niche.shake = 16
+        noise(mut g, g.me.x >> 8, my_y(g) - 20, 28, CLATTER, -1)
+        g.head.say(kit.THUD, 60)
+    }
+}

@@ -1,0 +1,594 @@
+// The Returner: Francis is seventy, and he brings everything back.
+//
+// Every level is a house at night, cut open like a dolls' house. Francis comes in through the garden with one to three things
+// in his sack. Each one has to go back to its exact place, and then he has to be out at the gate again. His feet can be
+// heard, and light falls on him: whoever is awake and looks at him while he stands in the light sees him. Then he has to
+// run, and comes again the next night, with one nerve less.
+//
+// The places in the rules are steps of the grid, and his own is in 1/256 of a step.
+//
+// The rules of Francis are here. returner_plan.blood says how hard a house is, returner_house.blood builds it,
+// returner_folk.blood moves everybody who lives there, returner_niche.blood finds room for a thing whose place is taken.
+
+namespace returner
+
+// The parts of a night.
+const INTRO: i32 = 0
+const PLAY: i32 = 1
+const CAUGHT: i32 = 2
+const WON: i32 = 3
+const OVER: i32 = 4
+
+const NERVES: i32 = 3
+/// Steps that the sign of a house stays at most.
+const SIGN: i32 = 100
+const SHOCK: i32 = 110
+const FAREWELL: i32 = 170
+
+/// How fast he goes, in 1/256 of a step.
+const STRIDE: i32 = 134
+const TIPTOE: i32 = 84
+const CLIMB: i32 = 112
+/// Steps that it takes to put a thing back, and to write a note.
+const PLACING: i32 = 40
+const WRITING: i32 = 100
+/// Steps of standing still at a place until he begins by himself.
+const PATIENCE: i32 = 24
+const BREATH: i32 = 1000
+/// The beam of an alarm: how long a round is, and how long it is on.
+const BEAM: i32 = 270
+const BEAM_ON: i32 = 150
+
+@derive(Default)
+@repr(C)
+pub struct Francis {
+    x: i32
+    floor: i32
+    face: i32
+    /// The stairs or the pipe that he is on, from 1, and how far up in 1/256 of a step.
+    link: i32
+    along: i32
+    /// The curtain that he stands behind, from 1, and for how long.
+    hide: i32
+    hidden: i32
+    /// 0 stands, 1 walks, 2 goes on tiptoe, 3 climbs.
+    gait: i32
+    /// The angle of his steps.
+    phase: i32
+    /// How far he went since his foot came down.
+    stride: i32
+    still: i32
+    /// What he puts back, the place from 1, and for how long already.
+    act: i32
+    act_time: i32
+    breath: i32
+    /// Steps that he has to stand with a hand on his back.
+    rest: i32
+    /// The board that cries under him.
+    creak: i32
+}
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+    house: House
+    folk: [Folk; 12] = [no_folk(); 12]
+    noises: [Noise; 8] = [no_noise(); 8]
+    next_noise: i32
+    me: Francis
+    niche: Niche
+    stage: i32
+    stage_time: i32
+    /// Steps since this night began.
+    clock: i32
+    nerves: i32
+    /// How sure somebody is to have seen him: at 256 it is over. And who it is.
+    seen: i32
+    looker: i32
+    /// 1 as long as nobody in the house has noticed anything.
+    is_clean: i32
+    /// Steps that the siren still howls.
+    siren: i32
+    /// 1 when the sun and not a person ended the night.
+    is_dawn: i32
+    /// Houses that are done in this game, and points that the last one gave.
+    houses: i32
+    gain: i32
+}
+
+fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(9)
+    g.points.start()
+    g.nerves = if g.head.help == 1 { NERVES + 1 } else { NERVES }
+    g.houses = 0
+    g.gain = 0
+    g.is_dawn = 0
+    move_house(mut g)
+}
+
+/// The house of this level, and its first night.
+fn move_house(mut g: Game) {
+    let level: i32 = g.level()
+    g.plan = plan(level)
+    if g.head.help == 1 {
+        g.plan.night = g.plan.night * 6 / 5
+        g.plan.eyes = g.plan.eyes * 6 / 5
+    }
+    g.folk = [no_folk(); 12]
+    build(mut g)
+    g.is_clean = 1
+    begin_night(mut g)
+}
+
+/// Everybody goes to bed, and Francis stands at the gate.
+fn begin_night(mut g: Game) {
+    g.stage = INTRO
+    g.stage_time = 0
+    g.clock = 0
+    g.seen = 0
+    g.looker = 0
+    g.siren = 0
+    g.next_noise = 0
+    g.noises = [no_noise(); 8]
+    g.niche = Niche.default()
+    g.me = Francis.default()
+    g.me.x = (if g.house.side > 0 { 7 } else { kit.WIDE - 8 }) * 256
+    g.me.face = g.house.side
+    g.me.breath = BREATH
+    to_bed(mut g)
+}
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    g.sparks.step()
+    g.points.step()
+    g.stage_time = kit.min(g.stage_time + 1, 30000)
+    g.head.tempo = if g.stage == PLAY && (g.seen > 60 || g.siren > 0 || is_late(g)) { 118 } else { 100 }
+    for one in mut g.noises { if one.age > 0 { one.age = if one.age > 40 { 0 } else { one.age + 1 } } }
+    for one in mut g.house.spots { if one.done == 1 { one.glow = kit.min(one.glow + 1, 30000) } }
+    match g.stage {
+        INTRO => if g.stage_time > SIGN || (g.stage_time > 24 && g.head.held & 127 != 0) {
+            g.stage = PLAY
+            g.stage_time = 0
+        }
+        PLAY => night_step(mut g)
+        CAUGHT => if g.stage_time > SHOCK {
+            if g.nerves < 1 {
+                g.stage = OVER
+                g.head.over = 1
+            } else {
+                begin_night(mut g)
+            }
+        }
+        WON => {
+            let is_hasty: bool = g.stage_time > 50 && (g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH))
+            if g.stage_time == 20 { g.head.say(kit.FANFARE, 65) }
+            if g.stage_time > FAREWELL || is_hasty {
+                g.head.level = kit.min(g.level() + 1, 9999).to_u32()
+                g.nerves = kit.min(g.nerves + 1, NERVES + g.head.help.to_i32())
+                move_house(mut g)
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The last quarter of the night: the sky gets pale.
+fn is_late(g: Game) -> bool { g.clock > g.plan.night * 82 / 100 && g.level() != LAST_HOUSE }
+
+priv fn night_step(mut g: Game) {
+    g.clock += 1
+    g.siren = kit.max(g.siren - 1, 0)
+    if g.siren > 0 && g.siren % 20 == 0 { g.head.say(kit.NOTE, if g.siren % 40 == 0 { 88 } else { 81 }) }
+    if g.plan.storm == 1 && since_flash(g.clock) == 8 { g.head.say(kit.THUD, 40) }
+    if g.clock == g.plan.night * 82 / 100 && g.level() != LAST_HOUSE { g.head.say(kit.NOTE, 79) }
+    if g.level() == LAST_HOUSE { go_home(mut g) } else { francis_step(mut g) }
+    if g.stage != PLAY { return }
+    folk_step(mut g)
+    if g.stage == PLAY && g.clock >= g.plan.night {
+        be_caught(mut g, 0)
+        g.is_dawn = 1
+    }
+}
+
+/// Somebody has him, or the sun is up. He runs, and comes again the next night.
+fn be_caught(mut g: Game, who: i32) {
+    if g.stage != PLAY { return }
+    g.stage = CAUGHT
+    g.stage_time = 0
+    g.looker = who
+    g.is_dawn = 0
+    g.is_clean = 0
+    g.seen = 256
+    g.nerves -= 1
+    g.niche.is_open = 0
+    g.head.say(kit.BAD, 60)
+    g.sparks.burst(mut g.head, g.me.x >> 8, my_y(g) - 24, 10, 320, 'w')
+}
+
+fn win(mut g: Game, points: i32) {
+    g.head.score += points.to_u32()
+    g.points.show(g.me.x >> 8, my_y(g) - 38, points, 'z')
+}
+
+// ---------------------------------------------------------------------------------------------------- What Francis has to do
+
+/// How many things are still in the sack.
+fn left_over(g: Game) -> i32 {
+    let n: i32 = 0
+    for s in g.house.spots { if s.kind > 0 && s.done != 1 { n += 1 } }
+    n
+}
+
+/// Whether the note is all that is left to do. It comes last.
+fn is_open_for(g: Game, s: Spot) -> bool {
+    if s.kind == 0 || s.done != 0 { return false }
+    if s.kind != NOTE { return true }
+    left_over(g) == 1
+}
+
+/// How heavy the sack is.
+fn weight(g: Game) -> i32 {
+    let all: i32 = 0
+    for s in g.house.spots { if s.kind > 0 && s.done == 0 { all += weight_of(s.kind) } }
+    kit.min(all, 4)
+}
+
+/// Where the row of his feet is.
+fn my_y(g: Game) -> i32 {
+    let y: i32 = floor_y(g.me.floor)
+    if g.me.link == 0 { return y }
+    let l: Link = g.house.links[(g.me.link - 1).to_u64()]
+    floor_y(l.floor) - g.me.along * STOREY / long_of(l)
+}
+
+/// How long the way on some stairs or a pipe is, in 1/256 of a step.
+fn long_of(l: Link) -> i32 { if l.kind == STAIRS { 47 * 256 } else { STOREY * 256 } }
+
+/// How far a foot that comes down at a place can be heard.
+fn step_noise(g: Game, floor: i32, x: i32, is_soft: bool) -> i32 {
+    let at: i32 = room_at(g.house, floor, x)
+    let load: i32 = weight(g) * 2
+    if at < 0 { return if is_soft { 3 } else { 8 + load } }
+    let room: Room = g.house.rooms[at.to_u64()]
+    if room.rug_to > 0 && x >= room.rug_from && x <= room.rug_to { return if is_soft { 2 } else { 5 + load / 2 } }
+    if room.ground == TILES { if is_soft { 5 } else { 16 + load } } else { if is_soft { 7 } else { 22 + load } }
+}
+
+priv fn francis_step(mut g: Game) {
+    if g.niche.is_open == 1 {
+        g.me.gait = 0
+        niche_step(mut g)
+        return
+    }
+    if g.me.rest > 0 {
+        // A hand on his back, until he has his breath again.
+        g.me.rest -= 1
+        g.me.gait = 0
+        g.me.breath = kit.min(g.me.breath + 7, BREATH)
+        if g.me.rest % 32 == 16 { noise(mut g, g.me.x >> 8, my_y(g) - 20, 9, STEP, -1) }
+        return
+    }
+    if g.head.is_held(kit.TOUCH) { follow(mut g) }
+    if g.me.act > 0 && put_back(mut g) { return }
+    if g.me.hide > 0 {
+        behind(mut g)
+        return
+    }
+    if g.me.link > 0 { climb(mut g) } else { walk(mut g) }
+}
+
+/// A finger or the mouse leads him: he takes the shortest way to it, stairs and all.
+priv fn follow(mut g: Game) {
+    let floor: i32 = kit.clamp((GROUND + 5 - g.head.y) / STOREY, 0, g.house.floors - 1)
+    let x: i32 = g.head.x
+    let is_there: bool = floor == g.me.floor && kit.abs(x - (g.me.x >> 8)) < 5 && g.me.link == 0
+    let wish: u32 = if is_there { kit.FIRE } else { step_to(g, floor, x) }
+    // On the spot a finger is the button, and it lifts a curtain when there is nothing to put back.
+    if is_there && spot_here(g) < 0 { wish = if hide_here(g) >= 0 { kit.UP } else { 0 } }
+    if is_there && g.me.hide > 0 { wish = 0 }
+    let was: u32 = g.head.held & (kit.FIRE | kit.UP)
+    g.head.held = (g.head.held & kit.TOUCH) | wish
+    if wish & was == 0 { g.head.pressed = g.head.pressed | (wish & (kit.FIRE | kit.UP)) }
+}
+
+/// The place at his feet where something belongs that he carries, or -1.
+fn spot_here(g: Game) -> i32 {
+    for i in 0i32..5 {
+        let s: Spot = g.house.spots[i.to_u64()]
+        if s.floor == g.me.floor && kit.abs(s.x - (g.me.x >> 8)) < 5 && is_open_for(g, s) { return i }
+    }
+    -1
+}
+
+fn hide_here(g: Game) -> i32 {
+    for i in 0..g.house.hides_long {
+        let one: Hide = g.house.hides[i.to_u64()]
+        if one.floor == g.me.floor && kit.abs(one.x - (g.me.x >> 8)) < 6 { return i }
+    }
+    -1
+}
+
+/// The stairs, the pipe or the lift that begins here, going up or down. -1 for none.
+fn link_here(g: Game, is_up: bool) -> i32 {
+    for i in 0..g.house.links_long {
+        let l: Link = g.house.links[i.to_u64()]
+        let floor: i32 = if is_up { l.floor } else { l.floor + 1 }
+        let x: i32 = if is_up { l.foot } else { l.head }
+        if floor == g.me.floor && kit.abs(x - (g.me.x >> 8)) < 5 { return i }
+    }
+    -1
+}
+
+/// Goes on putting something back. False when he has stopped.
+priv fn put_back(mut g: Game) -> bool {
+    let at: u64 = (g.me.act - 1).to_u64()
+    let s: Spot = g.house.spots[at]
+    g.me.gait = 0
+    if g.head.pressed & (kit.LEFT | kit.RIGHT | kit.DOWN | kit.ALT) != 0 {
+        g.me.act = 0
+        g.me.still = 0
+        return false
+    }
+    g.me.act_time += 1
+    if s.kind == NOTE {
+        // What is written stays written.
+        g.house.spots[at].written = s.written + 1
+        if s.written % 14 == 0 { g.head.say(kit.TICK, 60) }
+        if s.written < WRITING { return true }
+    } else {
+        if g.me.act_time < PLACING { return true }
+    }
+    is_back(mut g, at.to_i32(), 0)
+    g.me.act = 0
+    g.me.still = 0
+    true
+}
+
+/// A thing is where it belongs. `extra` are points for a good eye.
+fn is_back(mut g: Game, at: i32, extra: i32) {
+    let s: Spot = g.house.spots[at.to_u64()]
+    g.house.spots[at.to_u64()].done = 1
+    g.house.spots[at.to_u64()].glow = 1
+    win(mut g, (if s.kind == NOTE { 250 } else { 100 }) + 10 * kit.min(g.level(), kit.LEVELS) + extra)
+    g.head.say(if left_over(g) == 0 { kit.GOOD } else { kit.PICK }, 76)
+    g.sparks.burst(mut g.head, s.x, floor_y(s.floor) - (if s.hangs == 1 { 25 } else { 16 }), 14, 240, if s.kind == NOTE { 'w' } else { 'Y' })
+}
+
+/// Behind a curtain. When somebody stands close to it he holds his breath.
+priv fn behind(mut g: Game) {
+    let one: Hide = g.house.hides[(g.me.hide - 1).to_u64()]
+    g.me.x = kit.toward(g.me.x, one.x * 256, 128)
+    g.me.gait = 0
+    g.me.hidden = kit.min(g.me.hidden + 1, 9999)
+    if is_somebody_close(g) {
+        g.me.breath -= 4
+        if g.me.breath <= 0 {
+            // He has to cough.
+            g.me.breath = 400
+            g.head.say(kit.THUD, 66)
+            noise(mut g, one.x, floor_y(one.floor) - 20, 22, CLATTER, -1)
+        }
+    } else {
+        g.me.breath = kit.min(g.me.breath + 6, BREATH)
+    }
+    if g.me.hidden > 10 && g.head.held & (kit.LEFT | kit.RIGHT | kit.DOWN) != 0 {
+        g.me.hide = 0
+        g.me.hidden = 0
+        g.head.say(kit.SWISH, 50)
+    }
+}
+
+fn is_somebody_close(g: Game) -> bool {
+    for f in g.folk {
+        let is_person: bool = f.kind == NANA || f.kind == FATHER || f.kind == DOG || f.kind == GUARD
+        let is_up: bool = f.state != ASLEEP && f.state != BUSY
+        if is_person && is_up && f.floor == g.me.floor && kit.abs((f.x >> 8) - (g.me.x >> 8)) < 15 { return true }
+    }
+    false
+}
+
+priv fn climb(mut g: Game) {
+    let l: Link = g.house.links[(g.me.link - 1).to_u64()]
+    let all: i32 = long_of(l)
+    let way: i32 = -g.head.along()
+    let up_side: i32 = kit.sign(l.head - l.foot)
+    if up_side != 0 && g.head.across() != 0 && (way == 0 || g.head.across() == up_side * way) { way = g.head.across() * up_side }
+    let is_soft: bool = g.head.is_held(kit.ALT) || (l.kind == STAIRS && g.head.is_held(kit.DOWN) && way > 0)
+    if l.kind == LIFT && way == 0 { way = g.me.gait }
+    if way == 0 {
+        g.me.gait = 0
+        g.me.breath = kit.min(g.me.breath + 2, BREATH)
+        return
+    }
+    let fast: i32 = if l.kind == LIFT { 90 } else { if is_soft { TIPTOE } else { CLIMB } }
+    g.me.along += way * fast
+    g.me.gait = if l.kind == LIFT { way } else { if l.kind == PIPE { 3 } else { if is_soft { 2 } else { 1 } } }
+    g.me.phase = (g.me.phase + (if is_soft { 4 } else { 6 })) & 255
+    if up_side != 0 { g.me.face = up_side * way }
+    if way > 0 && l.kind != LIFT { g.me.breath -= if l.kind == PIPE { 4 } else { 3 } }
+    g.me.stride += fast
+    if g.me.stride > 1900 {
+        g.me.stride = 0
+        g.me.breath = kit.max(g.me.breath, 0)
+        let far: i32 = if l.kind == LIFT { 7 } else { if l.kind == PIPE { 9 + weight(g) * 2 } else { if is_soft { 6 } else { 18 + weight(g) * 2 } } }
+        noise(mut g, my_x(g), my_y(g), far, STEP, -1)
+        g.head.say(if l.kind == PIPE { kit.TICK } else { kit.KNOCK }, if is_soft { 40 } else { 47 })
+    }
+    if g.me.along <= 0 || g.me.along >= all {
+        let is_top: bool = g.me.along > 0
+        g.me.floor = if is_top { l.floor + 1 } else { l.floor }
+        g.me.x = (if is_top { l.head } else { l.foot }) * 256
+        g.me.link = 0
+        g.me.along = 0
+        g.me.gait = 0
+        if l.kind == LIFT {
+            noise(mut g, my_x(g), my_y(g) - 10, 16, SQUAWK, -1)
+            g.head.say(kit.NOTE, 86)
+        }
+        if g.me.breath < 60 { g.me.rest = 75 }
+    } else {
+        g.me.x = l.foot * 256 + (l.head - l.foot) * 256 * g.me.along / all
+    }
+}
+
+fn my_x(g: Game) -> i32 { g.me.x >> 8 }
+
+priv fn walk(mut g: Game) {
+    let way: i32 = g.head.across()
+    let is_soft: bool = g.head.is_held(kit.DOWN) || g.head.is_held(kit.ALT)
+    if g.head.is_held(kit.UP) {
+        let link: i32 = link_here(g, true)
+        if link >= 0 {
+            g.me.link = link + 1
+            g.me.along = 1
+            g.me.still = 0
+            return
+        }
+    }
+    if g.head.is_pressed(kit.UP) || (g.head.is_held(kit.UP) && way == 0) {
+        let hide: i32 = hide_here(g)
+        if hide >= 0 {
+            g.me.hide = hide + 1
+            g.me.hidden = 0
+            g.me.still = 0
+            g.head.say(kit.SWISH, 60)
+            return
+        }
+    }
+    if g.head.is_held(kit.DOWN) && way == 0 {
+        let link: i32 = link_here(g, false)
+        if link >= 0 {
+            g.me.link = link + 1
+            g.me.along = long_of(g.house.links[link.to_u64()]) - 1
+            g.me.still = 0
+            return
+        }
+    }
+    let at: i32 = spot_here(g)
+    if at >= 0 && (g.head.is_pressed(kit.FIRE) || g.me.still > PATIENCE) {
+        g.me.gait = 0
+        g.me.still = 0
+        if g.house.spots[at.to_u64()].grown == 1 { open_niche(mut g, at) } else {
+            g.me.act = at + 1
+            g.me.act_time = 0
+        }
+        return
+    }
+    if way == 0 {
+        g.me.gait = 0
+        g.me.still = kit.min(g.me.still + 1, 999)
+        g.me.breath = kit.min(g.me.breath + 4, BREATH)
+        g.me.stride = 900
+        return
+    }
+    g.me.still = 0
+    g.me.face = way
+    g.me.gait = if is_soft { 2 } else { 1 }
+    g.me.phase = (g.me.phase + (if is_soft { 4 } else { 6 })) & 255
+    g.me.breath = kit.min(g.me.breath + 2, BREATH)
+    let fast: i32 = if is_soft { TIPTOE } else { STRIDE }
+    let to: (i32, i32) = ends(g.house, g.me.floor)
+    let before: i32 = my_x(g)
+    g.me.x = kit.clamp(g.me.x + way * fast, to.0 * 256, to.1 * 256)
+    g.me.stride += fast
+    let x: i32 = my_x(g)
+    if g.me.stride > (if is_soft { 1500 } else { 1950 }) {
+        g.me.stride = 0
+        noise(mut g, x, floor_y(g.me.floor), step_noise(g, g.me.floor, x, is_soft), STEP, -1)
+        if !is_soft { g.head.say(kit.TICK, 40) }
+    }
+    step_on(mut g, before, x, is_soft)
+}
+
+/// What lies on the way: crying boards, the beam of the alarm, an old letter, and the gate.
+priv fn step_on(mut g: Game, before: i32, x: i32, is_soft: bool) {
+    let on: i32 = 0
+    for i in 0i32..6 {
+        let c: i32 = g.house.creaks[i.to_u64()]
+        if c > 0 && c / 256 == g.me.floor && kit.abs(c % 256 - x) < 3 { on = i + 1 }
+    }
+    if on > 0 && on != g.me.creak {
+        noise(mut g, x, floor_y(g.me.floor), if is_soft { 20 } else { 40 }, CREAK, -1)
+        g.head.say(kit.BOUNCE, 45)
+    }
+    g.me.creak = on
+    let beam: i32 = g.house.beam_x
+    if beam > 0 && g.house.beam_floor == g.me.floor && g.siren == 0 && is_beam(g.clock) && kit.min(before, x) <= beam + 1 && kit.max(before, x) >= beam - 1 {
+        g.siren = 120
+        g.is_clean = 0
+        noise(mut g, beam, floor_y(g.me.floor) - 20, 260, SIREN, -1)
+    }
+    if g.house.letter == 1 && g.house.letter_floor == g.me.floor && kit.abs(g.house.letter_x - x) < 4 {
+        g.house.letter = 2
+        let is_hurt: bool = g.nerves < NERVES
+        if is_hurt { g.nerves += 1 }
+        win(mut g, if is_hurt { 150 } else { 400 })
+        g.head.say(kit.GOOD, 67)
+        g.sparks.burst(mut g.head, x, floor_y(g.me.floor) - 8, 12, 260, if is_hurt { 'P' } else { 'z' })
+    }
+    let is_at_gate: bool = if g.house.side > 0 { x < 6 } else { x > kit.WIDE - 7 }
+    if g.me.floor == 0 && is_at_gate && left_over(g) == 0 { leave(mut g) }
+}
+
+fn is_beam(clock: i32) -> bool { clock % BEAM < BEAM_ON }
+
+/// Out at the gate, and nobody knows.
+fn leave(mut g: Game) {
+    g.stage = WON
+    g.stage_time = 0
+    g.houses += 1
+    g.head.mark = g.houses.to_u32()
+    // What is left of the night counts, and so does a house that has not noticed anything.
+    g.gain = kit.max(g.plan.night - g.clock, 0) / 30 * 2 + (if g.is_clean == 1 { 300 } else { 0 })
+    win(mut g, g.gain)
+    g.head.say(kit.GOOD, 64)
+}
+
+/// The last house. Nobody has to hide: he goes in, and sits down.
+priv fn go_home(mut g: Game) {
+    if g.head.is_held(kit.TOUCH) {
+        let away: i32 = g.head.x - my_x(g)
+        g.head.held = if kit.abs(away) < 3 { 0 } else { if away > 0 { kit.RIGHT } else { kit.LEFT } }
+    }
+    if g.me.act > 0 {
+        g.me.gait = 0
+        g.me.act_time += 1
+        if g.me.act_time == 60 { g.head.say(kit.GOOD, 60) }
+        if g.me.act_time == 150 { g.head.say(kit.NOTE, 72) }
+        if g.me.act_time > 230 {
+            g.house.spots[0].done = 1
+            g.house.spots[0].glow = 1
+            leave(mut g)
+        }
+        return
+    }
+    let s: Spot = g.house.spots[0]
+    if kit.abs(my_x(g) - s.x) < 3 {
+        g.me.act = 1
+        g.me.act_time = 0
+        g.me.x = s.x * 256
+        g.me.face = 1
+        return
+    }
+    let way: i32 = g.head.across()
+    g.me.gait = if way == 0 { 0 } else { 1 }
+    if way == 0 { return }
+    g.me.face = way
+    g.me.phase = (g.me.phase + 5) & 255
+    g.me.x = kit.clamp(g.me.x + way * 100, 5 * 256, (g.house.right - 6) * 256)
+    g.me.stride += 100
+    if g.me.stride > 1950 {
+        g.me.stride = 0
+        g.head.say(kit.TICK, 40)
+    }
+}
