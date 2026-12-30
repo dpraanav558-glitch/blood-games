@@ -1,0 +1,405 @@
+// The fight: blows and guards, the fall, his own blow, and the hand that catches the star.
+
+namespace stunt
+
+/// Steps from the blow that he falls for until he lies on the floor.
+const LANDS: i32 = 40
+/// Where the two stand, in the grid of the rules, and where their feet are.
+const STAR_X: i32 = 64
+const VICKY_X: i32 = 120
+const FLOOR: i32 = 118
+
+/// How long the first exchange waits for a button.
+const WAITS: i32 = 260
+/// How long the star stands there with open arms.
+const INVITES: i32 = 96
+
+/// The blow that comes now.
+fn Game.blow(g: Game) -> Blow { g.line[kit.clamp(g.line_at, 0, 13).to_u64()] }
+
+/// Whether this is the exchange in which nothing can go wrong.
+@inline(never) fn is_rehearsal(g: Game) -> bool { g.film == 0 && g.exchange == 0 }
+
+/// In how many steps the blow lands.
+@inline(never) fn steps_left(g: Game) -> i32 { steps_of(g.blow(), g.left) }
+
+/// Gets the blow number `at` ready. It lands on a beat of the music.
+@inline(never) fn next_blow(mut g: Game, at: i32) {
+    g.line_at = at
+    let b: Blow = g.blow()
+    let now: i32 = g.head.time.to_i32()
+    // When something took longer than planned, everything moves by whole beats.
+    let from: i32 = if g.due < now - 14 { now } else { g.due }
+    let goal: i32 = (from + b.gap + 7) / 15 * 15
+    let wind: i32 = b.wind
+    // A short gap leaves no room for a long swing.
+    let most: i32 = goal - now - 6
+    if steps_of(b, wind * 256) > most { wind = kit.max(wind - (steps_of(b, wind * 256) - most), 16) }
+    g.line[at.to_u64()].wind = wind
+    g.left = wind * 256
+    g.wait = kit.max(goal - now - steps_of(b, g.left), 1)
+    g.due = goal
+    g.late = 0
+    g.swing = 0
+    g.swing_time = 0
+    g.patience = if is_rehearsal(g) { WAITS } else { 0 }
+}
+
+/// The buttons that count as pressed now: keys, or a finger on the picture.
+@inline(never) fn pressed(g: Game) -> u32 {
+    let buttons: u32 = g.head.pressed & 31
+    if g.head.is_pressed(kit.TOUCH) { buttons = buttons | touched(g) }
+    buttons
+}
+
+/// What a finger means: above him, below him, at his side, or the main button when that is asked for.
+@inline(never) fn touched(g: Game) -> u32 {
+    let kind: i32 = g.blow().kind
+    if kind == FALL || kind == STRIKE || kind == CATCH { return kit.FIRE }
+    if g.head.y < 58 { return kit.UP }
+    if g.head.y > 98 { return kit.DOWN }
+    if g.head.x < VICKY_X + 6 { kit.LEFT } else { kit.RIGHT }
+}
+
+/// The guard that belongs to a button.
+@inline(never) fn guard_of(buttons: u32) -> i32 {
+    if buttons & kit.UP != 0 { return HIGH }
+    if buttons & kit.DOWN != 0 { return LOW }
+    if buttons & kit.LEFT != 0 { return SIDE }
+    if buttons & kit.RIGHT != 0 { return BEHIND }
+    NONE
+}
+
+/// The button that answers a blow.
+@inline(never) fn answer_to(kind: i32) -> u32 {
+    match kind {
+        HIGH | THROW => kit.UP
+        SIDE => kit.LEFT
+        LOW | SIGNAL => kit.DOWN
+        BEHIND | CAMERA => kit.RIGHT
+        _ => kit.FIRE
+    }
+}
+
+@inline(never) fn does_meet(g: Game, kind: i32, guard: i32) -> bool {
+    // Where nobody stands behind him, both sides are the same.
+    if kind == SIDE && guard == BEHIND && g.set != HARBOUR { return true }
+    guard != NONE && guard == guard_of(answer_to(kind))
+}
+
+@inline(never) fn fight(mut g: Game) {
+    let press: u32 = pressed(g)
+    let b: Blow = g.blow()
+    // His guard goes up at once, and stays there for a moment.
+    let to: i32 = guard_of(press)
+    if g.guard != NONE {
+        g.guard_time += 1
+        if g.guard_time >= g.plan.guard {
+            g.guard = NONE
+            g.stiff = 5
+        }
+    } else {
+        g.stiff = kit.max(g.stiff - 1, 0)
+    }
+    if to != NONE && g.swing == 0 && b.kind != WHISPER && b.kind != CATCH && b.kind != FALL {
+        if g.guard == NONE && g.stiff == 0 { g.head.say(kit.SWISH, 60) }
+        g.guard = to
+        g.guard_time = 0
+    }
+    if g.wait > 0 {
+        g.wait -= 1
+        if g.wait == 0 { begin_blow(mut g, b) }
+        return
+    }
+    match b.kind {
+        STRIKE => strike(mut g, press)
+        FALL => fall(mut g, b, press)
+        CATCH => catch_him(mut g, b, press)
+        WHISPER => {
+            g.left -= 256
+            if g.left <= 0 { over_with(mut g, NONE) }
+        }
+        _ => arrive(mut g, b, press)
+    }
+}
+
+/// The first movement of a blow.
+@inline(never) fn begin_blow(mut g: Game, b: Blow) {
+    match b.kind {
+        HIGH => g.head.say(kit.BOUNCE, 69)
+        SIDE => g.head.say(kit.BOUNCE, 62)
+        LOW => g.head.say(kit.BOUNCE, 55)
+        FALL => g.head.say(kit.PICK, 81)
+        STRIKE => g.head.say(kit.PICK, 74)
+        THROW => g.head.say(kit.SWISH, 60)
+        BEHIND => g.head.say(kit.BOUNCE, 50)
+        CAMERA | SIGNAL => g.head.say(kit.TICK, 60)
+        _ => {}
+    }
+}
+
+/// The blow is over, and the next one may come.
+@inline(never) fn over_with(mut g: Game, result: i32) {
+    g.last = g.blow()
+    g.result = result
+    g.since = 0
+    if g.line_at + 1 < g.line_long { next_blow(mut g, g.line_at + 1) }
+}
+
+/// A blow that is met with an arrow.
+@inline(never) fn arrive(mut g: Game, b: Blow, press: u32) {
+    if g.left > 0 {
+        let before: i32 = g.left
+        g.left -= pace(b, g.left)
+        // The knee, the turn of a blow that pretended, the lens that comes nearer: all of them can be heard.
+        if b.mood == TIRED && before >= 20 * 256 && g.left < 20 * 256 { g.head.say(kit.KNOCK, 50) }
+        if b.seems != 0 && before > g.plan.turn * 256 && g.left <= g.plan.turn * 256 { g.head.say(kit.BOUNCE, 45 + 7 * (4 - b.kind)) }
+        if (b.kind == CAMERA || b.kind == SIGNAL) && g.left > 0 && g.left / 256 % 15 == 0 { g.head.say(kit.TICK, 60) }
+        if g.left > 0 { return }
+    }
+    // It lands now, or has landed a moment ago.
+    if g.guard != NONE {
+        if does_meet(g, b.kind, g.guard) {
+            meet(mut g, b)
+        } else {
+            miss(mut g, b)
+        }
+        return
+    }
+    if g.patience > 0 {
+        g.patience -= 1
+        if g.patience == 0 { over_with(mut g, MET) }
+        return
+    }
+    g.late += 1
+    if g.late > g.plan.late { miss(mut g, b) }
+}
+
+/// Where the blades meet.
+@inline(never) fn spot(kind: i32) -> (i32, i32) {
+    match kind {
+        HIGH => (101, 62)
+        SIDE => (99, 80)
+        LOW => (98, 105)
+        THROW => (106, 66)
+        BEHIND => (138, 78)
+        CAMERA => (116, 72)
+        _ => (112, 70)
+    }
+}
+
+@inline(never) fn meet(mut g: Game, b: Blow) {
+    let is_exact: bool = g.guard_time < 4 && g.late < 3
+    let at: (i32, i32) = spot(b.kind)
+    let base: i32 = match b.kind {
+        THROW | SIGNAL => 20
+        BEHIND | CAMERA => 30
+        _ => 10
+    }
+    if b.mood == TIRED {
+        // He waited for the star, and everybody saw a quick star.
+        base = 40
+        cheer(mut g, 3)
+        if g.seen[KINDS.to_u64()] < 3 || is_exact { tell(mut g, LOOKS_QUICK, 50) }
+    }
+    if b.mood == SLOW { base = 30 }
+    win(mut g, if is_exact { base * 2 } else { base }, at.0, at.1 - 20)
+    cheer(mut g, if is_exact { 5 } else { 3 })
+    // The steel sings higher the more they clap.
+    g.head.say(kit.NOTE, [74i32, 77, 79, 81, 86][(g.applause / 21).to_u64()])
+    g.head.say(if b.kind == SIGNAL { kit.SWISH } else { kit.TICK }, 60)
+    if b.kind != SIGNAL && b.kind != CAMERA {
+        g.sparks.burst(mut g.head, at.0, at.1, if is_exact { 9 } else { 5 }, 420, if b.kind == THROW { kit.tone(kit.GOLD, 5) } else { kit.tone(kit.GOLD, 7) })
+    }
+    if b.kind == CAMERA { g.flash = 8 }
+    count_kind(mut g, b)
+    g.guard = NONE
+    g.stiff = 0
+    over_with(mut g, if is_exact { EXACT } else { MET })
+}
+
+/// One more of a kind that the player has seen.
+@inline(never) fn count_kind(mut g: Game, b: Blow) {
+    g.seen[b.kind.to_u64()] += 1
+    if b.mood == TIRED { g.seen[KINDS.to_u64()] += 1 }
+    if b.mood == SLOW { g.seen[KINDS.to_u64() + 1] += 1 }
+    if b.seems != 0 { g.seen[KINDS.to_u64() + 2] += 1 }
+}
+
+@inline(never) fn miss(mut g: Game, b: Blow) {
+    g.guard = NONE
+    g.stiff = 0
+    if is_rehearsal(g) {
+        // In a rehearsal one does it again.
+        g.head.say(kit.TICK, 60)
+        g.patience = kit.max(g.patience, 60)
+        return
+    }
+    // A weak blow hurts nobody. But everybody has seen how weak it is.
+    let is_slow: bool = b.mood == TIRED
+    if is_slow { tell(mut g, LOOKS_SLOW, 60) }
+    if b.kind == CAMERA { tell(mut g, FACE_SEEN, 60) }
+    count_kind(mut g, b)
+    g.shaking = 8
+    g.sparks.burst(mut g.head, VICKY_X, 80, 6, 300, 'W')
+    let is_lost: bool = boo(mut g)
+    // It takes a moment until he stands again.
+    g.due += 30
+    over_with(mut g, if is_slow { LOOKED_SLOW } else { MISSED })
+    if is_lost {
+        lose_take(mut g)
+        go_to(mut g, CUT)
+    }
+}
+
+/// The blow to fall for.
+@inline(never) fn fall(mut g: Game, b: Blow, press: u32) {
+    let close: i32 = steps_left(g)
+    let is_asked: bool = press & kit.FIRE != 0
+    if is_asked {
+        // An arrow makes another fall of it, which has to come closer.
+        let style: i32 = guard_of(g.head.held)
+        let most: i32 = if style == NONE { g.plan.early } else { g.plan.early * 2 / 3 }
+        g.style = style
+        g.close = close
+        if close > most && !is_rehearsal(g) {
+            spoil(mut g, TOO_EARLY, EARLY_FALL)
+        } else {
+            g.close = kit.min(close, most)
+            fly(mut g)
+        }
+        return
+    }
+    // The first time everything stands still until he lets go.
+    if g.patience > 0 && close < 3 {
+        g.patience -= 1
+        if g.patience == 0 {
+            g.close = 18
+            g.style = NONE
+            fly(mut g)
+        }
+        return
+    }
+    if g.left > 0 {
+        g.left -= pace(b, g.left)
+        return
+    }
+    g.late += 1
+    if g.late > g.plan.grace { spoil(mut g, TOO_LATE, OUCH) }
+}
+
+/// A fall that everybody believes.
+@inline(never) fn fly(mut g: Game) {
+    let is_new: bool = g.style != NONE && g.styles & bit_of(g.style) == 0
+    let points: i32 = 200 - g.close * 170 / kit.max(g.plan.early, 1)
+    if g.style != NONE {
+        if is_new { points = points * 3 / 2 }
+        g.styles = g.styles | bit_of(g.style)
+    }
+    win(mut g, points / 10 * 10, VICKY_X + 14, 62)
+    cheer(mut g, if g.close < 4 { 18 } else { if g.close < 10 { 11 } else { 5 } })
+    if g.close * 2 <= g.plan.early { g.good_falls += 1 }
+    if g.close < 4 { tell(mut g, PERFECT, 70) } else { tell(mut g, GOOD_FALL, 70) }
+    g.head.say(kit.SWISH, 60)
+    g.head.say(kit.NOTE, 86)
+    count_kind(mut g, g.blow())
+    over_with(mut g, FELL)
+    go_to(mut g, FLY)
+}
+
+/// He comes down where the prop is.
+@inline(never) fn land(mut g: Game) {
+    g.head.say(kit.THUD, 48)
+    g.head.say(kit.GOOD, 72)
+    g.shaking = 10
+    g.sparks.burst(mut g.head, 156, FLOOR - 8, 16, 480, kit.tone(if g.set == HARBOUR || g.set == RAIN { kit.SEA } else { kit.WOOD }, 6))
+}
+
+/// Something that costs a take at once.
+@inline(never) fn spoil(mut g: Game, result: i32, words: i32) {
+    count_kind(mut g, g.blow())
+    g.head.say(kit.BAD, 60)
+    if result != TOO_EARLY {
+        g.head.say(kit.THUD, 48)
+        g.shaking = 10
+    }
+    tell(mut g, words, 60)
+    lose_take(mut g)
+    over_with(mut g, result)
+    go_to(mut g, CUT)
+}
+
+/// Vicky's own blow: as long as the button is down it comes nearer.
+@inline(never) fn strike(mut g: Game, press: u32) {
+    if g.swing == 0 {
+        g.late += 1
+        if press & kit.FIRE != 0 {
+            g.swing = 1
+            g.swing_time = 0
+            g.guard = NONE
+            g.head.say(kit.SWISH, 60)
+        } else {
+            if g.late > INVITES {
+                // The moment has gone by.
+                g.applause = kit.max(g.applause - 8, 0)
+                tell(mut g, NO_BLOW, 50)
+                over_with(mut g, LET_GO)
+            }
+        }
+        return
+    }
+    let is_down: bool = g.head.is_held(kit.FIRE) || g.head.is_held(kit.TOUCH)
+    let left: i32 = g.plan.reach - g.swing_time
+    if !is_down {
+        if g.swing_time < 12 {
+            // Only a tap. He takes the blade back.
+            g.swing = 0
+            g.late = kit.min(g.late, INVITES - 50)
+            return
+        }
+        g.close = kit.max(left, 0)
+        win(mut g, kit.max(15 - g.close * 6 / 10, 1) * 10, STAR_X - 6, 60)
+        cheer(mut g, if g.close < 4 { 12 } else { if g.close < 10 { 7 } else { 2 } })
+        tell(mut g, if g.close < 4 { PERFECT } else { GOOD_FALL }, 60)
+        g.head.say(kit.NOTE, if g.close < 4 { 91 } else { 84 })
+        count_kind(mut g, g.blow())
+        g.due = g.head.time.to_i32()
+        over_with(mut g, STOPPED)
+        return
+    }
+    g.swing_time += 1
+    if left < -g.plan.mercy { spoil(mut g, HIT_HIM, HIT_STAR) }
+}
+
+/// The star falls too early, and somebody has to be there.
+@inline(never) fn catch_him(mut g: Game, b: Blow, press: u32) {
+    let is_falling: bool = g.left < 46 * 256
+    if g.left > 0 {
+        let before: i32 = g.left
+        g.left -= pace(b, g.left)
+        if before >= 46 * 256 && g.left < 46 * 256 {
+            g.head.say(kit.KNOCK, 40)
+            g.head.say(kit.BOUNCE, 48)
+        }
+    } else {
+        g.late += 1
+        if g.late > g.plan.grace + 3 {
+            spoil(mut g, DROPPED_HIM, DROPPED)
+            return
+        }
+    }
+    if is_falling && press & kit.FIRE != 0 {
+        g.close = steps_left(g)
+        g.applause = FULL
+        win(mut g, 1000 - g.close * 10, 156, 58)
+        g.takes = kit.max(g.takes, TAKES)
+        g.head.say(kit.SWISH, 60)
+        g.head.say(kit.NOTE, 88)
+        tell(mut g, CAUGHT_WORD, 90)
+        g.flash = 12
+        over_with(mut g, CAUGHT_HIM)
+        go_to(mut g, CAUGHT)
+    }
+}
+
+@inline(never) fn bit_of(style: i32) -> i32 { 1i32 << style }
