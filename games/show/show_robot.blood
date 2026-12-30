@@ -1,0 +1,134 @@
+// What a careful player would do: he plays by the prompt book.
+
+namespace show
+
+/// The buttons that bring somebody to where the book wants him now.
+@overflow(wrap)
+fn by_book(g: Game, p: u64) -> u32 {
+    let a: Actor = g.actors[p]
+    if g.book.many[p] == 0 { return 0 }
+    let s: Stay = stay_of(g, p)
+    if a.mode == CLIMBS { return if s.up == 1 { kit.UP } else { kit.DOWN } }
+    if a.mode == DROPS { return 0 }
+    if s.up != a.up && s.act != RIDES {
+        let l: i32 = ladder_for(g.set, a.x, a.up, s.x)
+        if l >= 0 {
+            if kit.abs(l - a.x) > 2 { return toward_x(a.x, l) }
+            return if s.up == 1 { kit.UP } else { kit.DOWN }
+        }
+    }
+    if kit.abs(s.x - a.x) > 2 { return toward_x(a.x, s.x) }
+    // A button has to come up before it can be pressed again.
+    let press: u32 = if a.was & kit.FIRE != 0 { 0 } else { kit.FIRE }
+    match s.act {
+        1 => if can_pull(g, p, s) { kit.FIRE } else { 0 }
+        2 => {
+            // A lamp that stands in the dark stays there as long as somebody needs its light.
+            let z: Zone = g.set.dark[s.up.to_u64()]
+            let is_needed: bool = s.what == LAMP && s.x > z.x0 && s.x < z.x1 && (g.t < s.from + g.book.late[p] || somebody_in_dark(g, p, s.up) || will_come(g, p, AT_DARK, -1))
+            let is_here: bool = false
+            for one in g.set.things { if one.kind == s.what && one.holder == 0 && one.up == a.up && kit.abs(one.x - a.x) <= 8 { is_here = true } }
+            if a.carry == 0 && a.crown == 0 && is_here && !is_needed { press } else { 0 }
+        }
+        3 => if a.carry > 0 { press } else { 0 }
+        5 => {
+            if a.face != s.what { return if s.what > 0 { kit.RIGHT } else { kit.LEFT } }
+            press
+        }
+        6 => press
+        _ => 0
+    }
+}
+
+fn toward_x(from: i32, to: i32) -> u32 { if to > from { kit.RIGHT } else { kit.LEFT } }
+
+/// A rope can be pulled at any time, except for the one of a lift: first somebody has to stand on it.
+fn can_pull(g: Game, p: u64, s: Stay) -> bool {
+    let at: i32 = find(g.set, LIFT, s.what)
+    if at < 0 { return true }
+    for q in 0..PARTS { if q != p && is_on(g, q) && g.actors[q].rides == at + 1 { return true } }
+    g.t >= s.from && !will_come(g, p, RIDES, s.what)
+}
+
+fn somebody_in_dark(g: Game, but: u64, up: i32) -> bool {
+    let z: Zone = g.set.dark[up.to_u64()]
+    for q in 0..PARTS { if q != but && is_on(g, q) && g.actors[q].up == up && g.actors[q].x > z.x0 - 2 && g.actors[q].x < z.x1 + 2 { return true } }
+    false
+}
+
+/// The part that should be played next: the one that went wrong first, or that somebody misses first.
+@cold @overflow(wrap)
+fn best_part(g: Game) -> i32 {
+    let best: i32 = g.now
+    let least: i32 = NEVER + 1
+    for p in 0..PARTS {
+        if is_free(g, p) {
+            let when: i32 = if g.played[p] == 1 { g.book.slip[p] } else { kit.min(g.book.first[p], NEVER - 1) }
+            if when < least {
+                least = when
+                best = p.to_i32()
+            }
+        }
+    }
+    best
+}
+
+/// Presses UP or DOWN until the right part stands in the wing, and then begins.
+@cold @overflow(wrap)
+fn robot_in_wing(g: Game) -> u32 {
+    let best: i32 = best_part(g)
+    if best != g.now {
+        if g.head.held & (kit.UP | kit.DOWN) != 0 || g.clock < 10 { return 0 }
+        // The shorter way around the list.
+        return if kit.around(best - g.now, 6) <= 3 { kit.DOWN } else { kit.UP }
+    }
+    if g.clock < 24 || g.head.held & kit.ALT != 0 { return 0 }
+    let first: u32 = by_book(g, g.now.to_u64())
+    if first & (kit.LEFT | kit.RIGHT) != 0 { first } else { kit.ALT }
+}
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+    if g.phase == READY { return robot_in_wing(g) }
+    if g.phase != RUNS { return 0 }
+    let p: u64 = g.now.to_u64()
+    if g.song > 0 && p != HER { return 0 }
+    let broke: i32 = g.book.broke[p]
+    if broke != NEVER && g.t > broke + 24 { return if g.head.held & kit.ALT != 0 { 0 } else { kit.ALT } }
+    by_book(g, p)
+}
+
+/// Plays the scene as the book says, without anybody seeing it. True when it can be won that way. Afterwards the parts
+/// lie on the tape, and the book knows how many runs it takes.
+@cold @overflow(wrap)
+fn prove(mut g: Game) -> bool {
+    if g.book.is_good == 0 { return false }
+    let kept: kit.Head = g.head
+    for p in 0..PARTS {
+        g.played[p] = 0
+        g.kept[p] = 0
+        g.book.slip[p] = NEVER
+    }
+    g.now = 0
+    g.is_trial = 1
+    let is_won: bool = false
+    for run in 0i32..12 {
+        if !is_won {
+            g.now = best_part(g)
+            let p: u64 = g.now.to_u64()
+            g.played[p] = 1
+            g.kept[p] = 0
+            start_run(mut g)
+            while g.t < g.long && g.spoilt == 0 && (g.book.broke[p] == NEVER || g.t < g.book.broke[p] + 24) { run_step(mut g, by_book(g, p)) }
+            end_run(mut g)
+            if g.t >= g.long && g.spoilt == 0 && is_all_right(g) {
+                is_won = true
+                g.book.runs = run + 1
+            }
+        }
+    }
+    g.is_trial = 0
+    g.head = kept
+    g.sparks.start(8)
+    for p in 0..PARTS { g.book.slip[p] = NEVER }
+    is_won
+}
