@@ -14,34 +14,64 @@ namespace pins
     (c.0 * 64 / 5, c.1 * 16)
 }
 
+/// The line around a drawing, as dots, four for each side. Some bow out or in: a bell, a duck, an apple and an umbrella
+/// are no things with straight sides. 4 is straight.
+@inline(never) @overflow(wrap) fn outline(mut at: [i32], x: i32, y: i32, d: i32, size: i32, way: i32) -> u64 {
+    let count: i32 = corners_of(d)
+    let bows: str = match d {
+        5 => "65456"
+        17 => "6325236"
+        18 => "6666666"
+        31 => "773336764"
+        _ => ""
+    }
+    let area: i32 = 0
+    for i in 0..count {
+        let a: (i32, i32) = corner(d, i)
+        let b: (i32, i32) = corner(d, (i + 1) % count)
+        area += a.0 * b.1 - b.0 * a.1
+    }
+    for i in 0..count {
+        let a: (i32, i32) = corner(d, i)
+        let b: (i32, i32) = corner(d, (i + 1) % count)
+        let bow: i32 = if i.to_u64() < bows.len() { (bows.byte(i.to_u64()).to_i32() - 52) * kit.sign(area) } else { 0 }
+        let dx: i32 = (b.0 - a.0) * size
+        let dy: i32 = (b.1 - a.1) * size
+        for t in 0i32..4 {
+            let k: u64 = ((i * 4 + t) * 2).to_u64()
+            let swell: i32 = bow * t * (4 - t)
+            at[k] = x + way * (a.0 * size + dx * t / 4 + dy * swell / 64)
+            at[k + 1] = y + a.1 * size + dy * t / 4 - dx * swell / 64
+        }
+    }
+    (count * 8).to_u64()
+}
+
 /// Paints a thing. (`x`, `y`) is the middle of the first square of its sheet, `size` how many dots a square has, and `way`
 /// is -1 for a mirrored one.
 @inline(never) @overflow(wrap) fn thing(mut pic: [u8], x: i32, y: i32, d: i32, size: i32, way: i32, hue: i32) {
-    let count: i32 = corners_of(d)
-    let at: [i32; 20] = [0; 20]
-    let inner: [i32; 20] = [0; 20]
+    let at: [i32; 80] = [0; 80]
+    let inner: [i32; 80] = [0; 80]
+    let many: u64 = outline(mut at, x, y, d, size, way)
+    let count: u64 = many / 2
     let sum_x: i32 = 0
     let sum_y: i32 = 0
     for i in 0..count {
-        let c: (i32, i32) = corner(d, i)
-        at[(i * 2).to_u64()] = x + way * c.0 * size
-        at[(i * 2 + 1).to_u64()] = y + c.1 * size
-        sum_x += c.0
-        sum_y += c.1
+        sum_x += at[i * 2]
+        sum_y += at[i * 2 + 1]
     }
-    let mid_x: i32 = x + way * sum_x * size / count
-    let mid_y: i32 = y + sum_y * size / count
+    let mid_x: i32 = sum_x / count.to_i32()
+    let mid_y: i32 = sum_y / count.to_i32()
     for i in 0..count {
-        let k: u64 = (i * 2).to_u64()
+        let k: u64 = i * 2
         inner[k] = mid_x + (at[k] - mid_x) * 7 / 8 - size / 4
         inner[k + 1] = mid_y + (at[k + 1] - mid_y) * 7 / 8 - size / 4
     }
-    let many: u64 = (count * 2).to_u64()
     let edge: i32 = size / 8
     // The dark edge, the side in the shade, and the side in the light.
     for i in 0..count {
-        let a: u64 = (i * 2).to_u64()
-        let b: u64 = ((i + 1) % count * 2).to_u64()
+        let a: u64 = i * 2
+        let b: u64 = (i + 1) % count * 2
         if edge > 0 { kit.rod(mut pic, at[a], at[a + 1], at[b], at[b + 1], 1 + edge, 1 + edge, kit.tone(hue, 0)) } else {
             kit.line(mut pic, at[a], at[a + 1] - 1, at[b], at[b + 1] - 1, kit.tone(hue, 0))
             kit.line(mut pic, at[a], at[a + 1] + 1, at[b], at[b + 1] + 1, kit.tone(hue, 0))
