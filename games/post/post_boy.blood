@@ -34,22 +34,48 @@ pub struct Boy {
 /// Whether he comes in this part of the day.
 fn is_known(stage: i32) -> bool { part_of(stage) >= BYCULLA }
 
+/// He stands on the next dry ground ahead, waves, and will show the way from there.
+priv fn come(mut g: Game) {
+    let n: i32 = g.feet.n + 2
+    while n < g.feet.n + 9 && !is_firm(g.row(n).kind) { n += 1 }
+    let r: Row = g.row(n)
+    if r.kind != GROUND { return }
+    let c: i32 = column_of(g.feet.x)
+    for i in 0i32..12 {
+        let one: i32 = c + (if i & 1 == 0 { i / 2 } else { -(i + 1) / 2 })
+        if !r.is_blocked(one) {
+            c = one
+            break
+        }
+    }
+    g.boy = Boy.default()
+    g.boy.mode = WAITS
+    g.boy.feet = Feet { n, x: middle_of(c), on: -1, dx: 0 }
+    g.boy.left = 2
+    g.boy.age = g.now()
+    g.boy.tip_at = -1
+    g.boy.face = GO_DOWN
+    g.head.say(kit.NOTE, 88)
+}
+
+/// Whether the next house is only a few rows away.
+priv fn is_near_house(g: Game) -> bool {
+    for k in 1i32..8 {
+        let kind: i32 = g.row(g.feet.n + k).kind
+        if kind == HOUSE || kind == STEPS { return true }
+    }
+    false
+}
+
 fn boy_step(mut g: Game) {
     g.boy.fades = kit.max(g.boy.fades - 1, 0)
     if g.boy.mode == AWAY {
-        // He comes when Sadiq stands before the water and does not know the way yet.
+        // He comes when Sadiq stands before the water.
         let r: Row = g.row(g.feet.n)
         let is_time: bool = g.mode == STANDING && g.since == 1 && r.kind == GROUND && g.boy.fades == 0
-        if is_time && is_known(r.stage) && !is_firm(g.row(g.feet.n + 1).kind) && g.now() - g.boy.age > 420 {
-            g.boy = Boy.default()
-            g.boy.mode = WAITS
-            g.boy.feet = Feet { n: g.feet.n, x: middle_of(column_of(g.feet.x)), on: -1, dx: 0 }
-            g.boy.left = 2
-            g.boy.age = g.now()
-            g.boy.tip_at = -1
-            g.boy.face = GO_UP
-            g.head.say(kit.NOTE, 88)
-        }
+        // He never misses the end of a street: there he knows the door.
+        let wait: i32 = if is_near_house(g) { 60 } else { 420 }
+        if is_time && is_known(r.stage) && !is_firm(g.row(g.feet.n + 1).kind) && (g.boy.age == 0 || g.now() - g.boy.age > wait) { come(mut g) }
         return
     }
     let now: i32 = g.now()
@@ -64,19 +90,38 @@ fn boy_step(mut g: Game) {
         g.boy.since = 0
         g.boy.tip_at = -1
         if l.how != DRY { leave(mut g) }
-        if is_firm(g.row(g.boy.feet.n).kind) {
+        if is_firm(g.row(g.boy.feet.n).kind) && g.boy.act != GO_LEFT && g.boy.act != GO_RIGHT {
             g.boy.left -= 1
-            if g.boy.left <= 0 { leave(mut g) }
+            if g.boy.left <= 0 && !is_near_house(g) { leave(mut g) }
         }
         return
     }
-    if g.feet.n < g.boy.feet.n - 7 || g.feet.n > g.boy.feet.n + 1 {
+    if g.feet.n < g.boy.feet.n - 9 || g.feet.n > g.boy.feet.n + 2 {
         leave(mut g)
         return
     }
     // On dry ground he waits until Sadiq is near.
     let is_dry: bool = is_firm(g.row(g.boy.feet.n).kind)
-    if is_dry && (g.boy.t < 26 || g.feet.n < g.boy.feet.n) { return }
+    let has_begun: bool = g.boy.since < 30 && g.row(g.boy.feet.n + 1).kind == HOUSE
+    if is_dry && !has_begun && (g.boy.t < 20 || g.feet.n < g.boy.feet.n - 2) { return }
+    let above: Row = g.row(g.boy.feet.n + 1)
+    if g.row(g.boy.feet.n + 2).kind == WALL || above.kind == WALL || g.mode == FOUND {
+        // Up here he only waits. This one Sadiq has to read by himself.
+        g.boy.face = GO_DOWN
+        return
+    }
+    if above.kind == HOUSE && g.boy.tip_at < 0 {
+        // He runs along the houses to the right door, and he is gone.
+        let to: i32 = right_column(above)
+        let here: i32 = column_of(g.boy.feet.x)
+        if here == to {
+            g.head.say(kit.NOTE, 91)
+            leave(mut g)
+            return
+        }
+        g.boy.tip = Tip { act: if here < to { GO_RIGHT } else { GO_LEFT }, wait: 4 }
+        g.boy.tip_at = now + 4
+    }
     if g.boy.tip_at < 0 {
         let first: Tip = Tip.default()
         let budget: i32 = 260

@@ -1,0 +1,474 @@
+// The five moments of the story. Each is a picture with a little movement, and none of them has words of the story in it.
+//
+// 1  up to the knees in the street before the cinema, with the letter at his chest
+// 2  a goat, a child, the letter between his teeth, and a neighbour who points on
+// 3  the staircase that he knows, and somebody small on it
+// 4  a wall of names, and a hand
+// 5  the steps in the morning
+
+namespace post
+
+@export("g_scene") pub fn g_scene(number: u32, time: u32, calm: u32, mut pic: [u8]) {
+    let now: i32 = (time % 1_000_000).to_i32()
+    // What is painted in this light and in that one needs a clean ground.
+    match number {
+        1 => first_letter(mut pic, now)
+        2 => they_moved(mut pic, now)
+        3 => known_stairs(mut pic, now)
+        4 => wall_of_names(mut pic, now)
+        _ => morning(mut pic, now, calm)
+    }
+}
+
+/// A figure of the street that was painted once, to be shown twice as big.
+const CUT_WIDE: i32 = 64
+const CUT_HIGH: i32 = 84
+
+@overflow(wrap)
+priv fn cut_out(mut pic: [u8], w: Wear, s: Stance, now: i32) -> [u8; 5376] {
+    let kept: [u8; 5376] = [0; 5376]
+    box(mut pic, 0, 0, CUT_WIDE, CUT_HIGH, 0)
+    somebody(mut pic, 32, CUT_HIGH - 4, w, s, now)
+    for row in 0..CUT_HIGH {
+        for col in 0..CUT_WIDE { kept[(row * CUT_WIDE + col).to_u64()] = pic[(row * kit.DOTS_WIDE + col).to_u64()] }
+    }
+    kept
+}
+
+/// Paints such a figure twice as big, with corners that are cut smooth. Its feet are at (`x`, `y`).
+@overflow(wrap)
+priv fn twice(mut pic: [u8], kept: [u8; 5376], x: i32, y: i32) {
+    for row in 1..CUT_HIGH - 1 {
+        for col in 1..CUT_WIDE - 1 {
+            let at: i32 = row * CUT_WIDE + col
+            let mid: u8 = kept[at.to_u64()]
+            let up: u8 = kept[(at - CUT_WIDE).to_u64()]
+            let down: u8 = kept[(at + CUT_WIDE).to_u64()]
+            let left: u8 = kept[(at - 1).to_u64()]
+            let right: u8 = kept[(at + 1).to_u64()]
+            if mid == 0 && up == 0 && down == 0 { continue }
+            let px: i32 = x + (col - 32) * 2
+            let py: i32 = y + (row - CUT_HIGH + 4) * 2
+            let a: u8 = if left == up && left != down && up != right { up } else { mid }
+            let b: u8 = if up == right && up != left && right != down { right } else { mid }
+            let c: u8 = if left == down && left != up && down != right { left } else { mid }
+            let d: u8 = if down == right && down != left && right != up { right } else { mid }
+            if a != 0 { kit.dot(mut pic, px, py, a) }
+            if b != 0 { kit.dot(mut pic, px + 1, py, b) }
+            if c != 0 { kit.dot(mut pic, px, py + 1, c) }
+            if d != 0 { kit.dot(mut pic, px + 1, py + 1, d) }
+        }
+    }
+}
+
+fn his_face() -> kit.Look { kit.looks(4, kit.SHORT_HAIR, kit.UNIFORM, kit.SAND, 4, kit.SAND, 3, kit.CAP | kit.MOUSTACHE) }
+
+/// Sadiq's face, with the red band around the cap of the post.
+@overflow(wrap)
+priv fn sadiq_near(mut pic: [u8], x: i32, y: i32, r: i32, mood: i32, turn: i32, now: i32) {
+    kit.portrait(mut pic, x, y, r, his_face(), mood, turn, now)
+    let side: i32 = turn * r / 22
+    let half: i32 = r * 78 / 100
+    for i in -half..half + 1 {
+        let up: i32 = i * i * r / (half * half * 7)
+        box(mut pic, x + side / 2 + i, y - r * 11 / 16 - r / 8 + up, 1, r / 6, tone(kit.RED, if i < -half / 3 { 5 } else { if i < half / 2 { 4 } else { 3 } }))
+    }
+    kit.ball(mut pic, x + side, y - r * 12 / 16, kit.max(r / 9, 2), kit.GOLD, 5)
+}
+
+/// A finger or an arm with a dark edge.
+@overflow(wrap)
+priv fn finger(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32, shade: i32) {
+    rod(mut pic, x0, y0, x1, y1, r0 + 1, r1 + 1, 'k')
+    tube(mut pic, x0, y0, x1, y1, r0, r1, kit.SKIN, shade)
+}
+
+/// An old house with galleries, `w` dots wide. It stands on the row `y`.
+@overflow(wrap)
+priv fn galleries(mut pic: [u8], x: i32, y: i32, w: i32, floors: i32, hue: i32, now: i32) {
+    let top: i32 = y - floors * 31
+    box(mut pic, x - 1, top, w + 2, y - top, 'k')
+    for floor in 0..floors {
+        let fy: i32 = top + floor * 31
+        box(mut pic, x, fy, w, 30, tone(hue, 3))
+        box(mut pic, x, fy, w, 7, tone(hue, 1))
+        let i: i32 = 0
+        while i * 24 + 20 < w {
+            let px: i32 = x + 5 + i * 24
+            let kind: i32 = some(floor * 7 + i + w, 5)
+            if i & 1 == 0 { pane(mut pic, px + 2, fy + 8, 12, 12, kit.SAND, kind > 1) } else {
+                box(mut pic, px, fy + 5, 15, 25, 'k')
+                box(mut pic, px + 1, fy + 6, 13, 24, if kind > 2 { 'a' } else { tone(kit.WOOD, 3) })
+            }
+            if kind == 1 { head(mut pic, px + 8, fy + 13, 4, 1, floor & 1 == 0) }
+            if kind == 0 || kind == 3 {
+                // Washing on the rail.
+                let blow: i32 = kit.sin(now * 3 + i * 40) / 200
+                slab(mut pic, px + 2, 12, fy + 20, px + 2 + blow, 11, fy + 31, tone([kit.SAND, kit.RED, kit.BLUE, kit.PINK][some(floor + i, 4).to_u64()], 5))
+            }
+            i += 1
+        }
+        box(mut pic, x, fy + 19, w, 1, tone(hue, 6))
+        for k in 0..w / 4 { box(mut pic, x + k * 4, fy + 20, 1, 9, tone(hue, 2)) }
+        box(mut pic, x, fy + 28, w, 3, tone(hue, 5))
+        for k in 0..w / 48 + 1 { box(mut pic, x + k * 48, fy, 3, 31, tone(kit.WOOD, 2)) }
+    }
+    slab(mut pic, x + 3, w - 6, top - 13, x - 6, w + 12, top, 'k')
+    slab(mut pic, x + 4, w - 8, top - 12, x - 4, w + 8, top - 1, tone(kit.RED, 3))
+    for k in 0..w / 7 { box(mut pic, x + k * 7, top - 11 + k % 2, 3, 9, tone(kit.RED, 5)) }
+}
+
+// ----------------------------------------------------------------------------------------------------------------------------- 1
+
+@overflow(wrap)
+priv fn first_letter(mut pic: [u8], now: i32) {
+    kit.monsoon_sky(mut pic, 0, 120, now)
+    kit.skyline(mut pic, 120, 60, 1, 4, 0, kit.IN_RAIN)
+    box(mut pic, 0, 118, 384, 62, tone(kit.NIGHT, 5))
+    galleries(mut pic, -14, 178, 154, 4, kit.SEA, now)
+    galleries(mut pic, 330, 178, 90, 3, kit.GOLD, now)
+    kit.deco_house(mut pic, 150, 176, 30, 4, kit.PINK, "CINEMA", kit.IN_RAIN)
+    // The street is a river, brown and wide.
+    for i in 0i32..4 { street_water(mut pic, 204 + i * HIGH, 40 + i * 9, now, false) }
+    for i in 0i32..24 {
+        let c: u8 = if i % 3 == 0 { tone(kit.PINK, 4) } else { tone(kit.NIGHT, 6) }
+        box(mut pic, 150 + some(i, 130) + kit.sin(now * 2 + i * 30) / 100, 180 + i * 3, 8 + some(i * 3, 18), 1, c)
+    }
+    bus(mut pic, 78 + now / 40 % 30, 206, 1, 4, now, "PAREL")
+    umbrella(mut pic, 20, 212, 15, kit.GOLD, now)
+    scooter(mut pic, 40, 246, 1, 7, now)
+    // He, close by, with the letter half inside his shirt.
+    let breath: i32 = kit.sin(now * 2) / 128
+    sadiq_near(mut pic, 268, 120 + breath, 58, kit.CALM, -4, now)
+    let lx: i32 = 246
+    let ly: i32 = 246 + breath
+    envelope(mut pic, lx, ly, 150, 78, "NO 7", 'i')
+    // The flap of the shirt and his hand over it.
+    for i in 0i32..4 { finger(mut pic, 330 - i * 2, 226 + i * 16 + breath, 292 + i * 3, 222 + i * 17 + breath, 8, 7, 5) }
+    finger(mut pic, 372, 300, 336, 250 + breath, 17, 15, 4)
+    kit.rain(mut pic, 2, 5, now)
+    // Drops on the paper would be the end, so he bends over it.
+    for i in 0i32..3 {
+        let fall: i32 = (now + i * 31) % 70
+        box(mut pic, 232 + i * 34, 66 + fall / 2, 2, 5, tone(kit.NIGHT, 7))
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------------------- 2
+
+@overflow(wrap)
+priv fn they_moved(mut pic: [u8], now: i32) {
+    // A wall that has seen many monsoons, a door with light in it, a plate with a number.
+    box(mut pic, 0, 0, 384, 288, tone(kit.PINK, 5))
+    for i in 0i32..22 {
+        let px: i32 = some(i * 3, 380)
+        slab(mut pic, px, 5 + some(i, 8), 0, px + 1, 2, 50 + some(i * 5, 190), tone(kit.PINK, 4))
+        box(mut pic, some(i * 7, 370), some(i * 11, 280), 14, 1, tone(kit.PINK, if i & 1 == 0 { 6 } else { 4 }))
+    }
+    box(mut pic, 96, 18, 128, 270, 'k')
+    box(mut pic, 99, 21, 122, 267, tone(kit.SEA, 6))
+    box(mut pic, 108, 30, 104, 258, 'k')
+    kit.bands(mut pic, 110, 32, 100, 256, ['z', 'a', 'a', 'y', tone(kit.GOLD, 4)])
+    kit.bulb(mut pic, 188, 32, 20, true, now)
+    slab(mut pic, 76, 34, 30, 90, 20, 288, tone(kit.SEA, 3))
+    for i in 0i32..3 { box(mut pic, 84, 44 + i * 74, 18, 58, tone(kit.SEA, 2)) }
+    plate(mut pic, 52, 52, "NO 7", kit.BLUE)
+    kit.garland(mut pic, 102, 26, 218, 26, 12, 4, kit.GOLD, kit.BY_DAY, now)
+    // The neighbour: glasses, a green sari, and an arm that points down the lane.
+    let old: kit.Look = kit.looks(4, kit.BUN, kit.SARI, kit.LEAF, 4, kit.GOLD, 5, kit.OLD | kit.GLASSES | kit.BINDI | kit.EARRINGS)
+    kit.portrait(mut pic, 156, 96, 34, old, if now / 14 % 2 == 0 && now % 160 < 100 { kit.TALKING } else { kit.CALM }, 5, now)
+    let wag: i32 = kit.sin(now * 5) / 80
+    finger(mut pic, 186, 158, 238, 128 + wag, 12, 10, 4)
+    finger(mut pic, 238, 128 + wag, 256, 119 + wag, 9, 7, 4)
+    finger(mut pic, 254, 118 + wag, 276, 110 + wag, 4, 3, 5)
+    // The street side of the wall is wet.
+    for i in 0i32..12 {
+        let fall: i32 = (now * 4 + some(i, 300)) % 300
+        box(mut pic, 232 + i * 13 + some(i, 6), fall - 10, 1, 9, tone(kit.NIGHT, 7))
+    }
+    // Before the door: Sadiq with a goat around his neck, a child at his hand, and the letter where it is safe.
+    let breath: i32 = kit.sin(now * 2) / 128
+    let fur: i32 = kit.SAND
+    rod(mut pic, 168, 238 + breath, 372, 236 + breath, 26, 28, 'k')
+    rod(mut pic, 168, 237 + breath, 372, 235 + breath, 24, 26, tone(fur, 5))
+    rod(mut pic, 180, 226 + breath, 366, 222 + breath, 12, 14, tone(fur, 6))
+    sadiq_near(mut pic, 282, 176 + breath, 50, kit.CALM, -5, now)
+    rod(mut pic, 200, 252 + breath, 384, 252 + breath, 14, 16, tone(fur, 5))
+    oval(mut pic, 336, 246 + breath, 18, 10, tone(kit.WOOD, 4))
+    // The letter between his teeth.
+    small_letter(mut pic, 268, 211 + breath, 46)
+    goat_near(mut pic, 184, 206 + breath, now)
+    let child: kit.Look = kit.looks(5, kit.PLAIT, kit.SKIRT, kit.VIOLET, 5, kit.BLUE, 3, 0)
+    kit.portrait(mut pic, 66, 232 + kit.sin(now * 3) / 140, 34, child, kit.HAPPY, 5, now + 60)
+    for i in 0i32..2 {
+        let bx: i32 = 38 + i * 56
+        rod(mut pic, bx - 7, 206, bx, 212, 4, 2, tone(kit.RED, 4))
+        rod(mut pic, bx + 7, 206, bx, 212, 4, 2, tone(kit.RED, 5))
+    }
+}
+
+/// The goat looks at whoever looks at it, and chews.
+@overflow(wrap)
+priv fn goat_near(mut pic: [u8], x: i32, y: i32, now: i32) {
+    let chew: i32 = kit.sin(now * 8) / 110
+    // Horns and ears.
+    rod(mut pic, x - 9, y - 22, x - 20, y - 46, 5, 2, 'k')
+    rod(mut pic, x + 9, y - 22, x + 18, y - 47, 5, 2, 'k')
+    rod(mut pic, x - 9, y - 22, x - 20, y - 45, 4, 1, tone(kit.STONE, 4))
+    rod(mut pic, x + 9, y - 22, x + 18, y - 46, 4, 1, tone(kit.STONE, 4))
+    let flick: i32 = if now % 130 < 10 { 5 } else { 0 }
+    rod(mut pic, x - 16, y - 12, x - 40, y - 2 - flick, 7, 5, 'k')
+    rod(mut pic, x + 16, y - 12, x + 40, y - 4, 7, 5, 'k')
+    rod(mut pic, x - 16, y - 12, x - 39, y - 2 - flick, 6, 4, tone(kit.WOOD, 5))
+    rod(mut pic, x + 16, y - 12, x + 39, y - 4, 6, 4, tone(kit.WOOD, 4))
+    // A long face.
+    rod(mut pic, x, y - 8, x, y + 24 + chew, 21, 13, 'k')
+    rod(mut pic, x, y - 8, x, y + 24 + chew, 19, 11, tone(kit.SAND, 6))
+    rod(mut pic, x - 5, y - 10, x - 3, y + 18, 9, 5, tone(kit.SAND, 7))
+    rod(mut pic, x + 11, y - 14, x + 9, y, 7, 5, tone(kit.WOOD, 5))
+    // Eyes with flat pupils.
+    for side in 0i32..2 {
+        let ex: i32 = x + (if side == 0 { -11 } else { 11 })
+        oval(mut pic, ex, y - 6, 5, 4, 'k')
+        oval(mut pic, ex, y - 6, 4, 3, tone(kit.GOLD, 6))
+        if now % 150 < 6 { oval(mut pic, ex, y - 6, 5, 4, tone(kit.SAND, 5)) } else { box(mut pic, ex - 3, y - 6, 6, 2, 'k') }
+    }
+    oval(mut pic, x, y + 25 + chew, 9, 6, tone(kit.PINK, 6))
+    box(mut pic, x - 5, y + 23 + chew, 2, 2, 'k')
+    box(mut pic, x + 4, y + 23 + chew, 2, 2, 'k')
+    box(mut pic, x - 5, y + 29 + chew, 11, 1, tone(kit.RED, 2))
+    rod(mut pic, x, y + 38 + chew, x + 2, y + 50 + chew, 4, 1, tone(kit.SAND, 5))
+    // A leaf of something that was not hers.
+    rod(mut pic, x + 6, y + 30 + chew, x + 20, y + 26 + chew * 2, 1, 2, tone(kit.LEAF, 5))
+}
+
+// ----------------------------------------------------------------------------------------------------------------------------- 3
+
+@overflow(wrap)
+priv fn known_stairs(mut pic: [u8], now: i32) {
+    let boy: Stance = Stance { view: GO_DOWN, squat: 0, tuck: 0, phase: 0, walks: 0, arms: 3, under: 0 }
+    let small: [u8; 5376] = cut_out(mut pic, small_boy(), boy, now)
+    let man: Stance = Stance { view: GO_UP, squat: 0, tuck: 0, phase: 0, walks: 0, arms: 0, under: 0 }
+    let big: [u8; 5376] = cut_out(mut pic, sadiq(), man, now)
+    // A dark hall with old plaster, and light from above.
+    kit.plaster(mut pic, 0, 0, 384, 288, kit.VIOLET, 2, 7, kit.BY_DAY)
+    for i in 0i32..14 {
+        let half: i32 = 40 + i * 9
+        kit.dim(mut pic, 0, 60 + i * 16, 192 - half, 16, i / 6)
+        kit.dim(mut pic, 192 + half, 60 + i * 16, 192 - half, 16, i / 6)
+    }
+    // The window on the landing.
+    kit.shine(mut pic, 192, 48, 110, 3)
+    box(mut pic, 150, 4, 84, 66, 'k')
+    kit.bands(mut pic, 153, 7, 78, 60, ['z', 'z', 'a', 'y'])
+    for i in 0i32..3 { box(mut pic, 170 + i * 20, 7, 3, 60, tone(kit.WOOD, 2)) }
+    box(mut pic, 153, 34, 78, 3, tone(kit.WOOD, 2))
+    // Twelve steps, each nearer one wider, higher and darker.
+    let y: i32 = 74
+    for i in 0i32..11 {
+        let half: i32 = 44 + i * 13
+        let deep: i32 = 5 + i
+        let rise: i32 = 6 + i
+        let shade: i32 = 7 - i / 2
+        box(mut pic, 192 - half - 1, y - 1, half * 2 + 2, deep + rise + 2, 'k')
+        box(mut pic, 192 - half, y, half * 2, deep, tone(kit.WOOD, shade))
+        box(mut pic, 192 - half, y, half * 2, 1, if i < 6 { 'z' } else { tone(kit.WOOD, shade + 1) })
+        box(mut pic, 192 - half, y + deep, half * 2, rise, tone(kit.WOOD, kit.max(shade - 3, 0)))
+        // Worn in the middle, by everybody who ever lived here.
+        oval(mut pic, 192, y + deep / 2, half / 2, kit.max(deep / 2 - 1, 1), tone(kit.WOOD, shade - 1))
+        for k in 0i32..3 { box(mut pic, 192 - half + some(i * 5 + k, half * 2 - 20), y + deep + 2 + k * rise / 4, 14 + i, 1, tone(kit.WOOD, kit.max(shade - 4, 0))) }
+        y += deep + rise
+    }
+    // Rails on both sides.
+    for side in 0i32..2 {
+        let way: i32 = if side == 0 { -1 } else { 1 }
+        rod(mut pic, 192 + way * 46, 42, 192 + way * 190, 196, 3, 8, 'k')
+        rod(mut pic, 192 + way * 46, 42, 192 + way * 190, 196, 2, 6, tone(kit.WOOD, 4))
+        rod(mut pic, 192 + way * 46 - 1, 41, 192 + way * 190 - 2, 193, 0, 2, tone(kit.WOOD, 7))
+        for i in 0i32..9 {
+            let px: i32 = 192 + way * (48 + i * 15)
+            rod(mut pic, px, 46 + i * 16, px, 76 + i * 19, 1 + i / 4, 1 + i / 4, tone(kit.WOOD, 2))
+        }
+    }
+    // He is up there already.
+    kit.shine(mut pic, 192, 100, 60, 2)
+    twice(mut pic, small, 190, 146)
+    // Dust in the light.
+    for i in 0i32..22 {
+        let px: i32 = 130 + some(i, 130) + kit.sin(now + i * 40) / 40
+        let py: i32 = kit.around(some(i * 3, 170) - now / 5, 170) + 10
+        box(mut pic, px, py, 1 + i % 2, 1 + i % 2, 'z')
+    }
+    // Sadiq stands below, with wet feet.
+    shade(mut pic, 192, 280, 80, 12)
+    twice(mut pic, big, 118, 282)
+}
+
+// ----------------------------------------------------------------------------------------------------------------------------- 4
+
+@overflow(wrap)
+priv fn wall_of_names(mut pic: [u8], now: i32) {
+    box(mut pic, 0, 0, 384, 288, tone(kit.WOOD, 2))
+    let names: [str; 9] = ["SAJID", "SALIM", "RAFIQ", "SADIA", "SADIQ", "SAFIQ", "SAMIR", "SANIA", "SAEED"]
+    for i in 0i32..9 {
+        let x: i32 = (i % 3) * 128 + 2
+        let y: i32 = i / 3 * 112 - 32
+        let is_his: bool = i == 4
+        // Wood around each hole, light on the upper edge.
+        box(mut pic, x, y, 124, 108, tone(kit.WOOD, 4))
+        box(mut pic, x, y, 124, 2, tone(kit.WOOD, 7))
+        box(mut pic, x, y, 2, 108, tone(kit.WOOD, 6))
+        box(mut pic, x + 122, y, 2, 108, tone(kit.WOOD, 1))
+        for k in 0i32..4 { box(mut pic, x + 4 + some(i * 7 + k, 70), y + 3 + k % 2 * 3 + (if k > 1 { 99 } else { 0 }), 40, 1, tone(kit.WOOD, 3)) }
+        box(mut pic, x + 9, y + 9, 106, 68, 'k')
+        kit.sky(mut pic, x + 11, y + 11, 102, 66, kit.WOOD, 4, 20)
+        slab(mut pic, x + 20, 84, y + 64, x + 11, 102, y + 76, tone(kit.WOOD, if is_his { 5 } else { 3 }))
+        if !is_his {
+            for k in 0..1 + some(i * 3, 4) {
+                let lx: i32 = x + 22 + k * 13 + some(i + k, 6)
+                let top: i32 = y + 26 + some(i * 5 + k, 12)
+                slab(mut pic, lx - 1, 46, top - 1, lx + 5, 46, y + 74, 'k')
+                slab(mut pic, lx, 44, top, lx + 6, 44, y + 73, tone(kit.SAND, 4 + (k + i) % 3))
+                box(mut pic, lx + 33, top + 4, 8, 9, tone([kit.RED, kit.SEA, kit.GOLD][((i + k) % 3).to_u64()], 4))
+            }
+        }
+        // The brass tag.
+        edged(mut pic, x + 14, y + 82, 96, 22, tone(kit.SAND, 6), 'k')
+        box(mut pic, x + 15, y + 83, 94, 1, 'W')
+        spot(mut pic, x + 19, y + 93, 1, tone(kit.GOLD, 3))
+        spot(mut pic, x + 105, y + 93, 1, tone(kit.GOLD, 3))
+        kit.text_mid(mut pic, x + 62, y + 86, names[i.to_u64()], tone(kit.NIGHT, 1))
+    }
+    // The light of a torch lies on one of them, and it is quiet.
+    torch(mut pic, 186, 142, 104 + kit.sin(now * 2) / 100)
+    // One letter lies there. Its sender had time.
+    slab(mut pic, 152, 74, 116, 160, 76, 152, 'k')
+    slab(mut pic, 153, 72, 117, 161, 74, 151, 'w')
+    slab(mut pic, 153, 72, 117, 154, 72, 119, 'W')
+    box(mut pic, 208, 122, 13, 15, 'M')
+    box(mut pic, 211, 125, 7, 9, 'P')
+    for i in 0i32..2 { box(mut pic, 166, 134 + i * 7, 34 - i * 8, 2, 'b') }
+    // His hand stops just before it.
+    let near: i32 = kit.sin(now) / 60
+    let hx: i32 = 268 + near
+    let hy: i32 = 196
+    rod(mut pic, 384, 300, hx + 34, hy + 34, 38, 27, 'k')
+    rod(mut pic, 384, 300, hx + 34, hy + 34, 36, 25, tone(kit.SAND, 3))
+    rod(mut pic, 372, 284, hx + 34, hy + 26, 20, 12, tone(kit.SAND, 5))
+    rod(mut pic, hx + 38, hy + 38, hx + 14, hy + 14, 24, 21, 'k')
+    rod(mut pic, hx + 38, hy + 38, hx + 14, hy + 14, 22, 19, tone(kit.SKIN, 3))
+    rod(mut pic, hx + 30, hy + 28, hx + 8, hy + 6, 14, 13, tone(kit.SKIN, 4))
+    finger(mut pic, hx + 16, hy + 26, hx - 22, hy + 22, 8, 7, 4)
+    finger(mut pic, hx + 8, hy + 12, hx - 34, hy - 4, 8, 6, 5)
+    finger(mut pic, hx + 8, hy + 2, hx - 32, hy - 24, 8, 6, 5)
+    finger(mut pic, hx + 14, hy - 6, hx - 16, hy - 40, 8, 6, 5)
+    finger(mut pic, hx + 28, hy - 6, hx + 18, hy - 36, 9, 7, 5)
+    for i in 0i32..4 {
+        let nx: i32 = hx + [-37i32, -35, -18, 18][i.to_u64()]
+        let ny: i32 = hy + [-5i32, -27, -44, -40][i.to_u64()]
+        oval(mut pic, nx, ny, 3, 3, tone(kit.SKIN, 7))
+    }
+}
+
+/// The dark around a flat circle of light, with a brighter middle.
+@overflow(wrap)
+priv fn torch(mut pic: [u8], x: i32, y: i32, r: i32) {
+    let dark: [u8; 256] = [0; 256]
+    let bright: [u8; 256] = [0; 256]
+    for i in 0..256 {
+        dark[i] = kit.shaded(i.to_u8(), -3)
+        bright[i] = kit.lighter(i.to_u8())
+    }
+    for row in 0i32..kit.DOTS_HIGH {
+        let away: i32 = kit.abs(row - y)
+        let half: i32 = if away < r { kit.root(r * r - away * away) * 5 / 4 } else { 0 }
+        let inner: i32 = r * 5 / 8
+        let mid: i32 = if away < inner { kit.root(inner * inner - away * away) * 5 / 4 } else { 0 }
+        for col in 0i32..kit.DOTS_WIDE {
+            let off: i32 = kit.abs(col - x)
+            let at: u64 = (row * kit.DOTS_WIDE + col).to_u64()
+            if off >= half { pic[at] = dark[pic[at].to_u64()] } else if off < mid && (off < mid - 12 || (row + col) & 1 == 0) { pic[at] = bright[pic[at].to_u64()] }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------------------- 5
+
+@overflow(wrap)
+priv fn morning(mut pic: [u8], now: i32, calm: u32) {
+    let reads: Stance = Stance { view: GO_DOWN, squat: 9, tuck: 0, phase: 0, walks: 0, arms: 0, under: 0 }
+    let man: [u8; 5376] = cut_out(mut pic, sadiq(), reads, now)
+    let shows: Stance = Stance { view: GO_DOWN, squat: 9, tuck: 0, phase: 0, walks: 0, arms: 3, under: 0 }
+    let wear: Wear = Wear { size: 96, skin: 6, top_hue: kit.SAND, top: 6, low_hue: kit.SAND, low: 5, cap: 0, hair_hue: kit.SAND, hair: 5, bag: -1, skirt: 0, edge: tone(kit.WOOD, 3) }
+    let teacher: [u8; 5376] = cut_out(mut pic, wear, shows, now + 40)
+    let small: [u8; 5376] = cut_out(mut pic, small_boy(), Stance { view: GO_DOWN, squat: 7, tuck: 0, phase: 0, walks: 0, arms: 0, under: 0 }, now + 90)
+    // The rain is over. The water lies still, and the sky lies in it.
+    box(mut pic, 0, 94, 384, 8, tone(kit.GOLD, 7))
+    kit.dawn_sky(mut pic, 0, 96)
+    kit.sun(mut pic, 70, 78, 15, kit.AT_DAWN)
+    kit.skyline(mut pic, 99, 50, 2, 9, 0, kit.AT_DAWN)
+    galleries(mut pic, 238, 104, 112, 3, kit.GOLD, now)
+    kit.bands(mut pic, 0, 98, 384, 60, [tone(kit.GOLD, 7), tone(kit.SKIN, 7), tone(kit.PINK, 6), tone(kit.VIOLET, 5), tone(kit.BLUE, 5)])
+    kit.glitter(mut pic, 70, 100, 56, 40, tone(kit.GOLD, 7), if calm == 1 { 0 } else { now })
+    for i in 0i32..10 { box(mut pic, some(i, 380) + kit.sin(now + i * 50) / 80, 104 + i * 5, 20 + i * 3, 1, 'z') }
+    // A paper boat, for no reason at all.
+    let bx: i32 = 128 + now / 30 % 40
+    slab(mut pic, bx - 13, 27, 138, bx - 8, 17, 146, 'k')
+    slab(mut pic, bx - 11, 23, 139, bx - 7, 15, 145, 'w')
+    slab(mut pic, bx, 1, 126, bx - 8, 17, 138, 'k')
+    slab(mut pic, bx, 1, 128, bx - 6, 13, 138, 'l')
+    // The steps.
+    let y: i32 = 156
+    for i in 0i32..5 {
+        let deep: i32 = 8 + i * 2
+        let rise: i32 = 11 + i * 3
+        box(mut pic, 0, y, 384, deep, tone(kit.SAND, 6))
+        box(mut pic, 0, y, 384, 1, 'W')
+        box(mut pic, 0, y + deep, 384, rise, tone(kit.SAND, 3))
+        box(mut pic, 0, y + deep, 384, 2, tone(kit.WOOD, 3))
+        oval(mut pic, 192, y + deep / 2, 130, deep / 2 - 1, tone(kit.SAND, 5))
+        for k in 0i32..6 { box(mut pic, some(i * 9 + k, 350), y + deep + 4 + some(i + k, rise - 5), 16, 1, tone(kit.SAND, 2)) }
+        y += deep + rise
+    }
+    // They sit where they have always sat: a teacher and a boy, in the light of that time.
+    kit.shine(mut pic, 116, 196, 92, 2)
+    twice(mut pic, teacher, 84, 240)
+    twice(mut pic, small, 152, 244)
+    shade(mut pic, 286, 246, 44, 6)
+    twice(mut pic, man, 286, 246)
+    // He holds the letter with both hands.
+    let up: i32 = kit.sin(now * 2) / 160
+    slab(mut pic, 262, 48, 208 + up, 258, 56, 236 + up, 'k')
+    slab(mut pic, 263, 46, 209 + up, 260, 52, 235 + up, 'w')
+    for i in 0i32..4 { box(mut pic, 267, 213 + i * 5 + up, 38 - some(i, 14), 1, 'b') }
+    finger(mut pic, 254, 232 + up, 262, 224 + up, 4, 3, 5)
+    finger(mut pic, 318, 232 + up, 310, 224 + up, 4, 3, 5)
+    // The slate stands before them: the first letter that everybody learns here.
+    slate(mut pic, 20, 214, now)
+}
+
+/// A slate with a wooden frame, and on it in chalk the letter that begins the alphabet.
+@overflow(wrap)
+priv fn slate(mut pic: [u8], x: i32, y: i32, now: i32) {
+    slab(mut pic, x + 4, 72, y, x, 80, y + 70, 'k')
+    slab(mut pic, x + 6, 68, y + 2, x + 2, 76, y + 68, tone(kit.WOOD, 5))
+    slab(mut pic, x + 6, 68, y + 2, x + 6, 68, y + 3, tone(kit.WOOD, 7))
+    slab(mut pic, x + 11, 58, y + 8, x + 9, 62, y + 61, tone(kit.NIGHT, 1))
+    let c: u8 = 'l'
+    let cx: i32 = x + 40
+    let cy: i32 = y + 36
+    // The line on top, the stem on the right, the arm, and the two bows on the left.
+    rod(mut pic, cx - 22, cy - 19, cx + 22, cy - 19, 1, 1, c)
+    rod(mut pic, cx + 16, cy - 19, cx + 16, cy + 18, 1, 1, c)
+    rod(mut pic, cx + 2, cy, cx + 16, cy, 1, 1, c)
+    for i in 0i32..20 {
+        let a: i32 = 200 + i * 6
+        box(mut pic, cx - 9 + kit.cos(a) * 9 / 256, cy - 7 + kit.sin(a) * 8 / 256, 3, 3, c)
+        let b: i32 = 200 + i * 8
+        box(mut pic, cx - 8 + kit.cos(b) * 11 / 256, cy + 9 + kit.sin(b) * 9 / 256, 3, 3, c)
+    }
+    rod(mut pic, cx - 1, cy + 1, cx + 3, cy, 1, 1, c)
+    // Chalk dust.
+    for i in 0i32..14 { box(mut pic, x + 14 + some(i, 52), y + 12 + some(i * 3, 46), 1, 1, tone(kit.NIGHT, 5)) }
+    box(mut pic, x + 58, y + 65, 12, 4, if now % 90 < 45 { 'W' } else { 'l' })
+}
