@@ -1,0 +1,544 @@
+// The figures of the wall: moles, people, and everything that lies in the earth. They are white paintings on mud, made of
+// circles, triangles and lines, but round and with light on them where one looks. Everything can be painted in any size:
+// `s` is how many dots one square of the garden has, 24 in the game and up to 200 in a scene.
+
+namespace mole
+
+/// The white of the wall painting. Only the mole himself is whiter.
+const CHALK: u8 = 'e'
+
+// How a mole feels.
+const CALM: i32 = 0
+const LISTENING: i32 = 1
+const SURPRISED: i32 = 2
+const SAD: i32 = 3
+/// Worn out, and glad that somebody is there.
+const TIRED: i32 = 4
+
+// How a mole lies in a tunnel.
+const SIDEWAYS: i32 = 0
+const UPWARDS: i32 = 1
+const DOWNWARDS: i32 = 2
+/// On its hind legs, and seen from the side.
+const SITTING: i32 = 3
+
+const PAW: i32 = 7
+
+/// Two hues for the two moles: he is white, and she is grey like ash.
+fn fur_of(is_her: bool) -> i32 { if is_her { kit.NIGHT } else { kit.SAND } }
+
+/// A mole. (`x`, `y`) is its middle, `side` is 1 when it looks to the right. `phase` moves its paws.
+@inline(never)
+@overflow(wrap)
+fn mole_figure(mut pic: [u8], x: i32, y: i32, s: i32, how: i32, side: i32, phase: i32, is_her: bool, mood: i32, time: i32) {
+    if how == UPWARDS || how == DOWNWARDS {
+        mole_from_above(mut pic, x, y, s, if how == UPWARDS { -1 } else { 1 }, phase, is_her)
+        return
+    }
+    let hue: i32 = fur_of(is_her)
+    let mid: i32 = if is_her { 5 } else { 6 }
+    let k: i32 = s * side
+    let e: i32 = kit.max(s / 24, 1)
+    let swing: i32 = kit.sin(phase)
+    let is_up: bool = how == SITTING
+    // Where the parts are, in 1/64 of a square.
+    let hx: i32 = x + k * (if is_up { 10 } else { 12 }) / 64
+    let hy: i32 = y + s * (if is_up { -14 } else { 2 }) / 64
+    let nx: i32 = x + k * (if is_up { 27 } else { 31 }) / 64
+    let ny: i32 = hy + s * (if mood == LISTENING { -8 } else { 5 }) / 64
+    let bx: i32 = x - k * 6 / 64
+    let by: i32 = y + s * (if is_up { 10 } else { 5 }) / 64
+    let rx: i32 = s * (if is_up { 21 } else { 27 }) / 64
+    let ry: i32 = s * (if is_up { 23 } else { 21 }) / 64
+    let foot: i32 = y + s * 29 / 64
+    // The tail.
+    let tail: i32 = kit.sin(time * 2 + 40) * s / 2600
+    kit.rod(mut pic, bx - k * 22 / 64, by + s * 4 / 64, bx - k * 38 / 64, by - s * 4 / 64 + tail, s * 3 / 64 + e, s * 2 / 64 + e, 'k')
+    // A dark edge around everything.
+    egg_flat(mut pic, bx, by, rx + e, ry + e, 'k')
+    kit.rod(mut pic, hx, hy, nx, ny, s * 18 / 64 + e, s * 6 / 64 + e, 'k')
+    kit.rod(mut pic, bx - k * 22 / 64, by + s * 4 / 64, bx - k * 38 / 64, by - s * 4 / 64 + tail, s * 3 / 64, s * 2 / 64, kit.tone(kit.PINK, 6))
+    // The hind foot, and the paw behind.
+    paw(mut pic, bx - k * 8 / 64 - k * swing / 5000, foot - s * 2 / 64, s * 7 / 64, side, true)
+    if !is_up { paw(mut pic, x + k * 15 / 64 - k * swing / 1900, foot - s * 3 / 64, s * 8 / 64, side, true) }
+    kit.egg(mut pic, bx, by, rx, ry, hue, mid)
+    kit.limb(mut pic, hx, hy, nx, ny, s * 18 / 64, s * 6 / 64, hue, mid)
+    kit.egg(mut pic, hx - k * 2 / 64, hy, s * 17 / 64, s * 17 / 64, hue, mid)
+    if s > 60 { strokes(mut pic, bx, by, rx, ry, side, hue, mid) }
+    if is_her {
+        // The red thread around her neck.
+        let tx: i32 = hx - k * 14 / 64
+        kit.rod(mut pic, tx + k * 4 / 64, hy - s * 15 / 64, tx - k * 1 / 64, hy + s * 3 / 64, kit.max(s / 40, 1), kit.max(s / 40, 1), 'R')
+        kit.rod(mut pic, tx - k * 1 / 64, hy + s * 3 / 64, tx + k * 6 / 64, hy + s * 16 / 64, kit.max(s / 40, 1), kit.max(s / 40, 1), 'r')
+    }
+    // The nose, pink and always a little wet.
+    let sniff: i32 = if time / 20 % 5 == 0 { s / 40 } else { 0 }
+    kit.disc(mut pic, nx + k * 5 / 64, ny - sniff, s * 6 / 64 + (if s > 40 { e } else { 0 }), 'k')
+    kit.ball(mut pic, nx + k * 5 / 64, ny - sniff, kit.max(s * 6 / 64, 1), kit.PINK, 5)
+    whiskers(mut pic, nx, ny, s, k, is_her, time)
+    eye(mut pic, hx + k * 5 / 64, hy - s * 5 / 64, s, side, mood, hue, time)
+    if (mood == TIRED || mood == LISTENING) && s > 40 {
+        // A small smile.
+        let sx: i32 = hx + k * 17 / 64
+        let sy: i32 = hy + s * 10 / 64
+        for i in -3i32..4 { kit.fill(mut pic, sx + i * s / 90, sy - i * i * s / 700, kit.max(s / 70, 1), kit.max(s / 70, 1), 'k') }
+    }
+    if mood != SAD && s > 40 { kit.egg(mut pic, hx + k * 4 / 64, hy + s * 8 / 64, s * 4 / 64, s * 3 / 64, kit.PINK, 6) }
+    // The big paw in front.
+    if is_up {
+        let px: i32 = x + k * 16 / 64
+        let py: i32 = by + s * (kit.sin(time * 3) / 128) / 64
+        kit.rod(mut pic, bx + k * 8 / 64, by - s * 4 / 64, px, py, s * 7 / 64 + e, s * 6 / 64 + e, kit.tone(hue, mid - 3))
+        kit.limb(mut pic, bx + k * 8 / 64, by - s * 4 / 64, px, py, s * 7 / 64, s * 6 / 64, hue, mid)
+        paw(mut pic, px + k * 4 / 64, py, s * 8 / 64, side, false)
+    } else {
+        paw(mut pic, x + k * 8 / 64 + k * swing / 1700, foot - s * 2 / 64 - kit.max(swing, 0) * s / 3000, s * 10 / 64, side, false)
+    }
+}
+
+/// An egg in one colour.
+@inline(never)
+fn egg_flat(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, c: u8) {
+    for dy in -ry..ry + 1 {
+        let half: i32 = rx * kit.root((ry * ry - dy * dy) * 64 + 32 * ry) / kit.max(ry * 8, 1)
+        kit.fill(mut pic, x - half, y + dy, half * 2 + 1, 1, c)
+    }
+}
+
+/// A paw as broad as a spade, with claws.
+@inline(never)
+fn paw(mut pic: [u8], x: i32, y: i32, r: i32, side: i32, is_far: bool) {
+    let r1: i32 = kit.max(r, 2)
+    egg_flat(mut pic, x, y, r1 + 1, r1 * 3 / 4 + 1, 'k')
+    kit.egg(mut pic, x, y, r1, r1 * 3 / 4, kit.PINK, if is_far { 4 } else { 5 })
+    for i in -1i32..2 {
+        let cx: i32 = x + side * r1 * 3 / 4
+        let cy: i32 = y + i * r1 / 2
+        if r1 > 5 {
+            kit.rod(mut pic, cx, cy, cx + side * r1 * 2 / 3, cy + r1 / 4, kit.max(r1 / 6, 1), 0, 'W')
+        } else {
+            kit.dot(mut pic, x + side * (r1 + 1), y + i * 2, 'W')
+        }
+    }
+}
+
+/// Short strokes along the fur, as somebody would paint them with a chewed twig.
+@inline(never)
+fn strokes(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, side: i32, hue: i32, mid: i32) {
+    for i in 0i32..70 {
+        let a: i32 = (kit.hash(i * 5 + 3) & 255).to_i32()
+        let far: i32 = 40 + (kit.hash(i * 7 + 1) % 190).to_i32()
+        let px: i32 = x + kit.cos(a) * rx / 256 * far / 256
+        let py: i32 = y + kit.sin(a) * ry / 256 * far / 256
+        let long: i32 = rx / 10 + 2
+        let shade: i32 = if py < y - ry / 5 { mid + 1 } else { if py > y + ry / 3 { mid - 2 } else { mid - 1 } }
+        kit.line(mut pic, px, py, px - side * long, py + long / 3, kit.tone(hue, shade))
+    }
+}
+
+@inline(never)
+fn whiskers(mut pic: [u8], x: i32, y: i32, s: i32, k: i32, is_her: bool, time: i32) {
+    let c: u8 = if is_her { 'W' } else { 'z' }
+    let by: i32 = kit.sin(time * 5) * s / 6000
+    for i in 0i32..3 {
+        let x0: i32 = x - k * 2 / 64
+        let y0: i32 = y + (i - 1) * s * 3 / 64
+        let x1: i32 = x + k * (10 + i) / 64
+        let y1: i32 = y + (i - 1) * s * 10 / 64 + by - s * 4 / 64
+        if s < 40 && i == 1 { continue }
+        kit.line(mut pic, x0, y0, x1, y1, c)
+        if s > 80 { kit.line(mut pic, x0, y0 + 1, x1, y1 + 1, c) }
+        // One of hers is bent.
+        if is_her && i == 0 { kit.line(mut pic, x1, y1, x1 + k * 5 / 64, y1 + s * 9 / 64, c) }
+    }
+}
+
+@inline(never)
+fn eye(mut pic: [u8], x: i32, y: i32, s: i32, side: i32, mood: i32, fur: i32, time: i32) {
+    let r: i32 = kit.max(s * 4 / 64, 1)
+    let is_shut: bool = mood == LISTENING || time % 190 < 7
+    if is_shut {
+        for i in -2i32..3 { kit.fill(mut pic, x + i * r / 2, y + (4 - i * i) * r / 6, kit.max(r / 2, 1) + 1, kit.max(s / 50, 1), 'k') }
+        return
+    }
+    if mood == TIRED {
+        // Heavy lids that still look up, and a brow that is soft and lifted in the middle.
+        for dy in 0..r + 1 {
+            let half: i32 = kit.root(r * r - dy * dy)
+            kit.fill(mut pic, x - half, y + dy, half * 2 + 1, 1, 'k')
+        }
+        kit.disc(mut pic, x + side * r / 4, y + r * 2 / 5, kit.max(r / 4, 1), 'W')
+        let t: i32 = kit.max(s / 90, 0)
+        for i in -4i32..5 { kit.fill(mut pic, x + i * r / 3, y - 1 + i * i * r / 60, kit.max(r / 3, 1) + 1, t + 1, 'k') }
+        kit.rod(mut pic, x - side * r * 3 / 2, y - r * 3 / 2, x, y - r * 2, t, t, kit.tone(fur, 3))
+        kit.rod(mut pic, x, y - r * 2, x + side * r, y - r * 9 / 4, t, 0, kit.tone(fur, 3))
+        return
+    }
+    let big: i32 = if mood == SURPRISED || mood == SAD { r + kit.max(s / 50, 1) } else { r }
+    kit.disc(mut pic, x, y, big, 'k')
+    if s < 40 { kit.dot(mut pic, x, y - 1, 'W') } else {
+        kit.disc(mut pic, x + side * r / 3 - r / 4, y - r / 3, kit.max(r / 3, 1), 'W')
+        if mood == SAD { kit.rod(mut pic, x - side * r * 2, y - r * 3 / 2, x + side * r, y - r * 3, kit.max(s / 90, 1), 0, 'k') }
+    }
+}
+
+/// On its way up or down: the back of a mole, with both paws at work.
+@inline(never)
+@overflow(wrap)
+fn mole_from_above(mut pic: [u8], x: i32, y: i32, s: i32, way: i32, phase: i32, is_her: bool) {
+    let hue: i32 = fur_of(is_her)
+    let mid: i32 = if is_her { 5 } else { 6 }
+    let e: i32 = kit.max(s / 24, 1)
+    let swing: i32 = kit.sin(phase)
+    kit.rod(mut pic, x, y - way * s * 20 / 64, x + swing / 100, y - way * s * 34 / 64, 1 + e, e, kit.tone(kit.PINK, 5))
+    for side in 0i32..2 {
+        let by: i32 = side * 2 - 1
+        let dig: i32 = by * swing * s / 2600
+        paw(mut pic, x + by * s * 20 / 64, y + way * s * 10 / 64 + way * dig, s * 8 / 64, by, false)
+        paw(mut pic, x + by * s * 15 / 64, y - way * s * 17 / 64 - way * dig / 2, s * 5 / 64, by, true)
+    }
+    egg_flat(mut pic, x, y - way * s * 4 / 64, s * 17 / 64 + e, s * 23 / 64 + e, 'k')
+    kit.rod(mut pic, x, y + way * s * 8 / 64, x, y + way * s * 24 / 64, s * 14 / 64 + e, s * 6 / 64 + e, 'k')
+    kit.egg(mut pic, x, y - way * s * 4 / 64, s * 17 / 64, s * 23 / 64, hue, mid)
+    kit.limb(mut pic, x, y + way * s * 8 / 64, x, y + way * s * 24 / 64, s * 14 / 64, s * 6 / 64, hue, mid)
+    if is_her { kit.fill(mut pic, x - s * 13 / 64, y + way * s * 4 / 64, s * 26 / 64, kit.max(s / 20, 2), 'R') }
+    kit.ball(mut pic, x, y + way * s * 29 / 64, kit.max(s * 5 / 64, 2), kit.PINK, 5)
+    for side in 0i32..2 { kit.fill(mut pic, x + (side * 2 - 1) * s * 7 / 64 - 1, y + way * s * 16 / 64 - 1, 2, 2, 'k') }
+}
+
+// People, as one paints them on a wall: two triangles that touch with their tips, a round head, and thin arms and legs.
+
+const PLAIN_ARMS: i32 = 0
+const DRUMS: i32 = 1
+const PIPE: i32 = 2
+const HORN: i32 = 3
+const POT: i32 = 4
+const DANCING: i32 = 5
+const PARASOL: i32 = 6
+
+/// Somebody who stands on `foot`, `h` dots high. `phase` moves the legs, 256 is two steps.
+@inline(never)
+@overflow(wrap)
+fn person(mut pic: [u8], x: i32, foot: i32, h: i32, way: i32, phase: i32, does: i32, is_woman: bool, c: u8) {
+    let r: i32 = kit.max(h / 10, 1)
+    let hip: i32 = foot - h * 38 / 100
+    let neck: i32 = foot - h * 78 / 100
+    let waist: i32 = (hip + neck) / 2
+    let half: i32 = kit.max(h * 17 / 100, 2)
+    let t: i32 = if h > 44 { 1 } else { 0 }
+    for row in neck..waist + 1 { let w: i32 = half * (waist - row) / kit.max(waist - neck, 1); kit.fill(mut pic, x - w, row, w * 2 + 1, 1, c) }
+    for row in waist..hip + 1 { let w: i32 = half * (row - waist) / kit.max(hip - waist, 1); kit.fill(mut pic, x - w, row, w * 2 + 1, 1, c) }
+    let step: i32 = kit.sin(phase) * h / 1500
+    let lift: i32 = kit.max(kit.cos(phase), 0) * h / 3000
+    for side in 0i32..2 {
+        let by: i32 = side * 2 - 1
+        kit.rod(mut pic, x + by * half / 2, hip, x + by * half / 2 + by * step, foot - (if side == 0 { lift } else { 0 }), t, t, c)
+        kit.fill(mut pic, x + by * half / 2 + by * step - (if way < 0 { 2 } else { 0 }), foot - (if side == 0 { lift } else { 0 }), 3, 1 + t, c)
+    }
+    kit.disc(mut pic, x + way, neck - r - 1, r, c)
+    if is_woman { kit.disc(mut pic, x - way * r, neck - r - 1, kit.max(r * 2 / 3, 1), c) } else { kit.fill(mut pic, x - r + way, neck - r * 2 - 2, r * 2 + 1, kit.max(r, 1), c) }
+    let hand: i32 = waist - h / 20
+    match does {
+        DRUMS => {
+            // A dhol in front of the belly, and two sticks.
+            let dx: i32 = x + way * half
+            let beat: i32 = kit.max(kit.sin(phase * 2), 0) * h / 2600
+            kit.rod(mut pic, x - half, neck, dx, hand - beat, t, t, c)
+            kit.rod(mut pic, x + half, neck, dx + way * half * 2, hand - h / 12 + beat, t, t, c)
+            kit.egg(mut pic, dx + way * half / 2, hand + h / 10, half * 3 / 2, kit.max(h / 9, 2), kit.RED, 4)
+            kit.fill(mut pic, dx + way * half / 2, hand + h / 10 - h / 9, 1 + t, h * 2 / 9, 'Y')
+        }
+        PIPE => {
+            // The tarpa: a gourd at the mouth, and a long horn that ends in a wide curl of palm leaf.
+            kit.rod(mut pic, x + way * half, neck, x + way * h / 4, neck + h / 20, t, t, c)
+            kit.disc(mut pic, x + way * h / 6, neck - r, kit.max(h / 14, 2), 'o')
+            kit.rod(mut pic, x + way * h / 6, neck - r, x + way * h * 38 / 100, waist + h / 8, t, t + kit.max(h / 30, 1), 'o')
+            kit.rod(mut pic, x + way * h * 38 / 100, waist + h / 8, x + way * h / 2, waist, t + kit.max(h / 30, 1), t + kit.max(h / 22, 1), 'Y')
+        }
+        HORN => {
+            kit.rod(mut pic, x + way * half, neck, x + way * h / 4, neck - h / 14, t, t, c)
+            // The tutari, bent up like a trunk.
+            kit.rod(mut pic, x + way * r, neck - r, x + way * h * 3 / 10, neck - h / 20, t, t, 'Y')
+            kit.rod(mut pic, x + way * h * 3 / 10, neck - h / 20, x + way * h * 42 / 100, neck - h * 3 / 10, t, t + kit.max(h / 24, 1), 'Y')
+        }
+        POT => {
+            kit.rod(mut pic, x + half, neck, x + half + 1, neck - h / 6, t, t, c)
+            kit.rod(mut pic, x - half, neck, x - half - 2, waist, t, t, c)
+            kit.disc(mut pic, x + way, neck - r * 2 - h / 9, h / 10, 'o')
+            kit.fill(mut pic, x + way - h / 14, neck - r * 2 - h / 4 + 2, h / 7 + 1, 1 + t, 'o')
+        }
+        DANCING => {
+            kit.rod(mut pic, x - half, neck, x - half - h / 7, waist, t, t, c)
+            kit.rod(mut pic, x + half, neck, x + half + h / 7, waist, t, t, c)
+        }
+        PARASOL => {
+            kit.rod(mut pic, x + way * half, neck, x + way * h / 4, neck - h / 5, t, t, c)
+            kit.rod(mut pic, x + way * h / 4, neck + h / 10, x + way * h / 4, neck - h / 2, t, t, c)
+            for i in 0..h / 7 { kit.fill(mut pic, x + way * h / 4 - i * 2, neck - h / 2 - h / 14 + i, i * 4 + 1, 1, if i * 2 / 3 % 2 == 0 { 'R' } else { 'Y' }) }
+        }
+        _ => {
+            kit.rod(mut pic, x - half, neck, x - half - h / 14, hip - h / 16, t, t, c)
+            kit.rod(mut pic, x + half, neck, x + half + h / 14, hip - h / 16, t, t, c)
+        }
+    }
+}
+
+// What lies in the earth. (`x`, `y`) is the upper left corner of its square.
+
+/// Three discs in three colours: something round and shining.
+fn gem(mut pic: [u8], x: i32, y: i32, r: i32, dark: u8, mid: u8, light: u8) {
+    kit.disc(mut pic, x, y, r, dark)
+    kit.disc(mut pic, x - kit.max(r / 8, 0), y - kit.max(r / 7, 1), kit.max(r - 1 - r / 8, 1), mid)
+    kit.disc(mut pic, x - r / 3, y - r * 2 / 5, kit.max(r / 3, 1), light)
+}
+
+/// Copper is a water pot, silver an anklet with bells, gold an old coin like a sun, and iron the shoe of a bullock.
+@inline(never)
+@overflow(wrap)
+fn metal(mut pic: [u8], kind: i32, x: i32, y: i32, s: i32, time: i32) {
+    let mx: i32 = x + s / 2
+    let my: i32 = y + s / 2
+    let e: i32 = kit.max(s / 24, 1)
+    match kind {
+        COPPER => {
+            kit.fill(mut pic, mx - s * 8 / 24 - e, my - s * 10 / 24 - e, s * 16 / 24 + e * 2, s * 3 / 24 + e * 2, 'k')
+            kit.fill(mut pic, mx - s * 5 / 24 - e, my - s * 8 / 24, s * 10 / 24 + e * 2, s * 5 / 24, 'k')
+            kit.disc(mut pic, mx, my + s * 3 / 24, s * 8 / 24 + e, 'k')
+            kit.fill(mut pic, mx - s * 5 / 24, my - s * 7 / 24, s * 10 / 24, s * 5 / 24, 'E')
+            gem(mut pic, mx, my + s * 3 / 24, s * 8 / 24, 'E', 'O', 'a')
+            kit.fill(mut pic, mx - s * 8 / 24, my - s * 10 / 24, s * 16 / 24, s * 3 / 24, 'O')
+            kit.fill(mut pic, mx - s * 7 / 24, my - s * 10 / 24, s * 8 / 24, e, 'z')
+            kit.fill(mut pic, mx - s * 7 / 24, my + s * 5 / 24, s * 14 / 24, e, 'E')
+        }
+        SILVER => {
+            kit.disc(mut pic, mx, my - e, s * 11 / 24, 'k')
+            kit.disc(mut pic, mx, my - e, s * 10 / 24, 's')
+            kit.disc(mut pic, mx - e, my - e * 2, s * 9 / 24, 'c')
+            kit.disc(mut pic, mx - e, my - e * 2, s * 7 / 24, 'l')
+            kit.disc(mut pic, mx, my - e, s * 5 / 24, 'k')
+            for i in 0i32..5 {
+                let a: i32 = 10 + i * 27
+                let bx: i32 = mx + kit.cos(a) * s * 9 / 6144
+                let by: i32 = my + kit.sin(a) * s * 8 / 6144
+                kit.disc(mut pic, bx, by, s * 3 / 24, 'n')
+                kit.disc(mut pic, bx, by, s * 2 / 24, 'W')
+            }
+        }
+        GOLDEN => {
+            for i in 0i32..8 {
+                let a: i32 = i * 32
+                kit.rod(mut pic, mx, my, mx + kit.cos(a) * s * 11 / 6144, my + kit.sin(a) * s * 11 / 6144, s * 4 / 24 + e, e + s / 48, 'k')
+            }
+            for i in 0i32..8 {
+                let a: i32 = i * 32
+                kit.rod(mut pic, mx, my, mx + kit.cos(a) * s * 11 / 6144, my + kit.sin(a) * s * 11 / 6144, s * 4 / 24, e / 2, 'Y')
+            }
+            gem(mut pic, mx, my, s * 7 / 24, 'H', 'Y', 'W')
+            kit.disc(mut pic, mx + s / 24, my + s / 24, s * 2 / 24, 'H')
+        }
+        _ => {
+            kit.disc(mut pic, mx, my, s * 10 / 24, 'k')
+            kit.disc(mut pic, mx, my, s * 9 / 24, 'd')
+            kit.disc(mut pic, mx - e, my - e, s * 8 / 24, 'g')
+            kit.disc(mut pic, mx, my + s * 2 / 24, s * 4 / 24, 'k')
+            kit.fill(mut pic, mx - s * 4 / 24, my + s * 2 / 24, s * 9 / 24, s * 9 / 24, 'k')
+            for i in 0i32..5 { kit.fill(mut pic, mx + kit.cos(128 + i * 32) * s * 6 / 6144, my + kit.sin(128 + i * 32) * s * 6 / 6144, e, e, 'k') }
+        }
+    }
+    // Now and then a glint runs over it.
+    let glint: i32 = (time + x * 3 + y) % 140
+    if glint < 16 {
+        let long: i32 = s * (if glint < 8 { glint } else { 16 - glint }) / 60 + 1
+        kit.fill(mut pic, mx - s / 5 - long, my - s / 5, long * 2 + 1, 1, 'W')
+        kit.fill(mut pic, mx - s / 5, my - s / 5 - long, 1, long * 2 + 1, 'W')
+    }
+}
+
+/// A stone with something painted on it.
+@inline(never)
+@overflow(wrap)
+fn pebble(mut pic: [u8], x: i32, y: i32, s: i32, look: i32) {
+    let mx: i32 = x + s / 2
+    let my: i32 = y + s / 2
+    let r: i32 = s * 11 / 24
+    kit.disc(mut pic, mx, my, r + 1, 'k')
+    // Five stones: grey basalt, red laterite, brown, pale quartz and dark slate, each with its own face.
+    let kind: i32 = look % 5
+    let hues: [i32; 5] = [kit.STONE, kit.SKIN, kit.WOOD, kit.STONE, kit.NIGHT]
+    let mids: [i32; 5] = [4, 4, 4, 5, 4]
+    let hue: i32 = hues[kind.to_u64()]
+    let mid: i32 = mids[kind.to_u64()]
+    kit.ball(mut pic, mx, my, r, hue, mid)
+    let c: u8 = kit.tone(kit.SAND, 7)
+    // A chip out of its side and two pits.
+    kit.line(mut pic, mx + r * 5 / 10, my + r * 5 / 10, mx + r * 8 / 10, my + r / 10, kit.tone(hue, mid - 3))
+    kit.fill(mut pic, mx - r * 6 / 10, my + r * 4 / 10, 2, 1, kit.tone(hue, mid - 3))
+    kit.fill(mut pic, mx + r * 2 / 10, my - r * 7 / 10, 2, 1, kit.tone(hue, mid + 2))
+    match kind {
+        0 => {
+            kit.ring(mut pic, mx, my, r * 6 / 10, c)
+            kit.disc(mut pic, mx, my, r / 5, c)
+        }
+        1 => for i in 0i32..4 { let a: i32 = i * 32; kit.line(mut pic, mx - kit.cos(a) * r / 380, my - kit.sin(a) * r / 380, mx + kit.cos(a) * r / 380, my + kit.sin(a) * r / 380, c) }
+        2 => for i in 0i32..3 { zigzag(mut pic, mx - r * 7 / 10, my - r / 2 + i * r / 2, r * 14 / 10, r / 3, c) }
+        3 => for i in 0i32..20 { let a: i32 = i * 28; let far: i32 = r * (20 - i) / 26; kit.fill(mut pic, mx + kit.cos(a) * far / 256, my + kit.sin(a) * far / 256, 2, 2, c) }
+        _ => for i in 0i32..7 { let a: i32 = i * 43; let far: i32 = if i == 6 { 0 } else { r * 6 / 10 }; kit.fill(mut pic, mx + kit.cos(a) * far / 256 - 1, my + kit.sin(a) * far / 256 - 1, 2, 2, c) }
+    }
+}
+
+fn zigzag(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) {
+    let step: i32 = kit.max(h, 2)
+    let i: i32 = 0
+    while (i + 1) * step <= w {
+        kit.line(mut pic, x + i * step, y + (if i & 1 == 0 { h } else { 0 }), x + i * step + step, y + (if i & 1 == 0 { 0 } else { h }), c)
+        i += 1
+    }
+}
+
+/// Everything else that is not a metal or a stone.
+@inline(never)
+@overflow(wrap)
+fn thing(mut pic: [u8], kind: i32, x: i32, y: i32, s: i32, way: i32, state: i32, time: i32) {
+    let mx: i32 = x + s / 2
+    let e: i32 = kit.max(s / 24, 1)
+    match kind {
+        WORM => for i in 0i32..8 {
+            let px: i32 = x + s * (3 + i * 5 / 2) / 24
+            let py: i32 = y + s * 13 / 24 + kit.sin(i * 40 + time * 4) * s / 2000
+            if i == 0 { kit.disc(mut pic, px, py, s * 3 / 24 + e, 'k') }
+            kit.disc(mut pic, px, py + e, s * 3 / 24, 'J')
+            kit.disc(mut pic, px, py, s * 2 / 24 + 1, 'P')
+        }
+        MUSHROOM => {
+            let low: i32 = if state > 0 { s * 5 / 24 } else { 0 }
+            kit.limb(mut pic, mx, y + s * 12 / 24 + low, mx, y + s * 21 / 24, s * 4 / 24, s * 5 / 24, kit.SAND, 6)
+            for row in 0..s * 11 / 24 - low / 2 {
+                let half: i32 = kit.root(s * s * 121 / 576 - (s * 11 / 24 - row) * (s * 11 / 24 - row))
+                kit.fill(mut pic, mx - half, y + low + s * 3 / 24 + row, half * 2 + 1, 1, if row < s * 4 / 24 { 'p' } else { if row < s * 8 / 24 { 'R' } else { 'r' } })
+            }
+            kit.disc(mut pic, mx - s * 4 / 24, y + low + s * 9 / 24, s * 2 / 24, 'W')
+            kit.disc(mut pic, mx + s * 4 / 24, y + low + s * 7 / 24, s * 2 / 24, 'W')
+            kit.disc(mut pic, mx + s * 7 / 24, y + low + s * 12 / 24, e, 'W')
+        }
+        MAGNET => {
+            let my: i32 = y + s * 11 / 24
+            kit.disc(mut pic, mx, my, s * 10 / 24, 'k')
+            kit.disc(mut pic, mx, my, s * 9 / 24, 'r')
+            kit.disc(mut pic, mx - e, my - e, s * 8 / 24, 'R')
+            kit.fill(mut pic, mx - s * 9 / 24, my, s * 18 / 24 + 1, s * 10 / 24, 'r')
+            kit.disc(mut pic, mx, my, s * 4 / 24, 'k')
+            kit.fill(mut pic, mx - s * 4 / 24, my, s * 8 / 24 + 1, s * 11 / 24, 'k')
+            for side in 0i32..2 { kit.fill(mut pic, mx - s * 9 / 24 + side * s * 13 / 24, y + s * 17 / 24, s * 5 / 24 + 1, s * 5 / 24, 'l') }
+        }
+        TIN => {
+            // An old tin of ghee.
+            let dent: i32 = state * s * 2 / 24
+            for i in 0..s * 18 / 24 {
+                let part: i32 = i * 24 / s
+                let c: u8 = kit.tone(kit.STONE, if part < 3 { 4 } else { if part < 7 { 6 } else { if part < 13 { 4 } else { 2 } } })
+                kit.fill(mut pic, x + s * 3 / 24 + i, y + s * 4 / 24 + dent, 1, s * 18 / 24 - dent, c)
+            }
+            kit.fill(mut pic, x + s * 3 / 24, y + s * 10 / 24 + dent / 2, s * 18 / 24, s * 7 / 24, 'H')
+            zigzag(mut pic, x + s * 3 / 24, y + s * 11 / 24 + dent / 2, s * 17 / 24, s * 4 / 24, 'r')
+            kit.fill(mut pic, x + s * 2 / 24, y + s * 2 / 24 + dent, s * 20 / 24, s * 3 / 24, 'e')
+            kit.fill(mut pic, x + s * 2 / 24, y + s * 21 / 24, s * 20 / 24, s * 2 / 24, 'd')
+            if state > 0 { kit.line(mut pic, x + s * 8 / 24, y + s * 6 / 24, x + s * 13 / 24, y + s * 12 / 24, 'k') }
+        }
+        _ => {
+            // A snail.
+            let k: i32 = s * way
+            let crawls: i32 = kit.sin(time * 4) * s / 5000
+            kit.rod(mut pic, mx - k * 10 / 24 - crawls, y + s * 20 / 24, mx + k * 9 / 24, y + s * 20 / 24, s * 3 / 24, s * 3 / 24, 'k')
+            kit.limb(mut pic, mx - k * 10 / 24 - crawls, y + s * 20 / 24, mx + k * 8 / 24, y + s * 20 / 24, e, s * 3 / 24, kit.SAND, 5)
+            kit.limb(mut pic, mx + k * 7 / 24, y + s * 19 / 24, mx + k * 9 / 24, y + s * 12 / 24, s * 3 / 24, s * 2 / 24, kit.SAND, 6)
+            kit.line(mut pic, mx + k * 9 / 24, y + s * 11 / 24, mx + k * 11 / 24, y + s * 7 / 24, 'l')
+            kit.line(mut pic, mx + k * 8 / 24, y + s * 11 / 24, mx + k * 7 / 24, y + s * 7 / 24, 'l')
+            kit.disc(mut pic, mx - k * 2 / 24, y + s * 11 / 24, s * 9 / 24, 'k')
+            kit.ball(mut pic, mx - k * 2 / 24, y + s * 11 / 24, s * 8 / 24, kit.WOOD, 5)
+            kit.ring(mut pic, mx - k * 2 / 24, y + s * 12 / 24, s * 5 / 24, 'u')
+            kit.disc(mut pic, mx - k * 2 / 24, y + s * 12 / 24, s * 2 / 24, 'u')
+        }
+    }
+}
+
+/// A radio of wood, `w` dots wide, that stands on `foot`. `parts` of 40 are there. `half` is 0 for a whole one, and for
+/// half of one -1 or 1: the left or the right side of the cut.
+@inline(never)
+@overflow(wrap)
+fn radio(mut pic: [u8], x: i32, foot: i32, w: i32, parts: i32, half: i32, is_on: bool, time: i32) {
+    let h: i32 = w * 58 / 100
+    let e: i32 = kit.max(w / 70, 1)
+    let left: i32 = x - w / 2
+    let top: i32 = foot - h - e * 3
+    let from: i32 = if half > 0 { x } else { left }
+    let wide: i32 = if half == 0 { w } else { w / 2 }
+    // The box.
+    kit.fill(mut pic, from - e, top - e, wide + e * 2, h + e * 2, 'k')
+    kit.sky(mut pic, from, top, wide, h, kit.WOOD, 84, 58)
+    for i in 0i32..5 { kit.fill(mut pic, from + e, top + h * (i * 2 + 1) / 11 + (kit.hash(i) % 3).to_i32(), wide - e * 2, 1, kit.tone(kit.WOOD, 3)) }
+    kit.fill(mut pic, from, top, wide, e, kit.tone(kit.WOOD, 7))
+    for i in 0i32..2 {
+        let fx: i32 = left + w * (12 + i * 66) / 100
+        if half == 0 || (half < 0) == (i == 0) { kit.fill(mut pic, fx, foot - e * 3, w / 10, e * 3, kit.tone(kit.WOOD, 1)) }
+    }
+    // A row of triangles, as on the walls of the village.
+    let tooth: i32 = kit.max(w / 28, 3)
+    for i in 0..w / (tooth * 2) {
+        let tx: i32 = left + i * tooth * 2 + tooth
+        if (half <= 0 || tx - tooth >= x) && (half >= 0 || tx + tooth <= x) && parts > 1 {
+            for k in 0..tooth { kit.fill(mut pic, tx - k, top + h - e * 2 - tooth + k, k * 2 + 1, 1, CHALK) }
+        }
+    }
+    let r: i32 = h * 30 / 100
+    let sy: i32 = top + h * 44 / 100
+    if half <= 0 && parts > 4 {
+        // The loudspeaker: coils of copper under a cloth.
+        let sx: i32 = left + w * 25 / 100
+        let beat: i32 = if is_on && time / 8 % 4 == 0 { e } else { 0 }
+        kit.disc(mut pic, sx, sy, r + e, 'k')
+        kit.disc(mut pic, sx, sy, r, 'E')
+        let rings: i32 = kit.min(1 + parts / 6, 5)
+        for i in 0..rings { kit.ring(mut pic, sx, sy, r * (i + 1) / 6 + beat, 'O') }
+        kit.disc(mut pic, sx, sy, r / 6 + beat, 'a')
+    }
+    if half >= 0 && parts > 8 {
+        // The dial, with a hand of silver.
+        let dx: i32 = left + w * 54 / 100
+        let dw: i32 = w * 38 / 100
+        let dh: i32 = h * 26 / 100
+        let dy: i32 = top + h * 14 / 100
+        kit.fill(mut pic, dx - e, dy - e, dw + e * 2, dh + e * 2, 'k')
+        kit.fill(mut pic, dx, dy, dw, dh, if is_on { 'z' } else { 't' })
+        if is_on { kit.fill(mut pic, dx, dy, dw, dh / 3, 'Y') }
+        for i in 1i32..12 { kit.fill(mut pic, dx + dw * i / 12, dy + dh / 2, 1, if i % 3 == 0 { dh / 3 } else { dh / 5 }, 'u') }
+        let hand: i32 = dx + dw / 8 + (if is_on { (kit.sin(time) + 256) * dw * 3 / 4 / 512 } else { dw / 5 })
+        if parts > 16 { kit.fill(mut pic, hand, dy, e, dh, if is_on { 'R' } else { 'c' }) }
+        // Knobs of copper and gold.
+        let ky: i32 = top + h * 60 / 100
+        if parts > 12 { gem(mut pic, left + w * 61 / 100, ky, h / 10, 'E', 'O', 'a') }
+        if parts > 20 { gem(mut pic, left + w * 85 / 100, ky, h / 10, 'H', 'Y', 'W') }
+    }
+    if half != 0 {
+        // Cut as with a saw: bare wires hang out.
+        for i in 0i32..4 {
+            let wy: i32 = top + h * (20 + i * 18) / 100
+            let out: i32 = -half * w * (6 + i * 7 % 5) / 100
+            kit.rod(mut pic, x, wy, x + out, wy + h / 12 + kit.sin(time * 2 + i * 60) / 128, e / 2, e / 2, if i & 1 == 0 { 'O' } else { 'c' })
+        }
+        for i in 0..h / (e * 4) { kit.fill(mut pic, x + (if half > 0 { 0 } else { -e }), top + i * e * 4, e, e * 2, kit.tone(kit.WOOD, 7)) }
+    }
+    if parts >= LAST_PART && half == 0 {
+        // The antenna.
+        let ax: i32 = left + w * 88 / 100
+        kit.rod(mut pic, ax, top, ax + w / 5, top - h * 9 / 10, e + 1, e, 'k')
+        kit.rod(mut pic, ax, top, ax + w / 5, top - h * 9 / 10, e, e / 2, 'c')
+        kit.disc(mut pic, ax + w / 5, top - h * 9 / 10, e * 2, 'W')
+    }
+}
+
+/// A note that flies up. `s` is about its height.
+fn note_sign(mut pic: [u8], x: i32, y: i32, s: i32, c: u8) {
+    egg_flat(mut pic, x, y, kit.max(s / 4, 2), kit.max(s / 6, 1), c)
+    kit.fill(mut pic, x + s / 5, y - s * 3 / 4, kit.max(s / 12, 1), s * 3 / 4, c)
+    kit.rod(mut pic, x + s / 5, y - s * 3 / 4, x + s / 2, y - s / 2, kit.max(s / 14, 0), 0, c)
+}

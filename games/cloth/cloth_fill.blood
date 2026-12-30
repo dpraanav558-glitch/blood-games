@@ -1,0 +1,243 @@
+// What a closed line prints: the pockets without a drop, the pattern for their size, and the points.
+
+namespace cloth
+
+/// Closes either the player's wet line or the mirror block's wet line, prints every drop-free pocket, chooses the motif,
+/// awards points, checks golden knots, and wakes the cat if touched.
+@inline(never)
+@overflow(wrap)
+fn close_trail(mut g: Game, is_mirror: bool) {
+    let pval: u8 = if g.cur_ink == 0 { PRINTED_A } else { PRINTED_B }
+    let line_count: i32 = 0
+    let sum_x: i32 = 0
+    let sum_y: i32 = 0
+
+    if !is_mirror {
+        for i in 0i32..g.trail_len {
+            let cx: i32 = g.trail_x[i.to_u64()].to_i32()
+            let cy: i32 = g.trail_y[i.to_u64()].to_i32()
+            g.cell[idx(cx, cy)] = pval
+            sum_x += cell_mid_x(cx)
+            sum_y += cell_mid_y(cy)
+            line_count += 1
+        }
+        g.trail_len = 0
+    } else {
+        for i in 0i32..g.m_trail_len {
+            let cx: i32 = g.m_trail_x[i.to_u64()].to_i32()
+            let cy: i32 = g.m_trail_y[i.to_u64()].to_i32()
+            g.cell[idx(cx, cy)] = pval
+            sum_x += cell_mid_x(cx)
+            sum_y += cell_mid_y(cy)
+            line_count += 1
+        }
+        g.m_trail_len = 0
+    }
+
+    let was_open: bool = is_door_open(g)
+    let kept: [u8; 288] = keep_pockets(mut g)
+
+    // Count newly enclosed white squares first so we know which woodblock motif fits the whole fill.
+    let enclosed: i32 = 0
+    for cy in 1i32..ROWS - 1 {
+        for cx in 1i32..COLS - 1 {
+            let at: u64 = idx(cx, cy)
+            if g.cell[at] == WHITE && kept[at] == 0 { enclosed += 1 }
+        }
+    }
+    let area: i32 = line_count + enclosed
+    let chosen: u8 = motif_for_area(area)
+    g.last_motif = chosen
+    g.fresh_timer = 18
+
+    // Stamp the chosen motif onto the newly printed line and enclosed squares.
+    for cy in 1i32..ROWS - 1 {
+        for cx in 1i32..COLS - 1 {
+            let at: u64 = idx(cx, cy)
+            if g.cell[at] == WHITE && kept[at] == 0 {
+                g.cell[at] = pval
+                g.motif[at] = (g.motif[at] & SILK_BIT) | chosen | FRESH_BIT
+                sum_x += cell_mid_x(cx)
+                sum_y += cell_mid_y(cy)
+            }
+        }
+    }
+    // Also tag the trail cells we just converted with the same motif.
+    if !is_mirror {
+        for i in 0i32..line_count {
+            let at: u64 = idx(g.trail_x[i.to_u64()].to_i32(), g.trail_y[i.to_u64()].to_i32())
+            g.motif[at] = (g.motif[at] & SILK_BIT) | chosen | FRESH_BIT
+        }
+    } else {
+        for i in 0i32..line_count {
+            let at: u64 = idx(g.m_trail_x[i.to_u64()].to_i32(), g.m_trail_y[i.to_u64()].to_i32())
+            g.motif[at] = (g.motif[at] & SILK_BIT) | chosen | FRESH_BIT
+        }
+    }
+
+    // Check golden knots! Wrong-ink knots resist the print and stay open so the player can dip and claim them.
+    let newly_knotted: i32 = 0
+    let wrong_ink_hit: bool = false
+    for k in 0..5 {
+        let kn: Knot = g.knots[k]
+        if kn.done == 0 {
+            let at: u64 = idx(kn.cx, kn.cy)
+            if is_printed(g.cell[at]) {
+                let printed_ink: i32 = if g.cell[at] == PRINTED_A { 0 } else { 1 }
+                if !has_feat(g.plan, TWO_INKS) || printed_ink == kn.ink {
+                    g.knots[k].done = 1
+                    newly_knotted += 1
+                    g.sparks.burst(mut g.head, cell_mid_x(kn.cx), cell_mid_y(kn.cy), 14, 300, 'y')
+                } else {
+                    // Wrong ink: leave the knot square unprinted and shake it gently.
+                    g.cell[at] = WHITE
+                    g.knots[k].shake = 24
+                    wrong_ink_hit = true
+                }
+            }
+        }
+    }
+
+    // Catch the golden spool if enclosed in the print!
+    if g.spool_active == 1 {
+        let scx: i32 = kit.clamp(((g.spool_x >> 8) - CLOTH_X) / CELL, 1, COLS - 2)
+        let scy: i32 = kit.clamp(((g.spool_y >> 8) - CLOTH_Y) / CELL, 1, ROWS - 2)
+        if is_printed(g.cell[idx(scx, scy)]) { catch_spool(mut g) }
+    }
+
+    g.waited = 0
+
+    // Score grows with the square of the filled area, plus combo chain and knot bonuses.
+    g.combo = kit.min(g.combo + 1, 8)
+    g.combo_timer = 240
+    let base: i32 = kit.min(area * area / 2 + area * 4, 4000)
+    let mult: i32 = 10 + (g.combo - 1) * 2
+    let pts: i32 = (base * mult / 10 + newly_knotted * 150) * (if has_feat(g.plan, OLD_BLOCK) { 2 } else { 1 })
+    let mid_x: i32 = if area > 0 { sum_x / area } else { block_x(g) }
+    let mid_y: i32 = if area > 0 { sum_y / area } else { block_y(g) }
+    add_score(mut g, pts, mid_x, mid_y, if newly_knotted > 0 { 'y' } else { 'W' })
+
+    // Sparks and sound scaled to the fill size and chain.
+    let burst_n: i32 = kit.clamp(6 + area / 4, 6, 20)
+    g.sparks.burst(mut g.head, mid_x, mid_y, burst_n, 240, ink_spark(g.cloth_level, g.cur_ink))
+    let note: i32 = 60 + kit.min(g.combo * 2 + (if area > 24 { 4 } else { 0 }), 18)
+    if newly_knotted > 0 {
+        g.frozen = STARTLED
+        g.head.say(kit.GOOD, note + 4)
+    } else {
+        if wrong_ink_hit {
+            g.head.say(kit.KNOCK, 44)
+        } else {
+            g.head.say(if area >= 24 { kit.GOOD } else { kit.PICK }, note)
+        }
+    }
+
+    // Half of the work is done: from now on the corner is a door.
+    if !was_open && is_door_open(g) && g.celebrate == 0 { g.head.say(kit.NOTE, 81) }
+
+    // Check if the sleeping cat was touched by the new print.
+    check_cat_wake(mut g)
+    for i in 0..8 {
+        if g.drops[i].kind != DROP_NONE { update_drop_aim(mut g, i) }
+    }
+    check_win(mut g)
+}
+
+/// Which squares stay white: the pockets in which a drop is left. A drop in a tight pocket leaps out of it first.
+@inline(never)
+@overflow(wrap)
+fn keep_pockets(mut g: Game) -> [u8; 288] {
+    let kept: [u8; 288] = [0; 288]
+    // Every pocket gets a number, from 1 on.
+    let which: [u8; 288] = [0; 288]
+    let sizes: [i32; 64] = [0; 64]
+    let line: [u16; 288] = [0; 288]
+    let count: u8 = 0
+    let biggest: u8 = 0
+    for from in 0..GRID {
+        if from < 286 && which[from] == 0 && is_open(g.cell[from]) && count < 63 {
+            count += 1
+            let (first, last) = (0u64, 1u64)
+            line[0] = from.to_u16()
+            which[from] = count
+            while first < last {
+                let at: i32 = line[first].to_i32()
+                first += 1
+                for by in [1i32, -1, COLS, -COLS] {
+                    let next: u64 = (at + by).to_u64()
+                    if which[next] == 0 && is_open(g.cell[next]) {
+                        which[next] = count
+                        line[last] = next.to_u16()
+                        last += 1
+                    }
+                }
+            }
+            sizes[count.to_u64()] = last.to_i32()
+            if last.to_i32() > sizes[biggest.to_u64()] { biggest = count }
+        }
+    }
+    if biggest == 0 { return kept }
+    let held: [u8; 64] = [0; 64]
+    for i in 0..8 {
+        let d: Drop = g.drops[i]
+        if d.kind != DROP_NONE {
+            let pocket: u8 = which[drop_cell(d)]
+            let is_home: bool = i == 0 && is_door_open(g) && which[idx(HOME_X, HOME_Y)] == pocket
+            if pocket == 0 || (sizes[pocket.to_u64()] < TIGHT && pocket != biggest && !is_home) {
+                leap_out(mut g, i, which, biggest)
+                pocket = biggest
+            }
+            held[pocket.to_u64()] = 1
+        }
+    }
+    for at in 0..GRID {
+        if which[at] > 0 && held[which[at].to_u64()] == 1 { kept[at] = 1 }
+    }
+    kept
+}
+
+/// Whether the drop may be shut into its corner now: after the turn, when half of the work is done.
+fn is_door_open(g: Game) -> bool { g.cloth_level >= TURN && printed_of(g) * 2 >= g.goal }
+
+/// The drop leaps to the nearest square of the pocket `to`.
+@inline(never)
+@overflow(wrap)
+fn leap_out(mut g: Game, slot: u64, which: [u8; 288], to: u8) {
+    let d: Drop = g.drops[slot]
+    let from: i32 = drop_cell(d).to_i32()
+    let best: i32 = from
+    let least: i32 = 9999
+    for at in 0i32..COLS * ROWS {
+        if which[at.to_u64()] == to && g.cell[at.to_u64()] == WHITE {
+            let far: i32 = kit.length((at % COLS - from % COLS) * 4, (at / COLS - from / COLS) * 4)
+            if far < least {
+                least = far
+                best = at
+            }
+        }
+    }
+    d.from_x = d.x >> 8
+    d.from_y = d.y >> 8
+    d.leap = LEAP
+    d.x = cell_mid_x(best % COLS) * 256
+    d.y = cell_mid_y(best / COLS) * 256
+    g.drops[slot] = d
+    g.head.say(kit.SWISH, 70)
+}
+
+@inline(never)
+fn motif_for_area(area: i32) -> u8 {
+    if area <= 6 { return MOTIF_DOTS }
+    if area <= 14 { return MOTIF_LEAVES }
+    if area <= 26 { return MOTIF_MANGO }
+    if area <= 44 { return MOTIF_FISH }
+    if area <= 72 { return MOTIF_ELEPHANT }
+    MOTIF_PEACOCK
+}
+
+fn add_score(mut g: Game, pts: i32, x: i32, y: i32, col: u8) {
+    if pts <= 0 { return }
+    g.head.score += pts.to_u32()
+    // Points next to the edge would leave the picture.
+    g.points.show(kit.clamp(x, 20, kit.WIDE - 20), kit.max(y, CLOTH_Y + 10), pts, col)
+}

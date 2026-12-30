@@ -1,0 +1,414 @@
+// What has to be seen in every light: Francis, the places that wait, the rings of every noise, and what somebody thinks.
+
+namespace returner
+
+@overflow(wrap)
+@cold
+fn after_dark(g: Game, mut pic: [u8], time: i32) {
+    let h: House = g.house
+    // Oil lamps, tents and fridges glow in the dark by themselves.
+    for k in 0..h.items_long {
+        let one: Item = h.items[k.to_u64()]
+        if one.kind == ALTAR { bar(mut pic, one.x * 2 - 5, floor_y(one.floor) * 2 - 42 - (time / 9 & 1), 1, 3, kit.GOLD, 6) }
+    }
+    for f in g.folk {
+        if f.kind == CHILD && f.state == BUSY {
+            // The book under the blanket.
+            let x: i32 = f.x >> 7
+            let y: i32 = floor_y(f.floor) * 2 - 20
+            for row in -11i32..5 {
+                let half: i32 = 10 - kit.abs(row + 2) * 2 / 3
+                for col in -half..half + 1 { if (row + col) & 1 == 0 || kit.abs(col) < half - 3 { kit.dot(mut pic, x + col, y + row, t(kit.GOLD, 5 - kit.abs(col) / 4)) } }
+            }
+            bar(mut pic, x - 3, y - 7, 7, 5, kit.GOLD, 2)
+            kit.disc(mut pic, x, y - 9, 2, t(kit.GOLD, 2))
+        }
+    }
+    if h.beam_x > 0 { beam(g, mut pic, time) }
+    if h.letter == 1 {
+        let x: i32 = h.letter_x * 2
+        let y: i32 = floor_y(h.letter_floor) * 2 - 9 - kit.abs(kit.sin(time * 3)) / 90
+        kit.fill(mut pic, x - 8, y - 5, 16, 11, 'k')
+        bar(mut pic, x - 7, y - 4, 14, 9, kit.SAND, 6)
+        stroke(mut pic, x - 7, y - 4, x, y + 1, kit.SAND, 3)
+        stroke(mut pic, x + 6, y - 4, x, y + 1, kit.SAND, 3)
+        bar(mut pic, x - 1, y, 3, 3, kit.RED, 4)
+        if time / 10 % 4 == 0 { kit.dot(mut pic, x + 6, y - 7, 'W') }
+    }
+    for i in 0..h.spots_long {
+        let s: Spot = h.spots[i.to_u64()]
+        if s.kind == 0 || s.kind == HIMSELF || s.done == 1 { continue }
+        if s.kind == NOTE && !is_open_for(g, s) { continue }
+        let x: i32 = s.x * 2
+        let y: i32 = thing_y(s)
+        if g.me.act == 0 || !is_open_for(g, s) || s.x != h.spots[(g.me.act - 1).to_u64()].x { gap(mut pic, x + (if s.grown == 1 { 15 } else { 0 }), y, s.kind, time) }
+        if (time + s.x * 7) % 50 < 12 {
+            let r: i32 = (time + s.x * 7) % 50 / 4
+            bar(mut pic, x + 10, y - 10 - r, 1, r * 2 + 1, kit.GOLD, 7)
+            bar(mut pic, x + 10 - r, y - 10, r * 2 + 1, 1, kit.GOLD, 7)
+        }
+    }
+    if g.is_home == 1 && g.me.act == 0 { empty_chair(g, mut pic, time) }
+    rings(g, mut pic)
+    hero(g, mut pic, time)
+}
+
+/// A plain chair, counted from the middle of the one who sits on it, and seen from the side.
+const SEAT: str = """
+    f -10 -34 3 34 w3
+    f -10 -34 1 34 w5
+    f -10 -34 16 3 w5
+    f -10 -27 3 2 w1
+    f -10 -17 18 3 w4
+    f -10 -17 18 1 w6
+    f 6 -14 2 14 w2
+    """
+
+/// The place of a man at a table, waiting like the place of every other thing.
+@overflow(wrap)
+@cold
+priv fn empty_chair(g: Game, mut pic: [u8], time: i32) {
+    let x: i32 = g.house.spots[0].x * 2
+    let low: i32 = GROUND * 2 - 1
+    recipe(mut pic, x, low, 1, SEAT, 0)
+    let b: kit.Bones = kit.bones(x, low - 4, HIGH, kit.sitting(), 1)
+    for i in 0i32..64 {
+        if (i + time / 6) % 3 == 0 { continue }
+        let c: u8 = t(kit.GOLD, 5 + kit.sin(time * 4 + i * 8) / 130)
+        // Around the head, and then down the back, along the legs and up again.
+        if i < 24 { kit.fill(mut pic, b.neck_x + 1 + kit.cos(i * 11) * 9 / 256, b.neck_y - 7 + kit.sin(i * 11) * 9 / 256, 2, 2, c) } else {
+            let k: i32 = i - 24
+            let p: (i32, i32) = if k < 10 { (b.neck_x - 7, b.neck_y + 3 + k * 2) } else {
+                if k < 18 { (b.neck_x - 6 + (k - 10) * 3, b.hip_y + 5) } else {
+                    if k < 25 { (b.near_knee_x - 3, b.near_knee_y + (k - 18) * 2) } else {
+                        if k < 32 { (b.near_knee_x + 4, b.near_knee_y - 3 + (k - 25) * 2) } else { (b.neck_x + 8, b.neck_y + 3 + (k - 32) * 2) }
+                    }
+                }
+            }
+            kit.fill(mut pic, p.0, p.1, 2, 2, c)
+        }
+    }
+}
+
+/// The beam of an alarm across a door: red dots when it is on, and a small box that shows how long it stays off.
+@overflow(wrap)
+@cold
+priv fn beam(g: Game, mut pic: [u8], time: i32) {
+    let x: i32 = g.house.beam_x * 2
+    let low: i32 = floor_y(g.house.beam_floor) * 2
+    let is_on: bool = is_beam(g.clock)
+    bar(mut pic, x - 5, low - 70, 10, 9, kit.STONE, 6)
+    kit.frame(mut pic, x - 5, low - 70, 10, 9, t(kit.STONE, 2))
+    kit.fill(mut pic, x - 2, low - 67, 4, 4, if is_on { t(kit.RED, 5) } else { t(kit.LEAF, 5) })
+    if is_on {
+        for i in 0i32..11 {
+            let y: i32 = low - 58 + i * 5
+            bar(mut pic, x - 1, y, 2, 3, kit.RED, if (i + time / 4) % 4 == 0 { 7 } else { 5 })
+        }
+    } else {
+        let left: i32 = (BEAM - g.clock % BEAM) * 8 / (BEAM - BEAM_ON)
+        bar(mut pic, x - 4, low - 60, left, 1, kit.LEAF, 6)
+    }
+}
+
+/// A noise spreads as far as it can be heard, and no further.
+@overflow(wrap)
+@cold
+priv fn rings(g: Game, mut pic: [u8]) {
+    for n in g.noises {
+        if n.age == 0 { continue }
+        let far: i32 = n.far * 2
+        let last: i32 = if n.kind == STEP { 22 } else { 36 }
+        if n.age > last || far < 5 { continue }
+        let hue: i32 = match n.kind {
+            STEP => kit.BLUE
+            CREAK | CLATTER => kit.GOLD
+            SQUAWK => kit.LEAF
+            MEOW => kit.PINK
+            _ => kit.RED
+        }
+        // Fast at first, then slower and fainter.
+        let part: i32 = 256 - (last - n.age) * (last - n.age) * 256 / (last * last)
+        let r: i32 = far * part / 256
+        let shade: i32 = 7 - n.age * 4 / last
+        let many: i32 = kit.clamp(r, 10, 90)
+        for i in 0..many {
+            if n.age > last / 2 && i & 1 == 0 { continue }
+            let a: i32 = i * 256 / many
+            let px: i32 = n.x * 2 + kit.cos(a) * r / 256
+            let py: i32 = n.y * 2 - 4 + kit.sin(a) * r / 256
+            if py < n.y * 2 + 2 || n.kind != STEP { bar(mut pic, px, py, 2, 2, hue, shade) }
+        }
+    }
+}
+
+@overflow(wrap)
+@cold
+priv fn bubble(mut pic: [u8], x: i32, y: i32, sign: str, part: i32, hue: i32) {
+    // It fills from below.
+    kit.disc(mut pic, x, y, 10, 'k')
+    kit.disc(mut pic, x, y, 9, t(kit.SAND, 7))
+    let up: i32 = part * 19 / 256
+    for row in 0..up {
+        let dy: i32 = 9 - row
+        let half: i32 = kit.root(85 - dy * dy)
+        bar(mut pic, x - half, y + dy, half * 2 + 1, 1, hue, 5)
+    }
+    let tip: [i32; 6] = [x - 3, y + 9, x + 4, y + 9, x, y + 14]
+    kit.shape_of(mut pic, tip, t(kit.SAND, 7))
+    kit.text(mut pic, x - 4, y - 7, sign, if part > 150 { 'W' } else { 'k' })
+}
+
+/// What stands over the heads, and the big signs at the beginning and the end of a night.
+@overflow(wrap)
+@cold
+fn signs(g: Game, mut pic: [u8], time: i32) {
+    if g.is_home == 0 {
+        for i in 0i32..MANY {
+            let f: Folk = g.folk[i.to_u64()]
+            if f.kind == 0 || f.kind == CAT || f.kind == PARROT || f.kind == YOUNG { continue }
+            if f.kind == GUARD && room_at(g.house, 0, f.x >> 8) >= 0 { continue }
+            let x: i32 = f.x >> 7
+            let low: i32 = floor_y(f.floor) * 2
+            let top: i32 = low - (if f.kind == DOG || f.kind == GUEST { 34 } else { if f.kind == SLEEPER || f.kind == CHILD { 58 } else { 76 } })
+            if f.state == ASLEEP { snores(mut pic, x + 6, low - (if f.kind == SLEEPER { 36 } else { 20 }), f.ear, time + i * 23) }
+            if g.stage == PLAY && g.seen > 8 && g.looker == i { bubble(mut pic, x, top, if g.seen > 130 { "!" } else { "?" }, g.seen, kit.RED) } else {
+                if f.state == NOTICE || f.state == RISE { bubble(mut pic, x, top, "?", 0, kit.RED) }
+            }
+        }
+    }
+    if g.me.breath < 900 && g.me.hide + g.me.link + g.me.rest > 0 && g.stage == PLAY { puff(g, mut pic, time) }
+    match g.stage {
+        INTRO => house_sign(g, mut pic)
+        CAUGHT => {
+            let words: str = if g.is_dawn == 1 { "THE SUN IS UP" } else { if g.nerves == 0 { "SEEN" } else { "SEEN! TOMORROW" } }
+            if g.stage_time > 14 {
+                let w: i32 = words.len().to_i32() * kit.TEXT + 22
+                kit.panel(mut pic, 192 - w / 2, 116, w, 28, t(kit.NIGHT, 0), t(kit.RED, 4))
+                kit.text_mid(mut pic, 192, 123, words, t(kit.RED, 6))
+            }
+            if g.stage_time > SHOCK - 26 { close(mut pic, my_x(g) * 2, my_y(g) * 2 - 30, (SHOCK - g.stage_time) * 14) }
+        }
+        WON => farewell(g, mut pic, time)
+        _ => {}
+    }
+}
+
+/// How much breath he has left.
+@overflow(wrap)
+@cold
+priv fn puff(g: Game, mut pic: [u8], time: i32) {
+    let x: i32 = my_x(g) * 2 - 13
+    let y: i32 = my_y(g) * 2 - 72
+    // Little clouds of breath, fewer and fewer.
+    let part: i32 = kit.max(g.me.breath, 0)
+    for i in 0..part * 5 / BREATH + 1 { bar(mut pic, x + 1 + i * 6, y + 3 - (i & 1) * 2, 4, 3, if part < 300 && time / 5 % 2 == 0 { kit.RED } else { kit.BLUE }, 6) }
+    if g.me.rest > 0 {
+        let a: i32 = g.me.rest % 32
+        kit.ball(mut pic, x + 13 + g.me.face * (12 + (32 - a) / 3), y + 14 - (32 - a) / 6, 2 + (32 - a) / 12, kit.NIGHT, 6)
+    }
+}
+
+/// The picture closes around one place.
+@overflow(wrap)
+@cold
+priv fn close(mut pic: [u8], x: i32, y: i32, r: i32) {
+    for row in 0i32..268 {
+        let dy: i32 = row - y
+        let half: i32 = if r * r > dy * dy { kit.root(r * r - dy * dy) } else { -1 }
+        bar(mut pic, 0, row, x - half, 1, kit.NIGHT, 0)
+        bar(mut pic, x + half + 1, row, 384, 1, kit.NIGHT, 0)
+    }
+}
+
+const NAMES: [str; 16] = [
+    "ROSE COTTAGE", "VILLA FATIMA", "SEA BREEZE", "MANGO LAWN", "STELLA MARIS", "PEREIRA HOUSE", "MON REPOS", "THE NEST",
+    "LOBO COTTAGE", "BLUE GABLES", "SANTA RITA", "GOMES VILLA", "HILL VIEW", "PALM COURT", "D'MELLO HOUSE", "STAR OF THE SEA",
+]
+
+/// The name on the gate, as on a painted tile.
+@overflow(wrap)
+@cold
+priv fn house_sign(g: Game, mut pic: [u8]) {
+    let down: i32 = if g.head.calm == 1 { 0 } else { kit.max(14 - g.stage_time, 0) * 6 }
+    let y: i32 = 84 - down
+    let name: str = if g.is_home == 1 { "THE LAST HOUSE" } else { NAMES[((g.level() - 1) % 16).to_u64()] }
+    kit.panel(mut pic, 70, y, 244, 66, t(kit.BLUE, 1), t(kit.SAND, 7))
+    kit.panel(mut pic, 73, y + 3, 238, 60, t(kit.SAND, 7), t(kit.BLUE, 3))
+    kit.frame(mut pic, 76, y + 6, 232, 54, t(kit.BLUE, 4))
+    kit.text_mid(mut pic, 192, y + (if g.is_home == 1 { 26 } else { 14 }), name, t(kit.BLUE, 2))
+    if g.is_home == 1 { return }
+    // House and number.
+    let n: i32 = g.level()
+    let w: i32 = 72 + kit.long(n) * kit.TEXT
+    kit.text(mut pic, 192 - w / 2, y + 36, "HOUSE", t(kit.BLUE, 4))
+    kit.count(mut pic, 192 - w / 2 + 70, y + 36, n, -1, t(kit.RED, 4))
+}
+
+@overflow(wrap)
+@cold
+priv fn farewell(g: Game, mut pic: [u8], time: i32) {
+    if g.stage_time < 16 { return }
+    if g.is_home == 1 {
+        if g.stage_time > FAREWELL - 30 { close(mut pic, 200, 220, (FAREWELL - g.stage_time) * 14) }
+        return
+    }
+    let is_clean: bool = g.is_clean == 1
+    let high: i32 = if is_clean { 64 } else { 42 }
+    kit.panel(mut pic, 84, 84, 216, high, t(kit.NIGHT, 0), t(kit.GOLD, 5))
+    kit.text_mid(mut pic, 192, 93, "ALL IS BACK", t(kit.GOLD, 7))
+    kit.tiny(mut pic, 98, 112, "NIGHT LEFT", t(kit.SAND, 5))
+    kit.count(mut pic, 286, 110, g.gain - (if is_clean { 300 } else { 0 }), 1, t(kit.SAND, 7))
+    if is_clean {
+        kit.tiny(mut pic, 98, 131, "NOBODY WOKE", t(kit.LEAF, 6))
+        kit.count(mut pic, 286, 129, 300, 1, t(kit.LEAF, 6))
+    }
+    if g.stage_time > FAREWELL - 26 { close(mut pic, my_x(g) * 2, 230, (FAREWELL - g.stage_time) * 16) }
+}
+
+@overflow(wrap)
+@cold
+fn rain(g: Game, mut pic: [u8], time: i32) {
+    let run: i32 = if g.head.calm == 1 { 0 } else { time }
+    for i in 0i32..90 {
+        let x: i32 = (kit.hash(i * 3 + 1).to_i32() - run * 3) % 400
+        let y: i32 = (kit.hash(i * 3 + 2).to_i32() + run * 11) % 270
+        let px: i32 = if x < 0 { x + 400 } else { x }
+        let is_in: bool = px > g.house.left * 2 && px < g.house.right * 2 && y > floor_y(g.house.floors - 1) * 2 - 76
+        if !is_in { stroke(mut pic, px, y, px - 2, y + 7, kit.NIGHT, 5) }
+    }
+    if is_flash(g.plan, g.clock) && g.head.calm == 0 && since_flash(g.clock) % 6 < 4 { kit.mist(mut pic, 0, 0, 384, 264, t(kit.BLUE, 7)) }
+}
+
+// ----------------------------------------------------------------------------------------------- The wall with the new things
+
+@overflow(wrap)
+@cold
+fn wall_of(g: Game, mut pic: [u8], time: i32) {
+    let n: Niche = g.niche
+    let corner: (i32, i32) = niche_corner(g)
+    let shake: i32 = if n.shake > 0 && g.head.calm == 0 { kit.sin(n.shake * 60) / 100 } else { 0 }
+    let x: i32 = corner.0 * 2 + shake
+    let y: i32 = corner.1 * 2
+    let s: Spot = g.house.spots[n.spot.to_u64()]
+    // A golden frame, and the wall in the light of a match.
+    bar(mut pic, x - 9, y - 9, 144, 90, kit.NIGHT, 0)
+    bar(mut pic, x - 7, y - 7, 140, 86, kit.GOLD, 4)
+    bar(mut pic, x - 7, y - 7, 140, 2, kit.GOLD, 6)
+    bar(mut pic, x - 3, y - 3, 132, 78, kit.WOOD, 1)
+    paper(mut pic, x, y, 126, 72, FLOWERS, kit.LEAF, 5)
+    // The pale shape on the wall where it was.
+    bar(mut pic, x + OLD_X * 18, y + OLD_Y * 18, n.w * 18, n.h * 18, kit.LEAF, 6)
+    for i in 0..n.many { new_thing(mut pic, x, y, n.blocks[i.to_u64()]) }
+    let is_free: bool = is_clear(n, n.x, n.y, n.w, n.h)
+    let gx: i32 = x + n.x * 18
+    let gy: i32 = y + n.y * 18
+    let hue: i32 = if is_free { kit.LEAF } else { kit.RED }
+    // The best place glimmers.
+    let best: i32 = best_place(n)
+    if best >= 0 && time / 12 % 2 == 0 { kit.frame(mut pic, x + best % 8 * 18 + 1, y + best / 8 * 18 + 1, n.w * 18 - 2, n.h * 18 - 2, t(kit.GOLD, 6)) }
+    for i in 0i32..2 { kit.frame(mut pic, gx + i, gy + i, n.w * 18 - i * 2, n.h * 18 - i * 2, t(hue, 4 + i)) }
+    if !is_free { kit.mist(mut pic, gx + 2, gy + 2, n.w * 18 - 4, n.h * 18 - 4, t(kit.RED, 4)) }
+    let mx: i32 = gx + n.w * 9
+    let my: i32 = gy + n.h * 9
+    thing(mut pic, mx, my, s.kind)
+    // The hand of Francis holds it.
+    let from: i32 = if g.me.x >> 7 > x { x + 140 } else { x - 14 }
+    kit.rod(mut pic, from, y + 88, mx + 8, my + 12, 5, 4, 'k')
+    kit.limb(mut pic, from, y + 88, mx + 8, my + 12, 4, 3, kit.SAND, 6)
+    kit.ball(mut pic, mx + 7, my + 10, 5, kit.SKIN, 4)
+    for i in 0i32..3 { kit.limb(mut pic, mx + 4, my + 7 + i * 3, mx - 3, my + 6 + i * 3, 1, 1, kit.SKIN, 5) }
+}
+
+const FRAME: str = """
+    b 1 1 33 32 g4
+    f 4 4 27 26 s7
+    """
+const FRAME_WIDE: str = """
+    b 1 1 51 32 g4
+    f 4 4 45 26 s7
+    """
+/// A couple on their wedding day, and three children in a row, both counted from the middle of the frame.
+const COUPLE: str = """
+    l -6 20 -6 28 5 5 n2
+    l 6 20 6 28 4 5 y7
+    e -6 12 4 4 s4
+    f -10 7 8 3 n1
+    e 8 13 4 8 y7
+    e 5 13 3 3 s5
+    f 3 9 6 2 n1
+    e 0 25 3 3 r5
+    e 1 23 1 1 g6
+    """
+const THREE: str = """
+    l -9 23 -9 29 3 3 r5
+    l 0 20 0 29 3 3 b5
+    l 9 23 9 29 3 3 g5
+    e -9 16 3 3 s4
+    e 0 13 3 3 s5
+    e 9 16 3 3 s4
+    f -11 12 5 2 n1
+    f -2 9 5 2 n1
+    f 7 12 5 2 n1
+    """
+const PICTURE: str = """
+    f 1 2 15 13 W
+    d 5 6 2 g5
+    n 8 12 8 8 r4
+    f 9 8 5 5 b5
+    p 3 8 8 15 8 11 4 r5
+    f 7 1 3 2 r5
+    """
+const FLOWER_VASE: str = """
+    e 8 26 6 8 b5
+    f 6 16 5 4 b6
+    n 8 17 3 8 l2
+    n 8 17 8 6 l2
+    n 8 17 13 8 l2
+    e 3 6 3 3 p5
+    e 8 4 3 3 p6
+    e 13 6 3 3 p5
+    """
+const GARLANDS: str = """
+    n 2 3 18 9 w3
+    n 18 9 34 3 w3
+    * 4 4 2
+    e 3 4 2 2 g5
+    * 4 4 -2
+    e 21 10 2 2 g5
+    * 3 5 2
+    e 6 6 1 1 r5
+    * 3 5 -2
+    e 21 10 1 1 r5
+    """
+const WIRELESS: str = """
+    b 1 3 33 14 w3
+    f 4 6 14 8 g4
+    m 4 6 14 8 w2
+    f 21 6 10 3 g7
+    * 2 6 0
+    e 23 13 1 1 y6
+    """
+const TEACUP: str = """
+    b 4 5 9 10 y6
+    c 14 9 3 y6
+    f 4 9 9 2 r4
+    """
+
+@overflow(wrap)
+@cold
+priv fn new_thing(mut pic: [u8], x: i32, y: i32, b: Block) {
+    let bx: i32 = x + b.x * 18
+    let by: i32 = y + b.y * 18
+    match b.kind {
+        WEDDING | CHILDREN => {
+            recipe(mut pic, bx, by, 1, if b.w == 2 { FRAME } else { FRAME_WIDE }, 0)
+            recipe(mut pic, bx + b.w * 9, by, 1, if b.kind == WEDDING { COUPLE } else { THREE }, 0)
+        }
+        DRAWING => recipe(mut pic, bx, by, 1, PICTURE, 0)
+        VASE => recipe(mut pic, bx, by, 1, FLOWER_VASE, 0)
+        GARLAND => recipe(mut pic, bx, by, 1, GARLANDS, 0)
+        RADIOS => recipe(mut pic, bx, by, 1, WIRELESS, 0)
+        _ => recipe(mut pic, bx, by, 1, TEACUP, 0)
+    }
+}

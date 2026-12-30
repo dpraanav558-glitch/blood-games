@@ -1,102 +1,184 @@
-// Tests of Fill the Cloth: every cloth gets harder, every new thing appears alone first, layouts stay open and fair,
-// doing nothing is safe at first, and the robot completes cloths reliably.
+// Tests of Fill the Cloth: what a line prints, where the drops go, the corner before and after the turn, and the robot.
 
 namespace cloth
 
-/// Sum of everything that makes a cloth harder. Must strictly rise on every level from 1 to 100.
-priv fn weight(p: Plan) -> i32 {
-    p.speed + p.drops * 25 + p.temper + p.spread * 8 + p.shear_speed + p.bleach_rate + p.wind_rate + p.rain_rate
-}
-
-test "every cloth is harder than the one before" {
-    for level in 1i32..100 {
-        assert weight(plan(level + 1)) > weight(plan(level))
-    }
-    assert weight(plan(101)) == weight(plan(100))
-    assert weight(plan(100)) > weight(plan(1)) * 3
-}
-
-test "each of the twelve new things appears alone on its first cloth" (seed: u64) {
+priv fn fresh(seed: u64, level: u32) -> Game {
     let g: Game = Game.default()
-    for ch in 1i32..13 {
-        let lvl: i32 = ch * 8 + 1
-        g_new(mut g, seed.to_u32(), lvl.to_u32() * 256)
-        assert g.plan.features == flag_of(ch)
-        assert g.cloth_level == lvl
-    }
+    begin(mut g, seed.to_u32(), level * 256)
+    g.card_timer = 0
+    g.quiet = 0
+    g
 }
 
-test "every cloth places five open knots without overlaps" (seed: u64) {
-    let g: Game = Game.default()
-    for lvl in 1i32..101 {
-        g_new(mut g, seed.to_u32(), lvl.to_u32() * 256)
-        assert g.head.level.to_i32() == lvl
-        assert is_printed(g.cell[idx(g.px, g.py)])
-        let has_ink2: i32 = 0
-        for k in 0i32..KNOTS {
-            let kn: Knot = g.knots[k.to_u64()]
-            assert kn.cx > 0 && kn.cx < COLS - 1 && kn.cy > 0 && kn.cy < ROWS - 1
-            assert g.cell[idx(kn.cx, kn.cy)] == WHITE
-            assert kn.done == 0
-            if kn.ink == 1 { has_ink2 += 1 }
-            for prev in 0i32..k {
-                let o: Knot = g.knots[prev.to_u64()]
-                assert !(kn.cx == o.cx && kn.cy == o.cy)
-            }
+/// Lets the robot play until the cloth is done, and says whether it is.
+priv fn finish(mut g: Game, most: i32) -> bool {
+    let level: u32 = g.head.level
+    for _ in 0..most {
+        if g.head.level != level || g.head.over == 1 { break }
+        step(mut g, think(g) & 255, 0, 0)
+    }
+    g.head.level == level + 1
+}
+
+priv fn put_drop(mut g: Game, slot: u64, cx: i32, cy: i32) {
+    g.drops[slot].kind = DROP_NORMAL
+    g.drops[slot].x = cell_mid_x(cx) * 256
+    g.drops[slot].y = cell_mid_y(cy) * 256
+}
+
+/// Prints everything but a box, as if somebody had worked for a while.
+priv fn print_but(mut g: Game, x0: i32, y0: i32, x1: i32, y1: i32) {
+    for cy in 1i32..ROWS - 1 {
+        for cx in 1i32..COLS - 1 {
+            if cx < x0 || cx > x1 || cy < y0 || cy > y1 { g.cell[idx(cx, cy)] = PRINTED_A } else { g.cell[idx(cx, cy)] = WHITE }
         }
-        if has_feat(g.plan, TWO_INKS) { assert has_ink2 > 0 }
     }
 }
 
-test "nobody loses nothing in the first ten seconds" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    for _ in 0..700 { g_step(mut g, 0, 0, 0) }
-    assert g.hearts == HEARTS && g.head.over == 0 && g.head.score == 0
-}
-
-test "stepping out and back onto printed cloth fills and scores" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    // Skip start card.
-    g_step(mut g, kit.FIRE, 0, 0)
-    // Walk down 2 squares, right 2 squares, then up 2 squares back to the top printed border.
-    for _ in 0..14 { g_step(mut g, kit.DOWN, 0, 0) }
-    for _ in 0..14 { g_step(mut g, kit.RIGHT, 0, 0) }
-    for _ in 0..16 { g_step(mut g, kit.UP, 0, 0) }
-    assert g.trail_len == 0 && g.head.score > 0
-}
-
-test "retracting along the own wet line takes it back cleanly" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    g_step(mut g, kit.FIRE, 0, 0)
-    for _ in 0..8 { g_step(mut g, kit.DOWN, 0, 0) }
-    assert g.trail_len > 0
-    for _ in 0..12 { g_step(mut g, kit.UP, 0, 0) }
-    assert g.trail_len == 0 && g.py == 0
-}
-
-test "the robot finishes the first cloth" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 0)
-    let steps: i32 = 0
-    while g.head.level == 1 && g.head.over == 0 && steps < 5400 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
-        steps += 1
+test "everything that makes a cloth hard only grows" {
+    for level in 1i32..100 {
+        assert speed_of(level + 1) >= speed_of(level)
+        assert share_of(level + 1) >= share_of(level)
+        assert plan(level).speed > 80 && plan(level).speed < 460
     }
-    assert g.head.level == 2 && g.head.mark == 1 && g.head.score > 500
+    assert plan(101).speed == plan(100).speed
 }
 
-test "the robot finishes a two-inks cloth" (seed: u64) {
-    let g: Game = Game.default()
-    g_new(mut g, seed.to_u32(), 41u32 * 256)
-    let steps: i32 = 0
-    while g.head.level == 41 && g.head.over == 0 && steps < 7200 {
-        let press: u32 = g_robot(g)
-        g_step(mut g, press & 255, 0, 0)
-        steps += 1
+test "each of the twelve new things comes alone on its first cloth" (seed: u64) {
+    for chapter in 1i32..13 {
+        let g: Game = fresh(seed, (chapter * 8 + 1).to_u32())
+        assert g.plan.features == flag_of(chapter)
     }
-    assert g.head.level == 42 && g.head.mark == 1
+    // And the first cloths after the turn have nothing but the corner.
+    assert plan(TURN).features == flag_of(RED_DROP)
+}
+
+test "five knots lie on white cotton, away from the corner" (seed: u64) {
+    for level in 1i32..101 {
+        let g: Game = fresh(seed, level.to_u32())
+        for k in 0..5 {
+            let one: Knot = g.knots[k]
+            assert g.cell[idx(one.cx, one.cy)] == WHITE && !is_near_home(one.cx, one.cy)
+        }
+        assert g.goal > 120 && g.goal <= 204 && g.cell[idx(HOME_X, HOME_Y)] == WHITE
+    }
+}
+
+test "who does nothing loses nothing" (seed: u64) {
+    let g: Game = fresh(seed, 1)
+    for _ in 0..1200 { step(mut g, 0, 0, 0) }
+    assert g.rags == RAGS && g.head.over == 0 && g.head.score == 0
+}
+
+test "a line back to the print prints what it cuts off" (seed: u64) {
+    let g: Game = fresh(seed, 1)
+    put_drop(mut g, 0, 3, 9)
+    g.quiet = 9999
+    for key in [kit.DOWN, kit.DOWN, kit.DOWN, kit.RIGHT, kit.RIGHT, kit.RIGHT, kit.UP, kit.UP, kit.UP] {
+        for _ in 0..STEP_WET { step(mut g, key, 0, 0) }
+    }
+    for _ in 0..10 { step(mut g, 0, 0, 0) }
+    assert g.trail_len == 0 && g.head.score > 0 && printed_of(g) == 12
+}
+
+test "one can go back along the wet line" (seed: u64) {
+    let g: Game = fresh(seed, 1)
+    g.quiet = 9999
+    for _ in 0..STEP_WET * 2 { step(mut g, kit.DOWN, 0, 0) }
+    assert g.trail_len == 2
+    for _ in 0..STEP_WET * 3 { step(mut g, kit.UP, 0, 0) }
+    assert g.trail_len == 0 && g.py == 0 && printed_of(g) == 0
+}
+
+test "a drop leaps out of a tight pocket" (seed: u64) {
+    let g: Game = fresh(seed, 1)
+    put_drop(mut g, 0, 2, 2)
+    for i in 1i32..5 {
+        g.cell[idx(5, i)] = PRINTED_A
+        g.cell[idx(i, 5)] = PRINTED_A
+    }
+    g.cell[idx(5, 5)] = PRINTED_A
+    let kept: [u8; 288] = keep_pockets(mut g)
+    assert kept[idx(2, 2)] == 0 && kept[idx(9, 9)] == 1 && kept[drop_cell(g.drops[0])] == 1
+    assert g.drops[0].leap > 0
+}
+
+test "after the turn it stays in its corner when half is done" (seed: u64) {
+    let g: Game = fresh(seed, 30)
+    // Only the indigo drop is left.
+    for i in 1..8 { g.drops[i] = no_drop() }
+    print_but(mut g, 1, 1, 12, 6)
+    for i in 1i32..5 {
+        g.cell[idx(5, i)] = PRINTED_A
+        g.cell[idx(i, 5)] = PRINTED_A
+    }
+    g.cell[idx(5, 5)] = PRINTED_A
+    put_drop(mut g, 0, 2, 2)
+    let kept: [u8; 288] = keep_pockets(mut g)
+    assert kept[idx(2, 2)] == 1 && kept[idx(9, 3)] == 0
+    // Before the turn it would not.
+    g.cloth_level = 28
+    let before: [u8; 288] = keep_pockets(mut g)
+    assert before[idx(2, 2)] == 0
+}
+
+test "the same blot spoils a cloth, and later signs it" (seed: u64) {
+    for level in [28i32, 29] {
+        let g: Game = fresh(seed, level.to_u32())
+        g.goal = 150
+        print_but(mut g, 1, 1, 5, 5)
+        put_drop(mut g, 0, 4, 4)
+        check_win(mut g)
+        assert g.corner == if level == 28 { SPOILT } else { SIGNED }
+        assert if level == 28 { g.bonus_corner == 0 } else { g.bonus_corner > 1000 }
+        for _ in 0..400 {
+            if g.head.level.to_i32() == level { step(mut g, 0, 0, 0) }
+        }
+        assert g.head.level.to_i32() == level + 1 && g.dried[0] != 0
+    }
+}
+
+test "a printed corner is clean, and later it is nobody's" (seed: u64) {
+    for level in [28i32, 29] {
+        let g: Game = fresh(seed, level.to_u32())
+        g.goal = 150
+        print_but(mut g, 15, 8, 20, 11)
+        put_drop(mut g, 0, 17, 9)
+        check_win(mut g)
+        assert g.corner == if level == 28 { CLEAN } else { FLAWLESS }
+    }
+}
+
+test "three smudges end the day, and help gives a rag more" (seed: u64) {
+    let g: Game = fresh(seed, 5)
+    for _ in 0..3 {
+        g.safe = 0
+        hurt(mut g)
+    }
+    assert g.rags == 0 && g.dying > 0
+    for _ in 0..80 { step(mut g, 0, 0, 0) }
+    assert g.head.over == 1
+    begin(mut g, seed.to_u32(), 5 * 256 + 2)
+    assert g.rags == 4 && g.plan.speed < plan(5).speed
+}
+
+test "the robot prints the first cloth" (seed: u64) {
+    let g: Game = fresh(seed, 1)
+    assert finish(mut g, 5400) && g.head.mark == 1 && g.head.score > 500
+}
+
+test "the robot signs a cloth after the turn" {
+    let signed: i32 = 0
+    for seed in 0u64..8 {
+        let g: Game = fresh(seed * 977 + 5, 40)
+        if finish(mut g, 7200) && g.dried[0] == SIGNED { signed += 1 }
+    }
+    assert signed >= 6
+}
+
+test "the music rests on a grid and has more than 16 bars" (seed: u64) {
+    let g: Game = fresh(seed, 1)
+    let is_other: bool = false
+    for beat in 0u32..256 { if g_music(g, beat) != g_music(g, beat + 256) { is_other = true } }
+    assert is_other
 }
