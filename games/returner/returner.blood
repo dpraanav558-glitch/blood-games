@@ -100,10 +100,13 @@ pub struct Game {
     gain: i32
 }
 
+@overflow(wrap)
 fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
 
+@overflow(wrap)
 @export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
 
+@overflow(wrap)
 @export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
     g.head.start(seed, wish)
     g.sparks.start(9)
@@ -116,6 +119,8 @@ fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
 }
 
 /// The house of this level, and its first night.
+@overflow(wrap)
+@cold
 fn move_house(mut g: Game) {
     let level: i32 = g.level()
     g.plan = plan(level)
@@ -130,6 +135,8 @@ fn move_house(mut g: Game) {
 }
 
 /// Everybody goes to bed, and Francis stands at the gate.
+@overflow(wrap)
+@cold
 fn begin_night(mut g: Game) {
     g.stage = INTRO
     g.stage_time = 0
@@ -147,12 +154,13 @@ fn begin_night(mut g: Game) {
     to_bed(mut g)
 }
 
+@overflow(wrap)
 @export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
     g.head.step(buttons, x, y)
     g.sparks.step()
     g.points.step()
     g.stage_time = kit.min(g.stage_time + 1, 30000)
-    g.head.tempo = if g.stage == PLAY && (g.seen > 60 || g.siren > 0 || is_late(g)) { 118 } else { 100 }
+    g.head.tempo = if g.stage == PLAY && (g.seen > 60 || g.siren > 0 || is_late(g)) { 118 } else { if g.level() == LAST_HOUSE { 78 } else { 100 } }
     for one in mut g.noises { if one.age > 0 { one.age = if one.age > 40 { 0 } else { one.age + 1 } } }
     for one in mut g.house.spots { if one.done == 1 { one.glow = kit.min(one.glow + 1, 30000) } }
     match g.stage {
@@ -183,8 +191,10 @@ fn begin_night(mut g: Game) {
 }
 
 /// The last quarter of the night: the sky gets pale.
+@overflow(wrap)
 fn is_late(g: Game) -> bool { g.clock > g.plan.night * 82 / 100 && g.level() != LAST_HOUSE }
 
+@overflow(wrap)
 priv fn night_step(mut g: Game) {
     g.clock += 1
     g.siren = kit.max(g.siren - 1, 0)
@@ -201,6 +211,8 @@ priv fn night_step(mut g: Game) {
 }
 
 /// Somebody has him, or the sun is up. He runs, and comes again the next night.
+@overflow(wrap)
+@cold
 fn be_caught(mut g: Game, who: i32) {
     if g.stage != PLAY { return }
     g.stage = CAUGHT
@@ -215,6 +227,8 @@ fn be_caught(mut g: Game, who: i32) {
     g.sparks.burst(mut g.head, g.me.x >> 8, my_y(g) - 24, 10, 320, 'w')
 }
 
+@overflow(wrap)
+@inline(never)
 fn win(mut g: Game, points: i32) {
     g.head.score += points.to_u32()
     g.points.show(g.me.x >> 8, my_y(g) - 38, points, 'z')
@@ -223,6 +237,8 @@ fn win(mut g: Game, points: i32) {
 // ---------------------------------------------------------------------------------------------------- What Francis has to do
 
 /// How many things are still in the sack.
+@overflow(wrap)
+@inline(never)
 fn left_over(g: Game) -> i32 {
     let n: i32 = 0
     for s in g.house.spots { if s.kind > 0 && s.done != 1 { n += 1 } }
@@ -230,6 +246,7 @@ fn left_over(g: Game) -> i32 {
 }
 
 /// Whether the note is all that is left to do. It comes last.
+@overflow(wrap)
 fn is_open_for(g: Game, s: Spot) -> bool {
     if s.kind == 0 || s.done != 0 { return false }
     if s.kind != NOTE { return true }
@@ -237,6 +254,8 @@ fn is_open_for(g: Game, s: Spot) -> bool {
 }
 
 /// How heavy the sack is.
+@overflow(wrap)
+@inline(never)
 fn weight(g: Game) -> i32 {
     let all: i32 = 0
     for s in g.house.spots { if s.kind > 0 && s.done == 0 { all += weight_of(s.kind) } }
@@ -244,6 +263,8 @@ fn weight(g: Game) -> i32 {
 }
 
 /// Where the row of his feet is.
+@overflow(wrap)
+@inline(never)
 fn my_y(g: Game) -> i32 {
     let y: i32 = floor_y(g.me.floor)
     if g.me.link == 0 { return y }
@@ -252,9 +273,12 @@ fn my_y(g: Game) -> i32 {
 }
 
 /// How long the way on some stairs or a pipe is, in 1/256 of a step.
+@overflow(wrap)
 fn long_of(l: Link) -> i32 { if l.kind == STAIRS { 47 * 256 } else { STOREY * 256 } }
 
 /// How far a foot that comes down at a place can be heard.
+@overflow(wrap)
+@inline(never)
 fn step_noise(g: Game, floor: i32, x: i32, is_soft: bool) -> i32 {
     let at: i32 = room_at(g.house, floor, x)
     let load: i32 = weight(g) * 2
@@ -264,6 +288,7 @@ fn step_noise(g: Game, floor: i32, x: i32, is_soft: bool) -> i32 {
     if room.ground == TILES { if is_soft { 5 } else { 16 + load } } else { if is_soft { 7 } else { 22 + load } }
 }
 
+@overflow(wrap)
 priv fn francis_step(mut g: Game) {
     if g.niche.is_open == 1 {
         g.me.gait = 0
@@ -288,6 +313,8 @@ priv fn francis_step(mut g: Game) {
 }
 
 /// A finger or the mouse leads him: he takes the shortest way to it, stairs and all.
+@overflow(wrap)
+@cold
 priv fn follow(mut g: Game) {
     let floor: i32 = kit.clamp((GROUND + 5 - g.head.y) / STOREY, 0, g.house.floors - 1)
     let x: i32 = g.head.x
@@ -302,6 +329,8 @@ priv fn follow(mut g: Game) {
 }
 
 /// The place at his feet where something belongs that he carries, or -1.
+@overflow(wrap)
+@inline(never)
 fn spot_here(g: Game) -> i32 {
     for i in 0i32..5 {
         let s: Spot = g.house.spots[i.to_u64()]
@@ -310,6 +339,8 @@ fn spot_here(g: Game) -> i32 {
     -1
 }
 
+@overflow(wrap)
+@inline(never)
 fn hide_here(g: Game) -> i32 {
     for i in 0..g.house.hides_long {
         let one: Hide = g.house.hides[i.to_u64()]
@@ -319,6 +350,8 @@ fn hide_here(g: Game) -> i32 {
 }
 
 /// The stairs, the pipe or the lift that begins here, going up or down. -1 for none.
+@overflow(wrap)
+@inline(never)
 fn link_here(g: Game, is_up: bool) -> i32 {
     for i in 0..g.house.links_long {
         let l: Link = g.house.links[i.to_u64()]
@@ -330,6 +363,7 @@ fn link_here(g: Game, is_up: bool) -> i32 {
 }
 
 /// Goes on putting something back. False when he has stopped.
+@overflow(wrap)
 priv fn put_back(mut g: Game) -> bool {
     let at: u64 = (g.me.act - 1).to_u64()
     let s: Spot = g.house.spots[at]
@@ -355,6 +389,8 @@ priv fn put_back(mut g: Game) -> bool {
 }
 
 /// A thing is where it belongs. `extra` are points for a good eye.
+@overflow(wrap)
+@cold
 fn is_back(mut g: Game, at: i32, extra: i32) {
     let s: Spot = g.house.spots[at.to_u64()]
     g.house.spots[at.to_u64()].done = 1
@@ -365,6 +401,7 @@ fn is_back(mut g: Game, at: i32, extra: i32) {
 }
 
 /// Behind a curtain. When somebody stands close to it he holds his breath.
+@overflow(wrap)
 priv fn behind(mut g: Game) {
     let one: Hide = g.house.hides[(g.me.hide - 1).to_u64()]
     g.me.x = kit.toward(g.me.x, one.x * 256, 128)
@@ -388,6 +425,7 @@ priv fn behind(mut g: Game) {
     }
 }
 
+@overflow(wrap)
 fn is_somebody_close(g: Game) -> bool {
     for f in g.folk {
         let is_person: bool = f.kind == NANA || f.kind == FATHER || f.kind == DOG || f.kind == GUARD
@@ -397,6 +435,7 @@ fn is_somebody_close(g: Game) -> bool {
     false
 }
 
+@overflow(wrap)
 priv fn climb(mut g: Game) {
     let l: Link = g.house.links[(g.me.link - 1).to_u64()]
     let all: i32 = long_of(l)
@@ -441,8 +480,10 @@ priv fn climb(mut g: Game) {
     }
 }
 
+@overflow(wrap)
 fn my_x(g: Game) -> i32 { g.me.x >> 8 }
 
+@overflow(wrap)
 priv fn walk(mut g: Game) {
     let way: i32 = g.head.across()
     let is_soft: bool = g.head.is_held(kit.DOWN) || g.head.is_held(kit.ALT)
@@ -511,6 +552,8 @@ priv fn walk(mut g: Game) {
 }
 
 /// What lies on the way: crying boards, the beam of the alarm, an old letter, and the gate.
+@overflow(wrap)
+@cold
 priv fn step_on(mut g: Game, before: i32, x: i32, is_soft: bool) {
     let on: i32 = 0
     for i in 0i32..6 {
@@ -540,9 +583,12 @@ priv fn step_on(mut g: Game, before: i32, x: i32, is_soft: bool) {
     if g.me.floor == 0 && is_at_gate && left_over(g) == 0 { leave(mut g) }
 }
 
+@overflow(wrap)
 fn is_beam(clock: i32) -> bool { clock % BEAM < BEAM_ON }
 
 /// Out at the gate, and nobody knows.
+@overflow(wrap)
+@cold
 fn leave(mut g: Game) {
     g.stage = WON
     g.stage_time = 0
@@ -555,6 +601,7 @@ fn leave(mut g: Game) {
 }
 
 /// The last house. Nobody has to hide: he goes in, and sits down.
+@overflow(wrap)
 priv fn go_home(mut g: Game) {
     if g.head.is_held(kit.TOUCH) {
         let away: i32 = g.head.x - my_x(g)

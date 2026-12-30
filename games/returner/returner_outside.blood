@@ -1,0 +1,348 @@
+// What is around a house: the night over Bandra, the sea far away, palms, the roof, the garden with its gate, and the row of
+// painted tiles below everything, where one sees the nerves of Francis, the night going by, and what is still in the sack.
+
+namespace returner
+
+/// How far the night has gone, from 0 to 1000.
+@overflow(wrap)
+fn hour_of(g: Game) -> i32 { if g.level() == LAST_HOUSE { 300 } else { kit.min(g.clock * 100 / (g.plan.night / 10 + 1), 1000) } }
+
+@overflow(wrap)
+@cold
+fn sky(g: Game, mut pic: [u8], time: i32) {
+    let hour: i32 = hour_of(g)
+    // Blue, and towards the morning red and gold from below.
+    // Only as much of it as the house leaves free.
+    let top: i32 = floor_y(g.house.floors - 1) * 2 - 72
+    let left: i32 = g.house.left * 2 - 6
+    let right: i32 = g.house.right * 2 + 6
+    let mid: i32 = 6 + 28 * top / 235
+    kit.sky(mut pic, 0, 0, 384, top + 1, kit.BLUE, 6, mid)
+    kit.sky(mut pic, 0, top, left, 236 - top, kit.BLUE, mid, 34)
+    kit.sky(mut pic, right, top, 384 - right, 236 - top, kit.BLUE, mid, 34)
+    if hour > 780 {
+        let up: i32 = (hour - 780) * 130 / 220
+        kit.melt(mut pic, 0, 236 - up, 384, up / 2, t(kit.BLUE, 2), t(kit.VIOLET, 3))
+        kit.melt(mut pic, 0, 236 - up / 2, 384, up / 3, t(kit.VIOLET, 3), t(kit.PINK, 4))
+        kit.melt(mut pic, 0, 236 - up / 6, 384, up / 6 + 1, t(kit.PINK, 4), t(kit.GOLD, 6))
+    }
+    for i in 0i32..56 {
+        let x: i32 = (kit.hash(i * 7 + 1) % 384).to_i32()
+        let y: i32 = (kit.hash(i * 7 + 2) % 190).to_i32()
+        let is_on: bool = g.head.calm == 1 || (time + i * 37) % 190 > 12
+        if is_on && y < 190 - (hour - 780) / 2 { kit.dot(mut pic, x, y, t(kit.BLUE, 5 + (i % 3))) }
+    }
+    if g.plan.storm == 1 { clouds(mut pic, time) } else { moon(mut pic, 26 + hour * 330 / 1000, 48 - kit.sin(hour * 128 / 1000) / 9, g.level() % 5) }
+    far_away(mut pic, g.level(), left, right, time)
+}
+
+@overflow(wrap)
+@cold
+fn moon(mut pic: [u8], x: i32, y: i32, phase: i32) {
+    kit.shine(mut pic, x, y, 30, 1)
+    kit.ball(mut pic, x, y, 11, kit.SAND, 6)
+    kit.disc(mut pic, x - 4, y - 3, 2, t(kit.SAND, 5))
+    kit.disc(mut pic, x + 3, y + 4, 2, t(kit.SAND, 5))
+    kit.dot(mut pic, x + 4, y - 4, t(kit.SAND, 5))
+    // Not full on every night.
+    if phase > 1 { for dy in -11i32..12 {
+        let half: i32 = kit.root(125 - dy * dy)
+        let from: i32 = half - half * (phase - 1) * 2 / 5
+        for dx in from..half + 1 { if (dx + dy) & 1 == 0 || dx > from + 2 { kit.dot(mut pic, x + dx, y + dy, t(kit.BLUE, 1)) } }
+    } }
+}
+
+@overflow(wrap)
+@inline(never)
+priv fn clouds(mut pic: [u8], time: i32) {
+    for i in 0i32..9 {
+        let x: i32 = (i * 53 + time / 6) % 460 - 40
+        let y: i32 = 6 + (i * 29) % 40
+        kit.egg(mut pic, x, y, 40, 13, kit.NIGHT, 3)
+        kit.egg(mut pic, x + 22, y + 6, 26, 9, kit.NIGHT, 2)
+    }
+}
+
+/// The sea with its line of light, the towers of a church, and roofs.
+@overflow(wrap)
+@cold
+priv fn far_away(mut pic: [u8], level: i32, left: i32, right: i32, time: i32) {
+    kit.fill(mut pic, 0, 214, 384, 26, t(kit.SEA, 1))
+    kit.fill(mut pic, 0, 214, 384, 1, t(kit.SEA, 3))
+    for i in 0i32..40 {
+        let y: i32 = 216 + i % 12 * 2
+        let x: i32 = (kit.hash(i * 5 + 3).to_i32() + time / 14 * (1 + i % 2)) % 400 - 8
+        kit.fill(mut pic, x, y, 5 + y / 60, 1, t(kit.SEA, 2 + i % 3))
+    }
+    // Far lights on the other side of the bay.
+    for i in 0i32..30 { kit.dot(mut pic, i * 13 + 4, 212 + (kit.hash(i) % 3).to_i32(), t(kit.GOLD, 4 + (i % 3))) }
+    // Always on the side of the tree, away from the gate.
+    recipe(mut pic, if level % 2 == 0 && level != LAST_HOUSE { 44 } else { 340 }, 236, if level % 2 == 0 { -1 } else { 1 }, CHURCH, 0)
+    kit.fill(mut pic, 0, 234, 384, 30, t(kit.NIGHT, 1))
+    for i in 0i32..26 { if i * 16 < left + 10 || i * 16 > right - 10 { kit.egg(mut pic, i * 16, 236 + i % 3 * 2, 11, 7, kit.LEAF, 1) } }
+}
+
+/// Two towers and a round window, far away.
+const CHURCH: str = """
+    * 2 22 0
+    f 0 -52 10 52 b2
+    * 2 22 0
+    f 0 -52 2 52 b3
+    * 2 22 0
+    p 3 -1 -52 11 -52 5 -72 b2
+    * 2 22 0
+    f 5 -78 1 7 b4
+    * 2 22 0
+    f 3 -76 5 1 b4
+    * 2 22 0
+    f 4 -44 3 7 g5
+    f 10 -34 12 34 b2
+    d 15 -24 3 g4
+    """
+
+/// A palm whose leaves move in the wind from the sea.
+@overflow(wrap)
+@inline(never)
+fn palm(mut pic: [u8], x: i32, y: i32, high: i32, lean: i32, time: i32) {
+    let tx: i32 = x + lean
+    let ty: i32 = y - high
+    // It bends more the higher it gets.
+    for k in 0i32..5 {
+        let a: i32 = lean * k * k / 25
+        let b: i32 = lean * (k + 1) * (k + 1) / 25
+        kit.limb(mut pic, x + a, y - high * k / 5, x + b, y - high * (k + 1) / 5, 3 - k / 3, 3 - (k + 1) / 3, kit.NIGHT, 2)
+    }
+    for i in 0i32..9 {
+        let a: i32 = 130 + i * 15
+        let sway: i32 = kit.sin(time * 2 + i * 20) / 60
+        let ex: i32 = tx + kit.cos(a) * 30 / 256 + sway
+        let ey: i32 = ty + kit.sin(a) * 12 / 256 + kit.abs(i - 4) * 5 - 2
+        let bx: i32 = tx + kit.cos(a) * 17 / 256
+        let by: i32 = ty + kit.sin(a) * 15 / 256 - 3
+        kit.rod(mut pic, tx, ty, bx, by, 1, 1, t(kit.LEAF, 1))
+        kit.rod(mut pic, bx, by, ex, ey, 1, 0, t(kit.LEAF, 1))
+        for k in 0i32..5 {
+            let lx: i32 = bx + (ex - bx) * k / 5
+            let ly: i32 = by + (ey - by) * k / 5
+            kit.fill(mut pic, lx, ly, 1, 7 - k, t(kit.LEAF, 1 + (k & 1)))
+        }
+        kit.line(mut pic, tx, ty - 1, bx, by - 1, t(kit.LEAF, 3))
+    }
+    kit.ball(mut pic, tx - 2, ty + 3, 2, kit.WOOD, 2)
+    kit.ball(mut pic, tx + 3, ty + 3, 2, kit.WOOD, 2)
+}
+
+/// A small round window under the roof, with white boards.
+const GABLE: str = """
+    p 3 -20 -12 20 -12 0 -42 b3
+    p 3 0 -42 20 -12 0 -12 b2
+    r -22 -11 0 -44 1 1 y5
+    r 22 -11 0 -44 1 1 y4
+    n -22 -12 0 -45 y7
+    d 0 -22 6 n0
+    c 0 -22 6 y5
+    f 0 -28 1 13 y5
+    f -6 -22 13 1 y5
+    """
+
+/// A roof of clay tiles, violet in the light of the moon, with carved boards under its edge.
+@overflow(wrap)
+@cold
+fn roof(mut pic: [u8], h: House, level: i32) {
+    let low: i32 = floor_y(h.floors - 1) * 2 - 72
+    let left: i32 = h.left * 2 - 16
+    let right: i32 = h.right * 2 + 16
+    let high: i32 = if h.floors == 3 { 30 } else { 44 }
+    let slope: i32 = if level % 3 == 0 { 20 } else { 56 }
+    for row in 0..high {
+        let y: i32 = low - row
+        if y < 0 { break }
+        let in_by: i32 = row * slope / high
+        let line: i32 = row % 6
+        let shift: i32 = row / 6 % 2 * 4
+        for x in left + in_by..right - in_by {
+            let k: i32 = (x + shift) & 7
+            let shade: i32 = if line == 0 { 0 } else { if k == 0 { 1 } else { if line == 5 && k < 4 { 3 } else { if k < 4 { 2 } else { 1 } } } }
+            pic[(y * 384 + x).to_u64()] = t(kit.VIOLET, if x > right - in_by - 40 { shade - 1 } else { shade })
+        }
+    }
+    let top: i32 = kit.max(low - high, 0)
+    kit.fill(mut pic, left + slope, top - 1, right - left - slope * 2, 3, t(kit.VIOLET, 4))
+    for i in 0..(right - left - slope * 2) / 8 { kit.fill(mut pic, left + slope + i * 8, top - 1, 1, 3, t(kit.VIOLET, 2)) }
+    if h.floors < 3 {
+        recipe(mut pic, (left + right) / 2 + (level % 3 - 1) * 60, low, 1, GABLE, 0)
+    }
+    // The carved edge, like lace.
+    kit.fill(mut pic, left, low, right - left, 2, t(kit.SAND, 5))
+    for i in 0..(right - left) / 6 {
+        kit.fill(mut pic, left + i * 6, low + 2, 5, 2, t(kit.SAND, 4))
+        kit.fill(mut pic, left + 1 + i * 6, low + 4, 3, 2, t(kit.SAND, 4))
+        kit.dot(mut pic, left + 2 + i * 6, low + 3, t(kit.NIGHT, 1))
+    }
+}
+
+/// A drainpipe on the side of a house, with the balconies that it passes.
+@overflow(wrap)
+@cold
+fn pipe(mut pic: [u8], h: House, x: i32, floors: i32) {
+    let px: i32 = x * 2
+    let way: i32 = if x < h.left { -1 } else { 1 }
+    let wall: i32 = if way < 0 { h.left * 2 } else { h.right * 2 }
+    for floor in 1..floors + 1 {
+        let low: i32 = floor_y(floor) * 2
+        let from: i32 = kit.min(wall, px + way * 12)
+        let w: i32 = kit.abs(wall - px - way * 12)
+        kit.fill(mut pic, from, low, w, 6, t(kit.SAND, 3))
+        kit.fill(mut pic, from, low, w, 1, t(kit.SAND, 6))
+        kit.fill(mut pic, from, low + 5, w, 1, t(kit.SAND, 1))
+        for i in 0..w / 5 + 1 { kit.fill(mut pic, from + i * 5, low - 20, 1, 20, t(kit.NIGHT, 4)) }
+        kit.fill(mut pic, from, low - 21, w, 2, t(kit.NIGHT, 5))
+        for i in 0..w / 10 { kit.ring(mut pic, from + 5 + i * 10, low - 10, 3, t(kit.NIGHT, 5)) }
+    }
+    let top: i32 = floor_y(floors) * 2 - 66
+    kit.fill(mut pic, px - 2, top, 5, 264 - top, t(kit.NIGHT, 3))
+    kit.fill(mut pic, px - 2, top, 1, 264 - top, t(kit.NIGHT, 6))
+    kit.fill(mut pic, px + 2, top, 1, 264 - top, t(kit.NIGHT, 1))
+    for i in 0..(264 - top) / 26 {
+        kit.fill(mut pic, px - 4, top + 8 + i * 26, 9, 3, t(kit.NIGHT, 5))
+        kit.fill(mut pic, px - 4, top + 10 + i * 26, 9, 1, t(kit.NIGHT, 1))
+    }
+}
+
+const FLOWER_POT: str = """
+    p 4 -5 -10 5 -10 4 0 -4 0 v3
+    f -6 -11 12 2 v5
+    * 3 6 0
+    e -6 -16 3 4 l2
+    * 2 6 0
+    e -3 -21 3 4 l2
+    e -6 -19 2 2 p3
+    e 0 -21 2 2 p4
+    e 6 -18 2 2 p3
+    """
+
+/// The ground around the house, the wall behind the garden, and what grows there.
+@overflow(wrap)
+@cold
+fn garden(mut pic: [u8], h: House, level: i32, time: i32) {
+    kit.fill(mut pic, 0, 258, 384, 10, t(kit.LEAF, 1))
+    for i in 0i32..64 {
+        let x: i32 = i * 6 + (kit.hash(i * 3) % 5).to_i32()
+        let high: i32 = 3 + (kit.hash(i * 3 + 1) % 5).to_i32()
+        kit.line(mut pic, x, 262, x + kit.sin(time + i * 30) / 160, 262 - high, t(kit.LEAF, 2 + i % 2))
+    }
+    // The path of red stones.
+    kit.fill(mut pic, 0, 263, 384, 5, t(kit.NIGHT, 2))
+    kit.fill(mut pic, 0, 263, 384, 1, t(kit.NIGHT, 4))
+    for i in 0i32..28 { kit.fill(mut pic, i * 14 + 6, 264, 1, 4, t(kit.NIGHT, 1)) }
+    // Flower pots along the walls.
+    for side in 0i32..2 {
+        let wall: i32 = if side == 0 { h.left * 2 - 14 } else { h.right * 2 + 14 }
+        let is_free: bool = kit.hash(level * 3 + side) % 3 > 0
+        if is_free {
+            recipe(mut pic, wall, 262, 1, FLOWER_POT, 0)
+        }
+    }
+}
+
+/// An iron gate between two posts, counted from the edge of the picture.
+const GATE: str = """
+    * 5 4 0
+    f 8 -31 1 31 n0
+    * 5 4 0
+    f 9 -31 1 31 n4
+    * 5 4 0
+    f 8 -33 2 2 n5
+    f 6 -22 20 2 n3
+    f 6 -8 20 2 n3
+    f 0 -50 9 50 b3
+    f 0 -50 2 50 b5
+    f 7 -50 2 50 b1
+    f 0 -54 11 4 b5
+    e 4 -58 5 5 b4
+    """
+
+/// The gate where Francis comes in, and the tree over the other corner.
+@overflow(wrap)
+@cold
+fn front(mut pic: [u8], h: House, time: i32) {
+    let way: i32 = h.side
+    let x: i32 = if way > 0 { 0 } else { 383 }
+    recipe(mut pic, x, 264, way, GATE, 0)
+    // The mango tree: only a corner of it, close to the eye.
+    let c: i32 = if way > 0 { 384 } else { 0 }
+    kit.limb(mut pic, c + way * 3, 264, c - way * 1, 120, 8, 6, kit.NIGHT, 1)
+    kit.limb(mut pic, c - way * 1, 134, c - way * 34, 92, 4, 1, kit.NIGHT, 1)
+    for i in 0i32..13 {
+        let r: i32 = kit.hash(i * 11 + 5).to_i32()
+        let lx: i32 = c - way * (r % 46)
+        let ly: i32 = 72 + r / 50 % 46 + kit.sin(time + i * 40) / 130
+        kit.egg(mut pic, lx, ly, 12, 7, kit.LEAF, 1)
+        for k in 0i32..3 { kit.line(mut pic, lx - 8 + k * 6, ly - 4, lx - 11 + k * 6, ly + 5, t(kit.LEAF, 3 - k)) }
+    }
+    for i in 0i32..3 { kit.egg(mut pic, c - way * (10 + i * 13), 112 + (i & 1) * 9 + kit.sin(time + i * 70) / 200, 3, 4, kit.LEAF, 4) }
+}
+
+const TILE: str = """
+    nnnniinnnn
+    nniibbiinn
+    nibnnnnbin
+    ninnssnnin
+    ibnsbbsnbi
+    ibnsbbsnbi
+    ninnssnnin
+    nibnnnnbin
+    nniibbiinn
+    nnnniinnnn
+    """
+
+/// The row of painted tiles with everything one has to know.
+@overflow(wrap)
+@cold
+fn tiles(g: Game, mut pic: [u8], time: i32) {
+    kit.fill(mut pic, 0, 268, 384, 20, 'n')
+    let is_last: bool = g.level() == LAST_HOUSE
+    for i in 0i32..20 { if is_last || i == 3 || i > 11 { kit.double(mut pic, i * 20, 268, TILE, 1) } }
+    kit.fill(mut pic, 0, 268, 384, 1, t(kit.BLUE, 5))
+    kit.fill(mut pic, 0, 269, 384, 1, t(kit.BLUE, 0))
+    if is_last { return }
+    // Three nerves.
+    kit.panel(mut pic, 3, 270, 62, 17, t(kit.NIGHT, 0), t(kit.BLUE, 3))
+    let most: i32 = NERVES + g.head.help.to_i32()
+    for i in 0..most {
+        let x: i32 = 7 + i * (if most > 3 { 14 } else { 19 })
+        let beat: i32 = if i == g.nerves - 1 && g.seen > 40 && time / 6 % 2 == 0 { 1 } else { 0 }
+        if i < g.nerves { kit.double(mut pic, x, 273 - beat, kit.HEART, 1) } else { kit.double_dyed(mut pic, x, 273, kit.HEART, 1, 0, t(kit.BLUE, 1)) }
+    }
+    // The way of the moon through the night, to the sun.
+    let bar: i32 = 82
+    let wide: i32 = 118
+    kit.panel(mut pic, bar - 8, 270, wide + 32, 17, t(kit.NIGHT, 0), t(kit.BLUE, 3))
+    for i in 0..wide / 6 { kit.fill(mut pic, bar + i * 6, 278, 3, 1, t(kit.BLUE, 3)) }
+    let sun: i32 = bar + wide + 12
+    kit.disc(mut pic, sun, 278, 4, t(kit.GOLD, if is_late(g) && time / 10 % 2 == 0 { 7 } else { 4 }))
+    for i in 0i32..8 { kit.dot(mut pic, sun + kit.cos(i * 32) * 7 / 256, 278 + kit.sin(i * 32) * 7 / 256, t(kit.GOLD, 5)) }
+    let at: i32 = bar + hour_of(g) * wide / 1000
+    kit.disc(mut pic, at, 278, 5, t(kit.SAND, 7))
+    kit.disc(mut pic, at + 2, 276, 4, t(kit.NIGHT, 0))
+    // The list: what has still to go back.
+    let x: i32 = 378
+    for k in 0i32..5 {
+        let s: Spot = g.house.spots[(4 - k).to_u64()]
+        if s.kind == 0 { continue }
+        x -= 28
+        let is_back: bool = s.done == 1
+        kit.panel(mut pic, x, 262, 26, 25, if is_back { t(kit.SAND, 4) } else { t(kit.SAND, 7) }, t(kit.WOOD, 2))
+        thing(mut pic, x + 13, 274, s.kind)
+        if s.kind == NOTE && !is_open_for(g, s) && !is_back { kit.mist(mut pic, x + 1, 263, 24, 23, t(kit.SAND, 5)) }
+        if is_back {
+            kit.mist(mut pic, x + 1, 263, 24, 23, t(kit.SAND, 4))
+            // A green tick.
+            for i in 0i32..3 {
+                kit.line(mut pic, x + 6, 274 + i, x + 11, 280 + i, t(kit.LEAF, 3))
+                kit.line(mut pic, x + 11, 280 + i, x + 21, 266 + i, t(kit.LEAF, 3))
+            }
+        }
+        if s.done == 2 && time / 8 % 2 == 0 { kit.frame(mut pic, x, 262, 26, 25, t(kit.RED, 5)) }
+    }
+}
