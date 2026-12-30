@@ -311,7 +311,7 @@ priv fn bone(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32
     let dy: i32 = y1 - y0
     let all: i32 = max(dx * dx + dy * dy, 1)
     // A place on the line in 1/4096 of its length is `dot * turn` in 1/262144 of that: coarser steps leave holes in a bar
-    // across the whole picture, and a hole ends its row. Dots far beside the line are left out with one comparison.
+    // across the whole picture, and a hole ends its row. Only the dots near enough to the line are looked at.
     let turn: i32 = 1073741824 / all
     let beside: i32 = (most + 1) * (root(all) + 1)
     let left: i32 = max(min(x0, x1) - most, 0)
@@ -319,30 +319,43 @@ priv fn bone(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r0: i32, r1: i32
     let wider: i32 = r1 - r0
     for row in max(min(y0, y1) - most, 0)..min(max(y0, y1) + most + 1, ph) {
         let ey: i32 = row - y0
-        let ex: i32 = left - x0
-        // Both change by the same step from one dot to the next.
-        let cross: i32 = ex * dy - ey * dx
+        // The first and the last dot of the row that are near enough to the line.
+        let there: i32 = (left - x0) * dy - ey * dx
+        let from: i32 = left
+        let to: i32 = right
+        if dy > 0 {
+            if there < -beside { from += (dy - 1 - beside - there) / dy }
+            if there > beside { continue }
+            to = min(to, left + (beside - there) / dy + 1)
+        } else {
+            if dy < 0 {
+                if there > beside { from += (there - beside - dy - 1) / -dy }
+                if there < -beside { continue }
+                to = min(to, left + (there + beside) / -dy + 1)
+            } else {
+                if there > beside || there < -beside { continue }
+            }
+        }
+        if from >= to { continue }
+        let ex: i32 = from - x0
         let along: i32 = ex * dx + ey * dy
-        let at: u64 = (row * pw + left).to_u64()
+        let at: u64 = (row * pw + from).to_u64()
         let was_in: bool = false
-        for _ in left..right {
-            if cross <= beside && cross >= -beside {
-                let on: i32 = if along < 0 { 0 } else { if along > all { all } else { along } }
-                let t: i32 = (on * turn + 131072) >> 18
-                let ax: i32 = (ex * 4096 - dx * t) >> 8
-                let ay: i32 = (ey * 4096 - dy * t) >> 8
-                let r: i32 = (r0 * 4096 + wider * t + 1536) >> 8
-                if ax * ax + ay * ay <= r * r {
-                    let shine: i32 = ax * 40 + ay * 52
-                    pic[at] = if shine > 34 * r { dark } else { if shine < -30 * r { light } else { plain } }
-                    was_in = true
-                } else {
-                    // A bar has no holes: after its right side the row is done.
-                    if was_in { break }
-                }
+        for _ in from..to {
+            let on: i32 = if along < 0 { 0 } else { if along > all { all } else { along } }
+            let t: i32 = (on * turn + 131072) >> 18
+            let ax: i32 = (ex * 4096 - dx * t) >> 8
+            let ay: i32 = (ey * 4096 - dy * t) >> 8
+            let r: i32 = (r0 * 4096 + wider * t + 1536) >> 8
+            if ax * ax + ay * ay <= r * r {
+                let shine: i32 = ax * 40 + ay * 52
+                pic[at] = if shine > 34 * r { dark } else { if shine < -30 * r { light } else { plain } }
+                was_in = true
+            } else {
+                // A bar has no holes: after its right side the row is done.
+                if was_in { break }
             }
             ex += 1
-            cross += dy
             along += dx
             at += 1
         }
@@ -387,7 +400,9 @@ pub fn shape_of(mut pic: [u8], at: [i32], c: u8) {
         }
         let k: u64 = 0
         while k + 1 < many {
-            for col in max(cuts[k], 0)..min(cuts[k + 1] + 1, pw) { pic[(row * pw + col).to_u64()] = c }
+            let from: i32 = max(cuts[k], 0)
+            let to: i32 = min(cuts[k + 1] + 1, pw)
+            if from < to { clear(mut pic[(row * pw + from).to_u64()..(row * pw + to).to_u64()], c) }
             k += 2
         }
     }

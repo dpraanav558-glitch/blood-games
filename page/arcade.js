@@ -71,10 +71,24 @@ function file(url) {
   return files.get(url);
 }
 
+/** The memory of a game when it begins, in pieces of 64 KB. It takes more when it needs more. */
+const PIECES = 24;
+
+/** The parts of a game that work together. What many games draw with, such as people and hands, lies in one file, the kit.
+    A game says itself which kit it was made with, so an old page and a new game never get the wrong one. */
+async function together(url) {
+  const game = await file(url);
+  const kit = WebAssembly.Module.imports(game).find((one) => one.module.startsWith("kit-"))?.module;
+  const memory = new WebAssembly.Memory({ initial: PIECES });
+  const around = { env: { memory } };
+  if (kit) around[kit] = (await WebAssembly.instantiate(await file(new URL(`${kit}.wasm`, new URL(url, document.baseURI)).href), around)).exports;
+  return { memory, ...(await WebAssembly.instantiate(game, around)).exports };
+}
+
 /** One running copy of a game, with its memory and its picture. */
 export class Machine {
   static async load(url) {
-    return new Machine((await WebAssembly.instantiate(await file(url), {})).exports);
+    return new Machine(await together(url));
   }
 
   constructor(game) {

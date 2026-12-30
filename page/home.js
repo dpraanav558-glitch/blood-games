@@ -55,7 +55,7 @@ if (kept.edition !== EDITION) {
   save(SAVED, kept);
 }
 
-const url = (name) => `built/${name}.wasm`;
+const url = (name) => `built/small/${name}.wasm`;
 const bestWords = ({ name, level, mode }) => {
   const { best = 0, level: furthest = 1 } = kept[name] ?? {};
   const far = mode !== "run" && furthest > 1 ? `${level || "level"} ${furthest}` : "";
