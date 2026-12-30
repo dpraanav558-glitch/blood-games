@@ -88,23 +88,48 @@ priv fn jellyfish(mut pic: [u8], x: i32, y: i32, r: i32, time: i32) {
 @inline(never)
 @overflow(wrap)
 priv fn trawl(mut pic: [u8], x: i32, y: i32, r: i32, time: i32, light: i32) {
-    let s: i32 = kit.max(light * 80 / 112, 26)
+    let s: i32 = kit.max(light * 80 / 112, 28)
+    let rope: u8 = ink(kit.STONE, 2 + light / 34)
+    // Two ropes from the ship, pulled tight, and the boards that hold the mouth open.
     for i in 0i32..2 {
         let by: i32 = y + (i * 2 - 1) * r
-        kit.line(mut pic, x - 10, by, x - 96, SEA_TOP + 4, ink(kit.STONE, 2 + light / 40))
+        kit.line(mut pic, x - 24, by, x - 108, SEA_TOP + 4, rope)
+        kit.line(mut pic, x - 24, by, x - 12, by, rope)
     }
+    // The bag hangs: heavier below, and full at its end.
     for dx in 0i32..74 {
-        let half: i32 = r - dx * r / 90 + kit.sin(dx * 6 - time * 4) * 2 / 256
+        let half: i32 = r - dx * r / 96 + kit.sin(dx * 6 - time * 4) * 2 / 256
+        let sag: i32 = kit.sin(dx * 128 / 74) * 6 / 256
         for dy in -half..half + 1 {
             let px: i32 = x - 12 + dx
-            let py: i32 = y + dy
+            let py: i32 = y + dy + sag * (half + dy) / kit.max(half * 2, 1)
             if px < 0 || px > 383 || py < SEA_TOP || py > 287 { continue }
-            if kit.abs(dy) > half - 2 || (dx + dy + 200) % 8 == 0 || (dx - dy + 200) % 8 == 0 { dot_of(mut pic, px, py, kit.RED, s + 10 - dy) }
+            let bow: i32 = dy * dy / 14
+            let thread: bool = (dx + bow + dy + 300) % 8 == 0 || (dx + bow - dy + 300) % 8 == 0
+            if dy < 2 - half || dy > half - 2 { dot_of(mut pic, px, py, kit.RED, s + 22 - dy) } else if thread { dot_of(mut pic, px, py, kit.RED, s - dy * 2) }
         }
     }
+    // What it has caught.
+    for i in 0i32..5 {
+        let px: i32 = x + 46 + i * 7 % 17
+        let py: i32 = y - 4 + i * 5 % 11
+        kit.egg(mut pic, px, py, 4, 2, kit.STONE, 1 + light / 30)
+        kit.line(mut pic, px + 3, py, px + 6, py - 2, ink(kit.STONE, 1 + light / 30))
+    }
+    // Floats above pull it up, weights below drag it down.
+    for i in 0i32..4 {
+        kit.ball(mut pic, x - 9 + i * 11, y - r + 1 + i * 2, 3, kit.GOLD, 3 + light / 40)
+        kit.ball(mut pic, x - 9 + i * 11, y + r + 1 - i / 2, 2, kit.STONE, 2 + light / 40)
+    }
     kit.egg(mut pic, x - 12, y, 5, r, kit.RED, 2 + light / 30)
-    kit.egg(mut pic, x - 11, y, 3, r - 4, kit.NIGHT, 0)
-    for i in -2i32..3 { kit.ball(mut pic, x - 12 + kit.abs(i) * 2, y - r + 2 + (i + 2) * r / 2, 3, kit.GOLD, 3 + light / 40) }
+    kit.egg(mut pic, x - 11, y, 3, r - 3, kit.NIGHT, 0)
+    for i in 0i32..2 {
+        let by: i32 = y + (i * 2 - 1) * r
+        kit.shape_of(mut pic, [x - 27, by - 6, x - 17, by - 9, x - 15, by + 6, x - 25, by + 9], 'K')
+        kit.shape_of(mut pic, [x - 26, by - 5, x - 18, by - 7, x - 16, by + 5, x - 24, by + 7], ink(kit.WOOD, 2 + light / 36))
+        kit.line(mut pic, x - 26, by - 5, x - 18, by - 7, ink(kit.WOOD, 4 + light / 40))
+        kit.fill(mut pic, x - 22, by - 1, 2, 2, ink(kit.STONE, 5))
+    }
 }
 
 /// A green turtle. As long as the net is around it, it only paddles.
@@ -115,21 +140,42 @@ priv fn turtle(mut pic: [u8], x: i32, y: i32, time: i32, open: i32, light: i32) 
     let is_free_now: bool = open >= FREED
     let beat: i32 = kit.sin(time * (if is_free_now { 3 } else { 1 })) * 7 / 256
     let px: i32 = if is_free_now { x + 6 } else { x }
-    kit.limb(mut pic, px + 8, y + 3, px + 16, y + 15 + beat, 4, 2, kit.LEAF, s)
-    kit.limb(mut pic, px - 10, y + 4, px - 17, y + 10 - beat / 2, 3, 1, kit.LEAF, s)
-    kit.egg(mut pic, px + 20, y - 3, 6, 5, kit.LEAF, s + 1)
-    kit.fill(mut pic, px + 22, y - 5, 2, 2, 'K')
-    kit.egg(mut pic, px, y, 16, 10, kit.WOOD, s)
-    for i in -1i32..2 { kit.ring(mut pic, px + i * 9, y - 2, 4, ink(kit.WOOD, s - 2)) }
-    kit.fill(mut pic, px - 13, y + 7, 26, 2, ink(kit.SAND, s + 1))
-    kit.limb(mut pic, px + 4, y + 5, px + 9, y + 17 - beat, 4, 1, kit.LEAF, s + 1)
+    // The two flippers on the far side.
+    kit.limb(mut pic, px + 11, y - 1, px + 20, y + 9 - beat, 3, 2, kit.LEAF, s - 1)
+    kit.limb(mut pic, px + 20, y + 9 - beat, px + 18, y + 16 - beat, 2, 1, kit.LEAF, s - 1)
+    kit.limb(mut pic, px - 12, y + 3, px - 21, y + 8, 3, 2, kit.LEAF, s - 1)
+    // Neck and head.
+    kit.limb(mut pic, px + 13, y + 2, px + 23, y - 2, 4, 3, kit.LEAF, s)
+    kit.egg(mut pic, px + 26, y - 4, 7, 5, kit.LEAF, s + 1)
+    kit.disc(mut pic, px + 28, y - 6, 2, 'K')
+    kit.dot(mut pic, px + 28, y - 7, 'W')
+    kit.line(mut pic, px + 27, y - 2, px + 33, y - 3, ink(kit.LEAF, s - 2))
+    for i in 0i32..3 { kit.dot(mut pic, px + 22 + i * 2, y - 7 + (i & 1) * 2, ink(kit.SAND, s + 1)) }
+    // The dome of the shell, with its plates, lit from above.
+    for dx in -19i32..20 {
+        let top: i32 = -kit.root(361 - dx * dx) * 12 / 19
+        for dy in top..6 {
+            let soft: i32 = EARLY[((dy & 3) * 4 + (dx & 3)).to_u64()]
+            let plate: i32 = kit.around(dx + (if dy < -5 { 5 } else { 0 }), 10)
+            let seam: bool = dy == -5 || (dy < 2 && plate == 0) || dy == 2
+            let shade: i32 = (76 - (dy - top) * 6 - (dy + 6) * 2 - dx + soft) >> 4
+            let c: u8 = if dy == top { ink(kit.SAND, s + 1) } else if seam || (dy > 2 && kit.around(dx, 6) == 0) { ink(kit.WOOD, 0) } else if dy > 2 { ink(kit.SAND, s - 1) } else { ink(kit.WOOD, kit.clamp(shade + s - 4 + (if plate > 2 && plate < 5 { 1 } else { 0 }), 1, 6)) }
+            kit.dot(mut pic, px + dx, y + dy, c)
+        }
+    }
+    kit.fill(mut pic, px - 15, y + 6, 30, 2, ink(kit.SAND, s))
+    // The near flippers: the long one in front pulls, and its tip comes late.
+    kit.limb(mut pic, px + 9, y + 5, px + 15, y + 13 + beat, 4, 3, kit.LEAF, s + 1)
+    kit.limb(mut pic, px + 15, y + 13 + beat, px + 9, y + 21 + beat * 3 / 2, 3, 1, kit.LEAF, s + 1)
+    kit.line(mut pic, px + 13, y + 6, px + 18, y + 13 + beat, ink(kit.SAND, s + 1))
+    kit.limb(mut pic, px - 12, y + 6, px - 20, y + 12 - beat / 2, 3, 2, kit.LEAF, s + 1)
     if is_free_now { return }
     // The net opens from the right to the left.
-    let right: i32 = 24 - open * 46 / FREED
-    for dx in -22..right {
-        for dy in -15i32..19 {
-            if dx * dx / 3 + dy * dy > 236 { continue }
-            if (dx + dy + 200) % 7 == 0 || (dx - dy + 200) % 7 == 0 { kit.dot(mut pic, x + dx, y + dy, ink(kit.RED, 2 + light / 30)) }
+    let right: i32 = 34 - open * 58 / FREED
+    for dx in -24..right {
+        for dy in -15i32..23 {
+            if dx * dx / 4 + dy * dy > 280 { continue }
+            if (dx + dy + dx * dx / 40 + 200) % 9 == 0 || (dx - dy + 200) % 9 == 0 { kit.dot(mut pic, x + dx, y + dy, ink(kit.RED, 2 + light / 30)) }
         }
     }
     if open > 0 { kit.bar(mut pic, x - 16, y - 24, 32, 4, open, FREED, ink(kit.LEAF, 6), 'K') }

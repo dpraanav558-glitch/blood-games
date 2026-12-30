@@ -7,7 +7,11 @@ namespace whale
     let lights: [i32; 1421] = light_of(g)
     let now: i32 = g.now()
     paint_water(mut pic, lights)
+    paint_beams(mut pic, g)
+    paint_answer(mut pic, g)
+    paint_noise_layer(mut pic, g)
     paint_ridge(mut pic, g, lights)
+    paint_ray(mut pic, g, lights)
     paint_snow(mut pic, g, lights)
     paint_shoal(mut pic, g, lights)
     swim(mut pic, g, lights)
@@ -17,6 +21,8 @@ namespace whale
     paint_nets(mut pic, g, lights)
     if g.ship != 0 { paint_ship(mut pic, g) }
     paint_rings(mut pic, g)
+    paint_wake(mut pic, g)
+    paint_shimmer(mut pic, g)
     paint_above(mut pic, g)
     paint_ear(mut pic, g)
     g.sparks.paint_fine(mut pic)
@@ -40,16 +46,20 @@ priv fn swim(mut pic: [u8], g: Game, lights: [i32]) {
     let along: [i32; 49] = [0; 49]
     // Even in the dark one feels that something big is there.
     for col in 0i32..49 { along[col.to_u64()] = kit.max(kit.max(lights[(row * 49 + col).to_u64()], lights[((row - 2 + 1) * 49 + col).to_u64()]), 9) }
-    let ex: i32 = (g.x >> 7) - g.cam * 2 - (x + 50)
+    let ex: i32 = (g.x >> 7) - g.cam * 2 - (x + 52)
     let ey: i32 = (g.y >> 7) - y
     let blink: i32 = now % 260
+    // When the ear is near, the eye opens and follows it.
+    let is_near: bool = far_of(ex, ey) < 96 && g.dying == 0
+    let most: i32 = kit.max(kit.max(kit.abs(ex), kit.abs(ey)), 1)
     if g.plan.is_with(CALF) {
-        paint_whale(mut pic, Swimmer { x: x - 40 + kit.sin(now / 3) * 10 / 256, y: y - 34 + kit.cos(now / 2) * 5 / 256, long: 84, way: 1, time: now * 2 + 90, tilt: 0, look_x: 0, look_y: 0, lid: 0 }, along)
+        paint_whale(mut pic, Swimmer { x: x - 40 + kit.sin(now / 3) * 10 / 256, y: y - 34 + kit.cos(now / 2) * 5 / 256, long: 84, way: 1, time: now * 2 + 90, tilt: 0, look_x: 0, look_y: 0, lid: 0, bend: 0 }, along)
     }
     let big: Swimmer = Swimmer {
         x, y, long: 200, way: 1, time: now, tilt: kit.clamp(-g.whale_vy / 3, -40, 40)
-        look_x: kit.clamp(ex / 16, -4, 4), look_y: kit.clamp(ey / 16, -4, 4)
-        lid: if blink < 24 { 256 - kit.abs(blink - 12) * 21 } else { 40 }
+        look_x: if is_near { ex * 4 / most } else { 2 }, look_y: if is_near { ey * 4 / most } else { 0 }
+        lid: if blink < 24 { 256 - kit.abs(blink - 12) * 21 } else if is_near { 0 } else { 84 }
+        bend: kit.sin(now / 5) * 15 / 256
     }
     paint_whale(mut pic, big, along)
 }
@@ -183,12 +193,6 @@ priv fn paint_signs(mut pic: [u8], g: Game) {
     kit.ring(mut pic, 74, 32, 5, ink(kit.GOLD, 3))
     if !g.leads() && g.ready == 0 { kit.ball(mut pic, 74, 32, 3, kit.GOLD, 6) } else { kit.disc(mut pic, 74, 32, 2, ink(kit.GOLD, 1)) }
     recorder(mut pic, g)
-    // Below this line she is safe from the ships.
-    if g.level() >= LANE && g.level() < SILENT && g.rise > 0 {
-        let c: u8 = ink(kit.RED, if g.rise >= TOO_HIGH - 10 { 6 } else { 3 })
-        let x: i32 = (g.whale_x >> 7) - g.cam * 2
-        for i in -10i32..10 { kit.fill(mut pic, x + i * 12 + 2, 2 * TOO_HIGH_ROW, 6, 2, c) }
-    }
 }
 
 /// Two reels and a strip of paper on which her voice is written, one box for each place.
@@ -197,18 +201,27 @@ priv fn paint_signs(mut pic: [u8], g: Game) {
 priv fn recorder(mut pic: [u8], g: Game) {
     if g.leads() { return }
     let x: i32 = 290
-    kit.panel(mut pic, x, 5, 88, 27, ink(kit.WOOD, 2), 'K')
-    kit.fill(mut pic, x + 1, 6, 86, 1, ink(kit.WOOD, 4))
-    kit.fill(mut pic, x + 5, 9, 78, 13, ink(kit.SAND, 7))
-    kit.fill(mut pic, x + 5, 21, 78, 1, ink(kit.SAND, 4))
-    let full: i32 = g.heard * 76 / kit.max(g.plan.listen, 1)
+    kit.panel(mut pic, x, 4, 88, 31, ink(kit.WOOD, 2), 'K')
+    kit.fill(mut pic, x + 1, 5, 86, 1, ink(kit.WOOD, 4))
+    // A strip of ruled paper, with the holes that carry it.
+    kit.fill(mut pic, x + 5, 7, 78, 18, ink(kit.SAND, 7))
+    kit.fill(mut pic, x + 5, 24, 78, 1, ink(kit.SAND, 4))
+    for i in 0i32..13 { kit.fill(mut pic, x + 7 + i * 6, 8, 2, 1, ink(kit.WOOD, 3)) }
+    for i in 0i32..3 { kit.fill(mut pic, x + 6, 11 + i * 5, 76, 1, ink(kit.SAND, 5)) }
+    for i in 0i32..10 { kit.fill(mut pic, x + 8 + i * 8, 22, 1, 2, ink(kit.WOOD, 4)) }
+    let full: i32 = g.heard * 74 / kit.max(g.plan.listen, 1)
+    kit.fill(mut pic, x + 6 + full, 16, 76 - full, 1, ink(kit.BLUE, 5))
     for i in 0..full {
-        let high: i32 = 1 + kit.abs(kit.sin(i * 9) * kit.sin(i * 23 + 40)) * 5 / 65536
-        kit.fill(mut pic, x + 6 + i, 15 - high, 1, high * 2, ink(kit.BLUE, 3))
+        let high: i32 = 1 + kit.abs(kit.sin(i * 9) * kit.sin(i * 23 + 40)) * 6 / 65536
+        kit.fill(mut pic, x + 6 + i, 16 - high, 1, high * 2 + 1, ink(kit.BLUE, 2 + (i & 1)))
     }
-    if g.hears == 1 { kit.fill(mut pic, x + 6 + full, 9, 2, 13, ink(kit.RED, 4)) }
+    // The pen that writes it.
+    let nib: i32 = x + 6 + full
+    let shake: i32 = if g.hears == 1 { kit.sin(g.now() * 23) * 3 / 256 } else { 0 }
+    kit.rod(mut pic, nib + 1, 15 + shake, nib + 6, 8, 1, 1, ink(kit.RED, 3))
+    kit.fill(mut pic, nib, 15 + shake, 2, 2, 'K')
     for i in 0..g.plan.spots {
-        kit.panel(mut pic, x + 6 + i * 13, 24, 11, 6, if i < g.spot || g.done > 0 { ink(kit.GOLD, 6) } else { 'K' }, ink(kit.GOLD, 3))
+        kit.panel(mut pic, x + 6 + i * 13, 27, 11, 6, if i < g.spot || g.done > 0 { ink(kit.GOLD, 6) } else { 'K' }, ink(kit.GOLD, 3))
     }
 }
 
@@ -217,7 +230,16 @@ priv fn paint_words(mut pic: [u8], g: Game) {
     // From the lane on the two tapes are known, and before that they lie side by side for a while.
     if g.tapes > 0 && g.words == SAME_GAPS { return two_tapes(mut pic, g) }
     let words: str = say_words(g.words, g.level())
-    kit.text_edged_mid(mut pic, 192, if g.words_high == 1 { 84 } else { 266 }, words, ink(kit.SAND, 7), 'K')
+    // A label of paper, so that they do not lie on rocks and rings.
+    let y: i32 = if g.words_high == 1 { 84 } else { 264 }
+    let wide: i32 = words.len().to_i32() * 12 + 18
+    let x: i32 = 192 - wide / 2
+    kit.fill(mut pic, x + 3, y - 2, wide, 24, 'K')
+    kit.panel(mut pic, x, y - 5, wide, 25, ink(kit.SAND, 7), 'K')
+    kit.fill(mut pic, x + 1, y + 16, wide - 2, 3, ink(kit.SAND, 5))
+    kit.disc(mut pic, x + 5, y + 6, 2, ink(kit.WOOD, 3))
+    kit.disc(mut pic, x + wide - 6, y + 6, 2, ink(kit.WOOD, 3))
+    kit.text_mid(mut pic, 192, y, words, ink(kit.NIGHT, 1))
 }
 
 /// The recording of the boat above the recording of the whale. The marks have the same gaps.

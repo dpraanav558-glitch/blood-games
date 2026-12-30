@@ -109,9 +109,12 @@ fn paint_shoal(mut pic: [u8], g: Game, lights: [i32]) {
                 let light: i32 = light_at(lights, x, y)
                 if light > 10 {
                     let c: u8 = ink(kit.NIGHT, light / 20 + (if turned { 2 } else { 0 }))
-                    kit.fill(mut pic, x - 2, y, 5, 2, c)
-                    kit.dot(mut pic, x + way * 3, y, c)
-                    kit.fill(mut pic, x - way * 4, y - 1, 1, 4, c)
+                    // All turn at once: for a moment they are short, and their sides flash.
+                    let half: i32 = if turned { 1 } else { 3 }
+                    kit.fill(mut pic, x - half, y, half * 2 + 1, 2, c)
+                    if turned { kit.fill(mut pic, x - 1, y - 1, 2, 1, ink(kit.STONE, 4 + light / 40)) } else { kit.fill(mut pic, x - 2, y, 4, 1, ink(kit.STONE, light / 36)) }
+                    kit.dot(mut pic, x + way * (half + 1), y, c)
+                    kit.fill(mut pic, x - way * (half + 2), y - 1, 1, 4, c)
                 }
             }
         }
@@ -144,17 +147,24 @@ fn paint_floor(mut pic: [u8], g: Game, lights: [i32]) {
             for y in kit.max(tops[k.to_u64()], SEA_TOP)..kit.min(from, 288) {
                 let deep: i32 = y - tops[k.to_u64()]
                 let light: i32 = light_at(lights, x + k, y)
-                dot_of(mut pic, x + k, y, kit.SEA, if light < 7 { -16 } else { (((if deep < 2 { 118 } else if deep < 5 { 84 } else { 52 + face }) * light) >> 7) - 6 })
+                let is_out: bool = light < 40 && EARLY[((y & 3) * 4 + ((x + k + 1) & 3)).to_u64()] >= (light - 7) * 16 / 33
+                dot_of(mut pic, x + k, y, kit.SEA, if light < 7 || is_out { -16 } else { (((if deep < 2 { 118 } else if deep < 5 { 84 } else { 52 + face }) * light) >> 7) - 6 })
             }
         }
-        let jump: i32 = EARLY[(pair & 15).to_u64()] >> 1
-        let col: i32 = (x + jump) >> 3
-        let light: i32 = 0
+        let col: i32 = x >> 3
+        let part: i32 = x & 7
+        let above: i32 = 0
+        let below: i32 = 0
         let to: u64 = (from * 384 + x).to_u64()
         for y in from..288 {
-            // The light is the same for eight dots, and each column changes at another height.
-            let down: i32 = y - SEA_TOP + jump
-            if y == from || down & 7 == 0 { light = lights[((down >> 3) * 49 + col).to_u64()] }
+            // The light goes softly from one square of the grid to the next.
+            let down: i32 = y - SEA_TOP
+            if y == from || down & 7 == 0 {
+                let k: i32 = (down >> 3) * 49 + col
+                above = lights[k.to_u64()] * (8 - part) + lights[(k + 1).to_u64()] * part
+                below = lights[(k + 49).to_u64()] * (8 - part) + lights[(k + 50).to_u64()] * part
+            }
+            let light: i32 = (above * (8 - (down & 7)) + below * (down & 7)) >> 6
             if light < 7 {
                 pic[to] = 208
                 pic[to + 1] = 208
@@ -167,6 +177,12 @@ fn paint_floor(mut pic: [u8], g: Game, lights: [i32]) {
                 let two: i32 = shade + EARLY[(row + 1).to_u64()]
                 pic[to] = if one < 0 { 208 } else { (160 + (one >> 4)).to_u8() }
                 pic[to + 1] = if two < 0 { 208 } else { (160 + (two >> 4)).to_u8() }
+                // At the end of the light it is only dots.
+                if light < 40 {
+                    let need: i32 = (light - 7) * 16 / 33
+                    if EARLY[(row + 1).to_u64()] >= need { pic[to] = 208 }
+                    if EARLY[((y & 3) * 4 + ((x + 2) & 3)).to_u64()] >= need { pic[to + 1] = 208 }
+                }
             }
             to += 384
         }
@@ -226,29 +242,68 @@ fn paint_nets(mut pic: [u8], g: Game, lights: [i32]) {
 fn paint_wreck(mut pic: [u8], g: Game, lights: [i32]) {
     let first: Block = g.blocks[0]
     let left: i32 = (first.x - g.cam) * 2
-    if left > 400 || left < -240 { return }
-    // The far side of the hull.
-    for y in 104i32..270 {
-        let bow: i32 = kit.max((y - 190) / 3, 0)
-        for x in kit.max(left - 10 + bow, 0)..kit.min(left + 172 - bow / 2, 384) {
-            let at: i32 = x - left
+    if left > 420 || left < -260 { return }
+    // The far side of the hull: a high bow on the right, a round stern, and a broken rail along the top.
+    for x in kit.max(left - 24, 0)..kit.min(left + 190, 384) {
+        let at: i32 = x - left
+        let torn: i32 = (kit.hash(at / 7 + 31) % 9).to_i32()
+        let top: i32 = if at < 6 { 122 - kit.root(kit.max(900 - (at - 6) * (at - 6), 0)) / 3 } else if at > 140 { 112 - (at - 140) * (at - 140) / 90 } else { 112 + torn }
+        let low: i32 = if at < 14 { 270 - (14 - at) * (14 - at) / 8 } else if at > 150 { 270 - (at - 150) * 3 } else { 270 }
+        for y in top..kit.min(low, 288) {
             let light: i32 = light_at(lights, x, y)
-            let s: i32 = if at % 22 < 4 { 40 } else if (y - 104) % 30 < 2 { 34 } else { 20 }
-            let hole: i32 = (at % 44 - 24) * (at % 44 - 24) + (y - 148) * (y - 148)
-            if hole > 60 { dot_of(mut pic, x, y, kit.WOOD, s * (light + 14) / 116) } else if hole > 34 { dot_of(mut pic, x, y, kit.WOOD, 70 * (light + 10) / 116) }
+            let seam: bool = (y - 104) % 30 < 2
+            let s: i32 = if y < top + 2 { 62 } else if seam { 36 } else if (y - 104) % 30 == 2 { 12 } else if at % 30 == 0 { 34 } else if at % 30 == 4 && (y & 7) == 0 { 44 } else { 24 - (y - 160) / 12 }
+            let hx: i32 = at % 44 - 24
+            let hole: i32 = hx * hx + (y - 148) * (y - 148)
+            // Water lies between it and the eye, so it is paler and bluer than what is near.
+            let veil: i32 = if (x + y) & 1 == 0 && y > top + 1 { kit.NIGHT } else { kit.WOOD }
+            if hole > 60 { dot_of(mut pic, x, y, veil, s * (light + 14) / 150) } else if hole > 34 { dot_of(mut pic, x, y, kit.WOOD, (if y < 148 { 80 } else { 40 }) * (light + 10) / 116) }
         }
     }
+    let seen: i32 = light_at(lights, kit.clamp(left + 130, 0, 383), 130)
+    if seen > 8 {
+        // A mast that has fallen against the bow, its stays, and the anchor.
+        let c: u8 = ink(kit.WOOD, 1 + seen / 40)
+        kit.rod(mut pic, left + 96, 112, left + 148, 76, 3, 2, c)
+        kit.rod(mut pic, left + 128, 84, left + 148, 92, 1, 1, c)
+        kit.line(mut pic, left + 148, 76, left + 176, 100, c)
+        kit.rod(mut pic, left + 174, 130, left + 174, 156, 2, 2, c)
+        kit.rod(mut pic, left + 166, 150, left + 174, 158, 2, 2, c)
+        kit.rod(mut pic, left + 182, 150, left + 174, 158, 2, 2, c)
+        kit.ring(mut pic, left + 174, 127, 3, c)
+    }
+    // What one can run into: beams of rusted steel with rivets, shells and weed.
     for b in g.blocks {
         if b.w == 0 { continue }
         let x0: i32 = (b.x - g.cam) * 2
-        for y in b.y * 2..kit.min((b.y + b.h) * 2, 288) {
-            for x in kit.max(x0, 0)..kit.min(x0 + b.w * 2, 384) {
+        let wide: i32 = b.w * 2
+        let high: i32 = b.h * 2
+        for y in b.y * 2..kit.min(b.y * 2 + high, 288) {
+            for x in kit.max(x0, 0)..kit.min(x0 + wide, 384) {
                 let dx: i32 = x - x0
                 let dy: i32 = y - b.y * 2
-                let is_edge: bool = dx < 2 || dy < 2
-                let is_low: bool = dx >= b.w * 2 - 2 || dy >= b.h * 2 - 2
-                let s: i32 = if is_low { 26 } else if is_edge { 104 } else if (dx + dy) % 14 == 6 && dx % 6 == 2 { 96 } else { 56 + (kit.hash((x + g.cam * 2) / 3 * 57 + y / 4) % 20).to_i32() }
-                dot_of(mut pic, x, y, kit.WOOD, s * (light_at(lights, x, y) + 6) / 116)
+                let flat: bool = wide > high
+                let across: i32 = if flat { dy * 12 / high } else { dx }
+                let along: i32 = if flat { x + g.cam * 2 } else { y }
+                let rust: i32 = (kit.hash((x + g.cam * 2) / 4 * 57 + y / 5) % 24).to_i32()
+                let s: i32 = if across < 2 { 100 } else if across > 9 { 28 } else if across == 2 || across == 9 { 40 } else if along % 12 == 0 && (across == 4) { 108 } else if along % 12 == 1 && across == 5 { 22 } else { 48 + rust }
+                let is_bit: bool = !flat && (dy < 3 || dy >= high - 3) && kit.hash(dx / 2 * 7 + b.x + dy / 3) % 3 == 0
+                if !is_bit { dot_of(mut pic, x, y, if rust == 3 { kit.SEA } else { kit.WOOD }, s * (light_at(lights, x, y) + 6) / 116) }
+            }
+        }
+        for i in 0i32..(wide + high) / 14 {
+            let h: u32 = kit.hash(b.x * 7 + b.y + i * 31)
+            let px: i32 = x0 + (h % wide.to_u32()).to_i32()
+            let py: i32 = b.y * 2 + (h / 97 % high.to_u32()).to_i32()
+            let light: i32 = light_at(lights, px, py)
+            if light > 20 && py < 280 { kit.disc(mut pic, px, py, 1 + (i & 1), ink(kit.STONE, 1 + light / 30)) }
+        }
+        if wide > high {
+            for i in 0i32..wide / 13 {
+                let px: i32 = x0 + 5 + i * 13
+                let py: i32 = b.y * 2 + high
+                let light: i32 = light_at(lights, px, py + 3)
+                if light > 16 { kit.line(mut pic, px, py, px + kit.sin(g.now() + i * 50) * 3 / 256, py + 4 + i % 3 * 3, ink(kit.LEAF, 1 + light / 34)) }
             }
         }
     }
@@ -260,20 +315,46 @@ fn paint_wreck(mut pic: [u8], g: Game, lights: [i32]) {
 fn paint_ship(mut pic: [u8], g: Game) {
     let x: i32 = (g.ship_x - g.cam) * 2
     if x < -140 || x > 540 { return }
-    let c: u8 = ink(kit.NIGHT, 1)
-    kit.shape_of(mut pic, [x - 130, SEA_TOP, x - 112, 88, x - 96, 98, x + 74, 98, x + 96, 84, x + 104, SEA_TOP], 'K')
-    kit.shape_of(mut pic, [x - 128, SEA_TOP, x - 110, 87, x + 92, 84, x + 102, SEA_TOP], ink(kit.RED, 1))
-    kit.fill(mut pic, x - 120, SEA_TOP + 5, 218, 1, ink(kit.RED, 2))
-    kit.fill(mut pic, x - 94, 95, 168, 1, c)
-    // The screw turns so fast that one sees two wings and foam.
-    let sx: i32 = x + SCREW * 2
-    let turn: i32 = kit.abs(kit.sin(g.now() * 13)) * 17 / 256
-    kit.fill(mut pic, sx - 12, 96, 12, 5, 'K')
-    kit.egg(mut pic, sx, 98, 3, 2 + turn, kit.GOLD, 3)
-    for i in 0i32..16 {
-        let far: i32 = kit.around(i * 11 + g.now() * 2, 90)
-        kit.disc(mut pic, sx + 6 + far, 98 + kit.sin(i * 40 + g.now() * 3) * (4 + far / 7) / 256, 1 + (i & 1), ink(kit.SEA, 6 - far / 20))
+    let now: i32 = g.now()
+    // The hull under water, column by column: red paint, darker the deeper it goes, and a cold edge along the bottom.
+    for px in kit.max(x - 128, 0)..kit.min(x + 106, 384) {
+        let at: i32 = px - x
+        let keel: i32 = if at < -122 { 74 + (at + 128) * 3 } else if at < -96 { 92 + (at + 122) * 9 / 26 } else if at < 56 { 101 } else if at < 84 { 101 - (at - 56) * 12 / 28 } else { 89 - (at - 84) }
+        for y in SEA_TOP..keel + 1 {
+            let deep: i32 = y - SEA_TOP
+            let soft: i32 = EARLY[((y & 3) * 4 + (px & 3)).to_u64()]
+            let c: u8 = if y >= keel - 1 { if y == keel { 'K' } else { ink(kit.SEA, 2) } } else if deep < 4 { ink(kit.NIGHT, 1) } else if deep == 4 { ink(kit.SAND, 3) } else { ink(kit.RED, kit.max((36 - deep * 2 + soft) >> 4, 0) + 1) }
+            pic[(y * 384 + px).to_u64()] = c
+        }
+        // Seams between the plates, rivets, and rust that has run down.
+        let seam: i32 = kit.around(at, 26)
+        if seam == 0 && keel > 80 { kit.fill(mut pic, px, SEA_TOP + 6, 1, keel - SEA_TOP - 8, ink(kit.RED, 0)) }
+        if seam == 3 { for k in 0i32..4 { kit.dot(mut pic, px, SEA_TOP + 9 + k * 6, ink(kit.RED, 4)) } }
+        if kit.around(at, 47) < 2 { kit.fill(mut pic, px, SEA_TOP + 5, 1, 5 + kit.around(at, 17), ink(kit.WOOD, 3)) }
+        if at > -100 && at < 70 { kit.dot(mut pic, px, 86, ink(kit.RED, if (px & 3) == 0 { 1 } else { 3 })) }
+        // Foam where the water breaks on it.
+        if kit.hash((at + now / 3) / 2) % 3 == 0 || at < -110 { kit.fill(mut pic, px, SEA_TOP + (at + now / 5 & 1), 1, 2, ink(kit.SEA, 6)) }
     }
+    // The bulb of the bow, the depth marks and the rudder.
+    kit.egg(mut pic, x - 126, 90, 11, 6, kit.RED, 2)
+    kit.fill(mut pic, x - 132, 86, 9, 1, ink(kit.RED, 4))
+    for k in 0i32..4 { kit.fill(mut pic, x - 108, SEA_TOP + 8 + k * 5, 4, 2, ink(kit.SAND, 5 - k / 2)) }
+    let sx: i32 = x + SCREW * 2
+    kit.shape_of(mut pic, [sx + 11, 86, sx + 18, 84, sx + 17, 108, sx + 12, 108], ink(kit.RED, 1))
+    kit.fill(mut pic, sx + 11, 87, 1, 20, ink(kit.RED, 3))
+    // The screw: a hub with blades that go round, and the water boiling behind it.
+    for i in 0i32..22 {
+        let far: i32 = kit.around(i * 13 + now * 2, 96)
+        let py: i32 = 98 + kit.sin(i * 40 + now * 3) * (4 + far / 6) / 256
+        kit.ring(mut pic, sx + 8 + far, py, 1 + (i & 1) + far / 48, ink(kit.SEA, 6 - far / 20))
+    }
+    kit.rod(mut pic, sx - 14, 98, sx, 98, 3, 3, ink(kit.STONE, 2))
+    for i in 0i32..3 {
+        let a: i32 = now * 13 + i * 85
+        let up: i32 = kit.sin(a) * 11 / 256
+        kit.rod(mut pic, sx, 98, sx + kit.cos(a) * 3 / 256, 98 + up, 1, 3, ink(kit.GOLD, if kit.cos(a) > 0 { 4 } else { 2 }))
+    }
+    kit.ball(mut pic, sx, 98, 3, kit.GOLD, 4)
 }
 
 /// The noise of a ship lies over the whole picture: broken lines that hide what sound would show.
