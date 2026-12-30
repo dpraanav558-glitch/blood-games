@@ -1,0 +1,217 @@
+// The way home after world 40, when one base after the other switches on its lamp, and the landing at home after world 100.
+
+namespace landing
+
+/// Where a base stands on the long way back, `n` from 0 (far) to 99 (near home).
+fn base_at(n: i32) -> [i32; 3] {
+    // Five rows that go to and fro like a mountain road, and get smaller and closer to each other.
+    let row: i32 = n / 20
+    let along: i32 = if row & 1 == 0 { n % 20 } else { 19 - n % 20 }
+    let narrow: i32 = 18 - row
+    let climb: i32 = (n % 20) * (18 - row * 3) / 20
+    // Not in a line: each a little above or below its neighbours.
+    let off: i32 = [-5i32, 4, -1, 7, -3, 2, -7][(n % 7).to_u64()] * (5 - row) / 4
+    [24 + row * 14 + along * narrow, 270 - row * (44 - row * 4) - climb + kit.sin(n * 13) * 9 / 256 + off, 3 - row * 3 / 5]
+}
+
+/// She flies along the path, and behind her the lamps go on. The near worlds are big and the far ones small.
+@overflow(wrap) @inline(never)
+fn paint_ride(mut pic: [u8], clock: i32, stars: i32) {
+    kit.bands(mut pic, 0, 0, 384, 288, [kit.tone(kit.NIGHT, 0), kit.tone(kit.NIGHT, 1), kit.tone(kit.BLUE, 1), kit.tone(kit.VIOLET, 2), kit.tone(kit.NIGHT, 1), kit.tone(kit.NIGHT, 0)])
+    kit.stars(mut pic, 0, 0, 384, 288, 120, clock)
+    let part: i32 = kit.clamp(clock * 256 / RIDE_STEPS, 0, 256)
+    // Home gets bigger.
+    kit.shine(mut pic, 322, 70, 40 + part * 30 / 256, 2)
+    blue_planet(mut pic, 322, 70, 16 + part * 26 / 256)
+    let lit: i32 = kit.clamp((clock - 20) * 100 / (RIDE_STEPS - 110), 0, 100)
+    // The road in dots, and then the worlds from far to near.
+    for n in 1i32..100 {
+        let a: [i32; 3] = base_at(n - 1)
+        let b: [i32; 3] = base_at(n)
+        for k in 1i32..4 { kit.dot(mut pic, a[0] + (b[0] - a[0]) * k / 4, a[1] + (b[1] - a[1]) * k / 4, kit.tone(if n < lit { kit.GOLD } else { kit.BLUE }, 4)) }
+    }
+    for i in 0i32..100 {
+        let n: i32 = 99 - i
+        let at: [i32; 3] = base_at(n)
+        let hue: i32 = hues_of(n + 1)[0]
+        let row: i32 = n / 20
+        let r: i32 = kit.max([8i32, 6, 5, 4, 3][row.to_u64()] + [1i32, -2, 0, -1, 2][(n % 5).to_u64()], 2)
+        let x: i32 = at[0]
+        let y: i32 = at[1]
+        let on: bool = n < lit
+        if on && n > lit - 4 { kit.ring(mut pic, x, y, r + 3 + (lit - n) * 3, kit.tone(kit.GOLD, 4)) }
+        // A small globe: its night side, its day side, and where the light falls.
+        kit.disc(mut pic, x, y, r, kit.tone(hue, 1))
+        kit.disc(mut pic, x - 1, y - 1, r - 1, kit.tone(hue, if on { 3 } else { 2 }))
+        kit.disc(mut pic, x - r / 3, y - r / 3, r / 2, kit.tone(hue, if on { 5 } else { 3 }))
+        if r > 5 { kit.fill(mut pic, x - r + 3, y + 1, r, 1, kit.tone(hue, 2)) }
+        if n % 9 == 4 {
+            kit.line(mut pic, x - r - 4, y + 3, x - r + 1, y + 1, kit.tone(kit.SAND, 4))
+            kit.line(mut pic, x - r + 1, y + 1, x + r + 4, y - 3, kit.tone(kit.SAND, 5))
+        }
+        if on {
+            // The lamp of the base.
+            kit.shine(mut pic, x + 1, y - r, 4, 3)
+            kit.fill(mut pic, x, y - r - 1, 3, 2, kit.tone(kit.GOLD, 7))
+            kit.dot(mut pic, x + 1, y - r - 2, 'W')
+        }
+    }
+    // The boxes that she has left shine as stars above the path.
+    for i in 0..kit.min(stars, 24) { small_star(mut pic, 24 + i % 12 * 18, 26 + i / 12 * 16 + i % 2 * 5) }
+    // The newest ones say hello.
+    if lit > 6 && lit < 98 {
+        let at: [i32; 3] = base_at(lit - 2)
+        let x: i32 = kit.clamp(at[0], 40, 330)
+        let y: i32 = at[1] - 34
+        kit.panel(mut pic, x - 26, y, 52, 17, kit.tone(kit.NIGHT, 0), kit.tone(kit.GOLD, 5))
+        kit.tiny_mid(mut pic, x, y + 4, "HELLO", kit.tone(kit.GOLD, 7))
+    }
+    let sx: i32 = 70 + part * 150 / 256
+    let sy: i32 = 96 - part * 30 / 256 + kit.sin(clock * 2) * 4 / 256
+    flame(mut pic, sx, sy + 13, 12 + clock % 5, clock)
+    lander(mut pic, sx, sy, 2, clock, ABOARD)
+}
+
+/// A long soft cloud of the morning: heaped on top, flat below, where the low sun colours it.
+@overflow(wrap) @inline(never)
+fn dawn_cloud(mut pic: [u8], x: i32, y: i32, long: i32, thick: i32, seed: i32) {
+    for dx in -long..long + 1 {
+        let col: i32 = x + dx
+        if col >= 0 && col < 384 {
+            let full: i32 = kit.root((long * long - dx * dx) * 64) * thick / (long * 8)
+            let heap: i32 = kit.sin(dx * 5 + seed * 40) + kit.sin(dx * 11 + seed * 90) / 2 + kit.sin(dx * 23 + seed) / 4
+            let up: i32 = full * (340 + heap) / 340
+            let down: i32 = full / 4 + kit.sin(dx * 7 + seed * 17) * 2 / 256
+            for dy in -up..down + 1 {
+                let edge: bool = dy < -up + 2 || dy > down - 1 || kit.abs(dx) > long * 5 / 6
+                if !edge || (col + y + dy) & 1 == 0 {
+                    let c: u8 = if dy > down - 2 { kit.tone(kit.GOLD, 7) } else {
+                        if dy > down - 4 { kit.tone(kit.PINK, 6) } else {
+                            if dy > -up / 3 + (col & 1) * 2 { kit.tone(kit.PINK, 4) } else { kit.tone(kit.VIOLET, if dy < -up + 3 { 4 } else { 3 }) }
+                        }
+                    }
+                    kit.dot(mut pic, col, y + dy, c)
+                }
+            }
+        }
+    }
+}
+
+/// Mumbai at first light, seen from the sand: the sun behind the towers, the bay, and the wet beach that mirrors all of it.
+@overflow(wrap) @inline(never)
+fn morning_bay(mut pic: [u8], time: i32) {
+    kit.bands(mut pic, 0, 0, 384, 182, [kit.tone(kit.NIGHT, 2), kit.tone(kit.BLUE, 2), kit.tone(kit.VIOLET, 3), kit.tone(kit.VIOLET, 4), kit.tone(kit.PINK, 4), kit.tone(kit.PINK, 5), kit.tone(kit.GOLD, 5), kit.tone(kit.GOLD, 6)])
+    kit.stars(mut pic, 0, 0, 384, 60, 30, time)
+    kit.shine(mut pic, 150, 170, 80, 2)
+    kit.shine(mut pic, 150, 170, 44, 3)
+    kit.disc(mut pic, 150, 171, 24, kit.tone(kit.GOLD, 7))
+    kit.disc(mut pic, 150, 173, 18, 'W')
+    dawn_cloud(mut pic, 60 + time / 60 % 20, 84, 96, 13, 3)
+    dawn_cloud(mut pic, 306 - time / 90 % 20, 66, 78, 11, 8)
+    dawn_cloud(mut pic, 208 + time / 45 % 16, 122, 70, 8, 1)
+    dawn_cloud(mut pic, 30, 140, 52, 5, 5)
+    dawn_cloud(mut pic, 346, 134, 60, 6, 6)
+    // The far shore: towers in the haze, the hill on the left, and a few windows that are awake.
+    for i in 0i32..34 {
+        let x: i32 = i * 12 - 4 + some(i * 3, 5)
+        let near: i32 = kit.abs(x - 150)
+        let h: i32 = 6 + some(i * 7, 12) + (if near > 60 { some(i * 11, 24) } else { 0 })
+        let w: i32 = 6 + some(i, 7)
+        let c: u8 = kit.tone(kit.VIOLET, if i % 3 == 0 { 3 } else { 2 })
+        kit.fill(mut pic, x, 176 - h, w, h + 2, c)
+        kit.fill(mut pic, if x < 150 { x + w - 1 } else { x }, 176 - h, 1, h, kit.tone(kit.PINK, 4))
+        for k in 0i32..h / 7 { if some(i * 13 + k, 4) == 0 { kit.dot(mut pic, x + 2 + k % 2 * 2, 172 - k * 6, kit.tone(kit.GOLD, 7)) } }
+    }
+    for x in 0i32..110 {
+        let h: i32 = 26 - x * x / 460 + kit.sin(x * 13) * 2 / 256
+        kit.fill(mut pic, x, 177 - h, 1, h, kit.tone(kit.NIGHT, 3))
+        kit.dot(mut pic, x, 177 - h, kit.tone(kit.VIOLET, 4))
+    }
+    // The bridge over the sea, with its cables.
+    for i in 0i32..2 {
+        let x: i32 = 262 + i * 56
+        for k in 1i32..6 {
+            kit.line(mut pic, x, 132, x - k * 5, 172, kit.tone(kit.VIOLET, 5))
+            kit.line(mut pic, x, 132, x + k * 5, 172, kit.tone(kit.VIOLET, 5))
+        }
+        kit.shape_of(mut pic, [x - 4, 178, x - 1, 128, x + 1, 128, x + 4, 178], kit.tone(kit.NIGHT, 3))
+    }
+    kit.fill(mut pic, 224, 171, 160, 3, kit.tone(kit.NIGHT, 3))
+    // The bay, and on it the way of the sun.
+    kit.bands(mut pic, 0, 177, 384, 67, [kit.tone(kit.PINK, 5), kit.tone(kit.PINK, 4), kit.tone(kit.VIOLET, 4), kit.tone(kit.VIOLET, 3), kit.tone(kit.BLUE, 3)])
+    for i in 0i32..70 {
+        let y: i32 = 179 + i * i / 80 + some(i, 3)
+        let x: i32 = kit.around(some(i * 17, 420) + time / (6 + i % 5), 420) - 20
+        kit.fill(mut pic, x, y, 5 + (y - 176) / 4, 1, kit.tone(if i % 2 == 0 { kit.PINK } else { kit.BLUE }, if i % 2 == 0 { 6 } else { 2 }))
+    }
+    for i in 0i32..30 {
+        let y: i32 = 179 + i * 2
+        let w: i32 = 26 - kit.abs(i - 8) / 2 + kit.sin(time * 4 + i * 70) * 9 / 256
+        let x: i32 = 150 + kit.sin(time * 3 + i * 110) * (3 + i / 3) / 256
+        kit.fill(mut pic, x - w / 2, y, w, 1, kit.tone(kit.GOLD, if i < 12 { 7 } else { 6 }))
+    }
+    // A fishing boat with its flag.
+    let bob: i32 = kit.sin(time * 2) / 180
+    kit.shape_of(mut pic, [28, 196 + bob, 40, 204 + bob, 82, 204 + bob, 100, 192 + bob, 80, 197 + bob, 42, 198 + bob], kit.tone(kit.NIGHT, 1))
+    kit.line(mut pic, 62, 198 + bob, 62, 172 + bob, kit.tone(kit.NIGHT, 1))
+    kit.shape_of(mut pic, [63, 172 + bob, 76, 176 + bob + kit.sin(time * 5) / 200, 63, 180 + bob], kit.tone(kit.RED, 5))
+    kit.fill(mut pic, 40, 207 + bob, 46, 1, kit.tone(kit.VIOLET, 2))
+    // The wet sand mirrors the sky, and the foam runs up and back.
+    kit.bands(mut pic, 0, 240, 384, 48, [kit.tone(kit.VIOLET, 3), kit.tone(kit.PINK, 3), kit.tone(kit.PINK, 4), kit.tone(kit.VIOLET, 3), kit.tone(kit.VIOLET, 2)])
+    for i in 0i32..16 { kit.fill(mut pic, 150 - 20 + i % 3 * 5 + kit.sin(time * 3 + i * 40) * 6 / 256, 243 + i * 3, 34 - i % 4 * 6, 1, kit.tone(kit.GOLD, 6)) }
+    let run: i32 = kit.sin(time * 2) * 4 / 256
+    for x in 0i32..384 {
+        let y: i32 = 240 + run + (kit.sin(x * 3 + time) + kit.sin(x * 7)) * 2 / 256
+        kit.fill(mut pic, x, y - 1, 1, 2, 'W')
+        if (x + y) & 1 == 0 { kit.fill(mut pic, x, y + 1, 1, 3, kit.tone(kit.PINK, 6)) }
+    }
+    // Shells and small stones on the sand.
+    for i in 0i32..24 { kit.fill(mut pic, some(i * 23, 380), 252 + some(i * 9, 34), 2 + i % 3, 1, kit.tone(kit.SAND, 3 + i % 4)) }
+    // Gulls.
+    for i in 0i32..5 {
+        let x: i32 = 196 + i * 23 + some(i, 17) + kit.sin(time + i * 40) * 6 / 256
+        let y: i32 = 96 + some(i * 5, 34)
+        let up: i32 = kit.sin(time * 6 + i * 80) * 3 / 256
+        kit.line(mut pic, x - 5, y - up, x, y, kit.tone(kit.NIGHT, 2))
+        kit.line(mut pic, x, y, x + 5, y - up, kit.tone(kit.NIGHT, 2))
+    }
+}
+
+/// The lamps of the hundred bases, still to be seen as a bow in the morning sky. `many` of them.
+fn bow_of_lamps(mut pic: [u8], many: i32, time: i32) {
+    for n in 0i32..kit.min(many, 100) {
+        let x: i32 = 14 + n * 357 / 100
+        let d: i32 = x - 196
+        let y: i32 = 20 + d * d / 620 + some(n, 4)
+        kit.fill(mut pic, x - 1, y, 3, 1, kit.tone(kit.GOLD, 6))
+        kit.fill(mut pic, x, y - 1, 1, 3, kit.tone(kit.GOLD, 6))
+        if (time / 6 + n) % 13 == 0 { glint(mut pic, x, y, 3) } else { kit.dot(mut pic, x, y, 'W') }
+    }
+}
+
+/// Home. The lander comes down on the beach, and two people wait.
+@overflow(wrap) @inline(never)
+fn paint_home(mut pic: [u8], clock: i32, time: i32) {
+    if clock < ARRIVING {
+        // First the blue planet, near.
+        kit.sky(mut pic, 0, 0, 384, 288, kit.BLUE, 0, 20)
+        kit.stars(mut pic, 0, 0, 384, 200, 90, time)
+        blue_planet(mut pic, 192, 300, 90 + clock)
+        lander(mut pic, 192, 60 + clock / 3, 0, time, ABOARD)
+        return
+    }
+    let t: i32 = clock - ARRIVING
+    morning_bay(mut pic, time)
+    bow_of_lamps(mut pic, 100, time)
+    let y: i32 = if t < 240 { 40 + t * 208 / 240 } else { 248 }
+    kit.shadow(mut pic, 250, 265, 28, 4)
+    if t < 236 { flame(mut pic, 250, y + 13, 14 + time * 7 % 9, time) }
+    craft(mut pic, 250, y, 0, time, ABOARD, if t > 240 && t < 256 { (256 - t) / 4 } else { 0 }, 16)
+    if t > 224 && t < 270 { puffs(mut pic, 250, 263, t * 2, kit.SAND) }
+    let is_down: bool = t > 240
+    let ira: kit.Pose = if is_down { kit.cheering(time) } else { kit.pointing(time) }
+    kit.shadow(mut pic, 112, 274, 20, 4)
+    kit.person(mut pic, 112, 274, 74, ira_look(), ira, 1)
+    kit.shadow(mut pic, 66, 280, 24, 4)
+    let _ = kit.person(mut pic, 66, 280, 112, granny_look(), kit.standing(time), 1)
+}
