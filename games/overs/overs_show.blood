@@ -6,6 +6,13 @@ namespace overs
 @export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
     let time: i32 = g.head.time.to_i32()
     let is_far: bool = g.mode == SEARCH || (g.mode == AWAY && g.t >= CUT_AFTER)
+    if g.close_t > 0 {
+        paint_close(g, mut pic)
+        board(g, mut pic, 8, 8)
+        if g.close_t > 24 { sign_of(g, mut pic) }
+        label_frame(mut pic)
+        return
+    }
     if is_far {
         paint_far(g, mut pic)
         if g.rain > 0 { paint_rain(mut pic, time, g.rain, g.head.calm == 1) }
@@ -49,7 +56,7 @@ fn paint_near(g: Game, mut pic: [u8], time: i32) {
     let ball_low: bool = g.mode == FLIGHT || g.mode == AWAY || (g.mode == CLOSE && g.sign != BOWLED)
     // The far things first: the ball may be behind Imran or in front of him.
     let z: i32 = g.ball.at_z()
-    if ball_low && z > 240 { ball_near(g, mut pic) }
+    if ball_low && z > 240 && !flies_behind(g) { ball_near(g, mut pic) }
     if g.mode == STUMPS {
         paint_end(g, mut pic, time)
     } else {
@@ -62,7 +69,7 @@ fn paint_near(g: Game, mut pic: [u8], time: i32) {
     if g.lamps > 0 { lamp_posts_near(mut pic) }
     grade(mut pic, g.light, g.lamps, 192, 214, 224, 104)
     if g.lamps > 0 { lamp_heads_near(mut pic, g.lamps, time) }
-    if ball_low && g.light > 60 && z > -480 { ball_near(g, mut pic) }
+    if ball_low && g.light > 60 && z > -480 && !flies_behind(g) { ball_near(g, mut pic) }
     g.sparks.paint_fine(mut pic)
 }
 
@@ -147,7 +154,7 @@ fn cheer_front(t: i32) -> [i32; 22] {
 /// What the umpire shows.
 @overflow(wrap)
 fn umpire_pose(g: Game, time: i32) -> [i32; 22] {
-    if g.call_t <= 0 || g.call_t > 100 { return if g.helped_t > 0 && g.helped == CALLED { FRONT_HIPS } else { FRONT_STAND } }
+    if g.call_t <= 0 || g.call_t > 100 { return if g.helped_t > 0 && (g.helped == CALLED || g.helped == TAKEN_BACK) { FRONT_HIPS } else { FRONT_STAND } }
     match g.call {
         1 => blend_front(FRONT_FOUR_A, FRONT_FOUR_B, (kit.sin(time * 8) + 256) / 2)
         2 => FRONT_SIX
@@ -261,7 +268,10 @@ fn teach_ground(g: Game, mut pic: [u8]) {
             let c: u8 = if kit.abs(left) <= 3 { 'G' } else { 'Y' }
             kit.ring(mut pic, meet.x, meet.y, r + 1, 'k')
             kit.ring(mut pic, meet.x, meet.y, r, c)
-            if kit.abs(left) <= 3 { kit.ring(mut pic, meet.x, meet.y, r - 1, c) }
+            if kit.abs(left) <= 4 {
+                kit.ring(mut pic, meet.x, meet.y, r - 1, c)
+                edged_tiny(mut pic, meet.x + 14, meet.y - 5, "HIT", 'G')
+            }
         }
     }
 }
@@ -333,6 +343,9 @@ fn edged_tiny(mut pic: [u8], x: i32, y: i32, words: str, c: u8) {
     for i in 0i32..4 { kit.tiny(mut pic, x + (i & 1) * 2 - 1, y + (i >> 1) * 2 - 1, words, 'k') }
     kit.tiny(mut pic, x, y, words, c)
 }
+
+/// Whether the ball went off the edge of the bat into Farida's gloves.
+fn flies_behind(g: Game) -> bool { g.mode == CLOSE && g.press_t >= 0 && g.hit.quality == EDGED && g.hit.is_behind == 1 }
 
 /// Farida, low behind the stumps. She talks with her hands.
 @inline(never) @overflow(wrap)
@@ -413,7 +426,17 @@ fn paint_farida(g: Game, mut pic: [u8], time: i32) {
         box(mut pic, hx - 7, hy + 5, 14, 3, kit.tone(kit.SAND, 6))
     }
     let has_it: bool = g.mode == CLOSE && g.ball.at_z() <= -400 && g.ball.bounces >= 0 && (g.sign_t == 0 || g.sign == CAUGHT)
-    if has_it || (g.mode == CLOSE && g.hit.is_behind == 1 && g.press_t >= 0) {
+    if flies_behind(g) && g.t < 9 {
+        // Off the edge and into the gloves.
+        let from: Point = spot_near(g.met_x, g.met_h, g.met_z)
+        let at_x: i32 = from.x + (b.near_hand_x - from.x) * g.t / 9
+        let at_y: i32 = from.y + (b.near_hand_y - from.y) * g.t / 9
+        spot(mut pic, at_x, at_y, 6, 'k')
+        spot(mut pic, at_x, at_y, 5, 'r')
+        spot(mut pic, at_x - 1, at_y - 1, 3, 'R')
+        return
+    }
+    if has_it || flies_behind(g) {
         kit.disc(mut pic, b.near_hand_x - 3, b.near_hand_y - 3, 5, 'k')
         kit.disc(mut pic, b.near_hand_x - 3, b.near_hand_y - 3, 4, 'r')
         kit.disc(mut pic, b.near_hand_x - 4, b.near_hand_y - 4, 2, 'R')
@@ -510,7 +533,8 @@ fn board(g: Game, mut pic: [u8], x: i32, y: i32) {
     kit.tiny_count(mut pic, x + 42, y + 44, g.runs, -1, 'W')
     for i in 0..g.most_wickets {
         let at_x: i32 = x + 101 - i * 9
-        let c: u8 = if i < g.wickets { 'y' } else { 'u' }
+        // One that was given back shines for a while.
+        let c: u8 = if i < g.wickets { if g.back_t > 0 && i == g.wickets - 1 && (g.back_t / 8) & 1 == 0 { 'G' } else { 'y' } } else { 'u' }
         for k in 0i32..3 { box(mut pic, at_x - 3 + k * 2, y + 43, 1, 11, c) }
         if i < g.wickets { box(mut pic, at_x - 3, y + 42, 5, 1, 'z') }
     }
@@ -598,9 +622,10 @@ fn sign_of(g: Game, mut pic: [u8]) {
         8 => "DROPPED"
         9 => "GO ON"
         10 => "KITE 100"
-        _ => "NOT OUT"
+        11 => "NOT OUT"
+        _ => "TRIAL BALL"
     }
-    let is_big: bool = g.sign < 7 || g.sign == KITE_HIT || g.sign == NO_BALL
+    let is_big: bool = g.sign < 7 || g.sign >= NOT_OUT || g.sign == KITE_HIT || g.sign == NO_BALL
     let ground: u8 = if is_wicket(g.sign) { 'n' } else { if g.sign == FOUR || g.sign == SIX || g.sign == KITE_HIT { 'r' } else { 'f' } }
     // Between the board and the map, where it hides nothing that matters.
     let y: i32 = if g.mode == AWAY { 40 } else { 50 }
@@ -611,7 +636,7 @@ fn sign_of(g: Game, mut pic: [u8]) {
         kit.text_mid(mut pic, 216, y - 7, word, 'z')
         return
     }
-    let age: i32 = kit.min(84 - g.sign_t + (if g.sign <= SIX { -4 } else { 0 }), 60)
+    let age: i32 = if g.close_t > 0 { g.close_t - 24 } else { kit.min(84 - g.sign_t + (if g.sign <= SIX { -4 } else { 0 }), 60) }
     let grow: i32 = if age < 7 { 40 + age * 9 } else { 100 }
     let x: i32 = 216
     let long: i32 = if word.len() < 5 { word.len().to_i32() * 12 + 30 } else { word.len().to_i32() * 6 + 32 }

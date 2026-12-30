@@ -35,6 +35,7 @@ pub const DROPPED: i32 = 8
 pub const GO_ON: i32 = 9
 pub const KITE_HIT: i32 = 10
 pub const NOT_OUT: i32 = 11
+pub const TRIAL: i32 = 12
 
 /// Steps from the press until the bat is where the ball is.
 pub const SWING: i32 = 6
@@ -99,6 +100,8 @@ pub struct Game {
     pub held: i32
     pub hold_t: i32
     pub is_dropped: i32
+    /// 1 when a wicket fell with this ball.
+    pub is_out: i32
     pub throw_t: i32
     pub throw_long: i32
     pub throw_x: i32
@@ -127,6 +130,8 @@ pub struct Game {
     /// Bails and stumps that fly: steps since then, or 0.
     pub broken_t: i32
     pub broken_end: i32
+    /// Steps since the picture went close to the crease, or 0.
+    pub close_t: i32
     // The evening.
     pub light: i32
     pub rain: i32
@@ -140,6 +145,9 @@ pub struct Game {
     pub helped: i32
     pub helped_t: i32
     pub is_lost_once: i32
+    pub trials: i32
+    /// Steps since a wicket was given back, or 0.
+    pub back_t: i32
     // A finger.
     pub touch_x: i32
     pub touch_y: i32
@@ -191,7 +199,7 @@ fn begin_over(mut g: Game, over: i32) {
     g.kite_hit = 0
     g.dog = Dog.default()
     if g.events & LAMPS != 0 { g.lamps = 1 }
-    wait(mut g, if over == 1 { 96 } else { 128 })
+    wait(mut g, if over == 1 { 96 } else { 108 })
     g.card = 1
 }
 
@@ -203,12 +211,14 @@ fn wait(mut g: Game, long: i32) {
     g.press_t = -1
     g.swing_t = 0
     g.broken_t = 0
+    g.close_t = 0
     g.held = -1
     g.throw_long = 0
     g.run_on = 0
     g.run_pos = 0
     g.run_next = 0
     g.run_back = 0
+    g.is_out = 0
     for f in mut g.team {
         f.x = f.home_x
         f.z = f.home_z
@@ -291,6 +301,8 @@ fn step(mut g: Game, buttons: u32, x: i32, y: i32) {
     if g.helped_t > 0 { g.helped_t -= 1 }
     if g.broken_t > 0 { g.broken_t += 1 }
     if g.goal_t > 0 { g.goal_t += 1 }
+    if g.back_t > 0 { g.back_t = if g.back_t > 150 { 0 } else { g.back_t + 1 } }
+    if g.close_t > 0 { g.close_t += 1 }
     if g.swing_t > 0 { g.swing_t += 1 }
     match g.mode {
         0 => {
@@ -309,7 +321,8 @@ fn step(mut g: Game, buttons: u32, x: i32, y: i32) {
         }
         2 => flight(mut g, w)
         3 => {
-            // The ball lies still, or it lies in Farida's gloves.
+            // The ball drops in front of the batter, or it lies in Farida's gloves.
+            if g.press_t >= 0 && g.hit.quality != MISSED || g.sign == LEG_BEFORE { g.ball.roll(9) }
             if g.t >= g.long { finish(mut g) }
         }
         4 => away(mut g, w)
@@ -355,9 +368,9 @@ fn run_up(mut g: Game) {
     if g.events & KITE != 0 && ball >= 1 && g.kite_t == 0 { g.kite_t = 1 }
     choose_ball(mut g)
     g.long = match g.bowler {
-        1 => 58
-        2 => 84
-        _ => 92
+        1 => 54
+        2 => 74
+        _ => if g.over_no == 1 { 90 } else { 78 }
     }
 }
 
@@ -426,7 +439,9 @@ fn flight(mut g: Game, w: Wish) {
         let at: Point = spot_near(g.ball.at_x(), 0, g.ball.at_z())
         g.sparks.burst(mut g.head, at.x / 2, at.y / 2, 7, 190, kit.tone(kit.SAND, 5))
     }
-    if w.is_hit && g.press_t < 0 && g.t > 3 {
+    // Whoever swung much too early may swing once more.
+    let again: bool = g.press_t >= 0 && g.hit.quality == MISSED && g.t - g.press_t > 14
+    if w.is_hit && (g.press_t < 0 || again) && g.t > 3 {
         g.press_t = g.t
         g.shot = g.aim
         g.is_loft = if w.is_loft { 1 } else { 0 }
@@ -446,8 +461,10 @@ fn flight(mut g: Game, w: Wish) {
     let z: i32 = g.ball.at_z()
     if z <= 230 && g.press_t >= 0 && d.is_straight() && d.late_h < 150 && kit.abs(d.pitch_x) < 52 && (g.shot == SWEEP || g.shot == PULL || g.shot == FLICK) {
         g.head.say(kit.THUD, 0)
+        // It drops off the pad.
+        g.ball = launch(g.ball.at_x(), 270, g.ball.at_h(), 22, 30, 20)
         out(mut g, LEG_BEFORE)
-        close(mut g, 96)
+        close(mut g, 84)
         return
     }
     if z <= 0 && d.is_straight() && g.broken_t == 0 {
@@ -455,7 +472,7 @@ fn flight(mut g: Game, w: Wish) {
         g.broken_end = 0
         g.head.say(kit.THUD, 0)
         out(mut g, BOWLED)
-        close(mut g, 100)
+        close(mut g, 84)
         return
     }
     if z <= -520 {
@@ -463,7 +480,7 @@ fn flight(mut g: Game, w: Wish) {
         g.head.say(kit.KNOCK, 48)
         if g.press_t >= 0 { tell(mut g) }
         g.streak = 0
-        close(mut g, 46)
+        close(mut g, 36)
     }
 }
 
@@ -502,7 +519,7 @@ fn strike(mut g: Game) {
         g.head.say(kit.KNOCK, 70)
         g.ball = launch(g.met_x, g.met_z, g.met_h, 0, 0, 0)
         out(mut g, CAUGHT)
-        close(mut g, 100)
+        close(mut g, 84)
         return
     }
     let one: Ball = launch(g.met_x, g.met_z, g.met_h, g.hit.tenths, g.hit.way, g.hit.up)
@@ -510,7 +527,7 @@ fn strike(mut g: Game) {
     if g.hit.tenths < 50 && g.hit.up < 10 {
         // It lies in front of his feet.
         g.streak = 0
-        close(mut g, 40)
+        close(mut g, 32)
         return
     }
     let skip: i32 = maybe_miss(mut g)
@@ -545,14 +562,14 @@ fn send(mut g: Game) {
             f.go(c.x, c.z, p.run, p.slow)
         } else {
             if i == KEEPER {
-                f.go(40, -70, p.run, 6)
+                f.go(40, -330, p.run, 6)
             } else {
                 if i == BOWLER {
-                    f.go(-60, PITCH + 130, p.run, 30)
+                    f.go(-60, PITCH + 420, p.run, 30)
                 } else {
                     // The others come closer, some more and some less.
-                    let part: i32 = 90 + (i * 37) % 80
-                    f.go(f.x + (c.x - f.x) * part / 400, f.z + (c.z - f.z) * part / 400, p.run * 3 / 4, p.slow + i * 3)
+                    let part: i32 = 30 + (i * 37) % 50
+                    f.go(f.x + (c.x - f.x) * part / 400, f.z + (c.z - f.z) * part / 400, p.run * 2 / 3, p.slow + i * 3)
                 }
             }
         }
@@ -587,13 +604,16 @@ fn away(mut g: Game, w: Wish) {
     fly_kite(mut g)
     if g.dead_t > 0 {
         g.dead_t -= 1
+        if g.close_t == 17 { g.head.say(if g.sign == RUN_OUT { kit.THUD } else { kit.NOTE }, 72) }
         if g.dead_t == 0 { finish(mut g) }
         return
     }
     let is_air: bool = g.chase.is_catch == 1 && g.is_dropped == 0
     if g.t > 8 {
         if w.is_hit && g.chase.rope == 0 {
-            if g.run_on == 0 { set_off(mut g) } else { if g.run_back == 0 { g.run_next = 1 } }
+            // In the first overs nobody runs into his ruin.
+            let is_sane: bool = g.over_no >= TURN || to_spare(g) > -22
+            if g.run_on == 0 { if is_sane { set_off(mut g) } } else { if g.run_back == 0 && is_sane { g.run_next = 1 } }
         }
         if w.is_down && g.run_on == 1 {
             g.run_next = 0
@@ -615,7 +635,7 @@ fn away(mut g: Game, w: Wish) {
         score_runs(mut g, g.chase.rope - g.got)
         add(mut g, if six { 40 } else { 20 })
         g.run_on = 0
-        g.dead_t = if six { 92 } else { 78 }
+        g.dead_t = if six { 76 } else { 62 }
         return
     }
     if g.chase.man >= 0 && g.t >= g.chase.t && g.held < 0 && g.throw_long == 0 && !g.dog.has_ball() { gather(mut g) }
@@ -648,7 +668,7 @@ fn gather(mut g: Game) {
             g.team[i].does = CATCH
             g.run_on = 0
             out(mut g, CAUGHT)
-            g.dead_t = 84
+            g.dead_t = 72
             return
         }
         g.is_dropped = 1
@@ -673,7 +693,7 @@ fn hold_ball(mut g: Game) {
     if g.run_on == 0 {
         // Nobody runs, so he keeps it for a moment and that was it.
         g.hold_t -= 1
-        if g.hold_t < -10 { g.dead_t = 14 }
+        if g.hold_t < -10 { g.dead_t = 8 }
         return
     }
     g.team[g.held.to_u64()].does = THROW
@@ -706,14 +726,15 @@ fn throw(mut g: Game) {
     g.ball.vh = 0
     g.chase.man = -1
     g.dead_t = 30
-    if g.run_on == 0 { return }
+    if g.run_on == 0 || g.run_wait > 0 { return }
+    // Both are on the way, so it is a matter of a few steps.
+    g.close_t = 1
+    g.dead_t = CLOSE_LONG
     if spares_him(mut g) { return }
-    g.broken_t = 1
     g.broken_end = g.throw_end
     g.run_on = 0
-    g.head.say(kit.THUD, 0)
     out(mut g, RUN_OUT)
-    g.dead_t = 88
+    g.sign_t = CLOSE_LONG
 }
 
 fn run_on(mut g: Game) {
@@ -757,6 +778,7 @@ fn score_runs(mut g: Game, count: i32) {
     g.head.mark = g.runs.to_u32()
     add(mut g, count * 10)
     g.head.say(kit.PICK, 66 + kit.min(g.got * 2 + g.streak, 18))
+    if g.mode == AWAY && g.chase.rope == 0 { g.points.show(96, 60, g.got, 'Y') }
     if was > 0 && g.need <= 0 {
         g.head.say(kit.GOOD, 0)
         g.goal_t = 1
@@ -770,6 +792,7 @@ fn score_runs(mut g: Game, count: i32) {
 /// A wicket falls.
 fn out(mut g: Game, how: i32) {
     g.wickets -= 1
+    g.is_out = 1
     g.streak = 0
     g.sign = how
     g.sign_t = 84
@@ -792,12 +815,13 @@ fn finish(mut g: Game) {
     g.got = 0
     g.left -= 1
     g.bowled += 1
+    if maybe_trial(mut g) { return }
     if g.wickets <= 0 {
         stumps(mut g)
         return
     }
     if g.left > 0 {
-        wait(mut g, 34)
+        wait(mut g, 26)
         return
     }
     if g.need <= 0 {
