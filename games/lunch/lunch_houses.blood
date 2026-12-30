@@ -1,0 +1,316 @@
+// The map of a day: a hand-painted picture map of a quarter of Mumbai, with streets of bare paper and little house fronts in
+// ink. It is painted once in the morning, and the red pencil draws the way of the day into it.
+
+namespace lunch
+
+/// What the painters have to know of a day.
+@derive(Default)
+struct Sheet {
+    grid: [u8; 96] = [0; 96]
+    arrows: [u8; 96] = [0; 96]
+    flood: [u8; 96] = [0; 96]
+    day: i32
+    quarter: i32
+    is_hill: i32
+    is_wet: i32
+    station: i32
+}
+
+const QUARTERS: [str; 13] = [
+    "VILE PARLE", "DADAR", "BYCULLA", "GIRGAON", "LALBAUG", "FORT", "BHULESHWAR", "COLABA", "BANDRA", "WALKESHWAR", "MATUNGA", "MAZGAON", "VIRAR",
+]
+
+// Kinds of houses.
+const BUNGALOW: i32 = 0
+const CHAWL: i32 = 1
+const DECO: i32 = 2
+const STONE_HOUSE: i32 = 3
+const MILL: i32 = 4
+const SHOP: i32 = 5
+const HUT: i32 = 6
+const GARDEN: i32 = 7
+
+/// What stands in each quarter, and the three hues of its walls.
+const BUILT: [[i32; 4]; 13] = [
+    [0, 0, 7, 1], [2, 1, 5, 7], [1, 5, 3, 0], [1, 0, 5, 1], [4, 1, 4, 5], [3, 3, 2, 3], [5, 1, 5, 1], [2, 3, 2, 7], [5, 5, 3, 1],
+    [0, 2, 7, 3], [2, 7, 0, 5], [4, 6, 5, 6], [6, 0, 7, 6],
+]
+const WALLS: [[i32; 3]; 13] = [
+    [11, 3, 2], [7, 11, 4], [11, 0, 3], [3, 2, 7], [8, 11, 0], [11, 9, 0], [2, 7, 4], [4, 11, 7], [11, 0, 2], [11, 4, 9], [2, 11, 3],
+    [9, 4, 0], [3, 2, 11],
+]
+
+fn quarter_of(day: i32) -> i32 { if day > kit.LEVELS { (kit.hash(day / 4) % 13).to_i32() } else { kit.chapter(day) } }
+
+const INK: u8 = 'u'
+
+fn paint_town(mut g: Game) {
+    let s: Sheet = Sheet.default()
+    s.grid = g.grid
+    s.arrows = g.arrows
+    s.flood = g.flood
+    s.day = g.day
+    s.quarter = quarter_of(g.day)
+    s.is_hill = if g.plan.has(HILL) { 1 } else { 0 }
+    s.is_wet = if g.plan.has(RAIN) { 1 } else { 0 }
+    s.station = g.stands[0] - COLS
+    let blue: i32 = if g.plan.has(BLUE_BOX) { g.doors[BLUE_DOOR].house } else { -1 }
+    // Where somebody waits for lunch there is a house, and no garden.
+    for i in 0i32..g.plan.doors { s.grid[g.doors[i.to_u64()].house.to_u64()] = 'D' }
+    paint_ground(s, mut g.town)
+    for row in 0i32..4 { paint_row(s, row * 2, blue, mut g.town) }
+    paint_life(s, mut g.town)
+    if s.is_wet == 1 { paint_wet(s, mut g.town) }
+    paint_front_edge(s, mut g.town)
+}
+
+@overflow(wrap)
+fn paint_arrow(mut pic: [u8], x: i32, y: i32, way: u32) {
+    if way == 0 { return }
+    let dx: i32 = across(way)
+    let dy: i32 = along(way)
+    for pass in 0i32..2 {
+        let more: i32 = 2 - pass * 2
+        let c: u8 = if pass == 0 { INK } else { 'w' }
+        rod(mut pic, x - dx * 8, y - dy * 8, x + dx * 2, y + dy * 2, 1 + more / 2, 1 + more / 2, c)
+        let tip: i32 = 10 + more
+        let half: i32 = 6 + more
+        kit.shape_of(mut pic, [x + dx * tip, y + dy * tip, x - dy * half, y + dx * half, x + dy * half, y - dx * half], c)
+    }
+}
+
+/// One row of houses, block by block.
+@overflow(wrap)
+fn paint_row(s: Sheet, row: i32, blue: i32, mut pic: [u8]) {
+    let foot: i32 = row * 32 + 64
+    let col: i32 = 0
+    while col < COLS {
+        let at: i32 = row * COLS + col
+        let c: u8 = s.grid[at.to_u64()]
+        let x: i32 = col * 32
+        let many: i32 = 1
+        if c == 'K' {
+            paint_station(s, x, foot, mut pic)
+            many = 3
+        } else {
+            if c == 'N' {
+                paint_seat(x, foot, mut pic)
+            } else {
+                if c == 'r' || c == 'x' {
+                    paint_rails(x, foot, c == 'x', mut pic)
+                } else {
+                    if c == '#' || c == 'D' {
+                        let luck: i32 = kit.hash(at * 31 + s.day * 97).to_i32()
+                        let is_pair: bool = c == '#' && col + 1 < COLS && s.grid[(at + 1).to_u64()] == '#' && luck & 1 == 0 && at != blue && at + 1 != blue
+                        many = if is_pair { 2 } else { 1 }
+                        if at == blue { paint_blue_house(x, foot, mut pic) } else { paint_house(s, x, foot, many, luck, c == 'D', mut pic) }
+                    }
+                }
+            }
+        }
+        col += many
+    }
+}
+
+@overflow(wrap)
+fn paint_rails(x: i32, foot: i32, is_crossing: bool, mut pic: [u8]) {
+    let y: i32 = foot - 32
+    bx(mut pic, x, y + 5, 32, 24, kit.tone(kit.STONE, 4))
+    for k in 0i32..20 { bx(mut pic, x + (kit.hash(k + x) % 31).to_i32(), y + 6 + (kit.hash(k * 3 + x) % 22).to_i32(), 2, 1, kit.tone(kit.STONE, if k & 1 == 0 { 3 } else { 5 })) }
+    if is_crossing {
+        bx(mut pic, x + 1, y + 3, 30, 28, kit.tone(kit.WOOD, 5))
+        for k in 0i32..5 { bx(mut pic, x + 1, y + 6 + k * 6, 30, 1, kit.tone(kit.WOOD, 3)) }
+    } else {
+        for k in 0i32..4 { bx(mut pic, x + 2 + k * 8, y + 9, 4, 18, kit.tone(kit.WOOD, 2)) }
+    }
+    for k in 0i32..2 {
+        bx(mut pic, x, y + 12 + k * 10, 32, 3, kit.tone(kit.NIGHT, 2))
+        bx(mut pic, x, y + 12 + k * 10, 32, 1, kit.tone(kit.NIGHT, 7))
+    }
+}
+
+/// Walls with ink around them, light on the left edge and shade on the right one.
+@inline(never)
+@overflow(wrap)
+fn wall(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, shade: i32) {
+    bx(mut pic, x, y, w, h, INK)
+    bx(mut pic, x + 1, y + 1, w - 2, h - 1, kit.tone(hue, shade))
+    bx(mut pic, x + 1, y + 1, 2, h - 1, kit.tone(hue, shade + 1))
+    bx(mut pic, x + w - 5, y + 1, 4, h - 1, kit.tone(hue, shade - 1))
+    bx(mut pic, x + 1, y + h - 3, w - 2, 3, kit.tone(hue, shade - 2))
+}
+
+@inline(never)
+@overflow(wrap)
+fn pane(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, is_open: bool) {
+    bx(mut pic, x - 1, y - 1, w + 2, h + 2, INK)
+    bx(mut pic, x, y, w, h, kit.tone(kit.NIGHT, 2))
+    bx(mut pic, x, y, w, 2, kit.tone(kit.NIGHT, 1))
+    if is_open {
+        bx(mut pic, x - 3, y, 3, h, kit.tone(hue, 4))
+        bx(mut pic, x + w, y, 3, h, kit.tone(hue, 3))
+    } else {
+        bx(mut pic, x + w / 2, y, 1, h, kit.tone(hue, 5))
+        bx(mut pic, x, y + h / 2, w, 1, kit.tone(hue, 5))
+    }
+    bx(mut pic, x - 2, y + h, w + 4, 2, 'l')
+}
+
+@inline(never)
+@overflow(wrap)
+fn leaf(mut pic: [u8], x: i32, foot: i32, hue: i32, shade: i32) {
+    bx(mut pic, x - 7, foot - 19, 14, 19, INK)
+    bx(mut pic, x - 6, foot - 18, 12, 18, kit.tone(hue, shade))
+    bx(mut pic, x - 6, foot - 18, 1, 18, kit.tone(hue, shade + 2))
+    bx(mut pic, x, foot - 18, 1, 18, kit.tone(hue, shade - 2))
+    for k in 0i32..2 { kit.frame(mut pic, x - 4 + k * 6, foot - 15, 3, 6, kit.tone(hue, shade - 1)) }
+    bx(mut pic, x - 9, foot - 1, 18, 2, 'l')
+}
+
+@overflow(wrap)
+fn paint_house(s: Sheet, x: i32, foot: i32, many: i32, luck: i32, is_home: bool, mut pic: [u8]) {
+    let w: i32 = many * 32
+    let kind: i32 = BUILT[s.quarter.to_u64()][(luck / 2 % 4).to_u64()]
+    if is_home && kind == GARDEN { kind = BUNGALOW }
+    let hue: i32 = WALLS[s.quarter.to_u64()][(luck / 8 % 3).to_u64()]
+    let shade: i32 = if hue == kit.SAND || hue == kit.STONE { 6 } else { if hue == kit.WOOD { 4 } else { 5 } }
+    let trim: i32 = [kit.LEAF, kit.WOOD, kit.SEA, kit.RED][(luck / 32 % 4).to_u64()]
+    match kind {
+        GARDEN => {
+            bx(mut pic, x, foot - 30, w, 30, kit.tone(kit.LEAF, 5))
+            for k in 0i32..many * 7 { bx(mut pic, x + 2 + (kit.hash(luck + k) % 28).to_i32() + k / 7 * 32, foot - 3 - (kit.hash(luck + k * 5) % 24).to_i32(), 2, 2, kit.tone(kit.LEAF, 6)) }
+            for k in 0i32..many * 2 {
+                let tx: i32 = x + 9 + k * 16
+                rod(mut pic, tx, foot - 2, tx, foot - 18, 2, 1, kit.tone(kit.WOOD, 2))
+                disc(mut pic, tx, foot - 23 + k % 2 * 3, 10, INK)
+                kit.ball(mut pic, tx, foot - 23 + k % 2 * 3, 9, kit.LEAF, 3 + (luck + k) % 2)
+            }
+            bx(mut pic, x, foot - 6, w, 1, INK)
+            for k in 0i32..many * 6 { bx(mut pic, x + 2 + k * 5, foot - 8, 2, 8, 'l') }
+        }
+        BUNGALOW => {
+            wall(mut pic, x + 2, foot - 25, w - 4, 25, hue, shade)
+            kit.shape_of(mut pic, [x, foot - 23, x + 6, foot - 39, x + w - 7, foot - 39, x + w - 1, foot - 23], INK)
+            kit.shape_of(mut pic, [x + 2, foot - 24, x + 7, foot - 38, x + w - 8, foot - 38, x + w - 3, foot - 24], kit.tone(kit.RED, 5))
+            for k in 0i32..3 { bx(mut pic, x + 6 - k, foot - 35 + k * 4, w - 12 + k * 2, 1, kit.tone(kit.RED, 3)) }
+            for k in 0i32..w / 6 { bx(mut pic, x + 4 + k * 6, foot - 25, 3, 2, kit.tone(kit.RED, 6)) }
+            for k in 0i32..many {
+                leaf(mut pic, x + 16 + k * 32, foot, trim, 3)
+                pane(mut pic, x + 25 + k * 30, foot - 16, 3, 8, trim, false)
+                pane(mut pic, x + 5 + k * 30, foot - 16, 3, 8, trim, false)
+            }
+        }
+        CHAWL => {
+            wall(mut pic, x + 1, foot - 38, w - 2, 38, hue, shade)
+            bx(mut pic, x, foot - 40, w, 4, INK)
+            bx(mut pic, x + 1, foot - 39, w - 2, 2, kit.tone(kit.RED, 4))
+            // The wooden gallery of the first floor.
+            bx(mut pic, x + 2, foot - 35, w - 4, 13, kit.tone(kit.WOOD, 1))
+            for k in 0i32..many * 2 { bx(mut pic, x + 5 + k * 16, foot - 33, 7, 11, kit.tone(trim, 3)) }
+            for k in 0i32..w / 4 { bx(mut pic, x + 2 + k * 4, foot - 27, 1, 6, kit.tone(kit.WOOD, 5)) }
+            bx(mut pic, x, foot - 28, w, 1, kit.tone(kit.WOOD, 6))
+            bx(mut pic, x, foot - 22, w, 2, kit.tone(kit.WOOD, 4))
+            for k in 0i32..many + 1 { bx(mut pic, x + k * (w - 3) / many, foot - 36, 3, 36, kit.tone(kit.WOOD, 3)) }
+            for k in 0i32..many { leaf(mut pic, x + 16 + k * 32, foot, trim, 3) }
+            if luck / 4 % 3 == 0 { for k in 0i32..3 { bx(mut pic, x + 5 + k * 8, foot - 27, 5, 7 + k % 2 * 2, if k == 0 { 'w' } else { if k == 1 { 'P' } else { 'y' } }) } }
+        }
+        DECO => {
+            wall(mut pic, x + 1, foot - 36, w - 2, 36, hue, shade)
+            bx(mut pic, x + w / 2 - 6, foot - 41, 12, 6, INK)
+            bx(mut pic, x + w / 2 - 5, foot - 40, 10, 6, kit.tone(hue, shade + 1))
+            for k in 0i32..3 { bx(mut pic, x + 2, foot - 34 + k * 2, w - 4, 1, 'l') }
+            for k in 0i32..many {
+                pane(mut pic, x + 5 + k * 32, foot - 26, 6, 6, trim, false)
+                pane(mut pic, x + 20 + k * 32, foot - 26, 6, 6, trim, false)
+                leaf(mut pic, x + 16 + k * 32, foot, trim, 4)
+            }
+            bx(mut pic, x, foot - 18, w, 3, INK)
+            bx(mut pic, x, foot - 18, w, 2, 'l')
+        }
+        STONE_HOUSE => {
+            wall(mut pic, x + 1, foot - 37, w - 2, 37, kit.SAND, 5)
+            for r in 0i32..5 { for k in 0i32..w / 10 { bx(mut pic, x + 3 + k * 10 + r % 2 * 4, foot - 33 + r * 7, 6, 1, kit.tone(kit.SAND, 4)) } }
+            kit.shape_of(mut pic, [x + w / 2 - 11, foot - 36, x + w / 2, foot - 45, x + w / 2 + 11, foot - 36], INK)
+            kit.shape_of(mut pic, [x + w / 2 - 8, foot - 36, x + w / 2, foot - 43, x + w / 2 + 8, foot - 36], kit.tone(kit.RED, 3))
+            for k in 0i32..many * 2 {
+                disc(mut pic, x + 8 + k * 16, foot - 27, 5, INK)
+                bx(mut pic, x + 3 + k * 16, foot - 27, 11, 6, INK)
+                disc(mut pic, x + 8 + k * 16, foot - 27, 3, kit.tone(kit.NIGHT, 3))
+                bx(mut pic, x + 5 + k * 16, foot - 27, 7, 5, kit.tone(kit.NIGHT, 3))
+            }
+            for k in 0i32..many { leaf(mut pic, x + 16 + k * 32, foot, kit.WOOD, 3) }
+        }
+        MILL => {
+            wall(mut pic, x + 1, foot - 28, w - 2, 28, kit.RED, 3)
+            for r in 0i32..6 { for k in 0i32..w / 8 { bx(mut pic, x + 3 + k * 8 + r % 2 * 4, foot - 26 + r * 4, 3, 1, kit.tone(kit.RED, 4)) } }
+            for k in 0i32..many * 2 {
+                kit.shape_of(mut pic, [x + k * 16, foot - 27, x + k * 16, foot - 40, x + 15 + k * 16, foot - 27], INK)
+                kit.shape_of(mut pic, [x + 2 + k * 16, foot - 28, x + 2 + k * 16, foot - 36, x + 11 + k * 16, foot - 28], kit.tone(kit.NIGHT, 6))
+            }
+            for k in 0i32..many { leaf(mut pic, x + 16 + k * 32, foot, kit.LEAF, 3) }
+        }
+        SHOP => {
+            wall(mut pic, x + 1, foot - 37, w - 2, 37, hue, shade)
+            for k in 0i32..many * 2 { pane(mut pic, x + 6 + k * 16, foot - 33, 6, 8, trim, k % 2 == 0) }
+            bx(mut pic, x + 3, foot - 17, w - 6, 17, kit.tone(kit.WOOD, 1))
+            for k in 0i32..w / 6 { disc(mut pic, x + 6 + k * 6, foot - 4, 2, [kit.tone(kit.GOLD, 5), kit.tone(kit.RED, 4), kit.tone(kit.LEAF, 5), kit.tone(kit.GOLD, 6)][(kit.hash(k + luck) % 4).to_u64()]) }
+            for k in 0i32..many { leaf(mut pic, x + 16 + k * 32, foot, trim, 3) }
+            for k in 0i32..w / 4 {
+                let c: u8 = if k & 1 == 0 { kit.tone(trim, 4) } else { 'l' }
+                bx(mut pic, x + k * 4, foot - 21, 4, 5, c)
+                bx(mut pic, x + k * 4 + 1, foot - 16, 2, 1, c)
+            }
+            bx(mut pic, x, foot - 22, w, 1, INK)
+        }
+        _ => {
+            wall(mut pic, x + 3, foot - 22, w - 6, 22, [kit.SEA, kit.PINK, kit.GOLD][(luck / 8 % 3).to_u64()], 5)
+            kit.shape_of(mut pic, [x, foot - 19, x + 8, foot - 34, x + w - 9, foot - 34, x + w - 1, foot - 19], INK)
+            kit.shape_of(mut pic, [x + 2, foot - 20, x + 9, foot - 33, x + w - 10, foot - 33, x + w - 3, foot - 20], kit.tone(kit.GOLD, 3))
+            for k in 0i32..w / 4 { kit.line(mut pic, x + 9 + k * (w - 18) * 4 / w, foot - 32, x + 3 + k * 4, foot - 21, kit.tone(kit.GOLD, 4)) }
+            for k in 0i32..many { leaf(mut pic, x + 16 + k * 32, foot, kit.WOOD, 4) }
+        }
+    }
+}
+
+/// Pale walls, so that the only blue in town is the door.
+@overflow(wrap)
+fn paint_blue_house(x: i32, foot: i32, mut pic: [u8]) {
+    wall(mut pic, x + 1, foot - 38, 30, 38, kit.SAND, 7)
+    bx(mut pic, x, foot - 40, 32, 4, INK)
+    bx(mut pic, x + 1, foot - 39, 30, 2, kit.tone(kit.BLUE, 3))
+    pane(mut pic, x + 5, foot - 32, 5, 8, kit.BLUE, true)
+    pane(mut pic, x + 22, foot - 32, 5, 8, kit.BLUE, true)
+    leaf(mut pic, x + 16, foot, kit.BLUE, 4)
+}
+
+/// The station with its yellow board and three open arches for the stands.
+@overflow(wrap)
+fn paint_station(s: Sheet, x: i32, foot: i32, mut pic: [u8]) {
+    wall(mut pic, x, foot - 40, 96, 40, kit.SAND, 6)
+    bx(mut pic, x - 2, foot - 42, 100, 4, INK)
+    bx(mut pic, x - 1, foot - 41, 98, 2, kit.tone(kit.RED, 4))
+    for k in 0i32..3 {
+        bx(mut pic, x + 3 + k * 32, foot - 22, 26, 22, INK)
+        bx(mut pic, x + 4 + k * 32, foot - 21, 24, 21, kit.tone(kit.WOOD, 1))
+        bx(mut pic, x + 4 + k * 32, foot - 21, 24, 4, kit.tone(kit.WOOD, 0))
+        bx(mut pic, x + 4 + k * 32, foot - 5, 24, 5, kit.tone(kit.WOOD, 4))
+        bx(mut pic, x + 4 + k * 32, foot - 5, 24, 1, kit.tone(kit.WOOD, 7))
+    }
+    let name: str = QUARTERS[s.quarter.to_u64()]
+    bx(mut pic, x + 4, foot - 38, 88, 14, INK)
+    bx(mut pic, x + 5, foot - 37, 86, 12, kit.tone(kit.GOLD, 6))
+    kit.tiny_mid(mut pic, x + 48, foot - 36, name, INK)
+}
+
+/// The stone seat under the tree. Namdev and the leaves above him are painted with everything that moves.
+@overflow(wrap)
+fn paint_seat(x: i32, foot: i32, mut pic: [u8]) {
+    bx(mut pic, x, foot - 32, 32, 32, kit.tone(kit.LEAF, 5))
+    kit.grain(mut pic, x, foot - 32, 32, 32, 2, 3)
+    rod(mut pic, x + 9, foot - 6, x + 11, foot - 26, 4, 3, INK)
+    rod(mut pic, x + 9, foot - 6, x + 11, foot - 26, 3, 2, kit.tone(kit.WOOD, 3))
+    bx(mut pic, x + 1, foot - 9, 30, 9, INK)
+    bx(mut pic, x + 2, foot - 8, 28, 3, 'l')
+    bx(mut pic, x + 2, foot - 5, 28, 5, kit.tone(kit.STONE, 5))
+}
+
