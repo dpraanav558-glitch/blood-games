@@ -1,0 +1,222 @@
+// Where somebody can stand, and where a hop ends. The postman, the boy and the robot all ask here, so that they live in the
+// same city.
+
+namespace post
+
+/// How many steps a hop takes, one with something in his arms, and a leap over two rows.
+pub const HOP: i32 = 11
+pub const HOP_LOADED: i32 = 15
+pub const LEAP: i32 = 21
+/// So far beside something that floats one still gets hold of it, in steps of the grid.
+pub const REACH: i32 = 5
+/// A carton holds somebody for so many steps.
+pub const SOFT: i32 = 62
+
+// What somebody can do next.
+pub const STAY: i32 = 0
+pub const GO_UP: i32 = 1
+pub const GO_DOWN: i32 = 2
+pub const GO_LEFT: i32 = 3
+pub const GO_RIGHT: i32 = 4
+pub const LEAP_UP: i32 = 5
+
+// How a hop ends.
+pub const DRY: i32 = 0
+pub const WET: i32 = 1
+pub const HOLE: i32 = 2
+pub const HIT: i32 = 3
+
+/// Somebody's feet: the row, and the place in it. On something that floats they keep their place on it.
+@derive(Copy, Default)
+@repr(C)
+pub struct Feet {
+    pub n: i32
+    pub x: i32
+    /// Which of the floating things, or -1 on firm ground.
+    pub on: i32
+    pub dx: i32
+}
+
+@derive(Copy, Default)
+pub struct Landing {
+    pub how: i32
+    pub feet: Feet
+}
+
+fn row_at(rows: [Row], n: i32) -> Row { rows[kit.around(n, KEPT).to_u64()] }
+
+fn Feet.at(f: Feet, rows: [Row], t: i32) -> i32 {
+    if f.on < 0 { return f.x }
+    row_at(rows, f.n).place(f.on, t) + f.dx
+}
+
+/// Whether one has to swim or can stand in a row that does not lie under the flood.
+fn has_grid(kind: i32) -> bool { kind != RIVER }
+
+/// What happens to somebody who comes down in row `n` at the place `x` at the time `t`.
+fn land(rows: [Row], n: i32, x: i32, t: i32, more: i32) -> Landing {
+    let r: Row = row_at(rows, n)
+    let l: Landing = Landing.default()
+    l.feet = Feet { n, x, on: -1, dx: 0 }
+    if r.kind == RIVER {
+        let i: i32 = r.float_at(x, t, REACH - more)
+        if i < 0 {
+            l.how = WET
+            return l
+        }
+        let edge: i32 = (r.half - 3) * ONE
+        l.feet.on = i
+        l.feet.dx = kit.clamp(x - r.place(i, t), -edge, edge)
+        return l
+    }
+    let c: i32 = column_of(x)
+    l.feet.x = middle_of(c)
+    if r.has_hole(c) { l.how = if r.kind == STONES { WET } else { HOLE } }
+    if r.is_hit(l.feet.x, t, more) { l.how = HIT }
+    l
+}
+
+/// The row and the place that a hop aims at. The place is -1 when something stands there.
+fn aim(rows: [Row], from: Feet, act: i32, t: i32) -> Feet {
+    let to: Feet = Feet { n: from.n, x: from.at(rows, t), on: -1, dx: 0 }
+    match act {
+        1 => to.n += 1
+        2 => to.n -= 1
+        3 => to.x -= SQUARE * ONE
+        4 => to.x += SQUARE * ONE
+        5 => to.n += 2
+        _ => {}
+    }
+    if to.x < 0 || to.x >= 192 * ONE || to.n < 0 {
+        to.x = -1
+        return to
+    }
+    let r: Row = row_at(rows, to.n)
+    if r.kind == INSIDE || (act == LEAP_UP && (r.kind == HOUSE || r.kind == WALL)) {
+        to.x = -1
+        return to
+    }
+    if has_grid(r.kind) {
+        let c: i32 = column_of(to.x)
+        if r.is_blocked(c) {
+            // Somebody who comes from the water gets hold of the square beside it.
+            let beside: i32 = if to.x > middle_of(c) { c + 1 } else { c - 1 }
+            if from.on < 0 || r.is_blocked(beside) {
+                to.x = -1
+                return to
+            }
+            c = beside
+        }
+        to.x = middle_of(c)
+    }
+    to
+}
+
+/// Whether the wave of a bus in the next row reaches somebody.
+fn is_splashed(rows: [Row], f: Feet, x: i32, t: i32, more: i32) -> bool {
+    let r: Row = row_at(rows, f.n)
+    if r.is_roofed(column_of(x)) || r.kind == HOUSE { return false }
+    row_at(rows, f.n + 1).splashes(x, t, more) || row_at(rows, f.n - 1).splashes(x, t, more)
+}
+
+/// Whether somebody can go on standing there at the time `t`. `since` is how long they have been there.
+fn is_well(rows: [Row], f: Feet, t: i32, since: i32, more: i32) -> bool {
+    let r: Row = row_at(rows, f.n)
+    let x: i32 = f.at(rows, t)
+    if f.on >= 0 && (x < (4 + more) * ONE || x > (188 - more) * ONE || (r.thing == CARTON && since > SOFT - more * 3)) { return false }
+    if r.is_hit(x, t, more) { return false }
+    !is_splashed(rows, f, x, t, more)
+}
+
+fn time_of(act: i32, is_loaded: bool) -> i32 { if act == LEAP_UP { LEAP } else { if is_loaded { HOP_LOADED } else { HOP } } }
+
+// --------------------------------------------------------------------------------------------------------- Seeing the way ahead
+
+/// What to do, and how many steps from now.
+@derive(Copy, Default)
+@repr(C)
+pub struct Tip {
+    pub act: i32
+    pub wait: i32
+}
+
+/// Whether a hop at the time `t` ends well, also when it comes a little too early or too late.
+fn is_good(rows: [Row], f: Feet, act: i32, t: i32, is_loaded: bool, more: i32) -> Landing {
+    let to: Feet = aim(rows, f, act, t)
+    let bad: Landing = Landing { how: WET, feet: to }
+    if to.x < 0 { return bad }
+    let long: i32 = time_of(act, is_loaded)
+    let l: Landing = land(rows, to.n, to.x, t + long, 1)
+    if l.how != DRY || !is_well(rows, l.feet, t + long + 2, 0, 1) || !is_well(rows, l.feet, t + long + 9, 0, 1) { return bad }
+    if more > 0 {
+        let early: Feet = aim(rows, f, act, t - more)
+        let late: Feet = aim(rows, f, act, t + more)
+        if early.x < 0 || late.x < 0 { return bad }
+        if land(rows, early.n, early.x, t - more + long, 1).how != DRY || land(rows, late.n, late.x, t + more + long, 1).how != DRY { return bad }
+        if !is_well(rows, l.feet, t + long + 9 + more, 0, 1) { return bad }
+    }
+    l
+}
+
+fn is_firm(kind: i32) -> bool { kind == GROUND || kind == HOUSE || kind == STEPS || kind == WALL }
+
+/// Looks for a way from somebody's feet at the time `t` up to the next firm ground. `budget` goes down with every hop that it
+/// tries. The first thing to do is in `tip`.
+fn find_way(rows: [Row], f: Feet, t: i32, since: i32, is_loaded: bool, deep: i32, mut budget: i32, mut tip: Tip) -> bool {
+    let r: Row = row_at(rows, f.n)
+    let most: i32 = if is_firm(r.kind) || r.kind == STONES { 150 } else { 110 }
+    let step: i32 = if deep == 0 { 5 } else { 8 }
+    let more: i32 = if deep == 0 { 5 } else { 4 }
+    let w: i32 = 0
+    while w <= most {
+        if w > 0 && !(is_well(rows, f, t + w, since + w, 1) && is_well(rows, f, t + w - step / 2, since + w, 1)) { break }
+        for k in 0i32..4 {
+            let act: i32 = match k {
+                0 => GO_UP
+                1 => LEAP_UP
+                2 => if f.at(rows, t + w) < 96 * ONE { GO_RIGHT } else { GO_LEFT }
+                _ => if f.at(rows, t + w) < 96 * ONE { GO_LEFT } else { GO_RIGHT }
+            }
+            // To the side only at some moments, and not again and again.
+            if k > 1 && (w % (step * 3) != 0 || deep > 2 || is_firm(r.kind)) { continue }
+            if k == 1 && is_loaded { continue }
+            budget -= 1
+            if budget < 0 { return false }
+            let l: Landing = is_good(rows, f, act, t + w, is_loaded, more)
+            if l.how == DRY {
+                let next: Tip = Tip.default()
+                let kind: i32 = row_at(rows, l.feet.n).kind
+                if (is_firm(kind) && l.feet.n != f.n) || (deep < 5 && find_way(rows, l.feet, t + w + time_of(act, is_loaded) + 3, 0, is_loaded, deep + 1, mut budget, mut next)) {
+                    tip = Tip { act, wait: w }
+                    return true
+                }
+            }
+        }
+        w += step
+    }
+    false
+}
+
+/// The way from firm ground, also from a square further to the left or to the right.
+fn find_start(rows: [Row], f: Feet, t: i32, is_loaded: bool, mut tip: Tip) -> bool {
+    let here: i32 = column_of(f.x)
+    let r: Row = row_at(rows, f.n)
+    for i in 0i32..13 {
+        let side: i32 = if i & 1 == 1 { 1 } else { -1 }
+        let c: i32 = here + side * ((i + 1) / 2)
+        if c < 0 || c >= COLUMNS { continue }
+        // The way there has to be free.
+        let is_free: bool = true
+        for k in 1..kit.abs(c - here) + 1 { if r.is_blocked(here + side * k) || r.has_hole(here + side * k) { is_free = false } }
+        if !is_free { continue }
+        let budget: i32 = if i == 0 { 260 } else { 90 }
+        let there: Feet = Feet { n: f.n, x: middle_of(c), on: -1, dx: 0 }
+        let far: i32 = kit.abs(c - here) * (time_of(GO_LEFT, is_loaded) + 6)
+        let first: Tip = Tip.default()
+        if find_way(rows, there, t + far, 0, is_loaded, 0, mut budget, mut first) {
+            tip = if i == 0 { first } else { Tip { act: if side > 0 { GO_RIGHT } else { GO_LEFT }, wait: 0 } }
+            return true
+        }
+    }
+    false
+}

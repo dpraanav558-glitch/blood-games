@@ -1,0 +1,200 @@
+// The ground of each row: pavements with painted kerbs, brown streets under water, deep water with a current, rails, steps.
+//
+// `y` is the first row of dots below the row, so a row lies between `y - 28` and `y`.
+
+namespace post
+
+/// How high a row is in the picture.
+pub const HIGH: i32 = 28
+
+/// One wave: a bow that is light on top and dark below, `w` dots to each side.
+@inline(never)
+@overflow(wrap)
+priv fn crest(mut pic: [u8], x: i32, y: i32, w: i32, light: u8, body: u8, dark: u8) {
+    let col: i32 = -w
+    while col < w {
+        let down: i32 = col * col * 3 / (w * w)
+        box(mut pic, x + col, y + down, 2, 1, if kit.abs(col) < w / 2 { light } else { body })
+        box(mut pic, x + col, y + down + 1, 2, 1, body)
+        box(mut pic, x + col, y + down + 2, 2, if kit.abs(col) < w * 2 / 3 { 2 } else { 1 }, dark)
+        col += 2
+    }
+}
+
+/// Deep water. `shift` is how far the current has carried it, in dots.
+@overflow(wrap)
+@inline(never)
+fn deep_water(mut pic: [u8], y: i32, seed: i32, shift: i32, now: i32) {
+    kit.sky(mut pic, 0, y - HIGH, kit.DOTS_WIDE, HIGH, kit.LEAF, 24, 11)
+    // Long low swells below, and small waves on them that come and go.
+    for i in 0i32..6 {
+        let px: i32 = kit.around(i * 74 + some(seed + i, 50) + shift * 3 / 4, 444) - 30
+        box(mut pic, px, y - 23 + i % 3 * 8, 26, 1, tone(kit.LEAF, 0))
+        box(mut pic, px + 6, y - 22 + i % 3 * 8, 30, 1, tone(kit.LEAF, 0))
+    }
+    for i in 0i32..9 {
+        let life: i32 = (now + some(seed * 3 + i, 120)) % 120
+        let one: i32 = seed * 5 + i * 7 + (now + some(seed * 3 + i, 120)) / 120 * 13
+        let w: i32 = kit.min(3 + life / 6, kit.min(10, (124 - life) / 5))
+        let px: i32 = kit.around(some(one, 420) + shift, 420) - 18
+        if w > 2 { crest(mut pic, px, y - 25 + i % 3 * 8 + some(one + 3, 3), w, tone(kit.SEA, 6), tone(kit.LEAF, 4), tone(kit.LEAF, 0)) }
+    }
+    // Rings of the rain.
+    for i in 0i32..4 {
+        let t: i32 = now + some(seed + i * 9, 60)
+        let life: i32 = t % 60
+        if life < 40 { ring(mut pic, some(seed * 3 + i * 5 + t / 60, 384), y - 20 + some(i + t / 60, 14), 2 + life / 5, 1 + life / 16, tone(kit.LEAF, if life < 20 { 6 } else { 3 })) }
+    }
+}
+
+/// Wet asphalt under water up to the ankles.
+@overflow(wrap)
+@inline(never)
+fn street_water(mut pic: [u8], y: i32, seed: i32, now: i32, has_line: bool) {
+    kit.sky(mut pic, 0, y - HIGH, kit.DOTS_WIDE, HIGH, kit.NIGHT, 30, 17)
+    if has_line {
+        // The white line of the lanes, pale under the water.
+        for i in 0i32..9 {
+            let wave: i32 = kit.sin(now * 2 + i * 40) / 200
+            box(mut pic, i * 48 + 6 + wave, y - 3, 22, 2, tone(kit.STONE, 5))
+        }
+    }
+    for i in 0i32..8 {
+        let life: i32 = (now * 2 + some(seed * 7 + i, 200)) % 200
+        let one: i32 = seed + i * 11 + (now * 2 + some(seed * 7 + i, 200)) / 200 * 17
+        let px: i32 = some(one, 384)
+        let py: i32 = y - 25 + some(one + 1, 22)
+        let w: i32 = 5 + life / 10
+        if life < 140 {
+            box(mut pic, px - w, py, w * 2, 1, tone(kit.NIGHT, 5))
+            box(mut pic, px - w / 2 + 3, py + 2, w, 1, tone(kit.NIGHT, 0))
+            if life < 80 { box(mut pic, px - w / 2, py, w / 2, 1, tone(kit.NIGHT, 6)) }
+        }
+    }
+}
+
+/// Where water touches the wall of a kerb above it: a shadow and a moving line of foam.
+@overflow(wrap)
+@inline(never)
+fn shore(mut pic: [u8], y: i32, now: i32, is_deep: bool) {
+    box(mut pic, 0, y - HIGH, kit.DOTS_WIDE, 3, tone(if is_deep { kit.LEAF } else { kit.NIGHT }, 0))
+    for i in 0i32..32 {
+        let up: i32 = kit.sin(now * 2 + i * 37) / 128
+        box(mut pic, i * 12 + some(i, 5), y - HIGH + 2 + up / 2, 5 + some(i * 3 + now / 40, 6), 1, tone(kit.NIGHT, 7))
+    }
+}
+
+/// A pavement: wet slabs, puddles, and a kerb that is painted in two colours.
+@overflow(wrap)
+@inline(never)
+fn pavement(mut pic: [u8], y: i32, n: i32, r: Row, now: i32) {
+    let top: i32 = y - HIGH
+    let part: i32 = part_of(r.stage)
+    let hue: i32 = kit.STONE
+    let base: i32 = 5
+    box(mut pic, 0, top, kit.DOTS_WIDE, HIGH, tone(hue, base))
+    for line in 0i32..2 {
+        let ly: i32 = top + line * 11
+        for i in 0i32..13 {
+            let px: i32 = i * 32 - (if (line + n) & 1 == 0 { 16 } else { 0 })
+            let kind: i32 = some(n * 97 + i * 7 + line * 31, 9)
+            if kind < 2 { box(mut pic, px + 1, ly + 1, 31, 10, tone(hue, base - 1)) }
+            if kind == 8 { box(mut pic, px + 1, ly + 1, 31, 10, tone(hue, base + 1)) }
+            // The joints, with light on the edge towards the sky.
+            box(mut pic, px, ly, 1, 11, tone(hue, base - 2))
+            box(mut pic, px + 1, ly + 1, 30, 1, tone(hue, base + 1))
+            // A sheen of water.
+            if kind > 2 && kind < 5 {
+                box(mut pic, px + 7, ly + 5, 13, 1, tone(kit.NIGHT, 6))
+                box(mut pic, px + 10, ly + 7, 14, 1, tone(kit.NIGHT, 6))
+            }
+        }
+        box(mut pic, 0, ly, kit.DOTS_WIDE, 1, tone(hue, base - 2))
+    }
+    for i in 0i32..2 {
+        // Puddles, with rings from the drops.
+        let px: i32 = 20 + some(n * 13 + i, 340)
+        let py: i32 = top + 7 + some(n * 5 + i, 9)
+        let rx: i32 = 11 + some(n + i, 12)
+        if r.has(r.roofs, px / 32) { continue }
+        oval(mut pic, px, py, rx, 4, tone(kit.NIGHT, 5))
+        oval(mut pic, px + 1, py + 1, rx - 2, 3, tone(kit.NIGHT, 6))
+        let life: i32 = (now + some(n + i * 5, 50)) % 50
+        if life < 24 { ring(mut pic, px - rx / 3 + some(n + (now + some(n + i * 5, 50)) / 50, rx), py, 1 + life / 5, 1 + life / 12, 'W') }
+    }
+    // The kerb.
+    let is_white: bool = part & 1 == 1
+    for i in 0i32..25 {
+        let is_light: bool = (i + n) & 1 == 0
+        let c: u8 = if is_light { if is_white { tone(kit.SAND, 6) } else { tone(kit.GOLD, 5) } } else { tone(kit.NIGHT, 1) }
+        box(mut pic, i * 16 - 8, y - 6, 16, 6, c)
+        box(mut pic, i * 16 - 8, y - 6, 16, 1, if is_light { if is_white { 'W' } else { tone(kit.GOLD, 7) } } else { tone(kit.NIGHT, 4) })
+        box(mut pic, i * 16 - 8, y - 1, 16, 1, if is_light { tone(if is_white { kit.STONE } else { kit.GOLD }, 3) } else { tone(kit.NIGHT, 0) })
+    }
+}
+
+/// Two rails that shine above brown water.
+@overflow(wrap)
+@inline(never)
+fn rails(mut pic: [u8], y: i32, n: i32, now: i32) {
+    kit.sky(mut pic, 0, y - HIGH, kit.DOTS_WIDE, HIGH, kit.STONE, 26, 18)
+    for i in 0i32..90 {
+        let px: i32 = some(n + i * 3, 384)
+        let py: i32 = y - 27 + some(n + i * 5, 26)
+        box(mut pic, px, py, 2, 1, tone(kit.STONE, if i & 1 == 0 { 3 } else { 0 }))
+    }
+    for i in 0i32..17 {
+        box(mut pic, i * 24 + 2, y - 24, 9, 21, tone(kit.WOOD, 1))
+        box(mut pic, i * 24 + 2, y - 24, 9, 1, tone(kit.WOOD, 3))
+        box(mut pic, i * 24 + 2, y - 24, 1, 21, tone(kit.WOOD, 2))
+    }
+    // Water lies between them.
+    for i in 0i32..14 {
+        let px: i32 = kit.around(some(n * 3 + i, 400) + now / 6, 400) - 10
+        box(mut pic, px, y - 17 + some(n + i, 8), 8 + some(i, 14), 1, tone(kit.NIGHT, 5))
+    }
+    for i in 0i32..2 {
+        let ry: i32 = y - 21 + i * 13
+        box(mut pic, 0, ry + 2, kit.DOTS_WIDE, 1, tone(kit.NIGHT, 0))
+        box(mut pic, 0, ry, kit.DOTS_WIDE, 2, tone(kit.STONE, 4))
+        box(mut pic, 0, ry - 1, kit.DOTS_WIDE, 1, tone(kit.STONE, 7))
+    }
+}
+
+/// The ground of row `n`.
+@overflow(wrap)
+@inline(never)
+fn ground(mut pic: [u8], g: Game, n: i32, y: i32, now: i32) {
+    let r: Row = g.row(n)
+    let above: Row = g.row(n + 1)
+    match r.kind {
+        0 => pavement(mut pic, y, n, r, now)
+        1 => street_water(mut pic, y, r.seed, now, g.row(n - 1).kind == ROAD)
+        2 => deep_water(mut pic, y, r.seed, (r.v * (now % 100000) + blown(r.wind, now)) / 128, now)
+        3 => deep_water(mut pic, y, r.seed, now / 9, now)
+        4 => rails(mut pic, y, n, now)
+        _ => {}
+    }
+    if r.kind == ROAD || r.kind == RIVER {
+        // What burns above lies in the water below.
+        if above.kind == HOUSE { for d in 0i32..3 { glint(mut pic, DOOR_COLUMNS[d.to_u64()] * 32 + 16, y, now) } }
+        if above.kind == GROUND {
+            for c in 0i32..COLUMNS {
+                if above.is_blocked(c) && some(above.seed + c, 7) > 4 { glint(mut pic, c * 32 + 16, y, now) }
+                if above.has(above.roofs, c) && !above.has(above.roofs, c - 1) { glint(mut pic, c * 32 + 30, y, now) }
+            }
+        }
+    }
+    let is_wet: bool = r.kind == ROAD || r.kind == RIVER || r.kind == STONES
+    if is_wet && (above.kind == GROUND || above.kind == STEPS) { shore(mut pic, y, now, r.kind != ROAD) }
+}
+
+/// The broken streak of a lamp or a door in the water.
+@overflow(wrap)
+@inline(never)
+priv fn glint(mut pic: [u8], x: i32, y: i32, now: i32) {
+    for k in 0i32..7 {
+        let w: i32 = 12 - k + some(x + k, 4)
+        box(mut pic, x - w / 2 + kit.sin(now * 3 + k * 55 + x) / 90, y - HIGH + 4 + k * 3, w, 1, if k < 3 { 'z' } else { 'a' })
+    }
+}

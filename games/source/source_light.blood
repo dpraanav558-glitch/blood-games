@@ -1,0 +1,99 @@
+// The light: a warm pool around the lamp, and the cool dark of a cellar outside of it. And what each department looks like.
+
+namespace source
+
+/// Lamps of a picture: each has a middle and a radius in dots, and -1 for one that does not burn.
+@derive(Copy, Default)
+struct Light {
+    x: i32
+    y: i32
+    r: i32
+}
+
+/// Puts the rows from `top` on into the light of some lamps. Three rings of dark lie around each pool, with every second
+/// dot at their edges.
+@overflow(wrap)
+fn shade_all(mut pic: [u8], top: i32, low: i32, lamps: [Light; 4]) {
+    // Four lists for all colours: full light, a little darker, the night, and deep night.
+    let turned: [u8; 1024] = [0; 1024]
+    for i in 0i32..256 {
+        let c: u8 = i.to_u8()
+        let night: u8 = kit.in_air(c, kit.AT_NIGHT)
+        turned[i.to_u64()] = c
+        turned[(256 + i).to_u64()] = kit.darker(c)
+        turned[(512 + i).to_u64()] = night
+        turned[(768 + i).to_u64()] = kit.darker(night)
+    }
+    for row in top..low {
+        let ring: [u8; 384] = [3; 384]
+        for lamp in lamps {
+            let dy: i32 = row - lamp.y
+            if lamp.r > 0 && kit.abs(dy) < lamp.r + 48 {
+                for step in 0i32..3 {
+                    let r: i32 = lamp.r + (2 - step) * 18
+                    pool(mut ring, lamp.x, half_at_row(r + 6, dy), (2 - step).to_u8(), row & 1, true)
+                    pool(mut ring, lamp.x, half_at_row(r, dy), (2 - step).to_u8(), 0, false)
+                }
+            }
+        }
+        let from: u64 = (row * kit.DOTS_WIDE).to_u64()
+        turn_row(mut pic[from..from + 384], ring, turned)
+    }
+}
+
+priv fn half_at_row(r: i32, dy: i32) -> i32 { if kit.abs(dy) > r { -1 } else { kit.root(r * r - dy * dy) } }
+
+/// One row of a pool: the dots that are darker than `level` become so light.
+@overflow(wrap)
+priv fn pool(mut ring: [u8; 384], x: i32, half: i32, level: u8, odd: i32, is_edge: bool) {
+    if half < 0 { return }
+    for col in kit.max(x - half, 0)..kit.min(x + half + 1, 384) {
+        let at: u64 = col.to_u64()
+        if ring[at] > level && (!is_edge || (col & 1) == odd) { ring[at] = level }
+    }
+}
+
+@overflow(wrap)
+priv fn turn_row(mut row: [u8], ring: [u8; 384], turned: [u8; 1024]) {
+    let i: u64 = 0
+    for p in mut row {
+        p = turned[ring[i].to_u64() * 256 + p.to_u64()]
+        i += 1
+    }
+}
+
+/// What a department is made of.
+@derive(Copy, Default)
+struct Style {
+    /// Its floor: 0 polished stone chips, 1 printed tiles, 2 boards, 3 flagstones. With two hues and a shade.
+    floor: i32
+    hue: i32
+    other: i32
+    shade: i32
+    wall: i32
+    dado: i32
+    rack: i32
+    /// What lies on the shelves: 0 files, 1 bundles in cloth, 2 rolls, 3 ledgers.
+    goods: i32
+}
+
+/// The record room by its age: steel and tube light on top, then wooden racks, then ledgers, and old stone at the bottom.
+fn age_of(level: i32) -> i32 { if level <= 10 { 0 } else { if level <= 24 { 1 } else { if level <= 33 { 2 } else { 3 } } } }
+
+@inline(never)
+fn style_of(level: i32) -> Style {
+    let all: [i32; 8] = match age_of(level) {
+        0 => [0i32, kit.SAND, kit.STONE, 4, kit.SEA, kit.SEA, kit.STONE, 0]
+        1 => [1i32, kit.SAND, kit.RED, 4, kit.SAND, kit.LEAF, kit.WOOD, 1]
+        2 => [2i32, kit.WOOD, kit.SAND, 4, kit.GOLD, kit.WOOD, kit.WOOD, 3]
+        _ => [3i32, kit.STONE, kit.SAND, 3, kit.STONE, kit.STONE, kit.WOOD, 2]
+    }
+    Style { floor: all[0], hue: all[1], other: all[2], shade: all[3], wall: all[4], dado: all[5], rack: all[6], goods: all[7] }
+}
+
+/// `kit.tone` as a call of its own: it is asked for so often that this makes the file smaller.
+@inline(never)
+fn ink(hue: i32, shade: i32) -> u8 { kit.tone(hue, shade) }
+
+@inline(never)
+fn some(n: i32, count: i32) -> i32 { (kit.hash(n) % kit.max(count, 1).to_u32()).to_i32() }

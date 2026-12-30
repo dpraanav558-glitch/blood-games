@@ -1,0 +1,172 @@
+namespace stunt
+
+/// What the star wears. His shirt has another colour in every film, and it is always open.
+@inline(never) fn star_dress(set: i32) -> Costume {
+    let at: u64 = set.to_u64()
+    Costume {
+        skin: 4, coat: [kit.SAND, kit.GOLD, kit.BLUE, kit.SAND, kit.SEA, kit.GOLD, kit.SAND][at], coat_shade: [6i32, 5, 4, 6, 4, 4, 6][at]
+        low: kit.NIGHT, low_shade: 3, boot: kit.WOOD, boot_shade: 3, sash: if set == TERRACE { kit.GOLD } else { kit.RED }
+        sash_shade: 4, hat: 0, hat_hue: if set == TERRACE { kit.GOLD } else { kit.RED }, hat_shade: 4
+        holds: [SABRE, LADLE, STICK, STICK, SABRE, STICK, SABRE][at], signs: OPEN | ROLLED
+    }
+}
+
+/// The villain of the day.
+@inline(never) fn vicky_dress(set: i32) -> Costume {
+    match set {
+        PALACE => Costume {
+            skin: 4, coat: kit.VIOLET, coat_shade: 2, low: kit.NIGHT, low_shade: 2, boot: kit.STONE, boot_shade: 2
+            sash: kit.GOLD, sash_shade: 4, hat: 1, hat_hue: kit.VIOLET, hat_shade: 3, holds: SABRE, signs: TAILS | TRIM
+        }
+        SHOP => Costume {
+            skin: 4, coat: kit.RED, coat_shade: 3, low: kit.STONE, low_shade: 3, boot: kit.WOOD, boot_shade: 2
+            sash: kit.WOOD, sash_shade: 2, hat: 2, hat_hue: kit.STONE, hat_shade: 3, holds: PIN, signs: STRIPES | ROLLED
+        }
+        TRAIN => Costume {
+            skin: 4, coat: kit.WOOD, coat_shade: 3, low: kit.STONE, low_shade: 2, boot: kit.WOOD, boot_shade: 1
+            sash: kit.STONE, sash_shade: 3, hat: 3, hat_hue: kit.WOOD, hat_shade: 2, holds: STICK, signs: TAILS
+        }
+        HARBOUR => Costume {
+            skin: 4, coat: kit.BLUE, coat_shade: 2, low: kit.SAND, low_shade: 4, boot: kit.STONE, boot_shade: 1
+            sash: kit.STONE, sash_shade: 2, hat: 4, hat_hue: kit.BLUE, hat_shade: 2, holds: STICK, signs: BUTTONS | TRIM
+        }
+        CAMP => Costume {
+            skin: 4, coat: kit.STONE, coat_shade: 2, low: kit.SAND, low_shade: 3, boot: kit.WOOD, boot_shade: 2
+            sash: kit.RED, sash_shade: 3, hat: 5, hat_hue: kit.RED, hat_shade: 3, holds: SABRE, signs: BELTS | TAILS
+        }
+        RAIN => Costume {
+            skin: 4, coat: kit.SEA, coat_shade: 1, low: kit.NIGHT, low_shade: 1, boot: kit.STONE, boot_shade: 2
+            sash: kit.WOOD, sash_shade: 3, hat: 3, hat_hue: kit.SEA, hat_shade: 1, holds: STICK, signs: TAILS
+        }
+        _ => Costume {
+            skin: 4, coat: kit.NIGHT, coat_shade: 2, low: kit.NIGHT, low_shade: 1, boot: kit.STONE, boot_shade: 2
+            sash: kit.RED, sash_shade: 3, hat: 0, hat_hue: kit.RED, hat_shade: 3, holds: SABRE, signs: CAPE | TRIM
+        }
+    }
+}
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    for i in 0..110592 { pic[i] = g.back[i] }
+    let star: Moment = star_now(g)
+    let vicky: Moment = vicky_now(g)
+    alive(g, mut pic)
+    prop(g, mut pic)
+    // What breaks flies behind the two, so that he is never a heap of sticks.
+    pieces(g, mut pic)
+    kit.shadow(mut pic, star.x + star.s.ahead * star.way, GROUND + 1, 30, 5)
+    kit.shadow(mut pic, vicky.x + vicky.s.ahead * vicky.way, GROUND + 1, 30, 5)
+    // Whoever strikes is in front.
+    if (g.act == PLAY && g.blow().kind == STRIKE) {
+        paint_star(g, mut pic, star)
+        paint_vicky(g, mut pic, vicky)
+    } else {
+        paint_vicky(g, mut pic, vicky)
+        paint_star(g, mut pic, star)
+    }
+    guests(g, mut pic)
+    cat(g, mut pic)
+    alive_in_front(g, mut pic)
+    clash(g, mut pic)
+    g.sparks.paint_fine(mut pic)
+    if g.act == CAUGHT { caught(g, mut pic) }
+    if g.act == WRAP { wrap(g, mut pic) }
+    if g.act == PLAY && g.blow().kind == WHISPER && g.wait == 0 { whisper(mut pic, g.blow().wind - (g.left >> 8)) }
+    if g.act != CAUGHT || g.act_time <= 150 {
+        crew(g, mut pic)
+        signs(g, mut pic)
+    }
+    if g.act == SLATE { slate(g, mut pic) }
+    badge(g, mut pic)
+    words(g, mut pic)
+    points(g, mut pic)
+    if g.shaking > 0 && g.head.calm == 0 { kit.shake(mut pic, (g.shaking & 1) * 4 - 2, (g.shaking >> 1 & 1) * 2 - 1) }
+}
+
+/// What was just won stands under the applause, where it lies over nobody.
+@overflow(wrap) @inline(never) fn points(g: Game, mut pic: [u8]) {
+    let f: kit.Floating = g.points
+    if f.left > 0 { kit.count_edged(mut pic, 332, 52 + f.left / 6, f.n, 0, f.colour.to_u8(), 'k') }
+}
+
+@overflow(wrap) @inline(never) fn paint_star(g: Game, mut pic: [u8], m: Moment) {
+    let c: Costume = star_dress(g.set)
+    if g.act == CAUGHT || g.result == DROPPED_HIM { c.holds = EMPTY }
+    let j: Joints = actor(mut pic, m.x, GROUND, m.s, m.way, c, m.face)
+    // The blade leaves a light behind when it is fast.
+    let b: Blow = g.blow()
+    let left: i32 = g.left >> 8
+    let is_blow: bool = b.kind == HIGH || b.kind == SIDE || b.kind == LOW || b.kind == FALL
+    if g.act == PLAY && g.wait == 0 && is_blow && left < 6 && b.mood != TIRED { trail(mut pic, j, m.s.blade, m.way, if b.kind == HIGH || b.kind == FALL { 1 } else { -1 }, 10 - left) }
+    // Where it hurts.
+    if g.act == PLAY && g.wait == 0 && is_blow && b.mood == TIRED && left < 21 && left > 8 {
+        for i in 0i32..5 {
+            let a: i32 = 144 + i * 24
+            let far: i32 = 12 + (21 - left) % 6
+            let x: i32 = j.knee_x + kit.cos(a) * far / 256
+            let y: i32 = j.knee_y + kit.sin(a) * far / 256
+            rod(mut pic, x, y, x + kit.cos(a) * 8 / 256, y + kit.sin(a) * 8 / 256, 1, 0, kit.tone(kit.RED, if i & 1 == 0 { 5 } else { 7 }))
+        }
+    }
+    if g.act == FLY && g.act_time < 5 { trail(mut pic, j, m.s.blade, m.way, 1, 10 - g.act_time * 2) }
+}
+
+@overflow(wrap) @inline(never) fn paint_vicky(g: Game, mut pic: [u8], m: Moment) {
+    let c: Costume = vicky_dress(g.set)
+    let is_down: bool = g.act == FLY || g.act == CAUGHT || g.act == WRAP || (g.act == CUT && g.act_time > 10)
+    if is_down { c.holds = EMPTY }
+    if g.act == WRAP {
+        // A box for the lamps is a good seat.
+        box(mut pic, m.x - 10, GROUND - 27, 38, 29, 'k')
+        grade(mut pic, m.x - 9, GROUND - 26, 36, 27, kit.STONE, 62, 34)
+        box(mut pic, m.x - 9, GROUND - 19, 36, 2, kit.tone(kit.STONE, 5))
+        for i in 0i32..2 { box(mut pic, m.x - 6 + i * 26, GROUND - 21, 4, 6, kit.tone(kit.GOLD, 4)) }
+    }
+    let j: Joints = actor(mut pic, m.x, GROUND, m.s, m.way, c, m.face)
+    if g.act == PLAY && g.swing == 1 && g.plan.reach - g.swing_time < 14 { trail(mut pic, j, m.s.blade, m.way, 1, 5) }
+}
+
+/// Two faces, very near, and three words that nobody else hears.
+@overflow(wrap) @inline(never) fn whisper(mut pic: [u8], t: i32) {
+    kit.lamp(mut pic, 184, 164, kit.max(300 - t * 8, 84), 0, 288)
+    if t < 30 || t > 136 { return }
+    box(mut pic, 78, 70, 122, 26, 'k')
+    box(mut pic, 80, 72, 118, 22, kit.tone(kit.SAND, 7))
+    flat(mut pic, [146, 94, 160, 94, 164, 114], 'k')
+    flat(mut pic, [149, 93, 158, 93, 163, 110], kit.tone(kit.SAND, 7))
+    // It comes letter by letter.
+    let all: str = "I WILL FALL"
+    let many: i32 = kit.clamp((t - 30) / 4, 1, 11)
+    kit.tiny(mut pic, 96, 78, all[0..many.to_u64()], kit.tone(kit.NIGHT, 1))
+}
+
+/// The bow of light behind a blade, to one side of it.
+@overflow(wrap) @inline(never) fn trail(mut pic: [u8], j: Joints, blade: i32, way: i32, side: i32, strong: i32) {
+    for i in 0..strong {
+        let a: i32 = blade + side * i * 8
+        let b: i32 = a + side * 8
+        let c: u8 = if i < 2 { 'W' } else { kit.tone(kit.NIGHT, 8 - i / 2) }
+        // Broad at the blade, and thinner and thinner.
+        let from: i32 = 47 - 22 * (strong - i) / strong
+        let to: i32 = 47 - 22 * (strong - i - 1) / strong
+        flat(mut pic, [
+            j.near_x + off_x(a, 47, way), j.near_y + off_y(a, 47), j.near_x + off_x(b, 47, way), j.near_y + off_y(b, 47),
+            j.near_x + off_x(b, to, way), j.near_y + off_y(b, to), j.near_x + off_x(a, from, way), j.near_y + off_y(a, from),
+        ], c)
+    }
+}
+
+/// Where steel meets steel.
+@overflow(wrap) @inline(never) fn clash(g: Game, mut pic: [u8]) {
+    if g.act != PLAY || g.since > 6 || (g.result != MET && g.result != EXACT && g.result != STOPPED) { return }
+    let kind: i32 = g.last.kind
+    if kind == SIGNAL || kind == CAMERA { return }
+    let at: (i32, i32) = if kind == STRIKE { (72, 72) } else { spot(kind) }
+    let long: i32 = (7 - g.since) * (if g.result == EXACT { 4 } else { 3 })
+    let x: i32 = at.0 * 2
+    let y: i32 = at.1 * 2
+    for i in 0i32..8 {
+        let far: i32 = if i & 1 == 0 { long } else { long / 2 }
+        rod(mut pic, x, y, x + kit.cos(i * 32 + 8) * far / 256, y + kit.sin(i * 32 + 8) * far / 256, 1, 0, if i & 1 == 0 { 'W' } else { kit.tone(kit.GOLD, 7) })
+    }
+    dish(mut pic, x, y, long / 4, 'W')
+}

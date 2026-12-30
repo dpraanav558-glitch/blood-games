@@ -1,0 +1,491 @@
+// The hours of a day: the wind, the birds, and the kite with the same knot.
+//
+// In the afternoon of the first day a kite rises across the river that dances and does not fight. Whoever pulls and gives
+// together with it learns to give long. At dusk everybody takes the kites in, and it comes back with its line wide open.
+// One can cut it. Or one stays beside it without touching its line, and lamp after lamp lights up on both of them.
+
+namespace kite
+
+/// Steps of a day, and when the brother comes to dance.
+const DAY: i32 = 8100
+const LESSON_AT: i32 = 4800
+/// When it rains kites. From the second day on it is earlier.
+const RAIN_AT: i32 = 6500
+
+// What is going on.
+const PLAYING: i32 = 0
+const LESSON: i32 = 1
+const DUSK: i32 = 2
+const LANTERNS: i32 = 3
+
+/// Steps of moving together until the lesson is learnt, and until he gives up.
+const LEARNS: i32 = 270
+const LESSON_LONG: i32 = 1500
+/// Steps beside him for one lamp, and how many lamps there are.
+const LAMP_TIME: i32 = 60
+const LAMPS: i32 = 10
+const DUSK_LONG: i32 = 2400
+/// How near is beside him, in steps of the grid.
+const BESIDE: i32 = 46
+/// The night with two lanterns, and the one without.
+const NIGHT_LONG: i32 = 600
+const NIGHT_SHORT: i32 = 260
+/// Where his line comes from, on the other side of the river.
+const HIS_X: i32 = 176
+const HIS_Y: i32 = 88
+/// Steps between two times that he helps.
+const HELPS: i32 = 1500
+
+/// The kite of the brother.
+@derive(Copy, Default)
+@repr(C)
+pub struct Brother {
+    /// 0 when it is not there, 1 in the air, 2 when it is cut, 3 on its way home.
+    state: i32
+    time: i32
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    nose: i32
+    pulls: i32
+    tension: i32
+    line: i32
+    crosses: i32
+    cross_at: i32
+    /// Steps that both did the same in the lesson.
+    follow: i32
+    /// Steps beside him at dusk, and the lamps that burn.
+    beside: i32
+    lamps: i32
+    is_near: i32
+    /// 1 when two lanterns stand in the sky, and from the next morning on he is a friend.
+    is_lit: i32
+    is_friend: i32
+    /// Steps until he helps again, and the fighter that he flies to now, from 1.
+    wait: i32
+    prey: i32
+}
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Bird {
+    /// 0 when it is not there, 1 when it flies along, 2 when something frightened it.
+    state: i32
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    beat: i32
+}
+
+fn no_bird() -> Bird { Bird.default() }
+
+fn start_act(mut g: Game, act: i32) {
+    g.act = act
+    g.act_time = 0
+}
+
+fn day_step(mut g: Game) {
+    g.act_time += 1
+    match g.act {
+        0 => {
+            if g.state == IS_LOST && g.lines == 0 { return }
+            g.clock += 1
+            g.hour += 1
+            if g.clock % STAGE == 0 {
+                g.plan = plan_now(g)
+                g.head.level = stage_of(g.clock).to_u32()
+            }
+            if g.hour == (if g.day == 0 { RAIN_AT } else { RAIN_AT / 2 }) {
+                g.rain = RAIN
+                g.basket = 0
+                tell(mut g, RAINING, 150)
+                g.head.say(kit.FANFARE, 64)
+            }
+            if g.brother.state == 1 { partner_step(mut g) }
+            if g.brother.state == 3 { leaves_step(mut g) }
+            if g.state == FLIES {
+                if g.hour >= LESSON_AT && g.hour < DAY - 1200 && g.gives_long == 0 && g.brother.follow == 0 { he_comes(mut g, LESSON) }
+                if g.hour >= DAY { he_comes(mut g, DUSK) }
+            }
+        }
+        1 => lesson_step(mut g)
+        2 => dusk_step(mut g)
+        _ => night_step(mut g)
+    }
+}
+
+/// Everybody else takes the kites in, and one rises across the river.
+fn he_comes(mut g: Game, act: i32) {
+    start_act(mut g, act)
+    for f in mut g.foes {
+        if f.state == COMES || f.state == IN_AIR {
+            f.state = GOES_HOME
+            f.time = 0
+            f.crosses = 0
+        }
+    }
+    g.gust = 0
+    g.rain = 0
+    let was_there: bool = g.brother.state == 1
+    if !was_there {
+        g.brother.x = HIS_X * 256
+        g.brother.y = HIS_Y * 256
+        g.brother.vx = 0
+        g.brother.vy = 0
+    }
+    g.brother.state = 1
+    g.brother.time = 0
+    g.brother.nose = 192
+    g.brother.pulls = 1
+    g.brother.tension = 0
+    g.brother.line = 1300
+    g.brother.crosses = 0
+    g.brother.follow = 1
+    g.brother.beside = 0
+    g.brother.lamps = 0
+    g.brother.is_near = 0
+    g.brother.is_lit = 0
+    g.brother.prey = 0
+    g.head.say(kit.NOTE, 74)
+}
+
+/// Lets his kite float to a place, at most `fast` per step.
+fn float_to(mut b: Brother, x: i32, y: i32, fast: i32, lift: i32) {
+    let dx: i32 = (x * 256 - b.x) >> 6
+    let dy: i32 = (y * 256 - b.y) >> 6
+    let far: i32 = kit.max(kit.length(dx, dy), 1)
+    let speed: i32 = kit.min(fast, far * 5)
+    b.vx += (dx * speed / far - b.vx) / 9
+    b.vy += (dy * speed / far + lift - b.vy) / 9
+    b.x = kit.clamp(b.x + b.vx, 10 * 256, 184 * 256)
+    b.y = kit.clamp(b.y + b.vy, 12 * 256, 92 * 256)
+}
+
+/// Whether he pulls at a step of the lesson. His dance has two long parts that anybody can follow.
+fn he_pulls(time: i32) -> bool { kit.around(time, 116) < 58 }
+
+fn lesson_step(mut g: Game) {
+    g.brother.time += 1
+    let b: Brother = g.brother
+    let is_learnt: bool = b.follow > LEARNS
+    let pulls: bool = he_pulls(b.time)
+    b.pulls = if pulls { 1 } else { 0 }
+    b.tension = kit.toward(b.tension, if pulls { 900 } else { 0 }, 34)
+    // Beside the red kite, up while he pulls and down in a loop while he gives.
+    let to_x: i32 = (g.x >> 8) + (if g.x > 134 * 256 { -38 } else { 38 })
+    float_to(mut b, to_x, kit.clamp((g.y >> 8) + (if pulls { -8 } else { 8 }), 20, 78), 240, if pulls { -50 } else { 60 })
+    let step: i32 = kit.around(b.time, 116) - 58
+    b.nose = if step >= 0 && step < 43 { kit.around(192 + step * 6, 256) } else { turned(b.nose, 192, 6) }
+    // Who is a third of a second late still dances with him.
+    let mine: bool = g.is_pulling == 1
+    if !is_learnt && b.time > 50 && g.state == FLIES && (mine == pulls || mine == he_pulls(b.time - 20)) {
+        b.follow += 1
+        if b.follow % 27 == 0 { g.head.say(kit.NOTE, DANCE[(b.follow / 27 % 10).to_u64()].to_i32()) }
+    }
+    g.brother = b
+    if !is_learnt && b.follow > LEARNS {
+        g.gives_long = 1
+        win(mut g, 200, b.x, b.y, 'Y')
+        g.head.say(kit.FANFARE, 67)
+        tell(mut g, LEARNT, 170)
+        g.sparks.burst(mut g.head, g.x >> 8, g.y >> 8, 16, 400, 'Y')
+        g.act_time = LESSON_LONG - 110
+    }
+    if g.act_time > LESSON_LONG {
+        g.brother.state = 3
+        g.next_foe = 60
+        start_act(mut g, PLAYING)
+    }
+}
+
+/// The ten notes of his tune, for the lesson and for the lamps.
+const DANCE: [u8; 10] = [67, 69, 71, 74, 76, 74, 71, 74, 76, 79]
+
+/// Down to the other bank.
+fn leaves_step(mut g: Game) {
+    g.brother.time += 1
+    g.brother.pulls = 0
+    g.brother.tension = 0
+    let b: Brother = g.brother
+    float_to(mut b, HIS_X, HIS_Y, 300, 0)
+    if kit.length((b.x >> 8) - HIS_X, (b.y >> 8) - HIS_Y) < 8 { b.state = 0 }
+    g.brother = b
+}
+
+fn his_crossing(g: Game) -> i32 {
+    if g.state != FLIES { return -1 }
+    crossing(HAND_X * 4, HAND_Y * 4, g.x >> 6, g.y >> 6, HIS_X * 4, HIS_Y * 4, g.brother.x >> 6, g.brother.y >> 6)
+}
+
+fn dusk_step(mut g: Game) {
+    g.brother.time += 1
+    let b: Brother = g.brother
+    let t: i32 = b.time
+    if b.state == 2 {
+        // He is cut. The kite goes down to the river.
+        b.x += g.wind / 2 + kit.sin(t * 4) / 2
+        b.y += 66
+        b.nose = kit.around(192 + kit.sin(t * 4) / 4, 256)
+        g.brother = b
+        if t > 150 { night_falls(mut g) }
+        return
+    }
+    // He pulls and never lets go: any beginner could cut him.
+    b.pulls = 1
+    b.tension = kit.min(b.tension + 20, 860 + kit.sin(t * 7) / 6)
+    let wide: i32 = if g.day == 0 { 22 } else { 34 }
+    float_to(mut b, 128 + kit.sin(t / 3) * wide / 256, 46 + kit.sin(t / 2 + 40) * 13 / 256, 150, 0)
+    b.nose = turned(b.nose, 192 + kit.clamp(b.vx / 8, -20, 20), 3)
+
+    let at: i32 = his_crossing(g)
+    b.crosses = if at < 0 { 0 } else { b.crosses + 1 }
+    b.cross_at = at
+    let far: i32 = kit.length((g.x - b.x) >> 8, (g.y - b.y) >> 8)
+    b.is_near = if at < 0 && far < BESIDE && g.state == FLIES { 1 } else { 0 }
+    if b.is_near == 1 && b.lamps < LAMPS {
+        b.beside += 1
+        if b.beside % LAMP_TIME == 0 {
+            b.lamps += 1
+            g.head.say(kit.NOTE, DANCE[(b.lamps - 1).to_u64()].to_i32())
+        }
+    }
+    g.brother = b
+    if b.lamps == LAMPS {
+        g.brother.is_lit = 1
+        g.brother.is_friend = 1
+        g.head.say(kit.FANFARE, 72)
+        start_act(mut g, LANTERNS)
+        return
+    }
+    if at >= 0 && g.run > 0 {
+        let much: i32 = bite(g.power, b.tension)
+        g.brother.line -= much
+        if g.run % 3 == 0 {
+            g.sparks.burst(mut g.head, (HAND_X * 256 + (g.x - HAND_X * 256) / 256 * at) >> 8, (HAND_Y * 256 + (g.y - HAND_Y * 256) / 256 * at) >> 8, 1, 260, 'Y')
+            g.head.say(kit.KNOCK, 72)
+        }
+        if g.brother.line <= 0 {
+            g.brother.state = 2
+            g.brother.time = 0
+            g.brother.is_friend = 0
+            g.head.mark += 1
+            g.stop = 8
+            win(mut g, 500, b.x, b.y, 'Y')
+            // Nobody cheers.
+            g.head.say(kit.THUD, 45)
+        }
+    }
+    if t > DUSK_LONG { night_falls(mut g) }
+}
+
+fn night_falls(mut g: Game) {
+    g.brother.is_lit = 0
+    start_act(mut g, LANTERNS)
+}
+
+/// The night. With two lanterns in the sky it is a long one.
+fn night_step(mut g: Game) {
+    let is_lit: bool = g.brother.is_lit == 1
+    let t: i32 = g.act_time
+    g.is_pulling = 0
+    g.run = 0
+    g.strain = 0
+    g.tension = kit.toward(g.tension, if is_lit { 330 } else { 0 }, 10)
+    g.sparks.step()
+    if g.state != FLIES {
+        g.state = FLIES
+        g.x = 90 * 256
+    }
+    if is_lit {
+        // The two kites come close to each other and stand still.
+        g.x += (78 * 256 + kit.sin(t) * 5 - g.x) / 40
+        g.y += (54 * 256 + kit.sin(t * 2) * 3 - g.y) / 40
+        let b: Brother = g.brother
+        b.tension = 330
+        b.pulls = 0
+        b.x += (116 * 256 + kit.sin(t + 90) * 5 - b.x) / 40
+        b.y += (52 * 256 + kit.sin(t * 2 + 60) * 3 - b.y) / 40
+        b.nose = turned(b.nose, 192, 2)
+        g.brother = b
+        g.nose = turned(g.nose, 192, 2)
+        if t == 150 {
+            win(mut g, 3000, 97 * 256, 40 * 256, 'Y')
+            g.head.say(kit.FANFARE, 79)
+        }
+        if t % 60 == 30 && t > 200 { g.head.say(kit.NOTE, DANCE[(t / 60 % 10).to_u64()].to_i32() - 12) }
+    } else {
+        g.nose = turned(g.nose, 192, 2)
+        g.x += g.wind / 4
+        g.y = kit.min(g.y + 60, ROOFS * 256)
+        if g.brother.state == 1 { leaves_step(mut g) }
+    }
+    if t < (if is_lit { NIGHT_LONG } else { NIGHT_SHORT }) { return }
+    // The next morning.
+    g.hour = 0
+    g.day += 1
+    start_act(mut g, PLAYING)
+    for f in mut g.foes { f = no_foe() }
+    for b in mut g.birds { b = no_bird() }
+    g.birds_left = 0
+    g.birds_next = 900
+    g.gust_next = 500
+    g.next_foe = 120
+    g.brother.state = if g.brother.is_friend == 1 { 1 } else { 0 }
+    g.brother.follow = 0
+    g.brother.lamps = 0
+    g.brother.beside = 0
+    g.brother.wait = HELPS / 2
+    g.brother.prey = 0
+    if is_lit { g.lines = kit.min(g.lines + 1, RESERVE + 1) }
+    g.state = IS_THROWN
+    g.state_time = 0
+    new_line(mut g)
+    g.head.say(kit.GOOD, 67)
+}
+
+/// A friend in the air: when somebody holds on to the red kite for too long, he cuts in.
+fn partner_step(mut g: Game) {
+    g.brother.time += 1
+    g.brother.wait = kit.max(g.brother.wait - 1, 0)
+    let b: Brother = g.brother
+    if b.prey == 0 && b.wait == 0 && g.state == FLIES {
+        for i in 0i32..5 {
+            let f: Foe = g.foes[i.to_u64()]
+            if f.state == IN_AIR && f.crosses > 70 { b.prey = i + 1 }
+        }
+    }
+    let to_x: i32 = kit.clamp((g.x >> 8) + 44, 70, 180)
+    let to_y: i32 = kit.clamp((g.y >> 8) - 6, 18, 70)
+    if b.prey > 0 {
+        let f: Foe = g.foes[(b.prey - 1).to_u64()]
+        if f.state != IN_AIR { b.prey = 0 }
+        to_x = f.x >> 8
+        to_y = (f.y >> 8) + 10
+    }
+    let pulls: bool = kit.around(b.time, 150) < 70
+    b.pulls = if pulls { 1 } else { 0 }
+    b.tension = kit.toward(b.tension, if pulls || b.prey > 0 { 800 } else { 100 }, 25)
+    float_to(mut b, to_x, to_y, if b.prey > 0 { 420 } else { 170 }, if pulls { -20 } else { 20 })
+    b.nose = turned(b.nose, 192 + kit.clamp(b.vx / 6, -40, 40), 5)
+    g.brother = b
+    if b.prey > 0 {
+        let i: u64 = (b.prey - 1).to_u64()
+        let f: Foe = g.foes[i]
+        if kit.length((f.x - b.x) >> 8, (f.y - b.y) >> 8) < 14 {
+            g.foes[i].state = DRIFTS
+            g.foes[i].time = 0
+            g.foes[i].crosses = 0
+            g.brother.prey = 0
+            g.brother.wait = HELPS
+            g.stop = 4
+            g.cheer = 60
+            win(mut g, 50, f.x, f.y, 'C')
+            g.head.say(kit.GOOD, 64)
+            tell(mut g, HELPED, 60)
+        }
+    }
+}
+
+/// The wind turns slowly, and from time to time a gust comes. The washing on the roofs tells it before.
+fn wind_step(mut g: Game) {
+    let way: i32 = if g.day & 1 == 0 { 1 } else { -1 }
+    let calm: i32 = way * (52 + kit.sin(g.hour / 14) * 26 / 256)
+    let extra: i32 = if g.gust > 0 { way * g.plan.gust } else { 0 }
+    g.wind += kit.sign(calm + extra - g.wind) * kit.min(4, kit.abs(calm + extra - g.wind))
+    if g.act != PLAYING {
+        g.gust = 0
+        return
+    }
+    if g.gust < 0 {
+        g.gust += 1
+        if g.gust == 0 {
+            g.gust = 120
+            g.head.say(kit.SWISH, 36)
+        }
+        return
+    }
+    if g.gust > 0 {
+        g.gust -= 1
+        return
+    }
+    if g.plan.gust == 0 { return }
+    g.gust_next -= 1
+    if g.gust_next <= 0 {
+        g.gust = -60
+        g.gust_next = g.plan.gust_gap + g.head.below(400)
+    }
+}
+
+/// Birds want to get home. A loose thread does nothing to them, a tight one does.
+fn birds_step(mut g: Game) {
+    if g.birds_left > 0 {
+        let here: i32 = 0
+        for i in 0..5 {
+            let b: Bird = g.birds[i]
+            if b.state > 0 {
+                here += 1
+                b.beat += if b.state == 2 { 14 } else { 7 }
+                b.x += b.vx
+                b.y += b.vy + kit.sin(b.beat) / 12
+                if b.x < -40 * 256 || b.x > 232 * 256 || b.y < -8 * 256 { b.state = 0 }
+                if b.state == 1 && g.state == FLIES && g.tension > LOOSE && g.act == PLAYING {
+                    if beside_line(g, b.x, b.y).0 < 3 * 256 + 128 {
+                        b.state = 2
+                        b.vy = -260
+                        b.vx = b.vx * 3 / 2
+                        frighten(mut g, b)
+                    }
+                }
+            }
+            g.birds[i] = b
+        }
+        if here == 0 {
+            g.birds_left = 0
+            if g.birds_hurt == 0 && g.act == PLAYING && g.state == FLIES {
+                win(mut g, 100, g.x, g.y, 'C')
+                tell(mut g, BIRDS_SAFE, 80)
+                g.head.say(kit.GOOD, 72)
+            }
+        }
+        return
+    }
+    if g.plan.birds == 0 || g.act != PLAYING { return }
+    g.birds_next -= 1
+    if g.birds_next == 60 { g.head.say(kit.NOTE, 88) }
+    if g.birds_next > 0 { return }
+    g.birds_next = 1100 + g.head.below(700)
+    g.birds_left = 1
+    g.birds_hurt = 0
+    // In a slanting row, as birds fly.
+    let way: i32 = g.birds_way()
+    let high: i32 = g.head.between(30, 58)
+    let fast: i32 = g.head.between(150, 190)
+    for i in 0i32..kit.min(g.plan.birds, 5) {
+        let row: i32 = (i + 1) / 2
+        let side: i32 = if i & 1 == 0 { 1 } else { -1 }
+        g.birds[i.to_u64()] = Bird {
+            state: 1
+            x: (if way > 0 { -6 - row * 9 } else { 198 + row * 9 }) * 256
+            y: (high + side * row * 6) * 256
+            vx: way * fast
+            vy: 0
+            beat: i * 40
+        }
+    }
+}
+
+/// From which side the next birds come: 1 is from the left. It is known before, so that there can be a sign.
+fn Game.birds_way(g: Game) -> i32 { if kit.hash(g.day * 7 + g.hour / 1900) & 1 == 0 { 1 } else { -1 } }
+
+fn frighten(mut g: Game, b: Bird) {
+    g.birds_hurt += 1
+    g.sparks.burst(mut g.head, b.x >> 8, b.y >> 8, 5, 200, 'w')
+    if g.birds_hurt > 1 { return }
+    g.row = 0
+    g.line = kit.max(g.line - 600, 200)
+    g.shaking = 6
+    g.head.say(kit.BAD, 74)
+    tell(mut g, BIRD_HIT, 90)
+}

@@ -1,0 +1,181 @@
+// How hard it is, and what happens in an exchange.
+//
+// Nothing here is a level that somebody sees: the stage from 1 to 100 rises with the time of a run. What is new comes with
+// the films: his own blow in the second one, pairs in the third, blows that pretend in the fourth, and from the fifth one
+// on the star's knee. Besides that every set has something of its own.
+
+namespace stunt
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    /// Steps that a guard holds before the blow lands, and steps after it in which it still counts.
+    guard: i32
+    late: i32
+    /// How early one may fall, and how late.
+    early: i32
+    grace: i32
+    /// Steps of a blow from its first movement on, at most, and beats of 15 steps from one blow to the next.
+    wind: i32
+    gap: i32
+    /// How many blows come before the fall.
+    blows: i32
+    /// Steps between the pretended blow and the real one.
+    turn: i32
+    /// How many of a hundred blows come in pairs, pretend, or are late because of the knee.
+    pairs: i32
+    feints: i32
+    tired: i32
+    /// Steps that his own blow needs to the star's nose, and steps after which it hurts.
+    reach: i32
+    mercy: i32
+    /// What a mistake costs of the applause.
+    boo: i32
+}
+
+/// Everything that makes a stage hard.
+@inline(never) fn plan(level: i32) -> Plan {
+    // The first two minutes, which are 40 stages, do most of it.
+    let soon: i32 = kit.min(level, 40)
+    // These three go down one after the other, and never in the same stage.
+    Plan {
+        guard: 14 - soon * 7 / 40 - (level - soon) / 45
+        late: 8 - kit.min((level - 1) / 10, 4) - (level - soon) / 50
+        early: 34 - soon * 12 / 40 - (level - soon) / 15
+        grace: 10 - kit.min(level / 7, 6) - (level - soon) / 55
+        wind: 58 - soon * 16 / 40 - (level - soon) / 6
+        gap: if level < 6 { 6 } else { if level < 20 { 5 } else { if level < 68 { 4 } else { 3 } } }
+        blows: 3 + soon / 14 + (level - soon) / 27
+        turn: 34 - soon * 8 / 40 - (level - soon) / 14
+        pairs: 20 + level / 3
+        feints: 12 + level / 4
+        tired: 0
+        reach: 54 - soon * 12 / 40 - (level - soon) / 12
+        mercy: 8 - kit.min((level - 3) / 10, 4) - (level - soon) / 50
+        boo: 14 + soon * 60 / 40 + (level - soon) / 10
+    }
+}
+
+/// How many of a hundred blows are late in a film. The star is young again when a new season begins, but never quite.
+@inline(never) fn tired_in(film: i32) -> i32 {
+    let season: i32 = film / SEASON
+    match film % SEASON {
+        4 => 34
+        5 => 50
+        6 => 80
+        _ => if season > 0 { 14 } else { 0 }
+    }
+}
+
+/// What a set has of its own.
+@inline(never) fn special_of(g: Game) -> i32 {
+    match g.set {
+        SHOP => THROW
+        TRAIN => SIGNAL
+        HARBOUR => BEHIND
+        RAIN => CAMERA
+        PALACE => if g.film > 0 { THROW } else { NONE }
+        _ => NONE
+    }
+}
+
+@inline(never) fn put(mut g: Game, kind: i32, seems: i32, mood: i32, wind: i32, gap: i32) {
+    if g.line_long >= 14 { return }
+    g.line[g.line_long.to_u64()] = Blow { kind, seems, mood, wind, gap }
+    g.line_long += 1
+}
+
+/// Writes the next exchange.
+@inline(never) fn compose(mut g: Game) {
+    let p: Plan = g.plan
+    g.line_long = 0
+    if g.film == 0 && g.exchange == 0 {
+        // The rehearsal: one of each, and all the time in the world.
+        put(mut g, HIGH, 0, PLAIN, 62, 90)
+        put(mut g, SIDE, 0, PLAIN, 62, 90)
+        put(mut g, LOW, 0, PLAIN, 62, 90)
+        put(mut g, FALL, 0, PLAIN, 74, 120)
+        return
+    }
+    let tired: i32 = tired_in(g.film)
+    if is_last_film(g) && g.exchange == EXCHANGES - 1 {
+        for _ in 0..3 {
+            let kind: i32 = g.head.between(HIGH, LOW)
+            put(mut g, kind, 0, TIRED, 40, 75)
+        }
+        put(mut g, WHISPER, 0, PLAIN, 150, 180)
+        // Nobody knows when.
+        let sudden: i32 = g.head.between(18, 58)
+        put(mut g, CATCH, 0, PLAIN, 46 + sudden, 60 + sudden)
+        return
+    }
+    let special: i32 = special_of(g)
+    let count: i32 = kit.min(p.blows + g.exchange, 11)
+    // Where his own blow comes, and where the special things do.
+    let strike_at: i32 = if g.film > 1 || (g.film == 1 && g.exchange > 0) { g.head.between(1, count - 1) } else { -1 }
+    let first_special: i32 = if special == NONE { -1 } else { g.head.between(1, count - 1) }
+    let second_special: i32 = if special == NONE || g.exchange == 0 { -1 } else { g.head.between(1, count - 1) }
+    let slow_at: i32 = if g.set == CAMP { g.head.between(0, count - 1) } else { -1 }
+    let before: i32 = 0
+    let same: i32 = 0
+    for i in 0..count {
+        let gap: i32 = p.gap * 15
+        if i > 0 && i == strike_at {
+            put(mut g, STRIKE, 0, PLAIN, 0, 60)
+            before = 0
+            continue
+        }
+        if i > 0 && (i == first_special || i == second_special) {
+            put(mut g, special, 0, PLAIN, kit.max(p.wind + 8, 46), kit.max(gap, 60))
+            before = 0
+            continue
+        }
+        let kind: i32 = g.head.between(HIGH, LOW)
+        if kind == before {
+            same += 1
+            if same > 1 { kind = kind % 3 + 1 }
+        }
+        if kind != before { same = 0 }
+        let mood: i32 = if g.head.below(100) < tired { TIRED } else { PLAIN }
+        if i == slow_at { mood = SLOW }
+        // Two quick ones after each other. For a long time the second one goes where the first one went.
+        let is_pair: bool = g.film > 1 && before != 0 && mood == PLAIN && g.head.below(100) < p.pairs
+        if is_pair {
+            put(mut g, if p.gap > 3 { before } else { kind }, 0, PLAIN, 20, 30)
+            before = 0
+            continue
+        }
+        let seems: i32 = 0
+        if g.film > 2 && mood == PLAIN && g.head.below(100) < p.feints {
+            seems = (kind + g.head.between(0, 1)) % 3 + 1
+            gap = kit.max(gap, p.turn + 24)
+        }
+        // Some blows let one wait.
+        if g.film > 0 && g.head.chance(1, 5) { gap += 15 }
+        put(mut g, kind, seems, mood, p.wind, gap)
+        before = kind
+    }
+    let is_weak: bool = g.head.below(100) < tired
+    put(mut g, FALL, 0, if is_weak { TIRED } else { if g.set == CAMP { SLOW } else { PLAIN } }, p.wind + 8, kit.max(p.gap * 15 + 15, 75))
+}
+
+/// How fast a blow goes on, in 1/256 of its usual speed.
+@inline(never) fn pace(b: Blow, left: i32) -> i32 {
+    if b.kind == CATCH { return if left < 46 * 256 { 190 } else { 256 } }
+    match b.mood {
+        SLOW => if left < 22 * 256 && left > 7 * 256 { 84 } else { 256 }
+        TIRED => if left < 20 * 256 && left > 9 * 256 { 92 } else { 256 }
+        _ => 256
+    }
+}
+
+/// In how many steps something lands of which `left` is left.
+@inline(never) fn steps_of(b: Blow, left: i32) -> i32 {
+    let rest: i32 = left
+    let steps: i32 = 0
+    while rest > 0 && steps < 400 {
+        rest -= pace(b, rest)
+        steps += 1
+    }
+    steps
+}
