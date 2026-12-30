@@ -8,25 +8,25 @@ fn paint_kerb(g: Game, mut pic: [u8], road: Way_ahead, i: u64, time: i32) {
     let eye: i32 = g.z - AHEAD
     let from: i32 = road.far[i - 1]
     let to: i32 = road.far[i]
-    if g.last == TO_DEPOT {
-        let far: i32 = (if g.mode == DEPOT { g.rider.z } else { g.waits[0].z }) - eye + 9 * M
+    if g.last == TO_DEPOT || g.last == RIDING {
+        let far: i32 = g.depot() - eye + 7 * M
         if far >= from && far < to { paint_depot(mut pic, road, i, far) }
     }
     if g.home > 0 && g.home - eye >= from && g.home - eye < to { paint_door(g, mut pic, road.at(i, g.home - eye)) }
     if g.stall > 0 && g.stall - eye >= from && g.stall - eye < to { paint_paan(mut pic, road.at(i, g.stall - eye)) }
     // Somebody who gets in walks to the car, and somebody who gets out comes from its door.
     let here: i32 = AHEAD + 330
-    let is_there: bool = here >= from && here < to
     if g.mode == BOARD || g.mode == DEPOT {
         let long: i32 = if g.mode == BOARD { 48 } else { 80 }
         let goes: i32 = kit.clamp((g.t - long / 3) * 384 / long, 0, 256)
         let place: i32 = between(g.rider.z - eye, here, goes)
         if g.t < long && place >= from && place < to { paint_person(mut pic, road.at(i, place), between(-KERB - 90, -KERB + 20, goes), g.rider.who, if goes > 0 && goes < 256 { time * 9 } else { 0 }, 1, time) }
     }
-    let gone: i32 = if g.mode == HOME { (g.t - 60) * 2 } else { (g.t - 20) * 3 }
-    if is_there && gone > 0 && (g.mode == PAY || (g.mode == HOME && g.t < LIGHT_ON - 20)) {
-        let goes: i32 = kit.min(gone, if g.mode == HOME { 250 } else { 160 })
-        paint_person(mut pic, road.at(i, here), -KERB + 20 - goes, g.rider.who, if goes == gone { time * 9 } else { 0 }, -1, time)
+    let gone: i32 = if g.mode == HOME { (g.t - 60) * 5 / 2 } else { (g.t - 20) * 3 }
+    if gone > 0 && gone < 256 && (g.mode == PAY || g.mode == HOME) {
+        // From the car to the door.
+        let place: i32 = between(here, kit.max(g.home - eye - 90, here + 40), gone)
+        if place >= from && place < to { paint_person(mut pic, road.at(i, place), between(-KERB + 20, -KERB - 230, gone), g.rider.who, time * 9, -1, time) }
     }
     for w in g.waits {
         let far: i32 = w.z - eye
@@ -244,20 +244,23 @@ fn paint_bus(mut pic: [u8], road: Way_ahead, i: u64, far: i32, across: i32, word
     } else { m.face(mut pic, -80, 80, 266, 296, 'k') }
 }
 
-/// The depot: a gate, one lamp, and a bus that has gone to sleep.
+/// Where the last passenger waits.
+@overflow(wrap)
+fn Game.depot(g: Game) -> i32 { if g.last == TO_DEPOT && g.mode == DRIVE { g.waits[0].z } else { g.rider.z } }
+
+/// The depot: a wall with a gate, one lamp, and a bus that has gone to sleep.
 @overflow(wrap)
 fn paint_depot(mut pic: [u8], road: Way_ahead, i: u64, far: i32) {
     let s: Spot = road.at(i, far)
-    s.box(mut pic, -KERB - 760, 0, 700, 560, kit.tone(kit.NIGHT, 2))
-    s.box(mut pic, -KERB - 760, 540, 700, 24, kit.tone(kit.NIGHT, 5))
-    paint_bus(mut pic, road, i, far, -KERB - 330, "DEPOT", false)
-    for k in 0i32..2 {
-        s.box(mut pic, -KERB - 520 + k * 400, 0, 44, 620, kit.tone(kit.STONE, 4))
-        s.box(mut pic, -KERB - 520 + k * 400, 0, 12, 620, kit.tone(kit.STONE, 6))
-    }
-    s.box(mut pic, -KERB - 540, 600, 484, 90, kit.tone(kit.RED, 3))
-    if s.lane > 7000 { kit.tiny_mid(mut pic, s.at(-KERB - 298), s.up(645) - 5, "BUS DEPOT", kit.tone(kit.SAND, 7)) }
-    let x: i32 = s.at(-KERB - 98)
+    s.box(mut pic, -KERB - 1000, 0, 700, 300, kit.tone(kit.STONE, 2))
+    s.box(mut pic, -KERB - 1000, 290, 700, 20, kit.tone(kit.STONE, 5))
+    s.box(mut pic, -KERB - 640, 0, 46, 520, kit.tone(kit.STONE, 4))
+    s.box(mut pic, -KERB - 640, 0, 12, 520, kit.tone(kit.STONE, 6))
+    s.box(mut pic, -KERB - 980, 500, 420, 100, kit.tone(kit.GOLD, 5))
+    if s.lane > 7000 { kit.tiny_mid(mut pic, s.at(-KERB - 770), s.up(550) - 5, "BUS DEPOT", 'k') }
+    paint_bus(mut pic, road, i, far, -KERB - 210, "LAST BUS", false)
+    let x: i32 = s.at(-KERB - 54)
+    s.box(mut pic, -KERB - 60, 0, 12, 560, kit.tone(kit.NIGHT, 0))
     kit.disc(mut pic, x, s.up(560), kit.max(s.wide(26), 1), kit.tone(kit.GOLD, 7))
-    if s.lane > 2500 { kit.glow(mut pic, x, s.up(540), kit.min(s.wide(220), 56)) }
+    if s.lane > 2500 { kit.glow(mut pic, x, s.up(530), kit.min(s.wide(260), 60)) }
 }
