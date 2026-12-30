@@ -2,9 +2,13 @@
 // comes again, whether it stays in one scale, and whether tune and bass fit together where it matters.
 
 import { readFileSync } from "node:fs";
+import { INSTRUMENTS as TABLE } from "../page/arcade.js";
 import { HERE, Play } from "./file.mjs";
 
-export const INSTRUMENTS = ["square", "pulse", "thin", "triangle", "saw", "soft", "pluck", "bell", "flute", "organ", "string"];
+/** What a voice in about.json can be. The page makes them, see page/arcade.js. */
+export const INSTRUMENTS = Object.keys(TABLE);
+/** The letters of the drums, in the order of their numbers in kit/music.blood. */
+const DRUMS = ".kshtcpngidDm";
 const NAMES = ["c", "C", "d", "D", "e", "f", "F", "g", "G", "a", "A", "b"];
 const BAR = 16;
 const [REST, STOP] = [0, 1];
@@ -36,7 +40,7 @@ export function listen(name, fault, isLong) {
   const later = heard(name, 58, 16, music.tempo);
   for (const [tune, second, bass, drum] of [...list, ...later]) {
     if ([tune, second, bass].some((note) => note > 1 && (note < 24 || note > 100))) fault("music: a note below c1 or above e7");
-    if (drum > 6) fault(`music: drum ${drum} does not exist`);
+    if (drum >= DRUMS.length) fault(`music: drum ${drum} does not exist`);
   }
   const notes = [0, 1, 2].map((voice) => list.filter((one) => one[voice] > 1).length);
   const beats = list.filter((one) => one[3] > 0).length;
@@ -72,6 +76,6 @@ export function listen(name, fault, isLong) {
   for (let bar = 0; bar < Math.min(bars, 16); bar++) {
     const part = list.slice(bar * BAR, (bar + 1) * BAR);
     const [one, two, three] = [0, 1, 2].map((voice) => part.map((step) => said(step[voice])).join(""));
-    console.log(`${String(bar + 1).padStart(2)} ${one}  ${two}  ${three}  ${part.map((step) => ".kshtcp"[step[3]]).join("")}`);
+    console.log(`${String(bar + 1).padStart(2)} ${one}  ${two}  ${three}  ${part.map((step) => DRUMS[step[3]]).join("")}`);
   }
 }

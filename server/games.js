@@ -1,4 +1,5 @@
-// The files of all games. The server plays a game again before its score counts.
+// The finished files of all games, for the server: it plays a game again before its score counts. And the order in the hall
+// until enough people have played. Written by tools/list.mjs, so change nothing here.
 import birds from "../built/birds.wasm";
 import books from "../built/books.wasm";
 import candle from "../built/candle.wasm";
@@ -21,3 +22,4 @@ import train from "../built/train.wasm";
 import windows from "../built/windows.wasm";
 
 export const GAMES = { birds, books, candle, chai, cloth, flowers, landing, ledges, lunch, mole, month, overs, pins, primes, roots, scale, source, taxi, train, windows };
+export const ORDER = ["source", "taxi", "lunch", "chai", "train", "windows", "overs", "candle", "birds", "landing", "flowers", "month", "ledges", "mole", "scale", "roots", "books", "primes", "cloth", "pins"];
