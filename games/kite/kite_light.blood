@@ -1,0 +1,149 @@
+// The light of the day over Ahmedabad: from the pale morning to a violet dusk and a night full of lamps.
+//
+// Everything on the ground is painted as it looks at noon. Then `sink_into` turns it into the colours of the hour, dot by
+// dot from one light to the next, so that the evening comes without a jump.
+
+namespace kite
+
+/// A box, and the shade of a hue. Hundreds of them are painted here, and one function for all keeps the file small.
+@inline(never) fn box(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) { kit.fill(mut pic, x, y, w, h, c) }
+
+@inline(never) fn hued(hue: i32, shade: i32) -> u8 { kit.tone(hue, shade) }
+
+/// The hour goes from 0 at dawn to 1024 at night. These are the hours with a sky of their own.
+const HOURS: [i32; 8] = [0i32, 130, 400, 590, 700, 790, 890, 1000]
+/// The highest row of a tower on the other bank, and how far below the kept sky lies.
+const SKYLINE: i32 = 124
+const SPARE: i32 = 120
+const DAWN: i32 = 0
+const MORNING: i32 = 1
+const NOON: i32 = 2
+
+/// The eight bands of each sky from top to bottom, as hue times 8 plus shade. Neighbours are about equally light, so the
+/// dots between them stay soft.
+const SKIES: [u8; 64] = [
+    43, 44, 45, 46, 47, 63, 23, 22,
+    43, 44, 45, 45, 46, 46, 47, 95,
+    42, 43, 43, 44, 44, 45, 46, 47,
+    43, 44, 45, 46, 47, 95, 23, 22,
+    44, 53, 54, 61, 62, 63, 23, 22,
+    50, 51, 52, 60, 61, 14, 22, 23,
+    49, 50, 51, 59, 60, 13, 14, 21,
+    80, 40, 81, 41, 82, 42, 50, 51,
+]
+
+const EARLY_DOTS: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// The hour of the picture.
+@overflow(wrap) fn hour_of(g: Game) -> i32 {
+    match g.act {
+        2 => 760 + kit.min(g.act_time, 700) * 110 / 700
+        3 => if g.brother.is_lit == 1 { kit.min(870 + g.act_time, 1024) } else { kit.min(870 + g.act_time, 1000) }
+        _ => kit.min(g.hour * 760 / DAY, 760)
+    }
+}
+
+/// The two skies between which an hour lies, and how far it is on the way in sixteenths.
+@overflow(wrap) fn between_skies(hour: i32) -> (i32, i32, i32) {
+    let at: i32 = 0
+    while at < 6 && hour >= HOURS[(at + 1).to_u64()] { at += 1 }
+    let from: i32 = HOURS[at.to_u64()]
+    let to: i32 = HOURS[(at + 1).to_u64()]
+    // Each light stays for a while before the next one comes.
+    (at, at + 1, kit.clamp(((hour - from) * 28 / (to - from)) - 11, 0, 16))
+}
+
+/// The sky of an hour, down to the row `low`. Rows are woven out of four dots that come again and again.
+@overflow(wrap) fn heaven(mut pic: [u8], low: i32, hour: i32) {
+    let now: (i32, i32, i32) = between_skies(hour)
+    let dots: [u8; 384] = [0; 384]
+    for row in 0..low {
+        let far: i32 = row * 112 / low
+        let band: i32 = far / 16
+        let four: [u8; 4] = [0; 4]
+        for i in 0i32..4 {
+            let early: i32 = EARLY_DOTS[((row & 3) * 4 + i).to_u64()].to_i32()
+            let other: i32 = EARLY_DOTS[(((row + 1) & 3) * 4 + ((i + 2) & 3)).to_u64()].to_i32()
+            let which: i32 = if other < now.2 { now.1 } else { now.0 }
+            let part: i32 = if early < (far & 15) { 1 } else { 0 }
+            four[i.to_u64()] = 128 + SKIES[(which * 8 + band + part).to_u64()]
+        }
+        for i in 0..384 { dots[i] = four[i & 3] }
+        let from: u64 = (row * 384).to_u64()
+        let _ = std.slice.copy_bytes(mut pic[from..from + 384], dots)
+    }
+}
+
+// What a hue turns into at dawn, in late light, in golden light, in the evening, when it gets dark, and at night.
+const DAWN_HUES: [i32; 12] = [0i32, 1, 2, 3, 4, 5, 6, 7, 8, 6, 5, 11]
+const LATE_HUES: [i32; 12] = [0i32, 1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 2]
+const GOLDEN_HUES: [i32; 12] = [0i32, 1, 2, 3, 4, 6, 6, 7, 8, 11, 6, 0]
+const EVENING_HUES: [i32; 12] = [0i32, 1, 1, 8, 10, 6, 6, 7, 1, 7, 6, 0]
+const DARK_HUES: [i32; 12] = [8i32, 1, 0, 4, 10, 5, 6, 7, 6, 6, 5, 6]
+const NIGHT_HUES: [i32; 12] = [0i32, 7, 8, 4, 4, 5, 6, 6, 6, 10, 5, 10]
+
+/// A colour of the noon in another light.
+@overflow(wrap) fn in_light(c: u8, sky: i32) -> u8 {
+    if c < 128 || c >= 224 || sky == NOON || sky == MORNING { return c }
+    let hue: i32 = kit.hue_of(c)
+    let shade: i32 = c.to_i32() & 7
+    let at: u64 = hue.to_u64()
+    match sky {
+        0 => hued(DAWN_HUES[at], shade)
+        3 => hued(LATE_HUES[at], shade)
+        4 => hued(GOLDEN_HUES[at], shade)
+        5 => hued(EVENING_HUES[at], kit.max(shade - 1, 0))
+        6 => hued(DARK_HUES[at], kit.max(shade * 3 / 4 - 1, 0))
+        _ => hued(NIGHT_HUES[at], kit.max(shade * 6 / 8 - (if hue == kit.SAND || hue == kit.SKIN { 0 } else { 1 }), 0))
+    }
+}
+
+/// Keeps the sky behind the other bank in the lowest rows of the picture, where nothing is painted yet.
+@overflow(wrap) fn keep_sky(mut pic: [u8]) {
+    for row in SKYLINE..HORIZON {
+        for i in 0i32..384 { pic[((row + SPARE) * 384 + i).to_u64()] = pic[(row * 384 + i).to_u64()] }
+    }
+}
+
+/// Puts everything between two rows into the light of an hour. Above the horizon only what is not the sky that was kept.
+@overflow(wrap) fn sink_into(mut pic: [u8], top: i32, bottom: i32, hour: i32) {
+    let now: (i32, i32, i32) = between_skies(hour)
+    if (now.0 == MORNING || now.0 == NOON) && (now.1 == NOON || now.2 == 0) { return }
+    let one: [u8; 256] = [0; 256]
+    let two: [u8; 256] = [0; 256]
+    for i in 0i32..256 {
+        one[i.to_u64()] = in_light(i.to_u8(), now.0)
+        two[i.to_u64()] = in_light(i.to_u8(), now.1)
+    }
+    for row in top..bottom {
+        let at: u64 = (row * 384).to_u64()
+        for i in 0i32..4 {
+            let is_two: bool = EARLY_DOTS[(((row + 1) & 3) * 4 + i).to_u64()].to_i32() < now.2
+            let turned: [u8; 256] = if is_two { two } else { one }
+            let k: u64 = at + i.to_u64()
+            if row < HORIZON {
+                let kept: u64 = k + (SPARE * 384).to_u64()
+                for _ in 0..96 {
+                    if pic[k] != pic[kept] { pic[k] = turned[pic[k].to_u64()] }
+                    k += 4
+                    kept += 4
+                }
+            } else {
+                for _ in 0..96 {
+                    pic[k] = turned[pic[k].to_u64()]
+                    k += 4
+                }
+            }
+        }
+    }
+}
+
+/// Whether lamps burn, and how far the windows are lit: 0 by day, 16 at night.
+@overflow(wrap) fn lamps_of(hour: i32) -> i32 { kit.clamp((hour - 780) / 10, 0, 16) }
+
+/// Where the sun stands, in dots.
+@overflow(wrap) fn sun_place(hour: i32) -> (i32, i32) {
+    // Up on the left and down on the right, behind the other bank.
+    let far: i32 = kit.clamp(hour, 0, 890)
+    (40 + far * 250 / 890, 150 - kit.sin(10 + far * 118 / 890) * 128 / 256)
+}

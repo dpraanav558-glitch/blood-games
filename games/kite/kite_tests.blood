@@ -1,0 +1,193 @@
+// Tests of Last Kite: that the trick works, that the day goes its way, and that nobody is treated unfairly.
+
+namespace kite
+
+/// Lets the robot play for some steps.
+priv fn robot_plays(mut g: Game, steps: i32) {
+    for _ in 0..steps {
+        let press: u32 = careful(g)
+        one_step(mut g, press & 255, 0, 0)
+    }
+}
+
+/// Everything that makes a stage hard, in one number.
+priv fn weight(p: Plan) -> i32 {
+    p.most * 20 + p.at_once * 20 - p.gap - p.pull * 2 - p.rest - p.ready + p.strong + p.bite * 2 + p.fast + p.gust - p.gust_gap / 10
+        - p.strain - p.keen / 4 + p.kinds * 10 + p.birds * 4
+}
+
+test "every stage is as hard as the one before, or harder" {
+    for stage in 1i32..100 { assert weight(plan(stage + 1)) >= weight(plan(stage)) }
+    assert weight(plan(100)) > weight(plan(50)) && weight(plan(50)) > weight(plan(1)) + 200
+    // At the very end there is still time to answer.
+    assert plan(100).pull >= 38 && plan(100).strain >= 50
+}
+
+test "two ways cross where they should" {
+    assert crossing(0, 0, 100, 0, 50, -50, 50, 50) == 128
+    assert crossing(0, 0, 100, 0, 150, -50, 150, 50) == -1
+    assert crossing(0, 0, 100, 0, 50, 10, 50, 50) == -1
+    // Side by side they never meet.
+    assert crossing(0, 0, 100, 0, 0, 10, 100, 10) == -1
+}
+
+/// A fighter whose line lies across that of the player.
+priv fn in_a_fight(mut g: Game) {
+    new_game(mut g, 5, 0)
+    g.head.time = 2000
+    g.state = FLIES
+    g.x = 84 * 256
+    g.y = 40 * 256
+    let f: Foe = Foe.default()
+    f.state = IN_AIR
+    f.home_x = 20
+    f.home_y = 102
+    f.side = -1
+    f.x = 130 * 256
+    f.y = 50 * 256
+    f.whole = 1200
+    f.line = 1200
+    f.crosses = 1
+    g.foes[0] = f
+}
+
+test "who gives line while the other one pulls cuts him" {
+    let g: Game = Game.default()
+    in_a_fight(mut g)
+    g.foes[0].tension = 1000
+    g.foes[0].does = PULLS
+    g.power = 900
+    for i in 0i32..RUNS {
+        g.run = RUNS - i
+        fights(mut g)
+    }
+    assert g.foes[0].state == DRIFTS && g.line == WHOLE && g.head.score >= 100 && g.head.mark == 1
+}
+
+test "who pulls while the other one gives line gets hurt, and a loose line does not" {
+    let hurt: [i32; 2] = [0; 2]
+    for loose in 0i32..2 {
+        let g: Game = Game.default()
+        in_a_fight(mut g)
+        g.tension = if loose == 1 { 100 } else { 1000 }
+        g.foes[0].power = 1000
+        for i in 0i32..RUNS {
+            g.foes[0].run = RUNS - i
+            fights(mut g)
+        }
+        hurt[loose.to_u64()] = WHOLE - g.line
+    }
+    assert hurt[0] > 300 && hurt[1] == 0
+}
+
+test "a tight thread frightens a bird, and a loose one lets it pass" {
+    for loose in 0i32..2 {
+        let g: Game = Game.default()
+        new_game(mut g, 7, 0)
+        g.state = FLIES
+        g.x = 84 * 256
+        g.y = 40 * 256
+        g.tension = if loose == 1 { 100 } else { 900 }
+        g.birds_left = 1
+        g.birds[0] = Bird { state: 1, x: 83 * 256, y: 70 * 256, vx: 160, vy: 0, beat: 0 }
+        birds_step(mut g)
+        assert g.birds_hurt == 1 - loose
+    }
+}
+
+test "nobody loses in the first ten seconds, whatever is pressed" (seed: u64) {
+    for way in 0i32..4 {
+        let g: Game = Game.default()
+        new_game(mut g, seed.to_u32(), 0)
+        for t in 0i32..600 {
+            let buttons: u32 = match way {
+                0 => 0
+                1 => kit.FIRE
+                2 => kit.FIRE | kit.RIGHT
+                _ => if (t / 20) & 1 == 0 { kit.FIRE | kit.LEFT } else { kit.DOWN }
+            }
+            one_step(mut g, buttons, 0, 0)
+        }
+        assert g.lines == RESERVE && g.head.over == 0 && g.state != IS_LOST
+    }
+}
+
+test "the robot learns to give long, and lights two lanterns" (seed: u64) {
+    let g: Game = Game.default()
+    new_game(mut g, seed.to_u32(), 0)
+    robot_plays(mut g, 5600)
+    assert g.gives_long == 1 && g.act == PLAYING
+    let steps: i32 = 0
+    while g.day == 0 && steps < 9000 && g.head.over == 0 {
+        robot_plays(mut g, 1)
+        steps += 1
+    }
+    assert g.day == 1 && g.brother.is_friend == 1 && g.brother.state == 1 && g.head.score > 5000
+}
+
+/// The evening, with his line wide open.
+priv fn at_dusk(mut g: Game) {
+    new_game(mut g, 11, 0)
+    g.state = FLIES
+    g.gives_long = 1
+    g.hour = DAY
+    for _ in 0..200 { one_step(mut g, 0, 0, 0) }
+    assert g.act == DUSK && g.brother.state == 1
+}
+
+test "he can be cut, and then the night stays dark" {
+    let g: Game = Game.default()
+    at_dusk(mut g)
+    let before: u32 = g.head.score
+    for _ in 0..4 {
+        // Straight over his line, and let go.
+        g.x = (g.brother.x >> 8) * 256 + 20 * 256
+        g.y = 40 * 256
+        g.power = 1000
+        g.run = RUNS_LONG
+        for i in 0i32..RUNS_LONG {
+            if g.act == DUSK {
+                g.run = RUNS_LONG - i
+                dusk_step(mut g)
+            }
+        }
+    }
+    assert g.brother.state == 2 && g.head.score == before + 500
+    for _ in 0..700 { one_step(mut g, 0, 0, 0) }
+    assert g.day == 1 && g.brother.is_friend == 0 && g.brother.state == 0 && g.head.score < before + 1000
+}
+
+test "ten seconds beside him are worth more than cutting him" {
+    let g: Game = Game.default()
+    at_dusk(mut g)
+    let before: u32 = g.head.score
+    let steps: i32 = 0
+    while g.act == DUSK && steps < 1200 {
+        g.x = g.brother.x - 26 * 256
+        g.y = g.brother.y
+        dusk_step(mut g)
+        steps += 1
+    }
+    assert g.act == LANTERNS && g.brother.is_lit == 1 && steps <= LAMPS * LAMP_TIME + 60
+    for _ in 0..700 { one_step(mut g, 0, 0, 0) }
+    assert g.head.score >= before + 3000 && g.brother.is_friend == 1 && g.day == 1 && g.lines == RESERVE + 1
+}
+
+test "every hour and every moment can be painted" {
+    let pic: Vec<u8> = Vec.filled<u8>(110592, 0)
+    let g: Game = Game.default()
+    new_game(mut g, 7, 0)
+    // The colours of colours.json are letters, or begin at 128 and end at 223.
+    let strange: i32 = 0
+    for i in 0i32..40 {
+        robot_plays(mut g, 307)
+        g_paint(g, mut pic.items.slice_mut(0, 110592))
+        for c in pic { if c < 65 || (c > 122 && c < 128) || c > 223 { strange += 1 } }
+    }
+    for number in 1u32..6 {
+        for c in mut pic { c = 0 }
+        for i in 0u32..4 { g_scene(number, i * 153, i & 1, mut pic.items.slice_mut(0, 110592)) }
+        for c in pic { if c < 65 || (c > 122 && c < 128) || c > 223 { strange += 1 } }
+    }
+    assert strange == 0
+}
