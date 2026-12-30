@@ -50,8 +50,8 @@ fn paint_board(g: Game, mut pic: [u8]) {
     let high: i32 = p.cell_high()
     // The wall of wood behind it, and the panel with the jacks, which lies a little deeper.
     if left > 6 {
-        paint_wood(mut pic, 0, BOARD_TOP, left - 5, BOARD_LOW - BOARD_TOP, 3)
-        paint_wood(mut pic, left + wide + 5, BOARD_TOP, left - 5, BOARD_LOW - BOARD_TOP, 3)
+        paint_wood(mut pic, 0, BOARD_TOP, left - 5, BOARD_LOW - BOARD_TOP, 1)
+        paint_wood(mut pic, left + wide + 5, BOARD_TOP, left - 5, BOARD_LOW - BOARD_TOP, 1)
     }
     paint_wood(mut pic, left - 1, BOARD_TOP, wide + 2, BOARD_LOW - BOARD_TOP, 2)
     for side in 0i32..2 {
@@ -80,7 +80,55 @@ fn paint_board(g: Game, mut pic: [u8]) {
             }
         }
     }
+    // The warm light of the green lamps lies on the upper rows.
+    if g.dark == 0 { for i in 0i32..4 { kit.lamplight(mut pic, 64 + i * 85, BOARD_TOP + 2, 46, 70) } }
+    for i in 0i32..p.cells() {
+        let l: Line = g.lines[i.to_u64()]
+        if l.state == CALLS && l.who >= 0 && g.dark == 0 { kit.lamplight(mut pic, p.jack(i).x - 15, p.jack(i).y, 19, 100) }
+    }
     for i in 0i32..p.cells() { paint_line(g, mut pic, i) }
+    // A thin brass line under the row of whoever is on the telephone.
+    if g.hand >= 0 {
+        let at: Spot = p.jack(g.cords[g.hand.to_u64()].a)
+        patch(mut pic, left, at.y + 9, wide, 1, kit.tone(kit.GOLD, 6))
+        patch(mut pic, left, at.y + 10, wide, 1, kit.tone(kit.GOLD, 2))
+    }
+}
+
+/// Where a plate stands: its left and upper edge.
+fn plate_at(p: Plan, cell: i32) -> Spot {
+    Spot { x: p.left() + cell % p.cols * p.cell_wide() + 2, y: BOARD_TOP + cell / p.cols * p.cell_high() + (if p.rows == 3 { 7 } else { 3 }) }
+}
+
+const PLATE_DOTS: i32 = 1080
+
+/// What the plates look like before a cord or an arm comes over them.
+@overflow(wrap)
+fn keep_plates(g: Game, pic: [u8], mut kept: [u8]) {
+    let w: i32 = g.plan.cell_wide() - 4
+    for i in 0i32..g.plan.cells() {
+        let at: Spot = plate_at(g.plan, i)
+        for row in 0i32..18 {
+            for col in 0i32..w { kept[(i * PLATE_DOTS + row * w + col).to_u64()] = pic[((at.y + row) * 384 + at.x + col).to_u64()] }
+        }
+    }
+}
+
+/// A plate is always readable: whatever passes over it becomes thin, three dots of four show the plate again.
+@overflow(wrap)
+fn show_plates(g: Game, mut pic: [u8], kept: [u8]) {
+    let w: i32 = g.plan.cell_wide() - 4
+    for i in 0i32..g.plan.cells() {
+        if g.lines[i.to_u64()].who >= 0 {
+            let at: Spot = plate_at(g.plan, i)
+            for row in 0i32..18 {
+                for col in 0i32..w {
+                    let was: u8 = kept[(i * PLATE_DOTS + row * w + col).to_u64()]
+                    if row & 1 == 0 || (row + col) & 1 == 0 || was == 'n' { pic[((at.y + row) * 384 + at.x + col).to_u64()] = was }
+                }
+            }
+        }
+    }
 }
 
 /// A plate, its jack, and a lamp that is dark. What is lit comes later, over the cords.
@@ -89,11 +137,11 @@ fn paint_line(g: Game, mut pic: [u8], cell: i32) {
     let p: Plan = g.plan
     let l: Line = g.lines[cell.to_u64()]
     let wide: i32 = p.cell_wide()
-    let x: i32 = p.left() + cell % p.cols * wide
-    let y: i32 = BOARD_TOP + cell / p.cols * p.cell_high() + (if p.rows == 3 { 7 } else { 3 })
+    let x: i32 = plate_at(p, cell).x - 2
+    let y: i32 = plate_at(p, cell).y
     let at: Spot = p.jack(cell)
     if l.who < 0 { return }
-    paint_plate(mut pic, x + 2, y, wide - 4, l, p)
+    paint_plate(mut pic, x + 2, y, wide - 4, l, l.state == CALLS)
     // The jack: a ring of brass around a hole.
     kit.disc(mut pic, at.x, at.y + 1, 8, kit.tone(kit.WOOD, 0))
     kit.ball(mut pic, at.x, at.y, 7, kit.GOLD, 4)
@@ -107,9 +155,10 @@ fn paint_line(g: Game, mut pic: [u8], cell: i32) {
 }
 
 @overflow(wrap)
-fn paint_plate(mut pic: [u8], x: i32, y: i32, w: i32, l: Line, p: Plan) {
+fn paint_plate(mut pic: [u8], x: i32, y: i32, w: i32, l: Line, is_ringing: bool) {
     let hue: i32 = ground_of(l.who)
-    let sand: u8 = kit.tone(kit.SAND, 6)
+    // Plates that are quiet are old ivory; the one that rings is bright.
+    let sand: u8 = kit.tone(kit.SAND, if is_ringing { 7 } else { 5 })
     patch(mut pic, x, y + 1, w, 18, kit.tone(kit.WOOD, 0))
     patch(mut pic, x + 1, y, w - 2, 18, sand)
     patch(mut pic, x + 1, y, w - 2, 1, kit.tone(kit.SAND, 7))
@@ -203,6 +252,7 @@ fn paint_lamps(g: Game, mut pic: [u8]) {
             // The two lamps that Kamala knows by now have a warmer light than the others.
             let is_known: bool = g.level() >= 17 && (l.kind == BAKER || l.kind == WOMAN)
             let hue: i32 = if l.kind == URGENT { kit.RED } else { if is_known { kit.PINK } else { kit.GOLD } }
+            if is_known && !is_dark { paint_rose(mut pic, x, at.y, 15 + kit.sin(t * 2) / 90) }
             if is_dark {
                 // Without current only the little flap under the lamp trembles.
                 patch(mut pic, x - 4 + (t >> 2 & 1), at.y + 6, 8, 3, kit.tone(kit.SAND, 5))
@@ -237,6 +287,26 @@ fn paint_lamps(g: Game, mut pic: [u8]) {
         let waits: bool = l.state == PLUGGED && l.cord >= 0 && g.cords[l.cord.to_u64()].state == HOOK && g.cords[l.cord.to_u64()].a == i
         if waits { paint_tag(mut pic, at.x + 6, at.y - 9, g.cords[l.cord.to_u64()].to, g.cords[l.cord.to_u64()].veil) }
         if l.state == CALLS && l.known == 1 { paint_tag(mut pic, at.x + 6, at.y - 9, l.wish, l.veil) }
+    }
+}
+
+/// The light that only the two have: rose, with a second ring of small sparks around it.
+@overflow(wrap)
+fn paint_rose(mut pic: [u8], x: i32, y: i32, r: i32) {
+    for row in -r..r + 1 {
+        for col in -r..r + 1 {
+            let far: i32 = col * col + row * row
+            let px: i32 = x + col
+            let py: i32 = y + row
+            if far <= r * r && far > 36 && px >= 0 && px < 384 && py >= 0 && py < 288 {
+                let is_on: bool = if far < r * r / 3 { (px + py) & 1 == 0 } else { px & 1 == 0 && py & 1 == 0 }
+                if is_on { pic[(py * 384 + px).to_u64()] = kit.tone(kit.PINK, if far < r * r / 3 { 6 } else { 5 }) }
+            }
+        }
+    }
+    for i in 0i32..4 {
+        let a: i32 = 32 + i * 64
+        patch(mut pic, x + kit.cos(a) * (r + 2) / 256, y + kit.sin(a) * (r + 2) / 256, 2, 2, kit.tone(kit.PINK, 7))
     }
 }
 
