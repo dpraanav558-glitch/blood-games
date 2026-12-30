@@ -13,7 +13,7 @@ They are written in [Blood](https://github.com/anomalyco/blood), a young program
 | Games | 32 |
 | Two kinds | 16 runs, where only the score counts, and 16 games with a hundred levels. A robot has to win every level before a game comes in |
 | Stories | Five moments for each game. They open while you play, and stay in the story book |
-| Size | One WebAssembly file for each game, 180 kilobytes at most, and about a third of that when it is packed |
+| Size | One WebAssembly file for each game, 37 kilobytes to download on average, and one with the drawing that they share |
 | Pictures and music | Made in code. There is no picture file and no sound file in any game |
 | High scores | The best of today and of all time in every game, with names. The server plays each record again before it counts |
 | What is sent away | Your name, your score and the keys of that game, but only if you give a name. And for everybody, that a game was opened, played for more than a minute, played again, or opened on another day |
@@ -122,21 +122,21 @@ A dot lets the ground show through. There are 52 colours with a letter, one for 
 |---|---|
 | `kit` | What the games share: drawing, letters, light, sparks, random numbers, buttons, sounds, levels and music |
 | `games` | The games, one folder for each |
-| `built` | The finished files. They are kept here, so nobody needs Blood to use them |
+| `built` | The finished files for the tests and the server, and in `built/small` the ones that visitors download. They are kept here, so nobody needs Blood to use them |
 | `page` | The arcade itself: the hall with the machines, the player for a game, and the story book |
 | `server` | The high scores: it plays every record again before it counts. And the order of the games |
 | `tools` | Builds the games, plays them to look for faults, and makes pictures of them |
 
 ## Build and test
 
-You need Blood 0.0.24, and clang 16 or later with `wasm-ld`. For the second line you need [Node](https://nodejs.org).
+You need Blood 0.0.24, the tools of LLVM 18, `wasm-opt` from [Binaryen](https://github.com/WebAssembly/binaryen), and [Node](https://nodejs.org).
 
 ```
 tools/build.sh
 node tools/play.mjs NAME
 ```
 
-The first line checks, tests and builds all games. The second one plays a finished file: the robot plays, nobody plays, somebody presses everything at once, and a finger goes around the picture. In a game with levels the robot also has to win every one of the hundred. The music is checked for wrong notes, and the moments of the story for dots that nobody painted. It stops at a fault, such as a game that goes on after its end, and it leaves a sheet of pictures in `out`. With `--scenes` it makes a sheet of the five moments.
+The first line checks, tests and builds all games. At the end it makes the files for visitors, which are about a third smaller: `tools/small.mjs` takes out what the games share, and then plays both files of every game to see that all pictures, tones and points are the same. The second one plays a finished file: the robot plays, nobody plays, somebody presses everything at once, and a finger goes around the picture. In a game with levels the robot also has to win every one of the hundred. The music is checked for wrong notes, and the moments of the story for dots that nobody painted. It stops at a fault, such as a game that goes on after its end, and it leaves a sheet of pictures in `out`. With `--scenes` it makes a sheet of the five moments.
 
 ```
 node tools/list.mjs

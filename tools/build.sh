@@ -4,8 +4,8 @@
 #   tools/build.sh             all games
 #   tools/build.sh source      only this one
 #
-# It needs Blood 0.0.24, and clang 16 or later with wasm-ld. With wasm-opt (npm install -g binaryen) the files become
-# about a tenth smaller, with the same pictures and the same speed.
+# It needs Blood 0.0.24, clang and the other tools of LLVM 18, and wasm-opt (npm install -g binaryen). The files in
+# built/ are for the tests and the server. At the end it makes the smaller ones in built/small/ for the visitors.
 
 set -u
 cd "$(dirname "$0")/.."
@@ -31,9 +31,10 @@ if find kit games -name "*_tests.blood" | grep -q .; then
         fi
     done
 fi
+export BLOOD_WASM_LD="$PWD/tools/keep-parts.sh"
 for name in "$@"; do
-    blood build "$name" --target wasm32-unknown-unknown --emit cdylib --release --opt 2 --lto full \
-        -o "built/$name.wasm" 2>&1 | grep -v '^ok' | head -40
+    KEEP="$PWD/out/parts/$name" blood build "$name" --target wasm32-unknown-unknown --emit cdylib --release --opt 2 \
+        --lto full -o "built/$name.wasm" 2>&1 | grep -v '^ok' | head -40
     [ "${PIPESTATUS[0]}" = 0 ] || failed=1
     if command -v wasm-opt > /dev/null && [ -f "built/$name.wasm" ]; then
         wasm-opt -O3 --converge --enable-bulk-memory --enable-bulk-memory-opt --enable-mutable-globals \
@@ -41,4 +42,5 @@ for name in "$@"; do
     fi
     [ -f "built/$name.wasm" ] && echo "$name: $(stat -c %s "built/$name.wasm") bytes"
 done
+[ $failed = 0 ] && { node tools/small.mjs || failed=1; }
 exit $failed
