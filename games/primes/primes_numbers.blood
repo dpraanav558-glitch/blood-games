@@ -25,7 +25,7 @@ struct Thing {
     left: i32
     /// Its place in the list of exercises.
     task: i32
-    /// What is special about it: PLAIN, UNKNOWN, NEGATIVE or DOUBLE.
+    /// What is special about it: PLAIN, NEGATIVE or DOUBLE.
     face: i32
     /// On a circle: how many dots its middle is away (0 for a number that floats freely), and the angle seen from there,
     /// in 1/256 of a 256th of a turn.
@@ -34,8 +34,8 @@ struct Thing {
     turn: i32
     /// The other one of two twins, or -1.
     twin: i32
-    /// Steps until a folded corner takes it again.
-    skip: i32
+    /// Steps until it comes loose from the paper.
+    born: i32
     /// Counts down after a hit that did not break it.
     shake: i32
 }
@@ -43,14 +43,12 @@ struct Thing {
 fn no_thing() -> Thing { Thing.default() }
 
 const PLAIN: i32 = 0
-/// Shows a question mark until the first hit.
-const UNKNOWN: i32 = 1
 /// Flies towards the ink.
 const NEGATIVE: i32 = 2
 /// A square in two rings, the outer one of which has to go first.
 const DOUBLE: i32 = 3
 
-/// One number of the page as it was at first, and what has become of it.
+/// One number as it was written, and what has become of it.
 @derive(Copy, Default)
 @repr(C)
 struct Task {
@@ -67,6 +65,7 @@ fn no_task() -> Task { Task.default() }
 // ---- Arithmetic ----
 
 /// The biggest factor that is not above the square root. 1 for a prime.
+@inline(never)
 fn split(n: i32) -> i32 {
     let best: i32 = 1
     let d: i32 = 2
@@ -80,6 +79,7 @@ fn split(n: i32) -> i32 {
 fn is_prime(n: i32) -> bool { n > 1 && split(n) == 1 }
 
 /// The smallest prime in a number.
+@inline(never)
 fn first_prime(n: i32) -> i32 {
     let d: i32 = 2
     while d * d <= n {
@@ -90,6 +90,7 @@ fn first_prime(n: i32) -> i32 {
 }
 
 /// Of how many primes a number is made: 60 = 2x2x3x5 has four.
+@inline(never)
 fn primes_in(n: i32) -> i32 {
     let rest: i32 = n
     let count: i32 = 0
@@ -99,8 +100,6 @@ fn primes_in(n: i32) -> i32 {
     }
     count
 }
-
-fn is_square(n: i32) -> bool { kit.root(n) * kit.root(n) == n }
 
 /// The biggest number that divides both.
 fn common(a: i32, b: i32) -> i32 {
@@ -114,15 +113,15 @@ fn common(a: i32, b: i32) -> i32 {
     x
 }
 
-/// A number up to `top` that is made of `count` primes. There is one for every count from 2 to 6 that `top` leaves room
-/// for, and 4 when there is not.
+/// A number up to `top` that is made of `count` primes, or 6 when there is none.
+@inline(never)
 fn number_of(mut h: kit.Head, count: i32, top: i32) -> i32 {
     let first: i32 = h.below(top)
     for i in 0..top {
         let n: i32 = 1 + (first + i) % top
         if n > 5 && primes_in(n) == count && first_prime(n) < 11 { return n }
     }
-    4
+    6
 }
 
 // ---- Places ----
@@ -138,7 +137,6 @@ fn far(x0: i32, y0: i32, x1: i32, y1: i32) -> i32 { kit.length(gap_x(x0, x1) >> 
 /// How big a ring or a star is, from its middle, in dots.
 fn size_of_thing(t: Thing) -> i32 {
     if t.kind == PRIME { return if t.n < 10 { 9 } else { 11 } }
-    if t.face == UNKNOWN { return 11 }
     size_of_number(t.n)
 }
 
@@ -148,6 +146,7 @@ fn size_of_number(n: i32) -> i32 { if n < 10 { 7 } else { 9 + n / 16 } }
 fn middle_of(t: Thing) -> (i32, i32) { (t.x - kit.cos(t.angle >> 8) * t.arm, t.y - kit.sin(t.angle >> 8) * t.arm) }
 
 /// Where a number will be some steps from now.
+@inline(never)
 fn place_after(t: Thing, steps: i32) -> (i32, i32) {
     if t.arm == 0 { return (t.x + t.vx * steps, t.y + t.vy * steps) }
     let mid: (i32, i32) = middle_of(t)
@@ -156,6 +155,7 @@ fn place_after(t: Thing, steps: i32) -> (i32, i32) {
 }
 
 /// How a number moves just now. On a circle it is the way along it.
+@inline(never)
 fn speed_now(t: Thing) -> (i32, i32) {
     if t.arm == 0 { return (t.vx, t.vy) }
     // A whole turn is 65,536 parts of the angle and a little more than six arms long.
@@ -170,14 +170,18 @@ fn things_step(mut g: Game) {
     for i in 0..THINGS {
         if g.things[i].kind != 0 { thing_step(mut g, i) }
     }
-    if g.plan.has(TIMES) { times_step(mut g) }
 }
 
 fn thing_step(mut g: Game, i: u64) {
     let t: Thing = g.things[i]
     t.age = kit.min(t.age + 1, 9999)
-    t.skip = kit.max(t.skip - 1, 0)
     t.shake = kit.max(t.shake - 1, 0)
+    if t.born > 0 {
+        t.born -= 1
+        g.things[i] = t
+        if t.born == 0 { g.head.say(kit.KNOCK, 66) }
+        return
+    }
     if t.kind == PRIME {
         t = drift(g, t)
         if t.left == 0 {
@@ -194,13 +198,10 @@ fn thing_step(mut g: Game, i: u64) {
     if t.arm > 0 {
         t.angle = (t.angle + t.turn) & 65535
     } else {
-        let b: Body = Body { x: t.x, y: t.y, vx: t.vx, vy: t.vy, r: size_of_thing(t) - 2, skip: t.skip }
+        let b: Body = Body { x: t.x, y: t.y, vx: t.vx, vy: t.vy, r: size_of_thing(t) - 2 }
         b = around_things(g, b)
-        t.x = b.x
-        t.y = b.y
         t.vx = b.vx
         t.vy = b.vy
-        t.skip = b.skip
     }
     let is_bang: bool = t.kind == NUMBER && t.left == 1
     if t.kind == NUMBER && t.left > 0 { t.left -= 1 }
@@ -264,117 +265,13 @@ fn to_the_ink(g: Game, before: Thing) -> Thing {
     t
 }
 
-/// Rings whose product is at most 96 pull at each other. When two of them touch for long, they become it.
-fn times_step(mut g: Game) {
-    let a: i32 = -1
-    let b: i32 = -1
-    let near: i32 = 70
-    for i in 0..THINGS {
-        for k in i + 1..THINGS {
-            let one: Thing = g.things[i]
-            let two: Thing = g.things[k]
-            if can_multiply(g, one, two) {
-                let away: i32 = far(one.x, one.y, two.x, two.y) - size_of_thing(one) - size_of_thing(two)
-                if away < near {
-                    near = away
-                    a = i.to_i32()
-                    b = k.to_i32()
-                }
-            }
-        }
-    }
-    let is_same: bool = a == g.pair_a && b == g.pair_b
-    g.pair_a = a
-    g.pair_b = b
-    if a < 0 || near > 1 || !is_same {
-        g.touching = 0
-        if a >= 0 { pull_together(mut g, a.to_u64(), b.to_u64()) }
-        return
-    }
-    // They hold on to each other, and drift on together.
-    let one: Thing = g.things[a.to_u64()]
-    let two: Thing = g.things[b.to_u64()]
-    let vx: i32 = (one.vx + two.vx) / 2
-    let vy: i32 = (one.vy + two.vy) / 2
-    g.things[a.to_u64()].vx = vx
-    g.things[a.to_u64()].vy = vy
-    g.things[b.to_u64()].vx = vx
-    g.things[b.to_u64()].vy = vy
-    g.touching += 1
-    if g.touching % 30 == 1 { g.head.say(kit.TICK, 60) }
-    if g.touching >= g.plan.touch { multiply(mut g, a.to_u64(), b.to_u64()) }
-}
-
-fn can_multiply(g: Game, one: Thing, two: Thing) -> bool {
-    if one.kind != NUMBER || two.kind != NUMBER || one.arm > 0 || two.arm > 0 { return false }
-    if one.face == UNKNOWN || two.face == UNKNOWN || one.age < 90 || two.age < 90 || one.n * two.n > 96 || g.products > 3 { return false }
-    // Two exercises become one, and that must stay short enough to be written down.
-    one.task == two.task || g.tasks[one.task.to_u64()].n * g.tasks[two.task.to_u64()].n < 10_000
-}
-
-fn pull_together(mut g: Game, a: u64, b: u64) {
-    let one: Thing = g.things[a]
-    let two: Thing = g.things[b]
-    let away: i32 = kit.max(far(one.x, one.y, two.x, two.y), 1)
-    let dx: i32 = (gap_x(one.x, two.x) >> 8) * 80 / away
-    let dy: i32 = (gap_y(one.y, two.y) >> 8) * 80 / away
-    g.things[a].x = kit.around(one.x + dx, WIDTH)
-    g.things[a].y = kit.around(one.y + dy, HEIGHT)
-    g.things[b].x = kit.around(two.x - dx, WIDTH)
-    g.things[b].y = kit.around(two.y - dy, HEIGHT)
-}
-
-fn multiply(mut g: Game, a: u64, b: u64) {
-    let one: Thing = g.things[a]
-    let two: Thing = g.things[b]
-    if one.task != two.task {
-        let from: Task = g.tasks[two.task.to_u64()]
-        let to: Task = g.tasks[one.task.to_u64()]
-        to.n *= from.n
-        to.left += from.left
-        to.is_open = kit.max(to.is_open, from.is_open)
-        g.tasks[one.task.to_u64()] = to
-        g.tasks[two.task.to_u64()] = Task.default()
-        for t in mut g.things { if t.kind != 0 && t.task == two.task { t.task = one.task } }
-    }
-    one.x = kit.around(one.x + gap_x(one.x, two.x) / 2, WIDTH)
-    one.y = kit.around(one.y + gap_y(one.y, two.y) / 2, HEIGHT)
-    one.n *= two.n
-    one.age = 0
-    one.shake = 20
-    one.left = kit.max(one.left, two.left)
-    one.face = face_of(g.plan, one.n)
-    g.things[a] = one
-    g.things[b] = Thing.default()
-    g.products += 1
-    g.touching = 0
-    g.pair_a = -1
-    g.pair_b = -1
-    g.head.say(kit.THUD, 48)
-    scatter(mut g, one.x, one.y, 8, 240, INK)
-}
-
-fn face_of(p: Plan, n: i32) -> i32 { if p.has(SQUARES) && is_square(n) { DOUBLE } else { PLAIN } }
 
 // ---- Breaking ----
 
 /// A dot of ink has hit a number. `way` is the direction it came in.
 fn hit(mut g: Game, i: u64, way: i32) {
     let t: Thing = g.things[i]
-    if t.face == UNKNOWN {
-        g.things[i].face = face_of(g.plan, t.n)
-        g.things[i].shake = 16
-        g.head.say(kit.NOTE, 64)
-        scatter(mut g, t.x, t.y, 6, 220, INK)
-        // Some of them had been primes from the start.
-        if is_prime(t.n) {
-            g.things[i].kind = PRIME
-            g.things[i].left = WAITS
-            g.things[i].age = 0
-            tell(mut g, A_PRIME, 90)
-        }
-        return
-    }
+    follow_the_pen(mut g, i)
     if t.face == DOUBLE {
         g.things[i].face = PLAIN
         g.things[i].shake = 16
@@ -387,7 +284,7 @@ fn hit(mut g: Game, i: u64, way: i32) {
         let other: u64 = t.twin.to_u64()
         let by: i32 = first_prime(common(t.n, g.things[other].n))
         g.head.score += 20
-        float(mut g, t.x, t.y, 20, 0)
+        float(mut g, t.x, t.y, 20)
         divide(mut g, other, by, way + 64)
         divide(mut g, i, by, way)
     } else {
@@ -399,15 +296,22 @@ fn hit(mut g: Game, i: u64, way: i32) {
 fn divide(mut g: Game, i: u64, by: i32, way: i32) {
     let t: Thing = g.things[i]
     g.things[i] = Thing.default()
+    if g.pen.marked == i.to_i32() { g.pen.marked = -1 }
     smudge(mut g, t.x, t.y, size_of_thing(t))
     scatter(mut g, t.x, t.y, 7, 380, INK)
     g.head.say(kit.KNOCK, 72 - kit.min(t.n, 48) / 2)
     let v: (i32, i32) = speed_now(t)
     let bigger: i32 = t.n / kit.max(by, 1)
+    if by > 1 {
+        g.sum = t.n
+        g.sum_by = by
+        g.sum_left = 240
+    }
     add_piece(mut g, t, by, v, way - 50)
     add_piece(mut g, t, bigger, v, way + 50)
 }
 
+@inline(never)
 fn add_piece(mut g: Game, from: Thing, n: i32, v: (i32, i32), way: i32) {
     if n < 2 { return }
     let t: Thing = Thing.default()
@@ -417,29 +321,32 @@ fn add_piece(mut g: Game, from: Thing, n: i32, v: (i32, i32), way: i32) {
     t.kind = if is_prime(n) { PRIME } else { NUMBER }
     t.left = if t.kind == PRIME { WAITS } else { 0 }
     // The pieces of a minus number are minus numbers too.
-    t.face = if from.face == NEGATIVE { NEGATIVE } else { face_of(g.plan, n) }
+    t.face = if from.face == NEGATIVE { NEGATIVE } else { PLAIN }
     let fast: i32 = if t.kind == PRIME { 200 } else { g.plan.speed * (100 + g.plan.boost) / 100 }
     // Only a part of the old way stays in it, so that nothing gets faster and faster.
     t.vx = v.0 / 3 + kit.cos(way) * fast / 256
     t.vy = v.1 / 3 + kit.sin(way) * fast / 256
     t.x = kit.around(from.x + kit.cos(way) * 6, WIDTH)
     t.y = kit.around(from.y + kit.sin(way) * 6, HEIGHT)
-    add_thing(mut g, t)
+    let _ = add_thing(mut g, t)
 }
 
-fn add_thing(mut g: Game, t: Thing) {
-    for one in mut g.things {
-        if one.kind == 0 {
-            one = t
-            return
+/// Its place in the list, or -1 when there is no room.
+fn add_thing(mut g: Game, t: Thing) -> i32 {
+    for i in 0..THINGS {
+        if g.things[i].kind == 0 {
+            g.things[i] = t
+            return i.to_i32()
         }
     }
+    -1
 }
 
 /// The fuse has burnt down: the number goes off into its primes, and frightens the others.
 fn bang(mut g: Game, i: u64) {
     let t: Thing = g.things[i]
     g.things[i] = Thing.default()
+    if g.pen.marked == i.to_i32() { g.pen.marked = -1 }
     smudge(mut g, t.x, t.y, 18)
     scatter(mut g, t.x, t.y, 16, 700, TEACHER)
     g.head.say(kit.THUD, 40)
@@ -461,7 +368,7 @@ fn bang(mut g: Game, i: u64) {
         one.vx = kit.cos(way) * 3
         one.vy = kit.sin(way) * 3
         way += 256 / kit.max(primes_in(t.n), 1)
-        add_thing(mut g, one)
+        let _ = add_thing(mut g, one)
     }
     quicker(mut g, 135)
 }
@@ -486,19 +393,22 @@ fn collect(mut g: Game, i: u64) {
     g.chain_left = 110
     let points: i32 = 10 * g.chain
     g.head.score += points.to_u32()
-    float(mut g, t.x, t.y - 1800, points, 0)
+    float(mut g, t.x, t.y - 1800, points)
     g.head.say(kit.PICK, 67 + g.chain * 2)
     scatter(mut g, t.x, t.y, 6, 260, MARKER)
     let at: u64 = t.task.to_u64()
     g.tasks[at].left -= 1
     let task: Task = g.tasks[at]
-    if task.left > 0 || task.is_open == 1 { return }
+    if task.left > 0 { return }
+    g.tasks[at] = Task.default()
+    if task.is_open == 1 { return }
     g.head.score += task.n.to_u32()
     g.head.mark += 1
     g.head.say(kit.GOOD, 64)
-    g.solved = task.n
-    g.solved_left = 260
-    float(mut g, t.x, t.y - 5400, task.n, 1)
+    g.sum = task.n
+    g.sum_by = 0
+    g.sum_left = 240
+    float(mut g, t.x, t.y - 5400, task.n)
 }
 
 /// Nobody has come for a prime.
@@ -507,6 +417,7 @@ fn fade(mut g: Game, i: u64) {
     g.things[i] = Thing.default()
     g.tasks[t.task.to_u64()].left -= 1
     g.tasks[t.task.to_u64()].is_open = 1
+    if g.tasks[t.task.to_u64()].left <= 0 { g.tasks[t.task.to_u64()] = Task.default() }
     smudge(mut g, t.x, t.y, 8)
     g.head.say(kit.KNOCK, 45)
 }

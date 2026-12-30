@@ -1,63 +1,52 @@
-// Down to Primes: the numbers in a maths notebook have come loose. You fly a paper plane between them, break them into
-// their factors with dots of ink, and collect the primes.
+// Down to Primes: the longest maths lesson of the year, in a municipal school in Byculla. The numbers in the notebook have
+// come loose. Faiz flies a paper plane between them, breaks them into their factors with dots of ink, and collects the
+// primes.
 //
-// A hit breaks a number into two factors that are as equal as possible. A prime cannot be broken: it turns into a star
-// and waits to be collected. When all the primes of a number are collected, its sum is written down and ticked. A page
-// is done when nothing is left on it. There are a hundred of them, and every eighth one brings something new.
+// A hit breaks a number into two factors that are as equal as possible. A prime cannot be broken: it turns into a star and
+// waits to be collected. When all the primes of a number are collected, its sum is ticked.
 //
-// Places are in 1/256 of a dot, below the line on top. The page has no edges: whoever leaves it on one side comes in on
-// the other. Angles go from 0 to 255: 0 is to the right, and 64 is down.
+// Mrs Salvi has a red pen. It hunts the plane and always misses by a little, and whoever looks closely sees that its lines
+// lead to the next number. Later it says so. And one number does not break at all: see primes_great.blood.
 //
-// The rules are here. primes_plan.blood says how hard each page is, primes_numbers.blood moves and breaks the numbers,
-// and primes_desk.blood does the same for the pen, the eraser and whatever else lies on the page. The picture is in
-// primes_art.blood, with the pen and the paper, the doodles and the cards in files of their own.
+// Places are in 1/256 of a step of the grid, from the upper left corner of the page. The page has no edges: whoever leaves
+// it on one side comes in on the other. Angles go from 0 to 255: 0 is to the right, and 64 is down.
+//
+// The rules are here. primes_plan.blood says how hard it is, primes_sheet.blood writes new numbers, primes_numbers.blood
+// moves and breaks them, primes_marks.blood is the red pen, and primes_desk.blood what else lies about.
 
 namespace primes
 
-const WIDTH: i32 = 49_152
-const HEIGHT: i32 = 33_792
-/// The line on top is this many dots high.
-const TOP: i32 = 12
+const WIDTH: i32 = 42_496
+const HEIGHT: i32 = 28_672
+/// Where the page lies in the grid.
+const PAGE_X: i32 = 9
+const PAGE_Y: i32 = 23
 
 const THINGS: u64 = 40
 const TASKS: u64 = 8
-const SHOTS: u64 = 4
+const SHOTS: u64 = 6
 const LINES: i32 = 3
-const TRAIL: u64 = 22
+const TRAIL: u64 = 16
 
 const PLANES: i32 = 3
-/// An extra plane comes with this many points, once.
-const EXTRA_AT: u32 = 5000
+/// One more plane comes with this many points, once.
+const EXTRA_AT: u32 = 4000
 /// Steps from a hit until a new plane begins to unfold, how long that takes, and how long nothing can hurt it.
 const CRUMPLED: i32 = 50
 const UNFOLDS: i32 = 30
 const SAFE: i32 = 150
 /// Steps between the last plane and the end of the game.
-const ENDS: i32 = 80
-/// Steps after which a page gets quicker and quicker.
-const PATIENCE: i32 = 3300
+const ENDS: i32 = 130
 
-// What the picture shows.
-const CARD: i32 = 0
-const PLAY: i32 = 1
-const MARKING: i32 = 2
-const TEARING: i32 = 3
-const BELL: i32 = 4
+// What is going on.
+const PLAY: i32 = 0
+/// The lid of the desk is open, and everything waits.
+const LID: i32 = 1
 
-const TEARS: i32 = 26
-const RINGS: i32 = 560
+/// Steps that a page needs to turn.
+const TURNS: i32 = 26
 
-// What a short word on the page says.
-const A_PRIME: i32 = 1
-const BANG: i32 = 2
-const CLOSE: i32 = 3
-const GOT_PI: i32 = 4
-const EXTRA: i32 = 5
-const HURRY: i32 = 6
-const LAST_PLANE: i32 = 7
-const OUCH: i32 = 8
-
-// Colours that belong to the look of a page, for strokes that fly off.
+// Colours of strokes that fly off.
 const INK: i32 = 0
 const TEACHER: i32 = 1
 const MARKER: i32 = 2
@@ -84,7 +73,6 @@ struct Shot {
     vx: i32
     vy: i32
     left: i32
-    skip: i32
 }
 
 fn no_shot() -> Shot { Shot.default() }
@@ -111,7 +99,6 @@ struct Note {
     y: i32
     n: i32
     left: i32
-    is_big: i32
 }
 
 fn no_note() -> Note { Note.default() }
@@ -121,100 +108,129 @@ fn no_note() -> Note { Note.default() }
 pub struct Game {
     head: kit.Head
     plan: Plan
-    /// The page that is shown. `head.level` is one more as soon as it is done.
-    page: i32
-    phase: i32
-    /// Steps in this phase.
+    /// Steps of the whole run, which make it harder.
     clock: i32
-    /// Steps that this page has been played for.
-    page_time: i32
+    phase: i32
+    phase_time: i32
+    page: i32
+    /// Steps that the page still needs to turn.
+    turning: i32
 
     plane: Plane
     planes: i32
     /// Steps since the plane was hit, or 0 while it flies.
     gone: i32
     safe: i32
-    skip: i32
     flick_wait: i32
     has_extra: i32
-    was_hit: i32
     /// Counts up after the last plane.
     dying: i32
-    shots: [Shot; 4] = [no_shot(); 4]
-    trail_x: [i32; 22] = [-1; 22]
-    trail_y: [i32; 22] = [0; 22]
+    shots: [Shot; 6] = [no_shot(); 6]
+    trail_x: [i32; 16] = [-1; 16]
+    trail_y: [i32; 16] = [0; 16]
     trail_at: i32
 
     things: [Thing; 40] = [no_thing(); 40]
     tasks: [Task; 8] = [no_task(); 8]
-    /// The two rings that are about to become their product, how long they have touched, and how many did it already.
-    pair_a: i32
-    pair_b: i32
-    touching: i32
-    products: i32
+    /// Steps until the next number is written, and how many of the next ones show the new thing of this page.
+    write_wait: i32
+    fresh: i32
     chain: i32
     chain_left: i32
-    /// The exercise that was solved last, and how long it is still shown.
-    solved: i32
-    solved_left: i32
 
     lines: [Line; 3] = [no_line(); 3]
-    /// The line that the pen draws, or -1, and how long it waits.
-    pen: i32
-    pen_wait: i32
-    pen_near: i32
-    eraser_x: i32
-    eraser_y: i32
-    eraser_vx: i32
-    eraser_vy: i32
-    eraser_busy: i32
-    blot_x: i32
-    blot_y: i32
-    blot_r: i32
-    blot_wait: i32
-    blot_hit: i32
-    folds: i32
+    pen: Pen
+    great: Great
+    pal: Pal
+    eraser: Eraser
+    blot: Blot
     ruler: i32
-    /// Pi: steps until it comes, 0 while it is there, and -1 afterwards.
+    /// Pi: steps until it comes, or 0 while it is there.
     pi_wait: i32
     pi_x: i32
     pi_y: i32
 
     strokes: [Stroke; 40] = [no_stroke(); 40]
     next_stroke: i32
-    smudges: [Note; 8] = [no_note(); 8]
+    smudges: [Note; 6] = [no_note(); 6]
     next_smudge: i32
     floats: [Note; 4] = [no_note(); 4]
     next_float: i32
+    /// What the blackboard says: words, or else the last sum.
     words: i32
     words_left: i32
+    sum: i32
+    sum_by: i32
+    sum_left: i32
     shaking: i32
-    /// The extra points of a page, and how many of them are counted already.
-    bonus: i32
-    counted: i32
+    /// Everything that lies still: the classroom, the desk and the paper. It is painted once for every page.
+    back: [u8; 110592] = [0; 110592]
 }
 
 @export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
 
 @export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
     g.head.start(seed, wish)
-    g.planes = PLANES
+    // The page always begins at the beginning. The checks may begin later.
+    g.clock = (g.head.level.to_i32() - 1) * STAGE
+    g.plan = plan(g.head.level.to_i32())
+    g.page = page_of(g.head.level.to_i32())
+    g.phase = PLAY
+    g.phase_time = 0
+    g.turning = 0
+    g.planes = PLANES + g.head.help.to_i32()
+    g.gone = 0
+    g.safe = 60
+    g.flick_wait = 0
     g.has_extra = 0
     g.dying = 0
-    g.gone = 0
+    for s in mut g.shots { s = Shot.default() }
+    for i in 0..TRAIL { g.trail_y[i] = 0 }
+    g.trail_at = 0
+    new_plane(mut g)
+    for t in mut g.things { t = Thing.default() }
+    for t in mut g.tasks { t = Task.default() }
+    g.chain = 0
+    g.chain_left = 0
+    for l in mut g.lines { l = Line.default() }
+    g.pen = Pen.default()
+    g.pen.x = REST_X
+    g.pen.y = REST_Y
+    g.pen.marked = -1
+    g.great = Great.default()
+    g.pal = Pal.default()
+    g.eraser = Eraser.default()
+    g.blot = Blot.default()
+    g.blot.wait = 60
+    g.ruler = g.head.below(65536)
+    g.pi_wait = g.head.between(2200, 2600)
+    g.pi_x = 0
+    g.pi_y = 0
     g.next_stroke = 0
     for one in mut g.strokes { one = Stroke.default() }
+    g.next_smudge = 0
+    for one in mut g.smudges { one = Note.default() }
     g.next_float = 0
     for one in mut g.floats { one = Note.default() }
-    start_page(mut g)
-    // The very first card is short.
-    g.clock = 0
+    g.words = 0
+    g.words_left = 0
+    g.sum = 0
+    g.sum_by = 0
+    g.sum_left = 0
+    g.shaking = 0
+    g.write_wait = 0
+    g.fresh = if g.page > 0 { 1 } else { 0 }
+    paint_back(mut g.back[0..110592], g.page)
+    first_numbers(mut g)
+    tell(mut g, if g.page == 0 { LOOSE } else { news_of(g.page) }, 260)
 }
 
-@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { one_step(mut g, buttons, x, y) }
+
+fn one_step(mut g: Game, buttons: u32, x: i32, y: i32) {
     g.head.step(buttons, x, y)
     if g.head.over == 1 { return }
-    g.clock += 1
+    g.phase_time += 1
     for s in mut g.strokes {
         if s.left > 0 {
             s.left -= 1
@@ -225,296 +241,77 @@ pub struct Game {
     for f in mut g.floats { if f.left > 0 { f.left -= 1 } }
     for m in mut g.smudges { if m.left > 0 { m.left -= 1 } }
     g.words_left = kit.max(g.words_left - 1, 0)
-    g.solved_left = kit.max(g.solved_left - 1, 0)
+    g.sum_left = kit.max(g.sum_left - 1, 0)
     g.shaking = kit.max(g.shaking - 1, 0)
-    g.head.tempo = tempo(g)
-    match g.phase {
-        CARD => {
-            if g.clock >= card_steps(g.page) || (g.clock > 8 && is_any_press(g)) { begin(mut g, PLAY) }
-        }
-        PLAY => play(mut g)
-        MARKING => count_up(mut g)
-        TEARING => {
-            if g.clock >= TEARS { start_page(mut g) }
-        }
-        _ => ring_the_bell(mut g)
-    }
+    g.turning = kit.max(g.turning - 1, 0)
+    if g.phase == LID { lid_step(mut g) } else { play(mut g) }
 }
 
-fn tempo(g: Game) -> u32 {
-    if g.phase == PLAY && (g.page_time > PATIENCE || g.dying > 0) { return 122 }
-    if g.phase == PLAY && g.planes == 1 { 111 } else { 100 }
-}
-
-fn begin(mut g: Game, phase: i32) {
-    g.phase = phase
-    g.clock = 0
-}
-
-fn is_any_press(g: Game) -> bool { g.head.pressed & 127 != 0 }
-
-fn card_steps(page: i32) -> i32 { if page == 1 { 55 } else { if kit.is_new(page) { 150 } else { 65 } } }
-
-// ---- A new page ----
-
-fn start_page(mut g: Game) {
-    g.page = g.head.level.to_i32()
-    g.plan = plan(g.page)
-    begin(mut g, CARD)
-    g.page_time = 0
-    g.was_hit = 0
-    g.plane = Plane { x: 96 * 256, y: 66 * 256, vx: 0, vy: 0, angle: 192, turning: 0 }
-    g.safe = 120
-    g.skip = 0
-    g.flick_wait = 0
-    for s in mut g.shots { s = Shot.default() }
-    for i in 0..TRAIL {
-        g.trail_x[i] = -1
-        g.trail_y[i] = 0
-    }
-    g.trail_at = 0
-    g.pair_a = -1
-    g.pair_b = -1
-    g.touching = 0
-    g.products = 0
-    g.chain = 0
-    g.chain_left = 0
-    g.solved = 0
-    g.solved_left = 0
-    for l in mut g.lines { l = Line.default() }
-    g.pen = -1
-    g.pen_wait = 100
-    g.pen_near = 0
-    g.eraser_x = 30 * 256
-    g.eraser_y = g.head.between(20, 110) * 256
-    g.eraser_vx = g.plan.speed
-    g.eraser_vy = 0
-    g.eraser_busy = 0
-    g.blot_x = 0
-    g.blot_y = 0
-    g.blot_r = 0
-    g.blot_wait = 60
-    g.blot_hit = 0
-    g.folds = g.head.below(4)
-    g.ruler = g.head.below(65536)
-    g.pi_wait = g.head.between(420, 900)
-    g.pi_x = 0
-    g.pi_y = 0
-    for m in mut g.smudges { m = Note.default() }
-    g.next_smudge = 0
-    g.words = 0
-    g.words_left = 0
-    g.shaking = 0
-    g.bonus = 0
-    g.counted = 0
-    write_numbers(mut g)
-}
-
-/// Writes the numbers of a page and lets them loose.
-fn write_numbers(mut g: Game) {
-    for t in mut g.things { t = Thing.default() }
-    for t in mut g.tasks { t = Task.default() }
-    let p: Plan = g.plan
-    let count: i32 = kit.clamp(p.work * 10 / kit.ramp(g.page, 24, 46), 3, 7)
-    for i in 0i32..count {
-        // The first ones get what does not divide evenly.
-        let part: i32 = p.work / count + (if i < p.work % count { 1 } else { 0 })
-        let n: i32 = 0
-        // Another one than before, if there is one.
-        for _ in 0..6 { if n == 0 || is_on_page(g, n) { n = number_of(mut g.head, kit.clamp(part, 2, 6), p.top) } }
-        g.tasks[i.to_u64()].n = if g.page == 1 { [6i32, 10, 12][i.to_u64()] } else { n }
-    }
-    special_numbers(mut g, count)
-    for i in 0..TASKS {
-        let n: i32 = g.tasks[i].n
-        if n > 0 {
-            g.tasks[i].left = primes_in(n)
-            let t: Thing = Thing.default()
-            t.kind = NUMBER
-            t.n = n
-            t.task = i.to_i32()
-            t.twin = -1
-            t.face = face_of(p, n)
-            t.age = 100
-            g.things[i] = let_loose(mut g, t)
-        }
-    }
-    give_roles(mut g, count)
-}
-
-fn is_on_page(g: Game, n: i32) -> bool {
-    for t in g.tasks { if t.n == n { return true } }
-    false
-}
-
-/// Some of the new things need numbers of their own.
-fn special_numbers(mut g: Game, count: i32) {
-    let p: Plan = g.plan
-    if p.has(SQUARES) {
-        let first: i32 = g.head.below(7)
-        for i in 0i32..(if kit.is_new(g.page) { 3 } else { 1 }) { g.tasks[i.to_u64()].n = SQUARE_LIST[((first + i) % 7).to_u64()] }
-    }
-    // The hundredth page has the number of its own.
-    if g.page == kit.LEVELS { g.tasks[0].n = 100 }
-    if p.has(TIMES) {
-        // Two that want to become one.
-        g.tasks[1].n = 8
-        g.tasks[2].n = [6i32, 9, 10, 12][g.head.below(4).to_u64()]
-    }
-    if p.has(HIDDEN) && g.page > 20 && g.head.chance(1, 2) { g.tasks[(count - 1).to_u64()].n = [7i32, 13, 23, 41][g.head.below(4).to_u64()] }
-    if p.has(TWINS) {
-        let pair: u64 = g.head.below(6).to_u64()
-        g.tasks[(count - 1).to_u64()].n = TWIN_LIST[pair * 2]
-        g.tasks[(count - 2).to_u64()].n = TWIN_LIST[pair * 2 + 1]
-    }
-}
-
-const SQUARE_LIST: [i32; 7] = [9i32, 25, 49, 36, 81, 64, 16]
-/// Pairs with a factor in common.
-const TWIN_LIST: [i32; 12] = [15i32, 21, 14, 35, 33, 27, 26, 39, 20, 35, 42, 77]
-
-/// A place at some distance from the plane, and a way that does not lead to it at once.
-fn let_loose(mut g: Game, before: Thing) -> Thing {
-    let t: Thing = before
-    let ahead: i32 = if g.page < 4 { 1100 } else { 260 }
-    for _ in 0..60 {
-        t.x = g.head.below(WIDTH)
-        t.y = g.head.below(HEIGHT)
-        let way: i32 = g.head.below(256)
-        let fast: i32 = g.plan.speed * g.head.between(80, 110) / 100
-        t.vx = kit.cos(way) * fast / 256
-        t.vy = kit.sin(way) * fast / 256
-        let near: i32 = 999
-        for step in 0..ahead / 10 {
-            let to: (i32, i32) = place_after(t, step * 10)
-            near = kit.min(near, far(to.0, to.1, g.plane.x, g.plane.y))
-        }
-        if near > size_of_thing(t) + 9 && far(t.x, t.y, g.plane.x, g.plane.y) > 46 { return t }
-    }
-    // Along the upper edge nobody gets in the way of the middle.
-    t.y = 0
-    t.vy = 0
-    t.vx = g.plan.speed
-    t
-}
-
-/// Hides some numbers, ties two together, and so on. The newest thing chooses first, and on its first page it gets more
-/// of them, so that one sees what it does.
-fn give_roles(mut g: Game, count: i32) {
-    let p: Plan = g.plan
-    let last: i32 = count
-    let many: i32 = if kit.is_new(g.page) { 3 } else { 1 }
-    if p.has(TWINS) {
-        last -= 2
-        tie(mut g, last.to_u64(), (last + 1).to_u64())
-    } else {
-        if p.has(HIDDEN) {
-            for _ in 0..many {
-                last -= 1
-                g.things[last.to_u64()].face = UNKNOWN
-            }
-        }
-    }
-    // The two that want to be multiplied have to stay free.
-    let first: i32 = if p.has(TIMES) { 3 } else { 1 }
-    for what in [TIMED, COMPASS, MINUS] {
-        if p.has(what) {
-            for i in 0..many {
-                if last > first {
-                    last -= 1
-                    let at: u64 = last.to_u64()
-                    match what {
-                        // Not all of them at the same time.
-                        TIMED => { g.things[at].left = p.fuse + i * 180 }
-                        COMPASS => on_a_circle(mut g, at, i)
-                        _ => { g.things[at].face = NEGATIVE }
-                    }
-                }
-            }
-        }
-    }
-    if p.has(HIDDEN) && last > first + 1 { g.things[(last - 1).to_u64()].face = UNKNOWN }
-}
-
-/// The first circle lies on one side of the page, the next one on the other.
-fn on_a_circle(mut g: Game, i: u64, turn: i32) {
-    let t: Thing = g.things[i]
-    t.arm = g.head.between(24, 32)
-    t.vx = 0
-    t.vy = 0
-    t.angle = g.head.below(65536)
-    // Its circle lies on the left or on the right, away from the middle of the page.
-    let mid_x: i32 = (if (g.page + turn) & 1 == 0 { 30 } else { 162 }) * 256
-    let mid_y: i32 = g.head.between(36, 96) * 256
-    t.x = kit.around(mid_x + kit.cos(t.angle >> 8) * t.arm, WIDTH)
-    t.y = kit.around(mid_y + kit.sin(t.angle >> 8) * t.arm, HEIGHT)
-    let quick: i32 = g.plan.speed * 41 / t.arm
-    t.turn = if g.head.chance(1, 2) { quick } else { -quick }
-    g.things[i] = t
-}
-
-/// Two numbers on one line, that turn around its middle.
-fn tie(mut g: Game, i: u64, other: u64) {
-    let t: Thing = g.things[i]
-    // Far enough from the plane, with the longer arm.
-    if far(t.x, t.y, g.plane.x, g.plane.y) < 66 {
-        t.y = 0
-        t.vy = 0
-    }
-    let mid_x: i32 = t.x
-    let mid_y: i32 = t.y
-    t.arm = 19
-    t.face = PLAIN
-    t.angle = g.head.below(65536)
-    t.turn = 190
-    t.vx = t.vx * 3 / 4
-    t.vy = t.vy * 3 / 4
-    t.twin = other.to_i32()
-    t.x = kit.around(mid_x + kit.cos(t.angle >> 8) * t.arm, WIDTH)
-    t.y = kit.around(mid_y + kit.sin(t.angle >> 8) * t.arm, HEIGHT)
-    let o: Thing = t
-    o.n = g.things[other].n
-    o.task = g.things[other].task
-    o.twin = i.to_i32()
-    o.angle = (t.angle + 32768) & 65535
-    o.x = kit.around(mid_x + kit.cos(o.angle >> 8) * o.arm, WIDTH)
-    o.y = kit.around(mid_y + kit.sin(o.angle >> 8) * o.arm, HEIGHT)
-    g.things[i] = t
-    g.things[other] = o
-}
-
-// ---- The game itself ----
+// ---- The lesson ----
 
 fn play(mut g: Game) {
-    g.page_time += 1
+    lesson_goes_on(mut g)
     g.chain_left = kit.max(g.chain_left - 1, 0)
-    if g.page_time > PATIENCE && (g.page_time - PATIENCE) % 480 == 1 {
-        tell(mut g, HURRY, 110)
-        quicker(mut g, 115)
-        g.head.say(kit.TICK, 72)
-    }
     if g.dying > 0 {
         g.dying += 1
+        if g.dying == 34 { g.head.say(kit.NOTE, 84) }
+        if g.dying == 50 { g.head.say(kit.NOTE, 84) }
         if g.dying >= ENDS { g.head.over = 1 }
-    } else {
-        if g.gone > 0 { come_back(mut g) } else { steer(mut g) }
+        shots_step(mut g)
+        return
     }
+    if g.gone > 0 { come_back(mut g) } else { steer(mut g) }
+    write_step(mut g)
     shots_step(mut g)
     things_step(mut g)
+    pen_step(mut g)
+    great_step(mut g)
+    if g.phase == LID { return }
+    pal_step(mut g)
     desk_step(mut g)
+    pi_step(mut g)
     if g.gone == 0 { meet(mut g) }
     if g.has_extra == 0 && g.head.score >= EXTRA_AT {
         g.has_extra = 1
         g.planes += 1
         g.head.say(kit.FANFARE, 67)
-        tell(mut g, EXTRA, 130)
+        tell(mut g, EXTRA, 150)
     }
-    if g.dying == 0 && g.gone == 0 && is_empty(g) { finish(mut g) }
 }
 
-fn is_empty(g: Game) -> bool {
-    for t in g.things { if t.kind != 0 { return false } }
-    true
+/// The clock on the wall. With every eighth stage the page is turned.
+fn lesson_goes_on(mut g: Game) {
+    g.clock += 1
+    g.head.tempo = if g.planes == 1 && g.dying == 0 { 110 } else { 100 }
+    if g.clock % STAGE != 0 { return }
+    let stage: i32 = g.clock / STAGE + 1
+    g.head.level = stage.to_u32()
+    g.plan = plan(stage)
+    if g.head.help == 1 {
+        g.plan.speed = g.plan.speed * 85 / 100
+        g.plan.gap = g.plan.gap * 6 / 5
+    }
+    if page_of(stage) == g.page { return }
+    g.page = page_of(stage)
+    g.turning = TURNS
+    paint_paper(mut g.back[0..110592], g.page)
+    g.head.say(kit.SWISH, 48)
+    if g.page <= TIMED {
+        g.fresh = 2
+        g.write_wait = kit.min(g.write_wait, 60)
+        tell(mut g, news_of(g.page), 260)
+    }
+    g.eraser.on = 0
+    g.blot.r = 0
+    g.blot.wait = 90
+}
+
+// ---- The plane ----
+
+@inline(never)
+fn new_plane(mut g: Game) {
+    g.plane = Plane { x: WIDTH / 2, y: HEIGHT / 2, vx: 0, vy: 0, angle: 192, turning: 0 }
+    for i in 0..TRAIL { g.trail_x[i] = -1 }
 }
 
 /// How a plane goes on in one step: `turn` is -1, 0 or 1, and `push` is 1 when it is pushed on,
@@ -548,65 +345,51 @@ fn glide(before: Plane, push: i32) -> Plane {
 
 fn steer(mut g: Game) {
     g.safe = kit.max(g.safe - 1, 0)
-    g.skip = kit.max(g.skip - 1, 0)
     g.flick_wait = kit.max(g.flick_wait - 1, 0)
     let is_wanted: bool = g.head.is_held(kit.FIRE)
-    let push: i32 = 0
     if g.head.is_held(kit.TOUCH) {
-        push = follow(mut g)
+        follow(mut g)
         is_wanted = is_wanted || (g.flick_wait == 0 && is_in_front(g))
     } else {
-        push = -g.head.along()
-        g.plane = fly(g.plane, g.head.across(), push)
+        g.plane = fly(g.plane, g.head.across(), -g.head.along())
     }
-    let b: Body = Body { x: g.plane.x, y: g.plane.y, vx: g.plane.vx, vy: g.plane.vy, r: 4, skip: g.skip }
-    b = around_things(g, b)
-    if b.skip > g.skip {
-        // Out of the other corner it goes the way in which it flies now.
-        g.plane.angle = kit.direction(b.vx, b.vy)
-        g.head.say(kit.SWISH, 72)
-    } else {
-        if b.vx != g.plane.vx || b.vy != g.plane.vy {
-            if g.head.time % 4 == 0 { g.head.say(kit.BOUNCE, 55) }
-        }
-    }
-    g.plane.x = b.x
-    g.plane.y = b.y
+    let b: Body = around_things(g, Body { x: g.plane.x, y: g.plane.y, vx: g.plane.vx, vy: g.plane.vy, r: 4 })
+    if (b.vx != g.plane.vx || b.vy != g.plane.vy) && g.head.time % 4 == 0 { g.head.say(kit.BOUNCE, 55) }
     g.plane.vx = kit.clamp(b.vx, -700, 700)
     g.plane.vy = kit.clamp(b.vy, -700, 700)
-    g.skip = b.skip
     // A press counts at once. Held down, it goes on about five times a second.
-    if is_wanted && (g.flick_wait == 0 || (g.head.is_pressed(kit.FIRE) && g.flick_wait < 7)) { flick(mut g) }
-    if g.head.time % 5 == 0 && kit.abs(g.plane.vx) + kit.abs(g.plane.vy) > 90 {
-        let at: u64 = g.trail_at.to_u64()
-        g.trail_x[at] = g.plane.x
-        g.trail_y[at] = g.plane.y
-        g.trail_at = (g.trail_at + 1) % 22
-    } else {
-        // Standing still, it gets shorter.
-        if g.head.time % 10 == 0 {
-            g.trail_x[g.trail_at.to_u64()] = -1
-            g.trail_at = (g.trail_at + 1) % 22
+    if is_wanted && (g.flick_wait == 0 || (g.head.is_pressed(kit.FIRE) && g.flick_wait < 7)) {
+        if add_shot(mut g, g.plane, 0) {
+            g.flick_wait = if g.head.is_held(kit.TOUCH) { 18 } else { 12 }
+            g.head.say(kit.SWISH, 76)
         }
+    }
+    if g.head.time % 5 == 0 {
+        // Standing still, the trail gets shorter.
+        let at: u64 = g.trail_at.to_u64()
+        let is_quick: bool = kit.abs(g.plane.vx) + kit.abs(g.plane.vy) > 90
+        g.trail_x[at] = if is_quick { g.plane.x } else { -1 }
+        g.trail_y[at] = g.plane.y
+        g.trail_at = (g.trail_at + 1) % 16
     }
 }
 
 /// The plane turns to the finger and flies there. Close to it, it only glides, so that one can aim.
-fn follow(mut g: Game) -> i32 {
-    let dx: i32 = g.head.x - (g.plane.x >> 8)
-    let dy: i32 = g.head.y - TOP - (g.plane.y >> 8)
+fn follow(mut g: Game) {
+    let dx: i32 = g.head.x - PAGE_X - (g.plane.x >> 8)
+    let dy: i32 = g.head.y - PAGE_Y - (g.plane.y >> 8)
     let away: i32 = kit.length(dx, dy)
     let off: i32 = if away < 4 { 0 } else { turn_to(g.plane.angle, kit.direction(dx, dy)) }
     g.plane.angle = (g.plane.angle + kit.clamp(off, -6, 6)) & 255
     let push: i32 = if away > 16 && kit.abs(off) < 44 { 1 } else { if away < 12 { -1 } else { 0 } }
     g.plane = glide(g.plane, push)
-    push
 }
 
 /// How far one has to turn from one angle to another: below 0 to the left.
 fn turn_to(from: i32, to: i32) -> i32 { ((to - from + 128) & 255) - 128 }
 
 /// The angle at which a dot of ink meets something that moves, and how far it has to go.
+@inline(never)
 fn lead(p: Plane, x: i32, y: i32, vx: i32, vy: i32) -> (i32, i32) {
     let dx: i32 = gap_x(p.x, x) >> 4
     let dy: i32 = gap_y(p.y, y) >> 4
@@ -624,6 +407,7 @@ fn lead(p: Plane, x: i32, y: i32, vx: i32, vy: i32) -> (i32, i32) {
 fn slack(r: i32, away: i32) -> i32 { if away <= r { 64 } else { kit.min(r * 38 / away, 40) } }
 
 /// Whether a dot of ink that starts now would hit something worth it.
+@inline(never)
 fn is_in_front(g: Game) -> bool {
     for t in g.things {
         if t.kind == NUMBER {
@@ -633,44 +417,42 @@ fn is_in_front(g: Game) -> bool {
             if aim.1 < REACH + r && kit.abs(turn_to(g.plane.angle, aim.0)) <= slack(r, aim.1) { return true }
         }
     }
-    if g.blot_r > 0 {
-        let aim: (i32, i32) = lead(g.plane, g.blot_x, g.blot_y, 0, 0)
-        return aim.1 < 80 && kit.abs(turn_to(g.plane.angle, aim.0)) <= slack(g.blot_r >> 8, aim.1)
+    if g.blot.r > 0 {
+        let aim: (i32, i32) = lead(g.plane, g.blot.x, g.blot.y, 0, 0)
+        return aim.1 < 80 && kit.abs(turn_to(g.plane.angle, aim.0)) <= slack(g.blot.r >> 8, aim.1)
     }
     false
 }
 
-/// How far a dot of ink flies, in dots.
-const REACH: i32 = 120
+/// How far a dot of ink flies, in steps of the grid.
+const REACH: i32 = 110
 
-fn flick(mut g: Game) {
+/// Ink flies off from the nose of a plane, `off` beside its way. False when there is too much of it in the air.
+@inline(never)
+fn add_shot(mut g: Game, p: Plane, off: i32) -> bool {
     for s in mut g.shots {
         if s.left == 0 {
-            let cos: i32 = kit.cos(g.plane.angle)
-            let sin: i32 = kit.sin(g.plane.angle)
+            let cos: i32 = kit.cos(p.angle + off)
+            let sin: i32 = kit.sin(p.angle + off)
             s = Shot {
-                x: kit.around(g.plane.x + cos * 8, WIDTH)
-                y: kit.around(g.plane.y + sin * 8, HEIGHT)
-                vx: g.plane.vx + cos * 3
-                vy: g.plane.vy + sin * 3
-                left: 42
-                skip: 0
+                x: kit.around(p.x + cos * 8, WIDTH)
+                y: kit.around(p.y + sin * 8, HEIGHT)
+                vx: p.vx + cos * 3
+                vy: p.vy + sin * 3
+                left: 38
             }
-            g.flick_wait = if g.head.is_held(kit.TOUCH) { 18 } else { 12 }
-            g.head.say(kit.SWISH, 76)
-            return
+            return true
         }
     }
+    false
 }
 
 fn shots_step(mut g: Game) {
     for i in 0..SHOTS {
         let s: Shot = g.shots[i]
         if s.left > 0 {
-            s.left -= 1
-            let b: Body = Body { x: kit.around(s.x + s.vx, WIDTH), y: kit.around(s.y + s.vy, HEIGHT), vx: s.vx, vy: s.vy, r: 1, skip: s.skip }
-            b = around_things(g, b)
-            g.shots[i] = Shot { x: b.x, y: b.y, vx: b.vx, vy: b.vy, left: s.left, skip: kit.max(b.skip - 1, 0) }
+            let b: Body = around_things(g, Body { x: kit.around(s.x + s.vx, WIDTH), y: kit.around(s.y + s.vy, HEIGHT), vx: s.vx, vy: s.vy, r: 1 })
+            g.shots[i] = Shot { x: b.x, y: b.y, vx: b.vx, vy: b.vy, left: s.left - 1 }
             shot_meets(mut g, i)
         }
     }
@@ -691,10 +473,11 @@ fn shot_meets(mut g: Game, i: u64) {
             if t.shake == 0 {
                 g.things[k].shake = 12
                 g.head.say(kit.TICK, 76)
-                if g.page == 1 { tell(mut g, A_PRIME, 90) }
+                if g.page < 2 { tell(mut g, A_PRIME, 90) }
             }
         }
     }
+    great_meets(mut g, i)
 }
 
 /// What the plane flies into.
@@ -704,28 +487,31 @@ fn meet(mut g: Game) {
         if t.kind != 0 {
             let away: i32 = far(g.plane.x, g.plane.y, t.x, t.y)
             if t.kind == PRIME {
-                if away < size_of_thing(t) + 5 && t.age > 6 { collect(mut g, i) }
+                if away < size_of_thing(t) + 6 && t.age > 6 { collect(mut g, i) }
             } else {
-                if away < size_of_thing(t) + 3 && g.safe == 0 {
+                // What is still written on the paper hurts nobody.
+                if away < size_of_thing(t) + 2 && g.safe == 0 && t.born == 0 {
                     crumple(mut g)
                     return
                 }
             }
         }
     }
-    if g.blot_r > 0 && g.safe == 0 && far(g.plane.x, g.plane.y, g.blot_x, g.blot_y) < (g.blot_r >> 8) + 2 { crumple(mut g) }
+    if g.safe > 0 { return }
+    if g.blot.r > 0 && far(g.plane.x, g.plane.y, g.blot.x, g.blot.y) < (g.blot.r >> 8) + 2 { crumple(mut g) }
+    if g.great.state == FLOATS && far(g.plane.x, g.plane.y, g.great.x, g.great.y) < GREAT_R + 2 { crumple(mut g) }
 }
 
 fn crumple(mut g: Game) {
     g.planes -= 1
     g.gone = 1
-    g.was_hit = 1
     g.chain_left = 0
     g.shaking = 10
     g.head.say(kit.BAD, 55)
     scatter(mut g, g.plane.x, g.plane.y, 12, 500, INK)
     if g.planes <= 0 {
         g.dying = 1
+        tell(mut g, BELL, 200)
         return
     }
     tell(mut g, if g.planes == 1 { LAST_PLANE } else { OUCH }, 110)
@@ -736,8 +522,7 @@ fn come_back(mut g: Game) {
     g.gone += 1
     if g.gone < CRUMPLED { return }
     if g.gone == CRUMPLED {
-        g.plane = Plane { x: 96 * 256, y: 66 * 256, vx: 0, vy: 0, angle: 192, turning: 0 }
-        for i in 0..TRAIL { g.trail_x[i] = -1 }
+        new_plane(mut g)
         for t in g.things {
             // After a while it comes anyway: nothing can hurt it at first.
             if t.kind == NUMBER && far(g.plane.x, g.plane.y, t.x, t.y) < size_of_thing(t) + 22 && g.head.time % 256 != 0 {
@@ -754,61 +539,16 @@ fn come_back(mut g: Game) {
     }
 }
 
-// ---- The end of a page ----
-
-/// Nothing is left on the page.
-fn finish(mut g: Game) {
-    begin(mut g, MARKING)
-    g.head.level = kit.min(g.page + 1, 9999).to_u32()
-    let open: i32 = open_tasks(g)
-    g.bonus = (if open == 0 { 100 } else { 0 }) + (if g.was_hit == 0 { 50 } else { 0 })
-    g.head.say(kit.FANFARE, 60)
-}
-
-fn open_tasks(g: Game) -> i32 {
-    let open: i32 = 0
-    for t in g.tasks { if t.n > 0 && t.is_open == 1 { open += 1 } }
-    open
-}
-
-/// The teacher marks the page, and counts the extra points.
-fn count_up(mut g: Game) {
-    if g.clock > 34 && g.counted < g.bonus {
-        if g.clock & 1 == 0 {
-            g.counted += 5
-            g.head.score += 5
-        }
-        if g.clock % 6 == 0 { g.head.say(kit.TICK, 60 + g.counted / 8) }
-    }
-    let is_skipped: bool = g.clock > 20 && is_any_press(g)
-    if is_skipped || g.clock >= 130 {
-        g.head.score += (g.bonus - g.counted).to_u32()
-        g.counted = g.bonus
-        if g.page == kit.LEVELS {
-            begin(mut g, BELL)
-            return
-        }
-        begin(mut g, TEARING)
-        g.head.say(kit.SWISH, 40)
-    }
-}
-
-/// After the hundredth page: the bell rings, the numbers dance, and the plane flies out of the window.
-fn ring_the_bell(mut g: Game) {
-    if g.clock < 200 && g.clock % 20 == 1 { g.head.say(kit.NOTE, if g.clock % 40 == 1 { 84 } else { 88 }) }
-    if g.clock == 240 { g.head.say(kit.FANFARE, 60) }
-    if g.clock == 330 { g.head.say(kit.SWISH, 60) }
-    if g.clock >= RINGS || (g.clock > 120 && is_any_press(g)) { start_page(mut g) }
-}
-
 // ---- What flies off and what is told ----
 
+@inline(never)
 fn tell(mut g: Game, words: i32, steps: i32) {
     g.words = words
     g.words_left = steps
 }
 
 /// `count` short strokes of a pen fly off from a place, at most `speed` fast.
+@inline(never)
 fn scatter(mut g: Game, x: i32, y: i32, count: i32, speed: i32, colour: i32) {
     for _ in 0..count {
         let way: i32 = g.head.below(256)
@@ -826,12 +566,12 @@ fn scatter(mut g: Game, x: i32, y: i32, count: i32, speed: i32, colour: i32) {
 }
 
 fn smudge(mut g: Game, x: i32, y: i32, r: i32) {
-    g.smudges[g.next_smudge.to_u64()] = Note { x: x, y: y, n: r, left: 420, is_big: 0 }
-    g.next_smudge = (g.next_smudge + 1) & 7
+    g.smudges[g.next_smudge.to_u64()] = Note { x: x, y: y, n: r, left: 420 }
+    g.next_smudge = (g.next_smudge + 1) % 6
 }
 
-/// Points in red that float up from a place: small ones for a prime, and big ones for everything else.
-fn float(mut g: Game, x: i32, y: i32, n: i32, is_big: i32) {
-    g.floats[g.next_float.to_u64()] = Note { x: x, y: y, n: n, left: 60, is_big: is_big }
+/// Points in red that float up from a place.
+fn float(mut g: Game, x: i32, y: i32, n: i32) {
+    g.floats[g.next_float.to_u64()] = Note { x: x, y: y, n: n, left: 54 }
     g.next_float = (g.next_float + 1) & 3
 }
