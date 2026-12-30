@@ -1,0 +1,93 @@
+// What a careful player would do.
+
+namespace windows
+
+/// Lets a firefly fly on until it comes to the leaf, and lights what it touches. Tells how many steps that takes, or 400.
+fn foresee(h: House, mut dark: [i32], from: i32, mut f: Fly) -> i32 {
+    for step in 0i32..400 {
+        if is_landing(f) { return step }
+        let met: i32 = glide(h, dark, from + step, false, mut f)
+        // Whoever sleeps is let alone, because then the light goes out.
+        if met >= 0 { dark[met.to_u64()] -= 1 }
+    }
+    400
+}
+
+/// Whether a firefly comes to the window of a sleeper so soon that it is time to go dark.
+fn is_near_sleeper(g: Game) -> bool {
+    for one in g.flies {
+        if one.is_there == 1 {
+            let f: Fly = one
+            for step in 0i32..15 {
+                let met: i32 = glide(g.house, g.dark, g.clock + step, false, mut f)
+                if met >= 0 {
+                    if is_sleeper(g.house.kinds[met.to_u64()]) { return true }
+                    break
+                }
+            }
+        }
+    }
+    false
+}
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { next_press(g) }
+
+fn next_press(g: Game) -> u32 {
+    if g.card > 0 || g.shine > 0 || g.dying > 0 { return 0 }
+    if g.sitting > 0 { return if g.sitting > 45 && g.head.held & kit.FIRE == 0 { kit.FIRE } else { 0 } }
+    let quiet: u32 = if can_dim(g) && g.dim == 0 && g.breath == 0 && g.head.held & kit.FIRE == 0 && is_near_sleeper(g) { kit.FIRE } else { 0 }
+    // Looking ahead takes a while, so it looks only in every second step.
+    if g.head.time & 1 == 1 { return quiet | g.head.held & (kit.LEFT | kit.RIGHT) }
+    // The firefly that comes to the leaf first.
+    let soonest: i32 = 999
+    let lands: Fly = no_fly()
+    let dark: [i32; 28] = g.dark
+    for f in g.flies {
+        if f.is_there == 1 && f.y < (LAND_Y + 7) * 256 {
+            let after: [i32; 28] = g.dark
+            let down: Fly = f
+            let steps: i32 = foresee(g.house, mut after, g.clock, mut down)
+            if steps < soonest {
+                soonest = steps
+                lands = down
+                dark = after
+            }
+        }
+    }
+    if soonest == 999 { return quiet }
+    let x: i32 = lands.x >> 8
+    let best: i32 = if soonest < 70 { best_part(g, dark, g.clock + soonest, lands) } else { 0 }
+    let way: i32 = x - best - (g.leaf >> 8)
+    // Short presses with a look in between, as a hand does it, except when the way is long.
+    let is_pressing: bool = (g.head.time.to_i32() & 31) * 5 / 2 < kit.abs(way) || kit.abs(way) > 50 || soonest < 36
+    if kit.abs(way) < 4 || !is_pressing { return quiet }
+    quiet | (if way > 0 { kit.RIGHT } else { kit.LEFT })
+}
+
+/// The part of the leaf from which a firefly would light the most, in steps from the middle. The middle is the safest.
+fn best_part(g: Game, dark: [i32; 28], clock: i32, lands: Fly) -> i32 {
+    let half: i32 = half_leaf(g)
+    let before: i32 = left_to_hit(g.house, dark)
+    let best: i32 = 0
+    let most: i32 = -99
+    for i in 0i32..7 {
+        let off: i32 = (if i & 1 == 1 { -1 } else { 1 }) * ((i + 1) / 2) * half / 4
+        let after: [i32; 28] = dark
+        let next: Fly = fly_off(lands.x, LAND_Y * 256, way_up(g, after, lands.x >> 8, off, half), g.house.plan.fast)
+        foresee(g.house, mut after, clock, mut next)
+        let gain: i32 = (before - left_to_hit(g.house, after)) * 2
+        // A way that does not lead to a sleeper is better.
+        for k in 0..28 { if after[k] < dark[k] && is_sleeper(g.house.kinds[k]) { gain -= 3 } }
+        if gain > most {
+            most = gain
+            best = off
+        }
+    }
+    best
+}
+
+fn left_to_hit(h: House, dark: [i32]) -> i32 {
+    let sum: i32 = 0
+    for i in 0..28 { if !is_sleeper(h.kinds[i]) { sum += dark[i] } }
+    sum
+}
