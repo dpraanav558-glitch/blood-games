@@ -123,58 +123,78 @@ fn wall_of(n: i32) -> (i32, i32) {
     }
 }
 
-/// The sea of roofs between the river and the pol, each with a wall around it, a tank, an aerial, washing, and people.
-@overflow(wrap) fn old_town(mut pic: [u8], time: i32, wind: i32, lamps: i32, glad: i32) {
-    box(mut pic, 0, 200, 384, 50, kit.tone(kit.NIGHT, 1))
+/// The walls of a row of roofs. The farthest ones are pale and cool, the nearest have their colours.
+fn wall_in(row: i32, n: i32) -> (i32, i32) {
+    let pick: i32 = some(n + 11, 5)
+    if row == 0 { return ([kit.BLUE, kit.SAND, kit.BLUE, kit.PINK, kit.STONE][pick.to_u64()], if pick == 1 { 7 } else { 6 }) }
+    if row == 1 { return ([kit.SAND, kit.BLUE, kit.PINK, kit.SEA, kit.SAND][pick.to_u64()], if pick == 4 { 7 } else { 6 }) }
+    wall_of(some(n + 11, 6))
+}
+
+/// The sea of roofs between the river and the pol, each with a wall around it, a tank, an aerial or washing. Somebody
+/// stands on a few of them.
+@overflow(wrap) fn old_town(mut pic: [u8], time: i32, wind: i32, lamps: i32, glad: i32, sun_x: i32) {
+    box(mut pic, 0, 204, 384, 46, kit.tone(kit.BLUE, 3))
     for row in 0i32..3 {
         for i in 0i32..11 {
             let n: i32 = i + row * 17
             let w: i32 = 32 + some(n, 12) + row * 5
             let x: i32 = i * 38 - 14 - row * 13 + some(n + 40, 6)
             let y: i32 = 188 + row * 14 + some(n + 80, 7)
-            let wall: (i32, i32) = wall_of(some(n + 11, 6))
+            let wall: (i32, i32) = wall_in(row, n)
             match some(n + 31, 5) {
-                0 => tank(mut pic, x + w - 13, y)
-                1 => aerial(mut pic, x + 7, y)
+                0 => tank(mut pic, x + w - 13, y, 3 - row)
+                1 => aerial(mut pic, x + 7, y, 3 - row)
                 2 => washing(mut pic, x + 4, y - 9, w - 8, n, time, wind)
                 _ => {}
             }
-            for k in 0..1 + some(n + 23, 3) { small_person(mut pic, x + 7 + k * 9 + some(n + k, 5), y, n * 3 + k, time, glad) }
-            roof_house(mut pic, x, y, w, 34, wall.0, wall.1 - 1, n, lamps)
+            // Who is up here: none, two or three.
+            let many: i32 = match n {
+                2 => 2
+                7 => 3
+                18 => 2
+                21 => 2
+                25 => 2
+                36 => 2
+                38 => 3
+                41 => 2
+                _ => 0
+            }
+            for k in 0..many { small_person(mut pic, x + 8 + k * (10 + row), y - 1, n * 3 + k, time, glad, wind, row) }
+            roof_house(mut pic, x, y, w, 34, wall.0, wall.1 - 1, n, lamps, row, sun_x)
         }
     }
 }
 
-/// The front of a flat-roofed house: its roof is a strip of light, its wall has shutters and a cornice.
-@overflow(wrap) fn roof_house(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, shade: i32, n: i32, lamps: i32) {
-    box(mut pic, x - 1, y - 3, w + 2, h + 4, kit.tone(kit.NIGHT, 2))
+/// The front of a flat-roofed house: its roof is a strip of light, warm on the side of the sun.
+@overflow(wrap) fn roof_house(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, shade: i32, n: i32, lamps: i32, row: i32, sun_x: i32) {
+    box(mut pic, x - 1, y - 3, w + 2, h + 4, if row == 2 { kit.tone(kit.NIGHT, 3) } else { hued(kit.BLUE, 5 - row) })
     // The top of the wall around the terrace.
-    box(mut pic, x, y - 2, w, 2, hued(hue, shade + 2))
+    box(mut pic, x, y - 2, w, 2, hued(kit.SAND, 7))
     box(mut pic, x, y, w, h, hued(hue, shade))
     box(mut pic, x, y, w, 1, hued(hue, shade + 2))
-    box(mut pic, x + w - w / 4, y + 1, w / 4, h, hued(hue, shade - 1))
-    box(mut pic, x, y + 5, w, 1, hued(hue, shade - 2))
+    box(mut pic, x + (if sun_x < x { w - w / 4 } else { 0 }), y + 1, w / 4, h, hued(hue, shade - 1))
+    box(mut pic, x + (if sun_x < x { 0 } else { w - 1 }), y - 2, 1, 12, kit.tone(kit.GOLD, 7))
+    box(mut pic, x, y + 5, w, 1, hued(hue, shade - 1))
     for i in 0..(w - 6) / 10 {
         let at: i32 = x + 5 + i * 10
         let is_lit: bool = lamps > 0 && some(n * 9 + i, 16) < lamps
-        box(mut pic, at - 1, y + 8, 6, 9, kit.tone(kit.WOOD, 2))
-        box(mut pic, at, y + 9, 4, 7, if is_lit { 'z' } else { hued(if (n + i) % 3 == 0 { kit.LEAF } else { kit.WOOD }, 3) })
-        if !is_lit { box(mut pic, at + 1, y + 9, 1, 7, kit.tone(kit.WOOD, 4)) }
+        if row == 2 { box(mut pic, at - 1, y + 8, 6, 9, kit.tone(kit.WOOD, 3)) }
+        box(mut pic, at, y + 9, 4, 7, if is_lit { 'z' } else { if row == 2 { hued(if (n + i) % 3 == 0 { kit.LEAF } else { kit.WOOD }, 4) } else { hued(kit.BLUE, 5 - row) } })
         box(mut pic, at - 1, y + 17, 6, 1, hued(hue, shade + 2))
     }
 }
 
 /// A black water tank, as on every roof.
-@overflow(wrap) fn tank(mut pic: [u8], x: i32, y: i32) {
-    box(mut pic, x - 1, y - 14, 11, 12, 'k')
-    box(mut pic, x, y - 13, 9, 10, kit.tone(kit.NIGHT, 2))
-    box(mut pic, x + 1, y - 13, 2, 10, kit.tone(kit.NIGHT, 4))
-    for i in 0i32..3 { box(mut pic, x, y - 11 + i * 3, 9, 1, kit.tone(kit.NIGHT, 1)) }
-    box(mut pic, x + 2, y - 15, 5, 2, kit.tone(kit.NIGHT, 3))
+@overflow(wrap) fn tank(mut pic: [u8], x: i32, y: i32, air: i32) {
+    box(mut pic, x, y - 13, 9, 11, hued(kit.BLUE, 2 + air))
+    box(mut pic, x + 1, y - 13, 2, 11, hued(kit.BLUE, 3 + air))
+    for i in 0i32..3 { box(mut pic, x, y - 11 + i * 3, 9, 1, hued(kit.BLUE, 1 + air)) }
+    box(mut pic, x + 2, y - 15, 5, 2, hued(kit.BLUE, 2 + air))
 }
 
-@overflow(wrap) fn aerial(mut pic: [u8], x: i32, y: i32) {
-    let c: u8 = kit.tone(kit.NIGHT, 2)
+@overflow(wrap) fn aerial(mut pic: [u8], x: i32, y: i32, air: i32) {
+    let c: u8 = hued(kit.BLUE, 1 + air)
     box(mut pic, x, y - 21, 1, 18, c)
     for i in 0i32..4 { box(mut pic, x - 6 + i, y - 20 + i * 3, 13 - i * 2, 1, c) }
 }
@@ -185,7 +205,7 @@ fn wall_of(n: i32) -> (i32, i32) {
     box(mut pic, x + w, y - 6, 1, 13, kit.tone(kit.WOOD, 2))
     box(mut pic, x, y - 6, w, 1, kit.tone(kit.STONE, 6))
     for i in 0..(w - 4) / 8 {
-        let hue: i32 = [kit.RED, kit.GOLD, kit.SAND, kit.PINK, kit.BLUE, kit.SAND][some(n * 5 + i, 6).to_u64()]
+        let hue: i32 = [kit.PINK, kit.GOLD, kit.SAND, kit.VIOLET, kit.BLUE, kit.SAND][some(n * 5 + i, 6).to_u64()]
         cloth(mut pic, x + 3 + i * 8, y - 6, 6, 8 + some(n + i, 3), hue, time + i * 17, wind)
     }
 }
@@ -200,27 +220,59 @@ fn wall_of(n: i32) -> (i32, i32) {
     }
 }
 
-/// Somebody on a far roof with the arms up. `glad` lets everybody jump.
-@overflow(wrap) fn small_person(mut pic: [u8], x: i32, y: i32, i: i32, time: i32, glad: i32) {
+/// Somebody on a far roof, small and pale: flying, pointing, holding the reel, or clapping. `row` 0 is the farthest.
+@overflow(wrap) fn small_person(mut pic: [u8], x: i32, y: i32, i: i32, time: i32, glad: i32, wind: i32, row: i32) {
     let hop: i32 = if glad > 0 { kit.abs(kit.sin(time * 9 + i * 50)) / 60 } else { 0 }
-    let hue: i32 = [kit.RED, kit.GOLD, kit.PINK, kit.SAND, kit.BLUE, kit.LEAF, kit.VIOLET][some(i + 90, 7).to_u64()]
+    let hue: i32 = [kit.GOLD, kit.PINK, kit.BLUE, kit.LEAF, kit.VIOLET, kit.SEA][some(i + 90, 6).to_u64()]
+    let lit: i32 = 6 - row
+    let c: u8 = hued(hue, lit)
+    let skin: u8 = kit.tone(kit.SKIN, 5 - row)
+    let hair: u8 = kit.tone(kit.WOOD, 4 - row)
+    let tall: i32 = 11 + row * 3 + some(i + 7, 3)
     let foot: i32 = y - hop
-    box(mut pic, x - 1, foot - 15, 3, 1, kit.tone(kit.NIGHT, 1))
-    box(mut pic, x - 2, foot - 14, 5, 4, kit.tone(kit.NIGHT, 1))
-    box(mut pic, x - 1, foot - 12, 3, 3, kit.tone(kit.SKIN, 4))
-    box(mut pic, x - 3, foot - 9, 7, 9, hued(hue, 2))
-    box(mut pic, x - 2, foot - 9, 5, 9, hued(hue, 4))
-    box(mut pic, x - 2, foot - 9, 2, 9, hued(hue, 5))
-    let wave: i32 = kit.sin(time * (if glad > 0 { 10 } else { 3 }) + i * 70) / 100
-    let up: i32 = if glad > 0 || i % 3 == 0 { -5 } else { 3 }
-    kit.line(mut pic, x - 3, foot - 8, x - 5, foot - 8 + up + wave, kit.tone(kit.SKIN, 3))
-    kit.line(mut pic, x + 3, foot - 8, x + 6, foot - 9 + up - wave, kit.tone(kit.SKIN, 3))
+    let top: i32 = foot - tall
+    let half: i32 = 2 + row / 2
+    // Legs, shirt, head.
+    box(mut pic, x - 2, foot - tall / 3, 2, tall / 3, hued(hue, lit - 2))
+    box(mut pic, x + 1, foot - tall / 3, 2, tall / 3, hued(hue, lit - 2))
+    box(mut pic, x - half, top + 5, half * 2 + 1, tall * 2 / 3 - 4, c)
+    box(mut pic, x - half, top + 5, 2, tall * 2 / 3 - 4, hued(hue, lit + 1))
+    box(mut pic, x - 2, top, 5, 5, hair)
+    box(mut pic, x - 1, top + 2, 3, 3, skin)
+    let sh: i32 = top + 6
+    let beat: i32 = kit.sin(time * (if glad > 0 { 10 } else { 4 }) + i * 70) / 128
+    match i % 4 {
+        0 => {
+            // Flying: both arms up and a thread into the sky.
+            kit.line(mut pic, x - half, sh, x + 4, top + 1 + beat, skin)
+            kit.line(mut pic, x + half, sh, x + 5, top + 2 + beat, skin)
+            kit.line(mut pic, x + 5, top + 1 + beat, x + 16 + wind / 40, top - 14, hued(kit.SAND, 7))
+        }
+        1 => {
+            kit.line(mut pic, x + half, sh, x + 9, sh - 4 + beat, skin)
+            kit.line(mut pic, x - half, sh, x - half - 1, sh + 5, skin)
+        }
+        2 => {
+            // With the reel.
+            kit.line(mut pic, x - half, sh, x + 3, sh + 3, skin)
+            box(mut pic, x + 3, sh + 2 + beat / 2, 4, 3, kit.tone(kit.PINK, 4))
+        }
+        _ => {
+            kit.line(mut pic, x - half, sh, x - beat - 1, sh - 1, skin)
+            kit.line(mut pic, x + half, sh, x + beat + 1, sh - 1, skin)
+        }
+    }
+    // A scarf that shows which way the wind goes.
+    if some(i + 55, 3) == 0 || i == 7 * 3 {
+        let way: i32 = if wind < 0 { -1 } else { 1 }
+        for k in 1i32..10 { box(mut pic, x + way * k, sh + k / 4 + kit.sin(time * 9 - k * 28) * k / 1200, 1, 2, hued(kit.PINK, lit)) }
+    }
 }
 
 /// The two houses of the pol that stand beside Hetal's terrace: plaster, carved wood, and somebody's balcony.
 fn pol(mut pic: [u8], lamps: i32) {
     pol_house(mut pic, -8, 215, 92, kit.SEA, 5, 3, lamps)
-    pol_house(mut pic, 300, 215, 92, kit.GOLD, 5, 8, lamps)
+    pol_house(mut pic, 300, 215, 92, kit.SAND, 5, 8, lamps)
 }
 
 @overflow(wrap) fn pol_house(mut pic: [u8], x: i32, y: i32, w: i32, hue: i32, shade: i32, n: i32, lamps: i32) {
