@@ -1,160 +1,43 @@
-// Up the Scale: one voice, one night of songs, from the first light to the last.
+// Up the Scale: one night of ragas in a palace of Gwalior, painted as a Ragamala, a row of old miniatures.
 //
-// Hold Sing to lift the golden voice ribbon, let go to let it sink. Every palace window is the next note of an Indian
-// raga. Stay near the middle of an opening for clean notes and chains. There are a hundred songs, each a little harder
-// than the one before, with something new every eighth song.
+// Hold Sing to lift the golden voice, and let go to let it sink. Every window is the next note of the raga. Singing costs
+// breath, and a voice that hits a wall loses a lot of it. Between the songs there is water: let go, lie down on it, and
+// breathe. The breath gets shorter during the night. When there is none left, the night is over.
 //
-// Vertical places and speeds are in 1/256 of a dot. Scroll distance is also in 1/256 of a dot.
+// In the last song the highest window cannot be reached. The golden voice breaks, and after a silence the player goes on
+// as somebody else: Meenal, who sat behind with the tanpura. From then on there are two voices, and one button moves both:
+// when one of them rises, the other one sinks. Whichever is on the water breathes for both, so nobody has to stop.
+//
+// Places are steps of the grid of 192 by 144. Heights and speeds of the voice are in 1/256 of a step. The rules are here.
+// scale_plan.blood says how hard it is, scale_ragas.blood what is sung, scale_walls.blood where the windows are, and
+// scale_turn.blood what happens in the last song.
 
 namespace scale
 
-const TOP: i32 = 14
-const BOTTOM: i32 = 132
-const LEFT_BORDER: i32 = 14
-const VOICE_X: i32 = 48
+/// How high the voice can go, and where the water is.
+const TOP: i32 = 16
+const WATER: i32 = 121
+/// Meenal's voice is as far from the middle as the other one, on the other side: both heights together are always this.
+const BOTH: i32 = 137
+/// Where the painted palace begins, and where the head of the voice is.
+const FIELD: i32 = 61
+const VOICE_X: i32 = 88
+/// Where the golden ribbon begins: at the mouth of Rajeshwari.
+const MOUTH_X: i32 = 44
 
-const UP_ACCEL: i32 = 26
-const DOWN_ACCEL: i32 = 22
-const MAX_VY: i32 = 380
-const CLEAN_BAND: i32 = 5
+const LIFT: i32 = 26
+const SINK: i32 = 22
+const FASTEST: i32 = 380
+/// So near to the middle of a window a note is clean.
+const CLEAN: i32 = 4
 
-const HEARTS: i32 = 3
-const MAX_HEARTS: i32 = 4
-const EXTRA_AT: u32 = 2500
-const DYING_STEPS: i32 = 55
-const SCENE_STEPS: i32 = 480
-const WAIT_FIRST: i32 = 600
-const WAIT_HURT: i32 = 100
-
-const MAX_NOTES: i32 = 24
-const RIBBON_LEN: i32 = 48
-const HIST_LEN: i32 = 64
-
-// Phases of a song.
-const PHASE_CARD: i32 = 0
-const PHASE_PLAY: i32 = 1
-const PHASE_TALLY: i32 = 2
-
-// The 12 new things, introduced at levels 9, 17, 25 ... 97.
-const NEW_MOVING: i32 = 1
-const NEW_LONG: i32 = 2
-const NEW_LEAP: i32 = 3
-const NEW_BLINDS: i32 = 4
-const NEW_GLIDE: i32 = 5
-const NEW_WIND: i32 = 6
-const NEW_REST: i32 = 7
-const NEW_TWIN: i32 = 8
-const NEW_POND: i32 = 9
-const NEW_MIRROR: i32 = 10
-const NEW_ECHO: i32 = 11
-const NEW_TWO_WAYS: i32 = 12
-
-// Note kinds (stored in Note.kind).
-const KIND_NORMAL: i32 = 0
-const KIND_MOVING: i32 = 1
-const KIND_LONG: i32 = 2
-const KIND_LEAP: i32 = 3
-const KIND_BLINDS: i32 = 4
-const KIND_GLIDE: i32 = 5
-const KIND_REST: i32 = 7
-const KIND_TWIN: i32 = 8
-const KIND_TWO_WAYS: i32 = 12
-
-// Six traditional Indian scales (thaats) in semitones above S (Sa). All share S=0, P=7, S'=12 so they fit the drone.
-const SCALES: [[i32; 8]; 6] = [
-    [0, 2, 4, 5, 7, 9, 11, 12], // Bilawal (Morning / Noon)
-    [0, 2, 4, 5, 7, 9, 10, 12], // Khamaj (Bright Evening)
-    [0, 2, 3, 5, 7, 9, 10, 12], // Kafi (Soft Dusk)
-    [0, 1, 4, 5, 7, 8, 11, 12], // Bhairav (First Light)
-    [0, 2, 4, 6, 7, 9, 11, 12], // Yaman / Kalyan (Night)
-    [0, 1, 3, 5, 7, 8, 10, 12], // Bhairavi (Late Night)
-]
-
-/// Key shift in semitones for each of the 13 chapters, shared by the sung notes and the drone music.
-fn chapter_key(level: i32) -> i32 {
-    let ch: i32 = kit.chapter(level)
-    [0i32, 2, -2, 4, -3, 5, 0, -1, 3, -4, 2, -2, 0][ch.to_u64()]
-}
-
-/// Everything that the number of a song decides. Kept compact (48 bytes) for fast copying.
-@derive(Copy, Default)
-@repr(C)
-pub struct Plan {
-    /// How many notes are in this song (8 to 24).
-    notes: i32
-    /// Horizontal scroll speed in 1/256 of a dot per step.
-    speed: i32
-    /// Base vertical height of an opening, in dots.
-    gap: i32
-    /// Horizontal spacing between consecutive openings, in dots.
-    space: i32
-    /// Biggest melody step on normal notes (1 to 3).
-    max_step: i32
-    /// Chapter-scaled intensities (monotonic with level for weight checks).
-    move_amp: i32
-    blind_amp: i32
-    wind_power: i32
-    pond_max: i32
-    special_share: i32
-    /// When non-zero, this song introduces that single new thing alone.
-    solo_new: i32
-    /// Bitmask of active twists for this song (bit `1 << NEW_*`).
-    flags: u32
-}
-
-fn Plan.has(p: Plan, what: i32) -> bool { (p.flags & (1u32 << what.to_u32())) != 0 }
-
-fn plan(level: i32) -> Plan {
-    let part: i32 = kit.chapter(level)
-    let solo: i32 = if kit.is_new(level) { part } else { 0 }
-    let flags: u32 = 0
-    if solo > 0 {
-        flags = 1u32 << solo.to_u32()
-    } else {
-        let shares: [i32; 13] = [0, 42, 42, 40, 42, 42, 34, 36, 40, 36, 25, 36, 45]
-        for what in 1i32..13 {
-            if kit.has(level, what, shares[what.to_u64()]) {
-                flags |= 1u32 << what.to_u32()
-            }
-        }
-    }
-    Plan {
-        notes: kit.ramp(level, 8, 24)
-        speed: kit.ramp(level, 205, 396)
-        gap: kit.ramp(level, 48, 26)
-        space: kit.ramp(level, 78, 56)
-        max_step: 1 + kit.ramp(level, 0, 2)
-        move_amp: if part >= NEW_MOVING { kit.ramp(level, 8, 17) } else { 0 }
-        blind_amp: if part >= NEW_BLINDS { kit.ramp(level, 5, 10) } else { 0 }
-        wind_power: if part >= NEW_WIND { kit.ramp(level, 5, 8) } else { 0 }
-        pond_max: if part >= NEW_POND { kit.ramp(level, 14, 28) } else { 0 }
-        special_share: if part >= NEW_MOVING { kit.ramp(level, 24, 72) } else { 0 }
-        solo_new: solo
-        flags: flags
-    }
-}
-
-/// One palace window (or gallery) along the song.
-@derive(Copy, Default)
-@repr(C)
-pub struct Note {
-    x: i32
-    w: i32
-    swara: i32
-    end_swara: i32
-    gap: i32
-    kind: i32
-    phase: i32
-    param: i32
-    /// 0=upcoming, 1=passed, 2=clean, 3=golden alt, 4=crashed/skipped
-    state: i32
-    /// Clean ring animation timer.
-    ring: i32
-    /// 1 once the entrance tone of a long/glide note has sounded.
-    entered: i32
-}
-
-fn no_note() -> Note { Note.default() }
+const WALLS: i32 = 14
+const TRAIL: i32 = 48
+/// How long the game waits for the first press, how long a hurt voice is safe, and how long the end takes.
+const WAITS: i32 = 600
+const SAFE: i32 = 70
+const ENDS: i32 = 100
+const PRACTICE: i32 = 900
 
 @derive(Default)
 @repr(C)
@@ -163,947 +46,321 @@ pub struct Game {
     sparks: kit.Sparks
     points: kit.Floating
     plan: Plan
-    /// Voice vertical position and velocity in 1/256 of a dot.
+    /// Steps that count for the difficulty. They stand still during the turn.
+    clock: i32
+    /// Steps until the night begins by itself, when nobody presses.
+    wait: i32
+    /// Steps since the last breath was gone. 0 while there is some.
+    ending: i32
+    /// How far the palace has gone by, in 1/256 of a step, and how fast it goes.
+    way: i32
+    speed: i32
     y: i32
     vy: i32
-    /// Recent y positions (in dots) for the ribbon behind the voice.
-    ribbon: [i32; 48] = [0; 48]
-    ribbon_frac: i32
-    /// Ring buffer of past voice heights for ECHO.
-    hist: [i32; 64] = [0; 64]
-    hist_at: i32
-    /// Song scroll distance in 1/256 of a dot, and total length of this song in dots.
-    scroll: i32
-    song_end: i32
-    /// Steps spent actively flying in this song (used for moving/blinds waves).
-    song_time: i32
-    notes: [Note; 24] = [no_note(); 24]
-    note_count: i32
-    /// Scale index (0..5) for this song.
-    scale_id: i32
-    /// Wind force in 1/256 per step (negative pushes up, positive pushes down).
-    wind: i32
-    /// Current rising pond height in dots (0..pond_max).
-    pond: i32
-    /// 1 when this song reverses the button (MIRROR).
-    mirror: i32
-    /// Phase: CARD, PLAY, or TALLY.
-    phase: i32
-    phase_time: i32
-    card_long: i32
-    /// Waiting for first press (or pause after hurt).
-    wait_press: i32
-    /// 1 if this is the very first wait of the game (up to 10s safe).
-    first_wait: i32
-    /// Breaths remaining, invulnerability timer, and extra-breath flag.
-    breaths: i32
+    /// Where the voice was: its height in dots of the picture, one for every step of the grid behind its head.
+    trail: [i32; 48] = [0; 48]
+
+    breath: i32
+    /// 1 while the voice lies on the water and breathes.
+    rests: i32
+    /// How long the voice is safe after it was hurt.
     safe: i32
-    got_extra: i32
-    extra_banner: i32
-    /// Clean note chain, per-song stats for tally.
+    /// How strongly Meenal helps with a thin second voice, from 0 to 30.
+    thread: i32
+    /// Clean notes in a row, and the best row.
     chain: i32
-    song_clean: i32
-    song_mistakes: i32
-    tally_paid: i32
-    /// Lit swara in left border (0..7) and remaining timer.
-    lit_swara: i32
-    lit_timer: i32
-    /// Steps holding button inside a REST zone.
-    rest_held: i32
-    /// Warning flash timer when holding in a REST zone.
-    rest_warn: i32
-    /// Echo orb state (two slots so pale ribbons glide smoothly).
-    echo_on: [i32; 2] = [0; 2]
-    echo_x: [i32; 2] = [0; 2]
-    echo_y: [i32; 2] = [0; 2]
-    echo_base: [i32; 2] = [0; 2]
-    echo_phase: [i32; 2] = [0; 2]
-    echo_cd: i32
-    /// Surprise per level: floating Golden Lotus.
-    lotus_on: i32
-    lotus_x: i32
-    lotus_y: i32
-    lotus_got: i32
-    /// Visual juice: screen shake, near-miss glint, dying, and level-100 finale scene.
+    best: i32
+    /// Walls that were hit in a row.
+    missed: i32
+    /// How long the guests go on calling out.
+    praise: i32
     shaking: i32
-    glint: i32
-    dying: i32
-    scene: i32
-    /// Last finished song's level (shown during TALLY after head.level already stepped up).
-    done_level: i32
+    /// The window that sounded last, for the picture: its degree, and how long ago.
+    sung: i32
+    since: i32
+
+    /// The windows and frames on their way, the next one first.
+    walls: [Wall; 14] = [no_wall(); 14]
+    many: i32
+    /// Where the next one can stand, in steps of the grid since the beginning.
+    edge: i32
+    /// The song that is being built, its line, and the next note of it. And the last height.
+    song: i32
+    line: i32
+    note: i32
+    degree: i32
+    /// How many lines of this song are built, and how many windows of a special kind.
+    lines: i32
+    special: i32
+    /// The song whose painting is at the left edge of the palace, and where that painting began.
+    page: i32
+    page_x: i32
+
+    /// The turn, see scale_turn.blood.
+    turn: i32
+    now: i32
+    rise: i32
+    /// 1 when there are two voices.
+    pair: i32
 }
 
-fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
+fn Game.stage(g: Game) -> i32 { g.head.level.to_i32() }
 
-/// Vertical center of swara 0..7 (0=low S at bottom, 7=high S at top).
-fn note_y(swara: i32) -> i32 { 116 - kit.clamp(swara, 0, 7) * 12 }
+fn Game.scroll(g: Game) -> i32 { g.way >> 8 }
 
-/// MIDI pitch of a swara in the song's scale and chapter key.
-fn note_midi(g: Game, swara: i32) -> i32 {
-    let sc: i32 = kit.clamp(g.scale_id, 0, 5)
-    let idx: i32 = kit.clamp(swara, 0, 7)
-    60 + SCALES[sc.to_u64()][idx.to_u64()] + chapter_key(g.level())
+/// The song in whose painting the voice is.
+fn Game.here(g: Game) -> i32 {
+    let song: i32 = g.page
+    for one in g.walls { if one.kind == FRAME && one.x - g.scroll() < VOICE_X { song = one.song } }
+    song
 }
 
-/// Floor y-coordinate at the current pond rise.
-fn floor_y(g: Game) -> i32 { BOTTOM - g.pond }
-
-/// Center y of a note at horizontal offset `u` (0..n.w) and current `song_time`.
-fn opening_cy(n: Note, u: i32, song_time: i32, floor: i32) -> i32 {
-    let base: i32 = note_y(n.swara)
-    if n.kind == KIND_GLIDE {
-        let end_y: i32 = note_y(n.end_swara)
-        let w: i32 = kit.max(n.w, 1)
-        let cu: i32 = kit.clamp(u, 0, w)
-        return base + (end_y - base) * cu / w
-    }
-    if n.kind == KIND_MOVING {
-        let wave: i32 = kit.sin(song_time * 2 + n.phase) * n.param / 256
-        let half: i32 = n.gap / 2
-        return kit.clamp(base + wave, TOP + half + 4, floor - half - 4)
-    }
-    base
-}
-
-/// Effective vertical opening height of a note (accounts for rhythmic BLINDS).
-fn opening_gap(n: Note, song_time: i32) -> i32 {
-    if n.kind == KIND_BLINDS {
-        let wave: i32 = kit.sin(song_time * 3 + n.phase) + 256
-        let squeeze: i32 = wave * n.param / 512
-        return kit.max(n.gap - squeeze * 2, 16)
-    }
-    n.gap
-}
-
-/// Alt golden opening center and gap for TWO_WAYS.
-fn alt_opening(n: Note) -> (i32, i32) {
-    let cy: i32 = note_y(n.param)
-    let gap: i32 = kit.max(n.gap * 2 / 3, 18)
-    (cy, gap)
-}
+/// The most breath that she has now.
+fn Game.full(g: Game) -> i32 { g.plan.full }
 
 @export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
 
-@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) { start(mut g, seed, wish) }
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { step(mut g, buttons, x, y) }
+
+fn start(mut g: Game, seed: u32, wish: u32) {
     g.head.start(seed, wish)
-    g.sparks.start(6)
+    g.sparks.start(5)
     g.points.start()
-    g.plan = Plan.default()
-    g.y = note_y(3) * 256
+    let stage: i32 = kit.clamp(g.head.level.to_i32(), 1, kit.LEVELS)
+    g.head.level = stage.to_u32()
+    g.plan = plan(stage, g.head.help == 1)
+    g.clock = (stage - 1) * STAGE
+    g.wait = WAITS
+    g.ending = 0
+    g.way = 0
+    g.speed = g.plan.speed
+    // A test may begin late in the night. Then the turn has already been.
+    g.turn = if stage > TURN + 3 { TURNED } else { 0 }
+    g.pair = if g.turn == TURNED { 1 } else { 0 }
+    g.now = 0
+    g.rise = 0
+    g.y = height(3) * 256
     g.vy = 0
-    for i in 0..RIBBON_LEN.to_u64() { g.ribbon[i] = note_y(3) }
-    g.ribbon_frac = 0
-    for i in 0..HIST_LEN.to_u64() { g.hist[i] = note_y(3) }
-    g.hist_at = 0
-    g.scroll = 0
-    g.song_end = 400
-    g.song_time = 0
-    for i in 0..MAX_NOTES.to_u64() { g.notes[i] = no_note() }
-    g.note_count = 0
-    g.scale_id = 0
-    g.wind = 0
-    g.pond = 0
-    g.mirror = 0
-    g.phase = PHASE_CARD
-    g.phase_time = 0
-    g.card_long = 50
-    g.wait_press = 0
-    g.first_wait = 1
-    g.breaths = HEARTS
+    for one in mut g.trail { one = height(3) * 2 }
+    g.breath = g.plan.full
+    g.rests = 0
     g.safe = 0
-    g.got_extra = 0
-    g.extra_banner = 0
+    g.thread = 0
     g.chain = 0
-    g.song_clean = 0
-    g.song_mistakes = 0
-    g.tally_paid = 0
-    g.lit_swara = 0
-    g.lit_timer = 0
-    g.rest_held = 0
-    g.rest_warn = 0
-    for i in 0..2 {
-        g.echo_on[i] = 0
-        g.echo_x[i] = 0
-        g.echo_y[i] = 0
-        g.echo_base[i] = 0
-        g.echo_phase[i] = 0
-    }
-    g.echo_cd = 0
-    g.lotus_on = 0
-    g.lotus_x = 0
-    g.lotus_y = 0
-    g.lotus_got = 0
+    g.best = 0
+    g.missed = 0
+    g.praise = 0
     g.shaking = 0
-    g.glint = 0
-    g.dying = 0
-    g.scene = 0
-    g.done_level = 0
-    build_song(mut g, true)
+    g.sung = -1
+    g.since = 999
+    for one in mut g.walls { one = no_wall() }
+    g.many = 0
+    g.edge = VOICE_X + 62
+    g.song = song_of(stage)
+    g.line = 0
+    g.note = 0
+    g.degree = 3
+    g.lines = 0
+    g.special = 0
+    g.page = g.song
+    g.page_x = FIELD - 30
+    build(mut g)
 }
 
-/// Builds a fresh song for `g.level()`. `is_start` is true on the very first song of a run.
-fn build_song(mut g: Game, is_start: bool) {
-    let level: i32 = g.level()
-    g.plan = plan(level)
-    let p: Plan = g.plan
-    g.note_count = kit.clamp(p.notes, 8, MAX_NOTES)
-    for i in 0..MAX_NOTES.to_u64() { g.notes[i] = no_note() }
+/// Whether the button is down: any of them, or a finger.
+fn sings(h: kit.Head) -> bool { h.held & (kit.FIRE | kit.UP | kit.TOUCH) != 0 }
 
-    g.scale_id = (level - 1) % 6
-    g.mirror = if p.has(NEW_MIRROR) { 1 } else { 0 }
-    g.pond = 0
-    g.wind = if p.has(NEW_WIND) {
-        let dir: i32 = if g.head.chance(1, 2) { -1 } else { 1 }
-        dir * p.wind_power
-    } else {
-        0
-    }
-    g.scroll = 0
-    g.song_time = 0
-    g.song_clean = 0
-    g.song_mistakes = 0
-    g.tally_paid = 0
-    g.rest_held = 0
-    g.rest_warn = 0
-    g.lit_timer = 0
-    g.echo_cd = 70
-    for i in 0..2 {
-        g.echo_on[i] = 0
-        g.echo_x[i] = 0
-        g.echo_y[i] = 0
-        g.echo_base[i] = 0
-        g.echo_phase[i] = 0
-    }
+fn begins(h: kit.Head) -> bool { h.pressed & (kit.FIRE | kit.UP | kit.TOUCH) != 0 }
 
-    // Melody begins on S (0) or P (4); on a pond song keep notes safely above the rising water.
-    let has_pond: bool = p.has(NEW_POND)
-    let start_swara: i32 = if g.head.chance(1, 2) || has_pond { 4 } else { 0 }
-    if is_start && level == 1 { start_swara = 4 }
-    let prev: i32 = start_swara
-    let at_x: i32 = if is_start { 112 } else { 148 }
-    let last_kind: i32 = KIND_NORMAL
-    let twin_pending: i32 = 0
-
-    for i in 0i32..g.note_count {
-        let n: Note = no_note()
-        n.gap = p.gap
-        n.w = 14
-        n.phase = g.head.below(256)
-        let pond_at: i32 = if has_pond { p.pond_max * i / kit.max(g.note_count - 1, 1) } else { 0 }
-        let safe_low: i32 = if pond_at >= 20 { 3 } else { if pond_at >= 10 { 2 } else { if pond_at > 0 { 1 } else { 0 } } }
-        let safe_high: i32 = 7
-
-        if i == 0 {
-            n.swara = start_swara
-            n.end_swara = start_swara
-            n.gap = kit.min(p.gap + 6, 50)
-            n.kind = KIND_NORMAL
-            n.x = at_x
-            at_x += n.w + p.space
-        } else {
-            if twin_pending == 1 {
-                twin_pending = 0
-                n.swara = prev
-                n.end_swara = prev
-                n.kind = KIND_TWIN
-                n.param = 2
-                n.x = at_x
-                at_x += n.w + p.space
-            } else {
-                let kind: i32 = pick_note_kind(mut g, p, i, last_kind)
-                if i == g.note_count - 1 {
-                    if kind == KIND_TWIN || kind == KIND_REST || kind == KIND_GLIDE { kind = KIND_NORMAL }
-                }
-                let sw: i32 = next_swara(mut g.head, prev, p.max_step, safe_low, safe_high, i, g.note_count)
-                n.kind = kind
-                n.swara = sw
-                n.end_swara = sw
-
-                if kind == KIND_MOVING {
-                    n.swara = kit.clamp(sw, kit.max(safe_low + 1, 1), 6)
-                    n.end_swara = n.swara
-                    n.param = p.move_amp
-                    n.x = at_x
-                    at_x += n.w + p.space
-                } else {
-                    if kind == KIND_LONG {
-                        n.w = 40
-                        n.swara = kit.clamp(sw, safe_low, safe_high)
-                        n.end_swara = n.swara
-                        n.x = at_x
-                        at_x += n.w + p.space
-                    } else {
-                        if kind == KIND_LEAP {
-                            let leap_sw: i32 = if prev >= 4 {
-                                kit.max(safe_low, prev - g.head.between(4, 5))
-                            } else {
-                                kit.min(safe_high, prev + g.head.between(4, 5))
-                            }
-                            n.swara = leap_sw
-                            n.end_swara = leap_sw
-                            n.x = at_x + 18
-                            at_x = n.x + n.w + p.space
-                        } else {
-                            if kind == KIND_BLINDS {
-                                n.param = p.blind_amp
-                                n.x = at_x
-                                at_x += n.w + p.space
-                            } else {
-                                if kind == KIND_GLIDE {
-                                    n.w = 44
-                                    let dir: i32 = if prev <= 2 { 1 } else { if prev >= 5 { -1 } else { if g.head.chance(1, 2) { 1 } else { -1 } } }
-                                    let s0: i32 = kit.clamp(prev, safe_low, safe_high)
-                                    let s1: i32 = kit.clamp(s0 + dir * 2, safe_low, safe_high)
-                                    if s1 == s0 { s1 = kit.clamp(s0 - dir * 2, safe_low, safe_high) }
-                                    n.swara = s0
-                                    n.end_swara = s1
-                                    n.x = at_x + 4
-                                    at_x = n.x + n.w + p.space
-                                } else {
-                                    if kind == KIND_REST {
-                                        // Place REST so releasing the button coasts smoothly through the center.
-                                        let drop: i32 = if g.mirror == 1 { 1 } else { -1 }
-                                        let rsw: i32 = kit.clamp(prev + drop, kit.max(safe_low + 1, 1), 6)
-                                        n.swara = rsw
-                                        n.end_swara = rsw
-                                        n.w = 22
-                                        n.gap = kit.max(p.gap + 14, 42)
-                                        n.x = at_x + 4
-                                        at_x = n.x + n.w + p.space + 8
-                                    } else {
-                                        if kind == KIND_TWIN && i + 1 < g.note_count {
-                                            n.param = 1
-                                            n.x = at_x
-                                            at_x += n.w + 18
-                                            twin_pending = 1
-                                        } else {
-                                            if kind == KIND_TWO_WAYS {
-                                                let alt: i32 = if sw >= 4 { kit.max(safe_low, sw - 3) } else { kit.min(safe_high, sw + 3) }
-                                                if kit.abs(alt - sw) < 3 {
-                                                    n.kind = KIND_NORMAL
-                                                } else {
-                                                    n.param = alt
-                                                }
-                                                n.x = at_x + 4
-                                                at_x = n.x + n.w + p.space
-                                            } else {
-                                                n.kind = KIND_NORMAL
-                                                n.x = at_x
-                                                at_x += n.w + p.space
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        prev = n.end_swara
-        last_kind = n.kind
-        g.notes[i.to_u64()] = n
-    }
-
-    g.song_end = at_x + 18
-    // Per-level Golden Lotus surprise floating in the mid-song courtyard.
-    let mid_i: i32 = kit.clamp(g.note_count / 2, 1, g.note_count - 1)
-    let mn: Note = g.notes[mid_i.to_u64()]
-    g.lotus_on = 1
-    g.lotus_got = 0
-    g.lotus_x = mn.x - p.space / 2
-    g.lotus_y = kit.clamp(note_y(mn.swara) + (if mn.swara > 3 { 14 } else { -14 }), TOP + 16, BOTTOM - p.pond_max - 18)
-
-    // Voice starts smoothly aligned with note 0.
-    let start_y: i32 = note_y(g.notes[0].swara)
-    g.y = start_y * 256
-    g.vy = 0
-    for i in 0..RIBBON_LEN.to_u64() { g.ribbon[i] = start_y }
-    g.ribbon_frac = 0
-    for i in 0..HIST_LEN.to_u64() { g.hist[i] = start_y }
-    g.hist_at = 0
-
-    g.phase = PHASE_CARD
-    g.phase_time = 0
-    g.card_long = if p.solo_new > 0 { 150 } else { if level == 1 { 50 } else { if g.mirror == 1 { 100 } else { 65 } } }
-    g.wait_press = if is_start { WAIT_FIRST } else { 0 }
-    g.first_wait = if is_start { 1 } else { 0 }
-}
-
-/// Picks a special kind for note `i`, respecting solo-new levels and avoiding awkward back-to-back pairings.
-fn pick_note_kind(mut g: Game, p: Plan, i: i32, last_kind: i32) -> i32 {
-    if p.solo_new > 0 {
-        let is_note_new: bool = p.solo_new == NEW_MOVING || p.solo_new == NEW_LONG || p.solo_new == NEW_LEAP
-            || p.solo_new == NEW_BLINDS || p.solo_new == NEW_GLIDE || p.solo_new == NEW_REST
-            || p.solo_new == NEW_TWIN || p.solo_new == NEW_TWO_WAYS
-        if !is_note_new { return KIND_NORMAL }
-        if last_kind == KIND_REST && p.solo_new == NEW_REST { return KIND_NORMAL }
-        if i == 1 || g.head.chance(65, 100) { return p.solo_new }
-        return KIND_NORMAL
-    }
-    if !g.head.chance(p.special_share, 100) { return KIND_NORMAL }
-    let pool: [i32; 8] = [0; 8]
-    let count: i32 = 0
-    if p.has(NEW_MOVING) { pool[count.to_u64()] = KIND_MOVING; count += 1 }
-    if p.has(NEW_LONG) { pool[count.to_u64()] = KIND_LONG; count += 1 }
-    if p.has(NEW_LEAP) && last_kind != KIND_LEAP { pool[count.to_u64()] = KIND_LEAP; count += 1 }
-    if p.has(NEW_BLINDS) { pool[count.to_u64()] = KIND_BLINDS; count += 1 }
-    if p.has(NEW_GLIDE) { pool[count.to_u64()] = KIND_GLIDE; count += 1 }
-    if p.has(NEW_REST) && last_kind != KIND_REST && last_kind != KIND_LEAP { pool[count.to_u64()] = KIND_REST; count += 1 }
-    if p.has(NEW_TWIN) && last_kind != KIND_TWIN { pool[count.to_u64()] = KIND_TWIN; count += 1 }
-    if p.has(NEW_TWO_WAYS) { pool[count.to_u64()] = KIND_TWO_WAYS; count += 1 }
-    if count == 0 { return KIND_NORMAL }
-    pool[g.head.below(count).to_u64()]
-}
-
-/// Chooses the next swara with a gentle melodic arc that resolves home on S or P.
-fn next_swara(mut head: kit.Head, prev: i32, max_step: i32, low: i32, high: i32, i: i32, total: i32) -> i32 {
-    if i == total - 1 {
-        if prev <= 2 && low == 0 { return 0 }
-        if prev >= 5 { return 7 }
-        return 4
-    }
-    let want: i32 = if i < total / 2 { 1 } else { -1 }
-    let step: i32 = head.between(1, max_step)
-    let dir: i32 = if head.chance(6, 10) { want } else { -want }
-    let next: i32 = kit.clamp(prev + dir * step, low, high)
-    if next == prev { kit.clamp(prev - dir, low, high) } else { next }
-}
-
-/// Whether the sing button (FIRE, UP, or TOUCH) is held or just pressed.
-fn sing_held(h: kit.Head) -> bool { h.is_held(kit.FIRE) || h.is_held(kit.UP) || h.is_held(kit.TOUCH) }
-
-fn sing_pressed(h: kit.Head) -> bool { h.is_pressed(kit.FIRE) || h.is_pressed(kit.UP) || h.is_pressed(kit.TOUCH) }
-
-@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
-    if g.head.over == 1 { return }
+fn step(mut g: Game, buttons: u32, x: i32, y: i32) {
     g.head.step(buttons, x, y)
+    if g.head.over == 1 { return }
     g.sparks.step()
     g.points.step()
     g.shaking = kit.max(g.shaking - 1, 0)
-    g.glint = kit.max(g.glint - 1, 0)
-    g.lit_timer = kit.max(g.lit_timer - 1, 0)
-    g.rest_warn = kit.max(g.rest_warn - 1, 0)
-    g.extra_banner = kit.max(g.extra_banner - 1, 0)
-
-    g.head.tempo = if g.breaths == 1 && g.scene == 0 { 115 } else { 100 }
-
-    if g.scene > 0 {
-        step_scene(mut g)
-        return
-    }
-    if g.dying > 0 {
-        g.dying += 1
-        if g.dying >= DYING_STEPS { g.head.over = 1 }
-        return
-    }
-    if g.phase == PHASE_CARD {
-        step_card(mut g)
-        return
-    }
-    if g.phase == PHASE_TALLY {
-        step_tally(mut g)
-        return
-    }
-    step_play(mut g)
-}
-
-fn step_scene(mut g: Game) {
-    g.scene += 1
-    if g.scene >= 36 && g.scene <= 388 && (g.scene - 36) % 11 == 0 {
-        let idx: i32 = (g.scene - 36) / 11
-        let sc: i32 = (idx / 8) % 6
-        let deg: i32 = idx % 8
-        g.head.say(kit.NOTE, 60 + SCALES[sc.to_u64()][deg.to_u64()])
-        g.lit_swara = deg
-        g.lit_timer = 14
-    }
-    if g.scene == 400 { g.head.say(kit.FANFARE, 72) }
-    let skipped: bool = g.scene > 90 && sing_pressed(g.head)
-    if skipped || g.scene >= SCENE_STEPS {
-        g.scene = 0
-        build_song(mut g, false)
-    }
-}
-
-fn step_card(mut g: Game) {
-    g.phase_time += 1
-    let can_skip: bool = g.phase_time > 14 && sing_pressed(g.head)
-    if can_skip || g.phase_time >= g.card_long {
-        g.phase = PHASE_PLAY
-        g.phase_time = 0
-        if can_skip && g.wait_press > 0 {
-            g.wait_press = 0
-            g.first_wait = 0
-        }
-    }
-}
-
-fn step_tally(mut g: Game) {
-    g.phase_time += 1
-    if g.phase_time == 12 {
-        add_score(mut g, 50, 96, 56, 'Y')
-        g.head.say(kit.TICK, 64)
-    }
-    if g.phase_time == 26 && g.song_clean > 0 {
-        add_score(mut g, g.song_clean * 10, 96, 70, 'Y')
-        g.head.say(kit.TICK, 69)
-    }
-    if g.phase_time == 40 && g.song_mistakes == 0 {
-        add_score(mut g, 40, 96, 84, 'W')
-        g.head.say(kit.GOOD, 72)
-    }
-    if g.phase_time == 54 {
-        add_score(mut g, g.breaths * 15, 96, 98, 'N')
-        g.head.say(kit.TICK, 76)
-    }
-    let skipped: bool = g.phase_time > 58 && sing_pressed(g.head)
-    if skipped || g.phase_time >= 76 {
-        build_song(mut g, false)
-    }
-}
-
-fn add_score(mut g: Game, pts: i32, fx: i32, fy: i32, col: u8) {
-    if pts <= 0 { return }
-    g.head.score += pts.to_u32()
-    g.points.show(fx, fy, pts, col)
-    if g.got_extra == 0 && g.head.score >= EXTRA_AT {
-        g.got_extra = 1
-        g.breaths = kit.min(g.breaths + 1, MAX_HEARTS)
-        g.extra_banner = 110
-        g.head.say(kit.FANFARE, 76)
-        g.sparks.burst(mut g.head, VOICE_X, g.y >> 8, 16, 300, 'Y')
-    }
-}
-
-fn step_play(mut g: Game) {
-    if g.wait_press > 0 {
-        if sing_held(g.head) {
-            g.wait_press = 0
-            g.first_wait = 0
-        } else {
-            g.wait_press -= 1
-            return
-        }
-    }
-
+    g.praise = kit.max(g.praise - 1, 0)
     g.safe = kit.max(g.safe - 1, 0)
-    g.song_time += 1
-
-    let old_px: i32 = g.scroll >> 8
-    g.scroll += g.plan.speed
-    let new_px: i32 = g.scroll >> 8
-    let stepped: i32 = new_px - old_px
-
-    if g.plan.has(NEW_POND) {
-        let total: i32 = kit.max(g.song_end - 80, 1)
-        let prog: i32 = kit.clamp(new_px, 0, total)
-        g.pond = g.plan.pond_max * prog / total
+    g.since = kit.min(g.since + 1, 999)
+    for one in mut g.walls { one.ring = kit.max(one.ring - 1, 0) }
+    if g.ending > 0 {
+        g.ending += 1
+        g.vy = kit.min(g.vy + 6, 200)
+        g.y = kit.min(g.y + g.vy, WATER * 256)
+        if g.ending > ENDS { g.head.over = 1 }
+        return
     }
-
-    // Check if the voice is currently floating through a REST archway (gentler coasting gravity).
-    let in_rest_span: bool = false
-    for i in 0..g.note_count.to_u64() {
-        let n: Note = g.notes[i]
-        if n.kind == KIND_REST && n.state == 0 {
-            let left: i32 = n.x - new_px
-            if VOICE_X >= left - 2 && VOICE_X <= left + n.w { in_rest_span = true }
-        }
+    if g.wait > 0 {
+        g.wait = if sings(g.head) { 0 } else { g.wait - 1 }
+        return
     }
+    if g.turn > CLIMBING && g.turn < TURNED {
+        turn_step(mut g)
+        return
+    }
+    g.clock += 1
+    let stage: i32 = kit.min(1 + g.clock / STAGE, kit.LEVELS)
+    // The clock stands still at the turn until she has sung.
+    if g.turn < TURNED { stage = kit.min(stage, TURN + 3) }
+    if stage != g.stage() {
+        g.head.level = stage.to_u32()
+        g.plan = plan(stage, g.head.help == 1)
+        g.breath = kit.min(g.breath, g.plan.full)
+    }
+    g.speed = kit.toward(g.speed, g.plan.speed, 1)
+    fly(mut g)
+    breathe(mut g)
+    if g.ending == 0 { pass_walls(mut g) }
+    if g.turn == CLIMBING { reach(mut g) }
+}
 
-    // Voice vertical physics with subtle air damping so human reactions feel smooth and expressive.
-    let holding: bool = sing_held(g.head)
-    let climb: bool = if g.mirror == 1 { !holding } else { holding }
-    let down_a: i32 = if in_rest_span && !holding { DOWN_ACCEL * 2 / 3 } else { DOWN_ACCEL }
-    let accel: i32 = (if climb { -UP_ACCEL } else { down_a }) + g.wind
-    g.vy = kit.clamp((g.vy * 249) / 256 + accel, -MAX_VY, MAX_VY)
+/// The voice rises or sinks, and the palace goes by.
+fn fly(mut g: Game) {
+    let was: i32 = g.scroll()
+    g.way += g.speed
+    let gone: i32 = g.scroll() - was
+    let push: i32 = if sings(g.head) { -LIFT } else { SINK }
+    g.vy = kit.clamp(g.vy * 249 / 256 + push, -FASTEST, FASTEST)
     g.y += g.vy
+    if g.y >= WATER * 256 {
+        if g.rests == 0 { g.head.say(kit.TICK, 60) }
+        g.y = WATER * 256
+        g.vy = kit.min(g.vy, 0)
+    }
+    if g.y <= TOP * 256 {
+        g.y = TOP * 256
+        g.vy = kit.max(g.vy, 0)
+    }
+    follow(mut g, gone)
+    build(mut g)
+    drop_walls(mut g)
+}
 
-    let py: i32 = g.y >> 8
-    let fl: i32 = floor_y(g)
-
-    for _ in 0..kit.clamp(stepped, 0, 4) {
-        let k: i32 = RIBBON_LEN - 1
+/// Moves the trail on by so many steps of the grid.
+fn follow(mut g: Game, gone: i32) {
+    for _ in 0..gone {
+        let k: i32 = TRAIL - 1
         while k > 0 {
-            g.ribbon[k.to_u64()] = g.ribbon[(k - 1).to_u64()]
+            g.trail[k.to_u64()] = g.trail[(k - 1).to_u64()]
             k -= 1
         }
-        g.ribbon[0] = py
     }
-    if stepped == 0 { g.ribbon[0] = py }
-
-    g.hist[g.hist_at.to_u64()] = py
-    g.hist_at = (g.hist_at + 1) & (HIST_LEN - 1)
-
-    for i in 0..g.note_count.to_u64() {
-        if g.notes[i].ring > 0 { g.notes[i].ring -= 1 }
-    }
-
-    if g.lotus_on == 1 && g.lotus_got == 0 {
-        let lx: i32 = g.lotus_x - new_px
-        let ly: i32 = g.lotus_y + (if g.head.calm == 1 { 0 } else { kit.sin(g.song_time * 3) / 64 })
-        if kit.abs(lx - VOICE_X) < 10 && kit.abs(ly - py) < 11 {
-            g.lotus_got = 1
-            add_score(mut g, 100, VOICE_X + 6, py - 10, 'Y')
-            g.head.say(kit.PICK, 84)
-            g.sparks.burst(mut g.head, VOICE_X, py, 16, 300, 'Y')
-        }
-    }
-
-    if g.plan.has(NEW_ECHO) { step_echoes(mut g, new_px, py, fl) }
-
-    if py < TOP + 2 || py > fl - 2 {
-        if g.safe == 0 {
-            hurt(mut g, new_px)
-            return
-        } else {
-            g.y = kit.clamp(py, TOP + 3, fl - 3) * 256
-            g.vy = 0
-        }
-    }
-
-    let in_rest: bool = false
-    for i in 0i32..g.note_count {
-        let n: Note = g.notes[i.to_u64()]
-        let left: i32 = n.x - new_px
-        let right: i32 = left + n.w
-
-        if (n.kind == KIND_LONG || n.kind == KIND_GLIDE) && n.entered == 0 && left <= VOICE_X && right >= VOICE_X {
-            n.entered = 1
-            g.head.say(kit.NOTE, note_midi(g, n.swara))
-            g.lit_swara = n.swara
-            g.lit_timer = 22
-            g.notes[i.to_u64()] = n
-        }
-
-        if n.state == 0 && VOICE_X >= left + 2 && VOICE_X <= right - 2 {
-            let cy: i32 = opening_cy(n, VOICE_X - left, g.song_time, fl)
-            let gap: i32 = opening_gap(n, g.song_time)
-            let open_top: i32 = kit.max(TOP, cy - gap / 2)
-            let open_bot: i32 = kit.min(fl, cy + gap / 2)
-            let inside_main: bool = py >= open_top - 2 && py <= open_bot + 2
-            let inside_alt: bool = false
-            if n.kind == KIND_TWO_WAYS {
-                let alt: (i32, i32) = alt_opening(n)
-                let atop: i32 = kit.max(TOP, alt.0 - alt.1 / 2)
-                let abot: i32 = kit.min(fl, alt.0 + alt.1 / 2)
-                inside_alt = py >= atop - 2 && py <= abot + 2
-            }
-
-            if !inside_main && !inside_alt {
-                if g.safe == 0 {
-                    g.notes[i.to_u64()].state = 4
-                    hurt(mut g, new_px)
-                    return
-                }
-            } else {
-                if inside_main && (py <= open_top + 2 || py >= open_bot - 2) && g.glint == 0 {
-                    g.glint = 14
-                    g.sparks.burst(mut g.head, VOICE_X, py, 3, 120, 'W')
-                }
-                if n.kind == KIND_REST && VOICE_X >= left + 4 && VOICE_X <= right - 4 {
-                    in_rest = true
-                    if holding {
-                        g.rest_held += 1
-                        g.rest_warn = 16
-                        if g.rest_held > 8 && g.safe == 0 {
-                            g.notes[i.to_u64()].state = 4
-                            g.rest_held = 0
-                            hurt(mut g, new_px)
-                            return
-                        }
-                    } else {
-                        g.rest_held = 0
-                    }
-                }
-            }
-        }
-
-        if n.state == 0 && right < VOICE_X {
-            score_note(mut g, i, py, fl)
-        }
-    }
-    if !in_rest { g.rest_held = 0 }
-
-    if new_px >= g.song_end {
-        finish_song(mut g)
-    }
+    g.trail[0] = g.y >> 7
 }
 
-fn step_echoes(mut g: Game, scroll_px: i32, py: i32, fl: i32) {
-    g.echo_cd = kit.max(g.echo_cd - 1, 0)
-    if g.echo_cd == 0 && g.song_time > 65 {
-        let slot: i32 = if g.echo_on[0] == 0 { 0 } else { if g.echo_on[1] == 0 { 1 } else { -1 } }
-        if slot >= 0 {
-            let past_idx: i32 = (g.hist_at - 42) & (HIST_LEN - 1)
-            let ey: i32 = kit.clamp(g.hist[past_idx.to_u64()], TOP + 14, fl - 14)
-            g.echo_on[slot.to_u64()] = 1
-            g.echo_x[slot.to_u64()] = (kit.WIDE + 8) * 256
-            g.echo_base[slot.to_u64()] = ey
-            g.echo_y[slot.to_u64()] = ey
-            g.echo_phase[slot.to_u64()] = g.song_time
-            g.echo_cd = 105
-        }
-    }
-
-    let echo_speed: i32 = g.plan.speed * 5 / 4
-    for s in 0..2 {
-        if g.echo_on[s] == 1 {
-            g.echo_x[s] -= echo_speed
-            let ex: i32 = g.echo_x[s] >> 8
-            let ey: i32 = g.echo_base[s] + kit.sin((g.song_time - g.echo_phase[s]) * 3) * 5 / 256
-            for i in 0..g.note_count.to_u64() {
-                let n: Note = g.notes[i]
-                let n_left: i32 = n.x - scroll_px
-                let n_right: i32 = n_left + n.w
-                if ex >= n_left - 14 && ex <= n_right + 14 {
-                    let cy: i32 = opening_cy(n, kit.clamp(ex - n_left, 0, n.w), g.song_time, fl)
-                    if kit.abs(ey - cy) < 12 {
-                        let push: i32 = if cy > (TOP + fl) / 2 { -14 } else { 14 }
-                        ey = cy + push
-                    }
-                }
-            }
-            ey = kit.clamp(ey, TOP + 10, fl - 10)
-            g.echo_y[s] = ey
-            if ex < LEFT_BORDER - 24 {
-                g.echo_on[s] = 0
-            } else {
-                if g.safe == 0 && kit.abs(ex - VOICE_X) <= 4 && kit.abs(ey - py) <= 4 {
-                    g.echo_on[s] = 0
-                    hurt(mut g, scroll_px)
-                    return
-                }
-            }
-        }
-    }
-}
-
-fn score_note(mut g: Game, i: i32, py: i32, fl: i32) {
-    let n: Note = g.notes[i.to_u64()]
-    let cy: i32 = opening_cy(n, n.w, g.song_time, fl)
-    let gap: i32 = opening_gap(n, g.song_time)
-    let err: i32 = kit.abs(py - cy)
-
-    let hit_alt: bool = false
-    if n.kind == KIND_TWO_WAYS {
-        let alt: (i32, i32) = alt_opening(n)
-        if kit.abs(py - alt.0) <= alt.1 / 2 + 3 { hit_alt = true }
-    }
-    // If invulnerable and passing completely outside the opening, mark skipped rather than sung.
-    if !hit_alt && err > gap / 2 + 5 {
-        g.notes[i.to_u64()].state = 4
-        return
-    }
-
-    g.head.mark += 1
-    if hit_alt {
-        n.state = 3
-        n.ring = 28
-        g.notes[i.to_u64()] = n
-        g.chain += 1
-        g.song_clean += 1
-        let pts: i32 = 40 + kit.min(g.chain, 10) * 5
-        add_score(mut g, pts, VOICE_X + 6, py - 10, 'Y')
-        g.head.say(kit.NOTE, note_midi(g, n.param))
-        g.head.say(kit.PICK, 72 + kit.min(g.chain, 12))
-        g.lit_swara = n.param
-        g.lit_timer = 28
-        g.sparks.burst(mut g.head, VOICE_X, py, 14, 280, 'Y')
-        return
-    }
-
-    if n.kind == KIND_REST {
-        n.state = 2
-        n.ring = 24
-        g.notes[i.to_u64()] = n
-        g.chain += 1
-        g.song_clean += 1
-        let pts: i32 = 25 + kit.min(g.chain, 10) * 5
-        add_score(mut g, pts, VOICE_X + 6, py - 10, 'N')
-        g.head.say(kit.GOOD, note_midi(g, n.end_swara))
-        g.lit_swara = n.end_swara
-        g.lit_timer = 24
-        g.sparks.burst(mut g.head, VOICE_X, py, 10, 220, 'N')
-        return
-    }
-
-    let is_clean: bool = err <= CLEAN_BAND
-    let bonus: i32 = if n.kind == KIND_LONG || n.kind == KIND_GLIDE { 10 } else { if n.kind == KIND_TWIN && n.param == 2 { 15 } else { 0 } }
-    if is_clean {
-        n.state = 2
-        n.ring = 24
-        g.chain += 1
-        g.song_clean += 1
-        let pts: i32 = 20 + kit.min(g.chain, 10) * 5 + bonus
-        add_score(mut g, pts, VOICE_X + 6, py - 10, 'Y')
-        g.head.say(kit.NOTE, note_midi(g, n.end_swara))
-        if g.chain >= 3 { g.head.say(kit.PICK, 68 + kit.min(g.chain, 12)) }
-        g.sparks.burst(mut g.head, VOICE_X, py, 10, 240, 'Y')
+/// Singing costs breath, and the water gives it back.
+fn breathe(mut g: Game) {
+    let is_low: bool = g.y >= (WATER - 1) * 256
+    // Two voices: one of them is always up, and when the other one lies on the water, both can breathe.
+    let is_other: bool = g.pair == 1 && g.y <= (TOP + 1) * 256
+    g.rests = if is_low || is_other { 1 } else { 0 }
+    if g.rests == 1 {
+        let was: i32 = g.breath
+        g.breath = kit.min(g.breath + REFILL, g.full())
+        if g.breath == g.full() && was < g.full() { g.head.say(kit.PICK, pitch(g.here(), 0) + 12) }
     } else {
-        n.state = 1
-        g.chain = 0
-        let pts: i32 = 10 + bonus
-        add_score(mut g, pts, VOICE_X + 6, py - 10, 'W')
-        g.head.say(kit.NOTE, note_midi(g, n.end_swara))
-        g.sparks.burst(mut g.head, VOICE_X, py, 5, 160, 'w')
+        // When it gets short, Meenal's tanpura carries her a little.
+        let costs: i32 = if g.pair == 1 { g.plan.costs / 2 } else { if sings(g.head) { g.plan.costs } else { 0 } }
+        g.breath -= if g.thread > 0 { costs / 2 } else { costs }
     }
-    g.lit_swara = n.end_swara
-    g.lit_timer = 24
-    g.notes[i.to_u64()] = n
+    let is_weak: bool = g.breath * 3 < g.full()
+    g.thread = kit.toward(g.thread, if is_weak && g.rests == 0 { 30 } else { 0 }, 1)
+    if g.breath <= 0 { stop_singing(mut g) }
 }
 
-/// For so many steps after the start a slip costs nothing, so that anybody can find out how the voice moves.
-const PRACTICE: u32 = 1200
-
-fn hurt(mut g: Game, scroll_px: i32) {
-    if g.head.time > PRACTICE { g.breaths -= 1 }
+/// There is no breath left.
+fn stop_singing(mut g: Game) {
+    g.breath = 0
+    g.ending = 1
     g.chain = 0
-    g.song_mistakes += 1
-    g.shaking = if g.head.calm == 1 { 0 } else { 10 }
-    g.head.say(kit.BAD, 54)
-    g.sparks.burst(mut g.head, VOICE_X, g.y >> 8, 14, 320, 'R')
-
-    if g.breaths <= 0 {
-        g.dying = 1
-        g.safe = 999
-        return
-    }
-
-    g.echo_on[0] = 0
-    g.echo_on[1] = 0
-    g.echo_cd = 75
-
-    let target_y: i32 = (TOP + floor_y(g)) / 2
-    for i in 0..g.note_count.to_u64() {
-        let n: Note = g.notes[i]
-        let left: i32 = n.x - scroll_px
-        let right: i32 = left + n.w
-        if left <= VOICE_X + 6 && right >= VOICE_X - 6 && n.state == 0 {
-            g.notes[i].state = 4
-        } else {
-            if n.state == 0 && left > VOICE_X + 6 {
-                target_y = opening_cy(n, 0, g.song_time, floor_y(g))
-                break
-            }
-        }
-    }
-    let fl: i32 = floor_y(g)
-    target_y = kit.clamp(target_y, TOP + 14, fl - 14)
-    g.y = target_y * 256
     g.vy = 0
-    for i in 0..RIBBON_LEN.to_u64() { g.ribbon[i] = target_y }
-    g.safe = 75
-    g.wait_press = WAIT_HURT
+    g.head.say(kit.BAD, 45)
+    g.sparks.burst(mut g.head, VOICE_X, g.y >> 8, 14, 200, 'y')
 }
 
-fn finish_song(mut g: Game) {
-    let finished: i32 = g.level()
-    g.done_level = finished
-    g.head.level = kit.min(finished + 1, 9999).to_u32()
-    // Finishing a song catches your breath back up to 3.
-    if g.breaths < HEARTS { g.breaths += 1 }
-    g.head.say(kit.FANFARE, 60 + chapter_key(finished))
-    if finished == kit.LEVELS {
-        add_score(mut g, 500, 96, 68, 'Y')
-        g.scene = 1
-        return
-    }
-    g.phase = PHASE_TALLY
-    g.phase_time = 0
-}
-
-/// Careful robot player: understands all 12 twists, mirror controls, wind, rests, glides, echoes, and two ways.
-@export("g_robot") pub fn g_robot(g: Game) -> u32 {
-    if g.head.over == 1 || g.dying > 0 || g.scene > 0 { return 0 }
-    if g.phase == PHASE_CARD {
-        // Leave NEW cards visible past step 65 (and normal cards past step 42) so visitors and --news see them.
-        let skip_at: i32 = if g.plan.solo_new > 0 { 68 } else { 42 }
-        return if g.phase_time == skip_at { kit.FIRE } else { 0 }
-    }
-    if g.phase == PHASE_TALLY { return 0 }
-    if g.wait_press > 0 {
-        return if g.head.held & kit.FIRE == 0 { kit.FIRE } else { 0 }
-    }
-
-    let scroll_px: i32 = g.scroll >> 8
-    let fl: i32 = floor_y(g)
-    let py: i32 = g.y >> 8
-    let spd: i32 = kit.max(g.plan.speed, 1)
-
-    let target_y: i32 = (TOP + fl) / 2
-    let found: bool = false
-    let in_rest_now: bool = false
-
-    for i in 0i32..g.note_count {
-        let n: Note = g.notes[i.to_u64()]
-        if n.state == 0 {
-            let left: i32 = n.x - scroll_px
-            let right: i32 = left + n.w
-            if right >= VOICE_X - 2 {
-                let steps_away: i32 = kit.max(0, (left - VOICE_X) * 256 / spd)
-                let u: i32 = if left <= VOICE_X {
-                    kit.clamp(VOICE_X - left + 6, 0, n.w)
-                } else {
-                    0
-                }
-                let future_t: i32 = g.song_time + (if left <= VOICE_X { 4 } else { steps_away })
-                target_y = opening_cy(n, u, future_t, fl)
-
-                if n.kind == KIND_REST {
-                    if VOICE_X >= left - 1 && VOICE_X <= right - 3 {
-                        in_rest_now = true
-                    } else {
-                        // Line up slightly above the REST arch (or below in MIRROR) so releasing coasts through center.
-                        if left - VOICE_X < 54 {
-                            target_y = target_y + (if g.mirror == 1 { 12 } else { -12 })
-                        }
+/// What stands where the voice is.
+fn pass_walls(mut g: Game) {
+    let y: i32 = g.y >> 8
+    for i in 0..g.many.to_u64() {
+        let one: Wall = g.walls[i]
+        let left: i32 = one.x - g.scroll()
+        if is_window(one) && left <= VOICE_X {
+            let u: i32 = VOICE_X - left
+            let middle: i32 = own_middle(g, one, u, y)
+            if one.state == AHEAD && u >= 1 && u < one.w {
+                if fits(g, one, u, y) {
+                    if one.w >= LONG && kit.abs(y - middle) <= CLEAN + 1 {
+                        // A long note is worth something for as long as it is held.
+                        one.held += 1
+                        g.walls[i].held = one.held
+                        if one.held % 6 == 0 { g.head.score += 2 }
                     }
-                }
-                if n.kind == KIND_TWO_WAYS {
-                    let alt: (i32, i32) = alt_opening(n)
-                    if kit.abs(py - alt.0) + 12 < kit.abs(py - target_y) { target_y = alt.0 }
-                }
-                found = true
-                break
-            }
-        }
-    }
-
-    if in_rest_now { return 0 }
-
-    if g.lotus_on == 1 && g.lotus_got == 0 {
-        let lx: i32 = g.lotus_x - scroll_px
-        if lx > VOICE_X - 4 && lx < VOICE_X + 26 && kit.abs(g.lotus_y - target_y) < 18 {
-            target_y = g.lotus_y
-        }
-    }
-
-    if g.plan.has(NEW_ECHO) {
-        for s in 0..2 {
-            if g.echo_on[s] == 1 {
-                let ex: i32 = g.echo_x[s] >> 8
-                if ex >= VOICE_X - 4 && ex <= VOICE_X + 34 && kit.abs(g.echo_y[s] - target_y) < 12 {
-                    let dodge: i32 = if g.echo_y[s] > (TOP + fl) / 2 { -15 } else { 15 }
-                    target_y = kit.clamp(g.echo_y[s] + dodge, TOP + 12, fl - 12)
+                } else {
+                    if g.safe == 0 { hurt(mut g) }
+                    g.walls[i].state = BROKEN
                 }
             }
+            // A hurt voice slides along the wall into the window, so that one mistake does not become two.
+            if g.walls[i].state == BROKEN && u < one.w {
+                g.y = kit.toward(g.y, middle * 256, 700)
+                g.vy = 0
+            }
+            if one.state == AHEAD && u >= one.w && g.walls[i].state == AHEAD { sing_note(mut g, i, middle) }
+            if g.ending > 0 { return }
         }
     }
+}
 
-    if !found { target_y = (TOP + fl) / 2 }
-    target_y = kit.clamp(target_y, TOP + 10, fl - 10)
-
-    // Smooth stopping-distance controller with gentle hysteresis so human-delayed playback stays calm.
-    let target_fp: i32 = target_y * 256
-    let a_up: i32 = kit.max(UP_ACCEL - g.wind, 8)
-    let a_down: i32 = kit.max(DOWN_ACCEL + g.wind, 8)
-    let stop_y: i32 = if g.vy < 0 {
-        g.y - (g.vy * g.vy) / (2 * a_down)
+/// The voice has come through a window.
+fn sing_note(mut g: Game, i: u64, middle: i32) {
+    let one: Wall = g.walls[i]
+    let y: i32 = g.y >> 8
+    let is_clean: bool = kit.abs(y - middle) <= CLEAN || one.held > one.w / 3
+    let degree: i32 = if one.pair == 1 && one.kind != UNISON && kit.abs(y - end_of(one)) > kit.abs(BOTH - y - end_of(one)) { 7 - one.last } else { one.last }
+    let tone: i32 = pitch(one.song, degree)
+    g.head.mark += 1
+    g.missed = 0
+    g.sung = degree
+    g.since = 0
+    g.head.say(kit.NOTE, tone)
+    if g.pair == 1 { g.head.say(kit.NOTE, tone + with_it(one.song, degree)) }
+    let points: i32 = 10
+    if is_clean {
+        g.chain += 1
+        g.best = kit.max(g.best, g.chain)
+        points = 20 + kit.min(g.chain, 8) * 5
+        // The right note sings itself: it costs less breath.
+        g.breath = kit.min(g.breath + g.plan.eases, g.full())
+        g.walls[i].state = SUNG_CLEAN
+        g.walls[i].ring = 40
+        g.sparks.burst(mut g.head, VOICE_X, y, 8, 220, 'Y')
+        if g.pair == 1 { g.sparks.burst(mut g.head, VOICE_X, BOTH - y, 6, 220, 'c') }
+        if g.chain % 6 == 0 {
+            g.praise = 110
+            points += 60
+            g.head.say(kit.GOOD, 72)
+        }
     } else {
-        g.y + (g.vy * g.vy) / (2 * a_up)
+        g.chain = 0
+        g.walls[i].state = SUNG
+        g.sparks.burst(mut g.head, VOICE_X, y, 3, 140, 'a')
     }
-    let want_climb: bool = stop_y > target_fp
-    let hold: bool = if g.mirror == 1 { !want_climb } else { want_climb }
-    if hold { kit.FIRE } else { 0 }
+    if g.pair == 1 { points = points * 3 / 2 }
+    g.head.score += points.to_u32()
+    if is_clean { g.points.show(VOICE_X - 16, if y < 44 { y + 22 } else { y - 12 }, points, 'Y') }
+}
+
+fn hurt(mut g: Game) {
+    // Whoever only lies on the water and lets the walls come loses more and more.
+    g.missed += 1
+    g.breath -= g.plan.hurt * kit.max(g.missed - 2, 1)
+    // In the first quarter of a minute one finds out how the voice moves.
+    if g.clock < PRACTICE { g.breath = kit.max(g.breath, 900) }
+    g.chain = 0
+    g.safe = SAFE
+    g.shaking = if g.head.calm == 1 { 0 } else { 10 }
+    g.head.say(kit.BAD, 52)
+    g.sparks.burst(mut g.head, VOICE_X, g.y >> 8, 12, 300, 'p')
+    if g.breath <= 0 { stop_singing(mut g) }
 }
