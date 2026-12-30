@@ -1,0 +1,109 @@
+// What somebody would do who has carried letters through many monsoons. The way is looked for once after each hop, and then
+// the robot only waits for the moment.
+
+namespace post
+
+/// Looks for what to do next and when.
+fn advise(mut g: Game) {
+    let now: i32 = g.now() + 1
+    let one: Tip = Tip.default()
+    if g.mode == WADING { one = out_of_water(g, now) } else { one = on_foot(g, now) }
+    g.tip = one
+    g.tip_at = now + one.wait
+}
+
+/// Out of the water by the shortest way.
+priv fn out_of_water(g: Game, now: i32) -> Tip {
+    let long: i32 = HOP_LOADED + 3
+    let wait: i32 = kit.max(12 - g.t, 0)
+    for k in 0i32..4 {
+        let act: i32 = match k {
+            0 => GO_UP
+            1 => if g.feet.x < 96 * ONE { GO_RIGHT } else { GO_LEFT }
+            2 => if g.feet.x < 96 * ONE { GO_LEFT } else { GO_RIGHT }
+            _ => GO_DOWN
+        }
+        let to: Feet = aim(g.rows, g.feet, act, now + wait)
+        if to.x < 0 || g.is_flooded(to.n) || (act == GO_DOWN && g.is_flooded(to.n - 1)) { continue }
+        let l: Landing = land(g.rows, to.n, to.x, now + wait + long, 1)
+        if l.how == DRY && is_well(g.rows, l.feet, now + wait + long + 10, 0, 1) { return Tip { act, wait } }
+    }
+    // Otherwise he waits a moment for a plank, and then goes on through the water.
+    if g.t < 30 { return Tip { act: STAY, wait: 6 } }
+    let up: Feet = aim(g.rows, g.feet, GO_UP, now)
+    Tip { act: if up.x < 0 { if g.feet.x < 96 * ONE { GO_RIGHT } else { GO_LEFT } } else { GO_UP }, wait: 0 }
+}
+
+priv fn on_foot(g: Game, now: i32) -> Tip {
+    let r: Row = g.row(g.feet.n)
+    let above: Row = g.row(g.feet.n + 1)
+    let here: i32 = column_of(g.feet.x)
+    let is_loaded: bool = g.load != 0
+    if above.kind == HOUSE || above.kind == WALL {
+        // He can read.
+        let to: i32 = right_column(above)
+        // A little time to look at the signs.
+        let wait: i32 = if g.since < 20 { 14 } else { 6 }
+        return Tip { act: if here < to { GO_RIGHT } else { if here > to { GO_LEFT } else { GO_UP } }, wait }
+    }
+    if r.kind == STEPS { return Tip { act: GO_UP, wait: 5 } }
+    let has_time: bool = g.flood < g.feet.n * 256 - 700
+    if r.kind == GROUND && has_time {
+        // Somebody on this pavement who needs a hand, or has waited for what he brings, or a stamp.
+        if r.who != 0 && ((is_loaded && g.load_n == g.feet.n) || (!is_loaded && r.asks > 0)) {
+            let side: Tip = walk_to(r, here, r.who - 1)
+            if side.act != STAY { return side }
+        }
+        if r.item != 0 {
+            let side: Tip = walk_to(r, here, r.item_at)
+            if side.act != STAY { return side }
+        }
+        // Under a roof he waits until the letter is dry again.
+        if r.is_roofed(here) && g.ink < FULL - 200 && g.flood < g.feet.n * 256 - 900 { return Tip { act: STAY, wait: 12 } }
+    }
+    let one: Tip = Tip.default()
+    if g.feet.on < 0 && r.kind != ROAD && r.kind != RAILS {
+        if find_start(g.rows, g.feet, now, is_loaded, mut one) { return one }
+        if g.is_flooded(g.feet.n + 1) || g.flood > g.feet.n * 256 - 100 { return Tip { act: GO_UP, wait: 0 } }
+        return Tip { act: STAY, wait: 10 }
+    }
+    let budget: i32 = 300
+    if find_way(g.rows, g.feet, now, g.since, is_loaded, 0, mut budget, mut one) { return one }
+    // No way in sight: the next dry place, wherever it is.
+    for act in 1i32..5 {
+        if is_good(g.rows, g.feet, act, now, is_loaded, 0).how == DRY { return Tip { act, wait: 0 } }
+    }
+    if is_well(g.rows, g.feet, now + 8, g.since + 8, 1) { return Tip { act: STAY, wait: 6 } }
+    Tip { act: GO_UP, wait: 0 }
+}
+
+/// One square along the pavement towards a column, when nothing stands in the way and it is not far.
+priv fn walk_to(r: Row, here: i32, to: i32) -> Tip {
+    let none: Tip = Tip { act: STAY, wait: 0 }
+    if here == to || kit.abs(here - to) > 6 { return none }
+    let side: i32 = kit.sign(to - here)
+    // Beside somebody is near enough.
+    if r.who == to + 1 && here + side == to { return none }
+    let c: i32 = here + side
+    while c != to {
+        if r.is_blocked(c) { return none }
+        c += side
+    }
+    Tip { act: if side > 0 { GO_RIGHT } else { GO_LEFT }, wait: 3 }
+}
+
+fn robot(g: Game) -> u32 {
+    if g.mode == FOUND { return if g.t > 200 && g.head.held == 0 { kit.UP } else { 0 } }
+    if g.mode != STANDING && g.mode != WADING { return 0 }
+    if g.tip_at < 0 || g.now() + 1 < g.tip_at { return 0 }
+    let key: u32 = match g.tip.act {
+        1 => kit.UP
+        2 => kit.DOWN
+        3 => kit.LEFT
+        4 => kit.RIGHT
+        5 => kit.FIRE
+        _ => 0
+    }
+    // A key that is still down has to come up first.
+    if g.head.held & key != 0 { 0 } else { key }
+}

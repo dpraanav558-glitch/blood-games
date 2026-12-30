@@ -1,0 +1,124 @@
+// The boy who runs ahead. From Byculla on the addresses are places that Sadiq knows, and somebody small in the light of long
+// ago shows him the dry way: he always lands where one can stand.
+
+namespace post
+
+pub const AWAY: i32 = 0
+pub const WAITS: i32 = 1
+pub const RUNS: i32 = 2
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Boy {
+    pub mode: i32
+    pub t: i32
+    pub long: i32
+    pub feet: Feet
+    pub from_n: i32
+    pub from_x: i32
+    pub to_n: i32
+    pub to_x: i32
+    pub act: i32
+    pub face: i32
+    /// What he does next, and when.
+    pub tip: Tip
+    pub tip_at: i32
+    /// Bands that he still shows, and steps since he came.
+    pub left: i32
+    pub age: i32
+    /// Counts down while he fades away.
+    pub fades: i32
+    pub since: i32
+}
+
+/// Whether he comes in this part of the day.
+fn is_known(stage: i32) -> bool { part_of(stage) >= BYCULLA }
+
+fn boy_step(mut g: Game) {
+    g.boy.fades = kit.max(g.boy.fades - 1, 0)
+    if g.boy.mode == AWAY {
+        // He comes when Sadiq stands before the water and does not know the way yet.
+        let r: Row = g.row(g.feet.n)
+        let is_time: bool = g.mode == STANDING && g.since == 1 && r.kind == GROUND && g.boy.fades == 0
+        if is_time && is_known(r.stage) && !is_firm(g.row(g.feet.n + 1).kind) && g.now() - g.boy.age > 420 {
+            g.boy = Boy.default()
+            g.boy.mode = WAITS
+            g.boy.feet = Feet { n: g.feet.n, x: middle_of(column_of(g.feet.x)), on: -1, dx: 0 }
+            g.boy.left = 2
+            g.boy.age = g.now()
+            g.boy.tip_at = -1
+            g.boy.face = GO_UP
+            g.head.say(kit.NOTE, 88)
+        }
+        return
+    }
+    let now: i32 = g.now()
+    g.boy.t += 1
+    g.boy.since += 1
+    if g.boy.mode == RUNS {
+        if g.boy.t < g.boy.long { return }
+        let l: Landing = land(g.rows, g.boy.to_n, g.boy.to_x, now, 0)
+        g.boy.feet = l.feet
+        g.boy.mode = WAITS
+        g.boy.t = 0
+        g.boy.since = 0
+        g.boy.tip_at = -1
+        if l.how != DRY { leave(mut g) }
+        if is_firm(g.row(g.boy.feet.n).kind) {
+            g.boy.left -= 1
+            if g.boy.left <= 0 { leave(mut g) }
+        }
+        return
+    }
+    if g.feet.n < g.boy.feet.n - 7 || g.feet.n > g.boy.feet.n + 1 {
+        leave(mut g)
+        return
+    }
+    // On dry ground he waits until Sadiq is near.
+    let is_dry: bool = is_firm(g.row(g.boy.feet.n).kind)
+    if is_dry && (g.boy.t < 26 || g.feet.n < g.boy.feet.n) { return }
+    if g.boy.tip_at < 0 {
+        let first: Tip = Tip.default()
+        let budget: i32 = 260
+        let is_found: bool = if is_dry { find_start(g.rows, g.boy.feet, now, false, mut first) } else { find_way(g.rows, g.boy.feet, now, g.boy.since, false, 1, mut budget, mut first) }
+        if !is_found {
+            if !is_dry { leave(mut g) }
+            g.boy.t = 0
+            return
+        }
+        g.boy.tip = first
+        g.boy.tip_at = now + first.wait
+    }
+    if now < g.boy.tip_at { return }
+    let to: Feet = aim(g.rows, g.boy.feet, g.boy.tip.act, now)
+    if to.x < 0 {
+        leave(mut g)
+        return
+    }
+    g.boy.from_n = g.boy.feet.n
+    g.boy.from_x = g.boy.feet.at(g.rows, now)
+    g.boy.to_n = to.n
+    g.boy.to_x = to.x
+    g.boy.act = g.boy.tip.act
+    g.boy.face = if g.boy.act == LEAP_UP { GO_UP } else { g.boy.act }
+    g.boy.long = time_of(g.boy.act, false)
+    g.boy.mode = RUNS
+    g.boy.t = 0
+}
+
+priv fn leave(mut g: Game) {
+    g.boy.feet = Feet { n: g.boy.feet.n, x: g.boy.feet.at(g.rows, g.now()), on: -1, dx: 0 }
+    g.boy.mode = AWAY
+    g.boy.fades = 40
+    g.boy.age = g.now()
+}
+
+fn Boy.x(b: Boy, rows: [Row], now: i32) -> i32 {
+    if b.mode == RUNS { return b.from_x + (b.to_x - b.from_x) * kit.min(b.t, b.long) / kit.max(b.long, 1) }
+    b.feet.at(rows, now)
+}
+
+fn Boy.deep(b: Boy) -> i32 {
+    if b.mode == RUNS { return b.from_n * 256 + (b.to_n - b.from_n) * 256 * kit.min(b.t, b.long) / kit.max(b.long, 1) }
+    b.feet.n * 256
+}

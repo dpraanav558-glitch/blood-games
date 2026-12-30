@@ -1,0 +1,281 @@
+// Monsoon Post: one letter, no sender, and the whole city is under water.
+//
+// Sadiq hops through flooded Mumbai, row by row, over pavements, between buses, on planks and crates. Falling in does not end
+// the game, but it wets the letter, and when the ink is gone it is over. Roofs dry it a little, and behind him the water
+// rises. At every address somebody says that they have moved.
+//
+// The rows are in post_rows, where one can stand is in post_feet, what makes it hard is in post_plan, what happens on the way
+// is in post_way, the boy who knows the way in post_boy, and everything that one sees in the files with art in their name.
+
+namespace post
+
+// What he does.
+pub const STANDING: i32 = 0
+pub const HOPPING: i32 = 1
+/// In the water, and the letter gets wet.
+pub const WADING: i32 = 2
+/// Something has hit him and he flies back.
+pub const TUMBLING: i32 = 3
+/// He goes through a house.
+pub const PASSING: i32 = 4
+/// He has found his own name.
+pub const FOUND: i32 = 5
+/// The ink is gone.
+pub const LOST: i32 = 6
+
+/// A letter that is dry.
+pub const FULL: i32 = 10000
+/// Steps to go through a house, to read the letter, and until the end after the last word is gone.
+pub const PASS_LONG: i32 = 74
+pub const FOUND_LONG: i32 = 260
+pub const LOST_LONG: i32 = 150
+/// Steps that he flies back.
+pub const TUMBLE: i32 = 34
+
+// What somebody says in a bubble.
+pub const MOVED: i32 = 1
+pub const NOT_HERE: i32 = 2
+pub const THANKS: i32 = 3
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    pub head: kit.Head
+    pub sparks: kit.Sparks
+    pub points: kit.Floating
+    pub rows: [Row; 40] = [no_row(); 40]
+    pub maker: Maker
+    pub plan: Plan
+    // Sadiq.
+    pub mode: i32
+    /// Steps since he began that, and how many it takes.
+    pub t: i32
+    pub long: i32
+    pub feet: Feet
+    /// Where a hop began and where it leads, and what it is.
+    pub from_n: i32
+    pub from_x: i32
+    pub to_n: i32
+    pub to_x: i32
+    pub act: i32
+    /// Which way he looks, as one of the GO numbers.
+    pub face: i32
+    /// Steps that he has stood where he stands.
+    pub since: i32
+    /// What the last press asked for, and for how many steps it still counts.
+    pub want: i32
+    pub want_left: i32
+    /// Steps that nothing can hurt him.
+    pub safe: i32
+    /// The letter, from 0 to 10000.
+    pub ink: i32
+    /// 1 when there is a bag around the letter, 2 while that keeps it dry in the water.
+    pub bag: i32
+    /// What he carries for somebody, the row where it belongs, and what it is worth.
+    pub load: i32
+    pub load_n: i32
+    pub load_pay: i32
+    /// The furthest row, and how far the water behind him has come, in 1/256 of a row.
+    pub best: i32
+    pub flood: i32
+    /// What the picture shows: the lower edge, in 1/256 of a step of the grid.
+    pub cam: i32
+    pub chain: i32
+    /// Doors at which he has asked.
+    pub asked: i32
+    // What the picture tells: a bubble over somebody, and the name of a place.
+    pub says: i32
+    pub says_t: i32
+    pub says_n: i32
+    pub says_x: i32
+    pub place_t: i32
+    /// Steps since the letter got wet, and since it was hit by something.
+    pub wet_t: i32
+    pub gust_t: i32
+    // A finger.
+    pub is_down: i32
+    pub down_x: i32
+    pub down_y: i32
+    pub down_t: i32
+    // What the robot would do.
+    pub tip: Tip
+    pub tip_at: i32
+    pub boy: Boy
+}
+
+fn no_row() -> Row { Row.default() }
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) { start(mut g, seed, wish) }
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { step(mut g, buttons, x, y) }
+
+fn start(mut g: Game, seed: u32, wish: u32) {
+    // Whatever lay in the memory before is gone after this.
+    g = Game.default()
+    g.head.start(seed, wish)
+    g.sparks.start(14)
+    g.points.start()
+    let stage: i32 = kit.clamp(g.head.level.to_i32(), 1, 9999)
+    g.head.level = stage.to_u32()
+    g.plan = plan(stage)
+    g.maker.stage = stage
+    g.maker.left = g.plan.rows
+    g.maker.before = INSIDE
+    grow(mut g)
+    // The first rows are dry.
+    for i in 0..4 { g.rows[i].kind = GROUND }
+    g.feet = Feet { n: 3, x: middle_of(5), on: -1, dx: 0 }
+    g.best = 3
+    g.flood = -3 * 256
+    g.ink = FULL
+    g.bag = g.head.help.to_i32()
+    g.face = GO_UP
+    g.cam = cam_for(g)
+    g.place_t = 1
+    g.tip_at = -1
+    g.boy.feet.on = -1
+    advise(mut g)
+}
+
+/// Makes the rows that come next.
+fn grow(mut g: Game) {
+    while g.maker.next < g.feet.n + 18 { g.maker.make(mut g.rows, mut g.head) }
+}
+
+fn Game.row(g: Game, n: i32) -> Row { row_at(g.rows, n) }
+
+fn Game.now(g: Game) -> i32 { g.head.time.to_i32() }
+
+/// Where he is from left to right, in 1/256 of a step.
+fn Game.x(g: Game) -> i32 {
+    if g.mode == HOPPING || g.mode == TUMBLING {
+        let t: i32 = kit.clamp(g.t, 0, g.long)
+        return g.from_x + (g.to_x - g.from_x) * t / kit.max(g.long, 1)
+    }
+    g.feet.at(g.rows, g.now())
+}
+
+/// How far he has come, in 1/256 of a row.
+fn Game.deep(g: Game) -> i32 {
+    if g.mode == HOPPING || g.mode == TUMBLING {
+        let t: i32 = kit.clamp(g.t, 0, g.long)
+        return g.from_n * 256 + (g.to_n - g.from_n) * 256 * t / kit.max(g.long, 1)
+    }
+    if g.mode == PASSING { return g.feet.n * 256 + g.long * 256 * kit.clamp(g.t - 14, 0, PASS_LONG - 24) / (PASS_LONG - 24) }
+    g.feet.n * 256
+}
+
+fn cam_for(g: Game) -> i32 { g.deep() * DEEP_BY - 38 * 256 }
+
+fn Game.is_flooded(g: Game, n: i32) -> bool { g.flood >= n * 256 + 190 }
+
+fn step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    g.sparks.step()
+    g.points.step()
+    g.says_t = kit.max(g.says_t - 1, 0)
+    if g.place_t > 0 { g.place_t = if g.place_t > 170 { 0 } else { g.place_t + 1 } }
+    g.wet_t = kit.max(g.wet_t - 1, 0)
+    g.safe = kit.max(g.safe - 1, 0)
+    g.t += 1
+    if g.mode == LOST {
+        if g.t >= LOST_LONG { g.head.over = 1 }
+        g.t = kit.min(g.t, LOST_LONG)
+        return
+    }
+    listen(mut g)
+    grow(mut g)
+    match g.mode {
+        0 => stand(mut g)
+        1 => hop(mut g)
+        2 => wade(mut g)
+        3 => tumble(mut g)
+        4 => pass(mut g)
+        5 => found(mut g)
+        _ => {}
+    }
+    rise(mut g)
+    boy_step(mut g)
+    // The picture follows softly.
+    let to: i32 = cam_for(g)
+    g.cam += (to - g.cam) / 12
+    g.head.tempo = if g.ink < 2500 { 118 } else { 100 }
+    if g.ink <= 0 && g.mode != LOST {
+        g.mode = LOST
+        g.t = 0
+        g.ink = 0
+        g.head.say(kit.THUD, 40)
+    }
+    let is_free: bool = g.mode == STANDING || g.mode == WADING
+    if is_free && (g.tip_at < 0 || g.now() > g.tip_at + 2) { advise(mut g) }
+    if !is_free { g.tip_at = -1 }
+}
+
+/// What the player wants: a key, or a finger that taps, swipes, or stays down for a leap.
+priv fn listen(mut g: Game) {
+    g.want_left = kit.max(g.want_left - 1, 0)
+    let ask: i32 = if g.head.is_pressed(kit.UP) { GO_UP } else { if g.head.is_pressed(kit.LEFT) { GO_LEFT } else { if g.head.is_pressed(kit.RIGHT) { GO_RIGHT } else { if g.head.is_pressed(kit.DOWN) { GO_DOWN } else { if g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.ALT) { LEAP_UP } else { STAY } } } } }
+    // Who holds an arrow down goes on, with a short rest between two hops.
+    if ask == STAY && g.mode == STANDING && g.since == 9 {
+        ask = if g.head.is_held(kit.UP) { GO_UP } else { if g.head.is_held(kit.LEFT) { GO_LEFT } else { if g.head.is_held(kit.RIGHT) { GO_RIGHT } else { if g.head.is_held(kit.DOWN) { GO_DOWN } else { STAY } } } }
+    }
+    if g.head.is_held(kit.TOUCH) {
+        if g.is_down == 0 {
+            g.is_down = 1
+            g.down_x = g.head.x
+            g.down_y = g.head.y
+            g.down_t = 0
+        }
+        g.down_t += 1
+        let dx: i32 = g.head.x - g.down_x
+        let dy: i32 = g.head.y - g.down_y
+        if g.is_down == 1 && kit.max(kit.abs(dx), kit.abs(dy)) > 9 {
+            ask = if kit.abs(dx) > kit.abs(dy) { if dx > 0 { GO_RIGHT } else { GO_LEFT } } else { if dy > 0 { GO_DOWN } else { GO_UP } }
+            // One swipe is one hop.
+            g.is_down = 2
+        }
+    } else {
+        if g.is_down == 1 { ask = if g.down_t > 16 { LEAP_UP } else { GO_UP } }
+        g.is_down = 0
+    }
+    if ask != STAY {
+        g.want = ask
+        g.want_left = 10
+    }
+}
+
+/// The water behind him rises, and what it does to the letter. Roofs dry it.
+priv fn rise(mut g: Game) {
+    let r: Row = g.row(g.feet.n)
+    let is_calm: bool = r.kind == STEPS || r.kind == WALL || g.mode == PASSING || g.mode == FOUND
+    if !is_calm { g.flood += 256 / g.plan.flood + (if g.now() % g.plan.flood < 256 % g.plan.flood { 1 } else { 0 }) }
+    g.flood = kit.max(g.flood, (g.best - 5) * 256)
+    if g.mode == WADING && g.bag != 2 { soak(mut g, if g.is_flooded(g.feet.n) { 15 } else { 11 }) }
+    if g.mode == STANDING {
+        let is_dry: bool = r.is_roofed(column_of(g.x())) && r.is_tunnel == 0 || (r.kind == RIVER && r.thing == BOAT)
+        if is_dry && g.ink < FULL { g.ink = kit.min(g.ink + 7, FULL) }
+    }
+    // The wind can be heard before it comes.
+    let gust: i32 = g.now() % GUST_EVERY
+    if r.wind != 0 && gust == GUST_EVERY - GUST_LONG - 40 { g.head.say(kit.SWISH, 40) }
+    // And so can a train.
+    for k in 0i32..4 {
+        let line: Row = g.row(g.feet.n + k)
+        if line.kind == RAILS && line.is_ringing(g.now()) && g.now() % 20 == 0 { g.head.say(kit.NOTE, if g.now() % 40 == 0 { 84 } else { 81 }) }
+    }
+}
+
+/// The letter gets wet.
+fn soak(mut g: Game, much: i32) { g.ink = kit.max(g.ink - (if g.head.help == 1 { much * 3 / 4 } else { much }), 0) }
+
+fn win(mut g: Game, points: i32, x: i32, n: i32) {
+    g.head.score += points.to_u32()
+    g.points.show(x / ONE, high_of_row(g, n) - 26, points, 'z')
+}
+
+/// The row of the picture's grid on which the feet of somebody in a row stand.
+fn high_of_row(g: Game, n: i32) -> i32 { kit.HIGH - (n * DEEP_BY * 256 - g.cam) / 256 - 5 }
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { robot(g) }

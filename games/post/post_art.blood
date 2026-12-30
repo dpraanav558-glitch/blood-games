@@ -1,0 +1,366 @@
+// The picture: the rows from the far one to the near one, then the light of the hour, the rain, and the letter in the corner.
+
+namespace post
+
+/// Where the lower edge of a row is in the picture.
+@overflow(wrap)
+fn y_of(g: Game, deep: i32) -> i32 { kit.DOTS_HIGH - (deep * DEEP_BY - g.cam) / 128 }
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) { paint(g, mut pic) }
+
+@overflow(wrap)
+fn paint(g: Game, mut pic: [u8]) {
+    let now: i32 = g.now()
+    let first: i32 = kit.max(g.cam / 256 / DEEP_BY, 0)
+    let last: i32 = kit.min(first + 13, g.maker.next - 1)
+    kit.fill(mut pic, 0, 0, kit.DOTS_WIDE, kit.DOTS_HIGH, tone(kit.NIGHT, 2))
+    for k in 0..last - first + 1 {
+        let n: i32 = last - k
+        let y: i32 = y_of(g, n * 256)
+        if y - HIGH < kit.DOTS_HIGH && y > 0 { ground(mut pic, g, n, y, now) }
+    }
+    flood(mut pic, g, now)
+    // Everything that stands or moves, from the back to the front, and Sadiq between the rows.
+    let own: i32 = if g.mode == HOPPING || g.mode == TUMBLING { kit.min(g.from_n, g.to_n) } else { g.feet.n }
+    let boys: i32 = if g.boy.mode == RUNS { kit.min(g.boy.from_n, g.boy.to_n) } else { g.boy.feet.n }
+    for k in 0..last - first + 2 {
+        let n: i32 = last - k
+        if n < 0 { continue }
+        let y: i32 = y_of(g, n * 256)
+        if y < 0 || y > kit.DOTS_HIGH + 90 { continue }
+        things(mut pic, g, n, y, now)
+        if n == boys && g.boy.mode != AWAY { boy_paint(mut pic, g, now) }
+        if n == own { postman(mut pic, g, now) }
+        over(mut pic, g, n, y, now)
+    }
+    g.sparks.paint_fine(mut pic)
+    evening(mut pic, g, first, last, now)
+    signs(mut pic, g, first, last, now)
+    letter(mut pic, g, now)
+    if g.mode == FOUND && g.t > 40 { opened(mut pic, g.t - 40, now) }
+    if g.mode == LOST { washed_out(mut pic, g, now) }
+    g.points.paint_fine(mut pic)
+}
+
+/// The water that has covered the rows behind him, with its front of foam.
+@overflow(wrap)
+priv fn flood(mut pic: [u8], g: Game, now: i32) {
+    let line: i32 = y_of(g, g.flood) - 6
+    if line > kit.DOTS_HIGH + 6 { return }
+    let y: i32 = kit.DOTS_HIGH
+    let seed: i32 = 5
+    while y > line {
+        deep_water(mut pic, y, seed, now / 7, now)
+        seed += 9
+        y -= HIGH
+    }
+}
+
+/// What stands in row `n`.
+@overflow(wrap)
+priv fn things(mut pic: [u8], g: Game, n: i32, y: i32, now: i32) {
+    let r: Row = g.row(n)
+    match r.kind {
+        0 => {
+            for c in 0i32..COLUMNS {
+                if r.has(r.roofs, c) && !r.has(r.roofs, c - 1) { dry_ground(mut pic, c, length_of(r, c), y, now) }
+            }
+            for c in 0i32..COLUMNS {
+                if !r.has(r.blocked, c) { continue }
+                if r.who == c + 1 { waiting(mut pic, r, c * 32 + 16, y - 9, now) } else { furniture(mut pic, c * 32 + 16, y, some(r.seed + c, 7), now) }
+            }
+            if r.item != 0 { gift(mut pic, r.item, r.item_at * 32 + 16, y - 13, now) }
+        }
+        1 => {
+            for c in 0i32..COLUMNS { if r.has(r.holes, c) { manhole(mut pic, c * 32 + 16, y, now) } }
+            if r.item != 0 { gift(mut pic, r.item, r.item_at * 32 + 16, y - 11, now) }
+            traffic(mut pic, r, y - 6, now)
+        }
+        2 => floats(mut pic, r, y, now, if n == g.feet.n && g.mode == STANDING { g.feet.on } else { -1 }, g.since * 256 / SOFT)
+        3 => stones(mut pic, r, y, now)
+        4 => {
+            let front: i32 = r.train(now)
+            if front > -1000 { train(mut pic, front * 2, y, r.v, now) }
+        }
+        5 => house(mut pic, g, r, n, y, now)
+        7 => steps(mut pic, y, n, now)
+        8 => pigeonholes(mut pic, g, r, y, now)
+        _ => {}
+    }
+}
+
+/// Over how many columns a roof goes on.
+@overflow(wrap)
+fn length_of(r: Row, c: i32) -> i32 {
+    let long: i32 = 1
+    while r.has(r.roofs, c + long) { long += 1 }
+    long
+}
+
+/// What hangs over the heads of those who stand in row `n`.
+@overflow(wrap)
+priv fn over(mut pic: [u8], g: Game, n: i32, y: i32, now: i32) {
+    let r: Row = g.row(n)
+    if r.kind == GROUND {
+        for c in 0i32..COLUMNS { if r.has(r.roofs, c) && !r.has(r.roofs, c - 1) { roof(mut pic, c, length_of(r, c), y, r.seed, now) } }
+    }
+    if r.kind == RIVER && r.thing == BOAT {
+        for i in 0..r.many {
+            let x: i32 = r.place(i, now) / 128
+            boat(mut pic, x, y - 5 + bob(r, i, now), r.half * 2, if r.v > 0 { 1 } else { -1 }, some(r.seed * 3 + i, 997), now, true)
+        }
+    }
+}
+
+/// Somebody under an umbrella who needs a hand, or waits for something.
+@overflow(wrap)
+priv fn waiting(mut pic: [u8], r: Row, x: i32, y: i32, now: i32) {
+    let w: Wear = passer(r.seed)
+    oval(mut pic, x, y, 11, 3, tone(kit.STONE, 2))
+    somebody(mut pic, x, y, w, Stance { view: GO_DOWN, squat: 0, tuck: 0, phase: 0, walks: 0, arms: 0, under: 0 }, now)
+    rod(mut pic, x + 9, y - 18, x + 7, y - 50, 0, 0, tone(kit.STONE, 1))
+    umbrella(mut pic, x + 4, y - 47, 19, [kit.RED, kit.GOLD, kit.SEA, kit.VIOLET, kit.PINK][some(r.seed * 13, 5).to_u64()], now)
+}
+
+/// Sadiq, where he is and what he does.
+@overflow(wrap)
+fn postman(mut pic: [u8], g: Game, now: i32) {
+    if g.mode == PASSING && g.t > 12 && g.t < PASS_LONG - 6 { return }
+    let r: Row = g.row(g.feet.n)
+    let x: i32 = g.x() / 128
+    let y: i32 = y_of(g, g.deep()) - 9
+    let s: Stance = Stance { view: g.face, squat: 0, tuck: 0, phase: 0, walks: 0, arms: 0, under: 0 }
+    if g.load != 0 { s.arms = 2 }
+    let up: i32 = 0
+    match g.mode {
+        0 => {
+            // He comes down in his knees, and stands up again.
+            if g.since < 7 { s.squat = (7 - g.since) * 6 / 7 }
+            if g.feet.on >= 0 {
+                y += 1 + bob(r, g.feet.on, now)
+                if g.since < 16 { s.arms = if g.load != 0 { 2 } else { 1 } }
+                if r.thing == CARTON { y += g.since * 9 / SOFT }
+            }
+        }
+        1 => {
+            let part: i32 = g.t * 128 / kit.max(g.long, 1)
+            up = kit.sin(part) * (if g.act == LEAP_UP { 34 } else { 17 }) / 256
+            s.tuck = kit.sin(part) * (if g.act == LEAP_UP { 9 } else { 6 }) / 256
+            s.arms = if g.load != 0 { 2 } else { 1 }
+        }
+        2 => {
+            wading(mut pic, g, x, y, now)
+            return
+        }
+        3 => {
+            up = kit.sin(g.t * 128 / TUMBLE) * 40 / 256
+            s.view = [GO_DOWN, GO_LEFT, GO_UP, GO_RIGHT][(g.t / 5 % 4).to_u64()]
+            s.tuck = 9
+            s.arms = 1
+        }
+        5 => {
+            s.view = if g.t < 34 { GO_UP } else { GO_DOWN }
+            s.arms = 2
+        }
+        6 => {
+            s.view = GO_DOWN
+            s.squat = kit.min(g.t / 4, 7)
+        }
+        _ => {}
+    }
+    // His shadow stays on the ground.
+    if g.feet.on < 0 || g.mode == HOPPING { oval(mut pic, x, y + 1, kit.max(11 - up / 6, 5), 3, tone(kit.NIGHT, 1)) } else { box(mut pic, x - 9, y, 19, 2, tone(kit.NIGHT, 1)) }
+    if g.safe > 0 && g.mode == STANDING && now % 8 < 3 && g.head.calm == 0 { return }
+    somebody(mut pic, x, y - up, sadiq(), s, now)
+    if g.load != 0 { carried(mut pic, x, y - up - 46 + s.squat, g.load, now) }
+    if g.mode == FOUND || g.mode == LOST { small_letter(mut pic, x, if g.mode == FOUND { y - 62 } else { y - 18 }, 18) }
+    if g.mode == FOUND && g.t < 190 {
+        // The boy has always known that there is a letter.
+        let there: Stance = Stance { view: GO_DOWN, squat: 0, tuck: 0, phase: 0, walks: 0, arms: 3, under: 0 }
+        if g.t < 150 || (now & 1) == 0 { somebody(mut pic, x + (if x > 190 { -34 } else { 34 }), y, small_boy(), there, now) }
+    }
+}
+
+/// What he carries over his head or on his shoulders.
+@overflow(wrap)
+priv fn carried(mut pic: [u8], x: i32, y: i32, kind: i32, now: i32) {
+    match kind {
+        1 => {
+            edged(mut pic, x - 11, y - 17, 23, 16, tone(kit.SAND, 7), 'k')
+            box(mut pic, x - 10, y - 16, 21, 2, 'W')
+            box(mut pic, x - 1, y - 14, 3, 10, 'R')
+            box(mut pic, x - 5, y - 10, 11, 3, 'R')
+            box(mut pic, x - 4, y - 20, 9, 3, 'k')
+        }
+        2 => {
+            let w: Wear = Wear { size: 52, skin: 5, top_hue: kit.PINK, top: 5, low_hue: kit.PINK, low: 4, cap: 3, hair_hue: kit.NIGHT, hair: 1, bag: -1, skirt: 0, edge: 'k' }
+            somebody(mut pic, x, y + 6, w, Stance { view: GO_DOWN, squat: 3, tuck: 0, phase: 0, walks: 0, arms: 1, under: 0 }, now)
+        }
+        _ => {
+            // A goat lies around his neck and looks about.
+            let nod: i32 = kit.sin(now * 2) / 200
+            rod(mut pic, x - 12, y - 1, x + 11, y - 2, 6, 6, 'k')
+            rod(mut pic, x - 12, y + 2, x - 13, y + 10, 2, 2, 'k')
+            rod(mut pic, x + 9, y + 2, x + 10, y + 10, 2, 2, 'k')
+            rod(mut pic, x + 12, y - 5, x + 16, y - 11 + nod, 4, 4, 'k')
+            rod(mut pic, x + 16, y - 11 + nod, x + 21, y - 8 + nod, 4, 3, 'k')
+            tube(mut pic, x - 12, y - 1, x + 11, y - 2, 5, 5, kit.SAND, 6)
+            rod(mut pic, x - 12, y + 2, x - 13, y + 10, 1, 1, tone(kit.SAND, 5))
+            rod(mut pic, x + 9, y + 2, x + 10, y + 10, 1, 1, tone(kit.SAND, 5))
+            rod(mut pic, x + 12, y - 5, x + 16, y - 11 + nod, 3, 3, tone(kit.SAND, 6))
+            rod(mut pic, x + 16, y - 11 + nod, x + 21, y - 8 + nod, 3, 2, tone(kit.SAND, 7))
+            rod(mut pic, x + 14, y - 14 + nod, x + 9, y - 17 + nod, 1, 0, tone(kit.WOOD, 2))
+            rod(mut pic, x + 13, y - 11 + nod, x + 8, y - 9 + nod, 1, 1, tone(kit.WOOD, 5))
+            box(mut pic, x + 17, y - 12 + nod, 2, 2, 'k')
+            oval(mut pic, x - 4, y - 3, 4, 3, tone(kit.WOOD, 5))
+        }
+    }
+}
+
+/// Up to the chest in the water, with the letter high over his head.
+@overflow(wrap)
+priv fn wading(mut pic: [u8], g: Game, x: i32, y: i32, now: i32) {
+    let dip: i32 = kit.max(12 - g.t, 0)
+    let feet: i32 = y + 16 + dip + kit.sin(now * 3) / 200
+    let line: i32 = y - 3
+    // Rings run away from him.
+    for i in 0i32..3 {
+        let life: i32 = (now + i * 16) % 48
+        ring(mut pic, x, line, 10 + life / 3, 2 + life / 12, if life < 24 { tone(kit.NIGHT, 7) } else { tone(kit.SEA, 5) })
+    }
+    // Only what is above the water is painted.
+    somebody(mut pic[0..until(line)], x, feet, sadiq(), Stance { view: if g.t < 20 { GO_DOWN } else { g.face }, squat: 0, tuck: 0, phase: 0, walks: 0, arms: 2, under: 0 }, now)
+    box(mut pic, x - 10, line - 1, 21, 1, tone(kit.NIGHT, 7))
+    box(mut pic, x - 13, line, 27, 1, tone(kit.SEA, 5))
+    if g.load != 0 { carried(mut pic, x, feet - 46, g.load, now) }
+    small_letter(mut pic, x + (if g.load != 0 { 17 } else { 0 }), feet - 58, 18)
+    if g.t < 18 {
+        // The water jumps up around him.
+        for i in 0i32..9 {
+            let a: i32 = (i - 4) * 5
+            let high: i32 = (g.t * (18 - g.t) / 4) * (6 - kit.abs(i - 4)) / 6 + 3
+            box(mut pic, x + a + a * g.t / 24, line - high, 3, high + 2, if i & 1 == 0 { 'W' } else { tone(kit.NIGHT, 6) })
+            box(mut pic, x + a + a * g.t / 14, line - high - 5, 2, 2, tone(kit.NIGHT, 7))
+        }
+    }
+}
+
+/// The boy, in the light of long ago.
+@overflow(wrap)
+priv fn boy_paint(mut pic: [u8], g: Game, now: i32) {
+    let x: i32 = g.boy.x(g.rows, now) / 128
+    let y: i32 = y_of(g, g.boy.deep()) - 9
+    let up: i32 = 0
+    let s: Stance = Stance { view: g.boy.face, squat: 0, tuck: 0, phase: 0, walks: 0, arms: 0, under: 0 }
+    if g.boy.mode == RUNS {
+        let part: i32 = g.boy.t * 128 / kit.max(g.boy.long, 1)
+        up = kit.sin(part) * (if g.boy.act == LEAP_UP { 34 } else { 17 }) / 256
+        s.tuck = kit.sin(part) * 7 / 256
+        s.arms = 1
+    } else {
+        if is_firm(g.row(g.boy.feet.n).kind) && g.feet.n < g.boy.feet.n {
+            // He turns around and waves.
+            s.view = GO_DOWN
+            s.arms = 3
+        }
+    }
+    oval(mut pic, x, y + 1, 9, 2, tone(kit.SAND, 3))
+    somebody(mut pic, x, y - up, small_boy(), s, now)
+}
+
+// ------------------------------------------------------------------------------------------------- What the picture tells
+
+/// Bubbles over those who want something, the name that he reads, and the board with the name of the place.
+@overflow(wrap)
+priv fn signs(mut pic: [u8], g: Game, first: i32, last: i32, now: i32) {
+    for n in first..last + 1 {
+        let r: Row = g.row(n)
+        if r.who == 0 || r.kind != GROUND { continue }
+        let is_goal: bool = g.load != 0 && g.load_n == n
+        if !is_goal && (r.asks == 0 || g.load != 0) { continue }
+        let x: i32 = r.who * 32 - 16
+        let y: i32 = y_of(g, n * 256) - 72 + kit.sin(now * 3) / 128
+        bubble(mut pic, x, y, 27, 25)
+        load_icon(mut pic, x, y - 17, if is_goal { g.load } else { r.asks }, now)
+    }
+    let r: Row = g.row(g.feet.n + 1)
+    if r.kind == WALL && (g.mode == STANDING || g.mode == HOPPING) {
+        let words: str = hole_words(right_column(r), column_of(g.x()))
+        let x: i32 = kit.clamp(g.x() / 128, 50, 334)
+        let y: i32 = y_of(g, g.feet.n * 256) + 6
+        let w: i32 = words.len().to_i32() * kit.TEXT + 14
+        edged(mut pic, x - w / 2, y, w, 24, tone(kit.SAND, 7), 'k')
+        kit.text_mid(mut pic, x, y + 5, words, tone(kit.BLUE, 2))
+    }
+    if g.says_t > 0 && g.says != THANKS {
+        let words: str = if g.says == NOT_HERE { "NOT HERE" } else { "THEY MOVED" }
+        let w: i32 = words.len().to_i32() * kit.TINY + 14
+        let x: i32 = kit.clamp(g.says_x / 128, w / 2 + 4, kit.DOTS_WIDE - w / 2 - 4)
+        let y: i32 = y_of(g, g.says_n * 256) - 60
+        bubble(mut pic, x, y, w, 18)
+        kit.tiny_mid(mut pic, x + 1, y - 19, words, tone(kit.NIGHT, 1))
+    }
+    if g.place_t > 0 {
+        let words: str = place_words(g.head.level.to_i32())
+        let w: i32 = words.len().to_i32() * kit.TEXT + 22
+        let down: i32 = if g.head.calm == 1 { 0 } else { kit.max(14 - g.place_t, 0) * 4 + kit.max(g.place_t - 156, 0) * 4 }
+        let x: i32 = 252
+        let y: i32 = 12 - down
+        for side in 0i32..2 { rod(mut pic, x - w / 2 + 12 + side * (w - 24), -2, x - w / 2 + 12 + side * (w - 24), y, 1, 1, 'k') }
+        edged(mut pic, x - w / 2, y, w, 26, 'W', 'k')
+        box(mut pic, x - w / 2 + 3, y + 3, w - 6, 20, 'B')
+        box(mut pic, x - w / 2 + 3, y + 3, w - 6, 1, 's')
+        kit.text_mid(mut pic, x, y + 6, words, 'W')
+    }
+}
+
+/// What is written on the letter. On the steps of the post office he sees at last what it has always said.
+@overflow(wrap)
+fn address(g: Game) -> str { if g.row(g.feet.n).kind == STEPS { "SADIQ" } else { door_words(g.head.level.to_i32(), 0) } }
+
+/// The letter in the corner: how much of its ink is left is all that counts, and the address is what he looks for.
+@overflow(wrap)
+priv fn letter(mut pic: [u8], g: Game, now: i32) {
+    let gone: i32 = (FULL - g.ink) * 100 / FULL
+    let shiver: i32 = if g.wet_t > 40 && g.head.calm == 0 { ((now / 2) & 1) * 2 - 1 } else { 0 }
+    let x: i32 = 6 + shiver
+    let y: i32 = 234
+    let w: i32 = 90
+    let h: i32 = 48
+    box(mut pic, x + 2, y + 3, w, h, 'k')
+    edged(mut pic, x - 1, y - 1, w + 2, h + 2, 'w', 'k')
+    // The water climbs up in the paper.
+    let line: i32 = y + h - h * gone / 100
+    for i in 0..w / 2 {
+        let wave: i32 = kit.sin(i * 9 + now) / 128 + some(i, 2)
+        let from: i32 = kit.clamp(line + wave, y, y + h)
+        if gone > 0 {
+            box(mut pic, x + i * 2, from, 2, y + h - from, 'c')
+            box(mut pic, x + i * 2, from, 2, 1, 's')
+        }
+    }
+    // A stamp with a postmark over it.
+    box(mut pic, x + w - 19, y + 4, 15, 17, 'k')
+    box(mut pic, x + w - 18, y + 5, 13, 15, 'M')
+    box(mut pic, x + w - 16, y + 7, 9, 11, 'P')
+    box(mut pic, x + w - 13, y + 10, 3, 6, 'J')
+    for i in 0i32..3 { for k in 0i32..12 { box(mut pic, x + w - 40 + k * 2, y + 8 + i * 4 + kit.sin(k * 32) / 180, 2, 1, 'd') } }
+    ring(mut pic, x + w - 24, y + 12, 7, 7, 'd')
+    // The address. When the paper is wet the letters run.
+    let words: str = address(g)
+    let faint: u8 = if gone > 85 { 's' } else { if gone > 60 { 'b' } else { 'i' } }
+    kit.tiny(mut pic, x + 7, y + 30, words, faint)
+    box(mut pic, x + 7, y + 42, 50, 1, 'e')
+    for i in 0..words.len().to_i32() * 4 {
+        let run: i32 = some(i * 5, 14) * gone / 100 + (if gone > 0 { some(i, 3) } else { 0 }) - 1
+        if run > 0 && gone > 8 + some(i * 3, 50) { box(mut pic, x + 8 + i * 2, y + 40, 1, kit.min(run, 6), faint) }
+    }
+    if g.bag != 0 {
+        // Behind plastic.
+        for i in 0i32..4 { slab(mut pic, x + 6 + i * 22, 3, y, x - 4 + i * 22, 3, y + h - 1, 'W') }
+        box(mut pic, x - 3, y - 3, w + 6, 2, 'N')
+        box(mut pic, x - 3, y + h + 1, w + 6, 2, 'N')
+        box(mut pic, x - 3, y - 3, 2, h + 6, 'N')
+        box(mut pic, x + w + 1, y - 3, 2, h + 6, 'N')
+    }
+}
