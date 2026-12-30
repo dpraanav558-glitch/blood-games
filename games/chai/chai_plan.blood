@@ -42,34 +42,36 @@ fn Plan.has(p: Plan, what: i32) -> bool { p.mix & what != 0 }
 /// A number that falls quickly up to stage 14, the third wave, and slowly after that.
 fn bend(level: i32, first: i32, middle: i32, last: i32) -> i32 {
     let at: i32 = kit.clamp(level, 1, 200)
-    if at < 14 { first + (middle - first) * (at - 1) / 13 } else { middle + (last - middle) * (at - 14) / 186 }
+    if at < 14 { first + (middle - first) * (at - 1) / 13 } else { middle + (last - middle) * (kit.min(at, 104) - 14) / 90 }
 }
 
 /// Everything that makes a stage hard, in part `part` of the run.
 @inline(never) fn plan(level: i32, part: i32) -> Plan {
     let p: Plan = Plan.default()
     p.long = 1980
-    p.gap = bend(level, 200, 160, 152)
-    p.party = if level < 9 { 2 } else { 3 }
-    p.patience = bend(level, 1150, 810, 760)
+    p.gap = bend(level, 200, 155, 152)
+    p.party = if level < 7 { 2 } else { 3 }
+    p.patience = bend(level, 1050, 760, 752)
     p.tables = if level < 7 { 4 } else { if level < 13 { 5 } else { 6 } }
     p.pause = bend(level, 640, 520, 420)
     p.mix = mix_of(part)
     // Whatever stands in her way costs time, so the guests bring a little more of it.
-    for one in [CART, ORDER, GINGER, RAIN, DOG] { if part > 1 && p.has(one) { p.patience += if one == RAIN || one == GINGER { 80 } else { 45 } } }
+    for one in [CART, ORDER, GINGER, RAIN, DOG] { if part > LAST && p.has(one) { p.patience += if part < PARTS * 2 { 100 } else { 72 } } }
     match part % PARTS {
         SILENT => {
             // Fewer, and further apart. They do not call any more, and they do not stay long.
-            p.gap = p.gap * 5 / 2
+            p.gap = if part < PARTS { p.gap * 5 / 2 } else { p.gap * 2 }
             p.party = 1
-            p.patience = p.patience * 3 / 4
+            p.patience = if part < PARTS { p.patience * 5 / 8 } else { p.patience / 2 }
             p.tables = TABLES
         }
         LAST => {
             p.gap = p.gap * 9 / 10
             p.tables = TABLES
-            p.patience = p.patience * 12 / 10
+            p.patience = p.patience * (if part < PARTS { 116 } else { 130 }) / 100
         }
+        // The second day begins slowly.
+        0 | 1 => { if part > LAST && part < PARTS * 2 { p.gap = p.gap * 114 / 100 } }
         _ => {}
     }
     p
@@ -85,9 +87,9 @@ fn bend(level: i32, first: i32, middle: i32, last: i32) -> i32 {
         4 => CART
         5 => GINGER
         6 => RAIN
-        7 => DOG
+        7 => DOG | ORDER
         8 => 0
-        9 => GINGER | CART
+        9 => GINGER
         _ => {
             let place: i32 = part % PARTS
             let chance: i32 = kit.hash(part * 31).to_i32()
