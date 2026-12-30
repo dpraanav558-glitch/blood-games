@@ -11,6 +11,7 @@ namespace overs
         if g.lamps > 0 { lamp_posts_far(mut pic) }
         grade(mut pic, g.light, g.lamps, 192, 150, 214, 128)
         if g.lamps > 0 { lamp_heads_far(mut pic, g.lamps, time) }
+        if g.mode == SEARCH { lanterns(g, mut pic, time) }
     } else {
         paint_near(g, mut pic, time)
     }
@@ -47,10 +48,14 @@ fn paint_near(g: Game, mut pic: [u8], time: i32) {
     // The far things first: the ball may be behind Imran or in front of him.
     let z: i32 = g.ball.at_z()
     if ball_low && z > 240 { ball_near(g, mut pic) }
-    stumps_near(mut pic, 0, if g.broken_end == 0 { g.broken_t } else { 0 })
-    paint_imran(g, mut pic)
+    if g.mode == STUMPS {
+        paint_end(g, mut pic, time)
+    } else {
+        stumps_near(mut pic, 0, if g.broken_end == 0 { g.broken_t } else { 0 })
+        paint_imran(g, mut pic)
+    }
     if ball_low && z <= 240 && z > -480 { ball_near(g, mut pic) }
-    paint_farida(g, mut pic, time)
+    if g.mode != STUMPS { paint_farida(g, mut pic, time) }
     if g.rain > 0 { paint_rain(mut pic, time, g.rain, g.head.calm == 1) }
     if g.lamps > 0 { lamp_posts_near(mut pic) }
     grade(mut pic, g.light, g.lamps, 192, 214, 224, 104)
@@ -575,20 +580,22 @@ fn sign_of(g: Game, mut pic: [u8]) {
     }
     let is_big: bool = g.sign < 7 || g.sign == KITE_HIT || g.sign == NO_BALL
     let ground: u8 = if is_wicket(g.sign) { 'n' } else { if g.sign == FOUR || g.sign == SIX || g.sign == KITE_HIT { 'r' } else { 'f' } }
-    let y: i32 = if g.mode == AWAY { 118 } else { 150 }
+    // Between the board and the map, where it hides nothing that matters.
+    let y: i32 = if g.mode == AWAY { 40 } else { 50 }
     if !is_big {
         let half: i32 = word.len().to_i32() * 6 + 10
-        kit.panel(mut pic, 192 - half, y - 12, half * 2, 24, ground, 'k')
-        kit.frame(mut pic, 192 - half + 2, y - 10, half * 2 - 4, 20, 'y')
-        kit.text_mid(mut pic, 192, y - 7, word, 'z')
+        kit.panel(mut pic, 216 - half, y - 12, half * 2, 24, ground, 'k')
+        kit.frame(mut pic, 216 - half + 2, y - 10, half * 2 - 4, 20, 'y')
+        kit.text_mid(mut pic, 216, y - 7, word, 'z')
         return
     }
     let age: i32 = kit.min(84 - g.sign_t + (if g.sign <= SIX { -4 } else { 0 }), 60)
     let grow: i32 = if age < 7 { 40 + age * 9 } else { 100 }
-    let long: i32 = word.len().to_i32() * 13 + 34
-    star(mut pic, 192, y, long * grow / 100, 44 * grow / 100, ground, 'y')
+    let x: i32 = 216
+    let long: i32 = if word.len() < 5 { word.len().to_i32() * 12 + 30 } else { word.len().to_i32() * 6 + 32 }
+    star(mut pic, x, y, long * grow / 100, 36 * grow / 100, ground, 'y')
     if age >= 4 {
-        if word.len() < 5 { kit.title_mid(mut pic, 192, y - 14, word, 'z', 'k') } else { kit.text_edged_mid(mut pic, 192, y - 7, word, 'z', 'k') }
+        if word.len() < 5 { kit.title_mid(mut pic, x, y - 14, word, 'z', 'k') } else { kit.text_edged_mid(mut pic, x, y - 7, word, 'z', 'k') }
     }
 }
 
@@ -625,13 +632,53 @@ fn big_number(mut pic: [u8], x: i32, y: i32, n: i32) {
     kit.title_mid(mut pic, x + (if n > 9 { 12 } else { 0 }), y, words[(n % 10).to_u64()], 'Y', 'k')
 }
 
+/// The end of the match, printed over the sky.
 fn end_card(g: Game, mut pic: [u8]) {
     if g.t < 24 { return }
-    box(mut pic, 100, 118, 184, 62, 'k')
-    box(mut pic, 102, 120, 180, 58, 'z')
-    box(mut pic, 105, 123, 174, 52, 'n')
-    kit.frame(mut pic, 107, 125, 170, 48, 'y')
-    kit.title_mid(mut pic, 192, 134, "STUMPS", 'z', 'k')
+    let y: i32 = 20
+    box(mut pic, 128, y, 176, 48, 'k')
+    box(mut pic, 130, y + 2, 172, 44, 'z')
+    box(mut pic, 133, y + 5, 166, 38, 'r')
+    kit.frame(mut pic, 135, y + 7, 162, 34, 'y')
+    kit.title_mid(mut pic, 216, y + 10, "STUMPS", 'z', 'k')
+}
+
+/// After the last ball they shake hands, and somebody already comes with the tea.
+fn paint_end(g: Game, mut pic: [u8], time: i32) {
+    let t: i32 = kit.min(g.t, 60)
+    let come: i32 = (60 - t) * (60 - t) / 40
+    let shake: i32 = if g.t > 60 && g.t < 130 { kit.sin(g.t * 18) / 80 } else { 0 }
+    // A boy with six glasses in a wire basket.
+    let boy: Point = spot_near(700 - g.t * 2, 0, 2600 - g.t * 3)
+    let high: i32 = dots_near(330, 2600 - g.t * 3)
+    kit.shadow(mut pic, boy.x + 6, boy.y + 1, 14, 3)
+    let phase: i32 = g.t * 9
+    let hands: [i32; 4] = front(mut pic, boy.x, boy.y, high, kit.looks(4, kit.SHORT_HAIR, kit.VEST, kit.GOLD, 5, kit.RED, 3, 0), blend_front(FRONT_RUN_A, FRONT_RUN_B, (kit.sin(phase) + 256) / 2), -1)
+    kit.line(mut pic, hands[0], hands[1], hands[0], hands[1] + 9, 'k')
+    box(mut pic, hands[0] - 9, hands[1] + 9, 19, 9, 'k')
+    for i in 0i32..4 {
+        box(mut pic, hands[0] - 7 + i * 4, hands[1] + 8, 3, 8, kit.tone(kit.SAND, 7))
+        box(mut pic, hands[0] - 7 + i * 4, hands[1] + 11, 3, 5, kit.tone(kit.GOLD, 3))
+    }
+    let p: kit.Pose = kit.standing(time)
+    let reach: i32 = kit.min(g.t * 3, 62)
+    p.near_arm = -6
+    p.near_hand = 10
+    p.far_arm = reach * 3 / 5
+    p.far_hand = reach + 14 + shake
+    long_shadow(mut pic, 144, 262, 24, 60)
+    let q: kit.Pose = kit.standing(time + 40)
+    q.far_arm = -8
+    q.far_hand = 14
+    q.near_arm = reach * 3 / 5
+    q.near_hand = reach + 14 - shake
+    q.nod = if g.t > 70 { 8 } else { 0 }
+    let mood: i32 = if g.t > 40 { kit.HAPPY } else { kit.CALM }
+    let f: kit.Bones = body(mut pic, 214 + come, 268, 104, farida(), q, -1, ASIDE, mood, kit.BLUE, 0)
+    let b: kit.Bones = body(mut pic, 146, 264, 108, imran(), p, 1, ASIDE, mood, kit.RED, 1)
+    bat(mut pic, b.near_hand_x - 3, b.near_hand_y, 250)
+    kit.ball(mut pic, b.near_hand_x, b.near_hand_y, 4, kit.SKIN, 4)
+    kit.ball(mut pic, f.near_hand_x, f.near_hand_y, 4, kit.SKIN, 4)
 }
 
 /// The printed edge of the label around every picture.

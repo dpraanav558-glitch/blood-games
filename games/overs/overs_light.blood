@@ -56,19 +56,45 @@ fn grade(mut pic: [u8], late: i32, lamps: i32, x: i32, y: i32, rx: i32, ry: i32)
         if lamps > 0 && kit.abs(row - y) < ry {
             let half: i32 = rx * kit.root((ry * ry - (row - y) * (row - y)) * 16) / (ry * 4)
             from = kit.clamp(x - half, 0, wide)
-            to = kit.clamp(x + half, 0, wide)
+            to = kit.clamp(x + half, from, wide)
         }
-        let at: u64 = (row * wide).to_u64()
-        let four: i32 = (row & 3) * 4
-        for col in 0i32..wide {
-            let c: u8 = pic[at]
-            if c >= 128 {
-                let soon: i32 = SOONER[(four + (col & 3)).to_u64()].to_i32()
-                let is_lit: bool = col >= from + soon * 2 && col < to - soon * 2
-                pic[at] = if is_lit { lit[c.to_u64()] } else { if soon < part { next[c.to_u64()] } else { now[c.to_u64()] } }
-            }
+        turn_row(mut pic, row, 0, from, now, next, part)
+        // The edge of the light is soft: every dot has its own.
+        let soft: i32 = kit.min(32, (to - from) / 2)
+        soft_edge(mut pic, row, from, from + soft, from, 1, if part > 8 { next } else { now }, lit)
+        turn_row(mut pic, row, from + soft, to - soft, lit, lit, 0)
+        soft_edge(mut pic, row, to - soft, to, to - 1, -1, if part > 8 { next } else { now }, lit)
+        turn_row(mut pic, row, to, wide, now, next, part)
+    }
+}
+
+/// One piece of a row from one light into two others, that are mixed by dots.
+@inline(never) priv fn turn_row(mut pic: [u8], row: i32, from: i32, to: i32, now: [u8; 256], next: [u8; 256], part: i32) {
+    let at: u64 = (row * kit.DOTS_WIDE + from).to_u64()
+    if part <= 0 || part >= 16 {
+        let one: [u8; 256] = if part <= 0 { now } else { next }
+        for _ in from..to {
+            pic[at] = one[pic[at].to_u64()]
             at += 1
         }
+        return
+    }
+    let four: i32 = (row & 3) * 4
+    for col in from..to {
+        let c: u64 = pic[at].to_u64()
+        pic[at] = if SOONER[(four + (col & 3)).to_u64()].to_i32() < part { next[c] } else { now[c] }
+        at += 1
+    }
+}
+
+/// Where the light of the lamps ends. `edge` is the outermost dot, and `way` goes inwards.
+@inline(never) priv fn soft_edge(mut pic: [u8], row: i32, from: i32, to: i32, edge: i32, way: i32, dark: [u8; 256], lit: [u8; 256]) {
+    let at: u64 = (row * kit.DOTS_WIDE + from).to_u64()
+    let four: i32 = (row & 3) * 4
+    for col in from..to {
+        let c: u64 = pic[at].to_u64()
+        pic[at] = if (col - edge) * way >= SOONER[(four + (col & 3)).to_u64()].to_i32() * 2 { lit[c] } else { dark[c] }
+        at += 1
     }
 }
 
