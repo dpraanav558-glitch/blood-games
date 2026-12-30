@@ -1,0 +1,421 @@
+// The picture from behind the batter, while the ball comes: the maidan and what stands around it.
+
+namespace overs
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Point {
+    pub x: i32
+    pub y: i32
+}
+
+/// How far the eye is behind the stumps, how high it is, and how much it sees: 1015 dots for a metre at one metre.
+const EYE_BACK: i32 = 4096
+const EYE_HIGH: i32 = 768
+const EYE_WIDE: i32 = 1015
+/// The line where the ground would end if nothing stood there.
+const FAR_LINE: i32 = 80
+/// Where the wall of the maidan stands, and its upper edge.
+const WALL_LOW: i32 = 113
+const WALL_TOP: i32 = 92
+
+/// Where a place of the ground is in this picture.
+@inline(never)
+pub fn spot_near(x: i32, h: i32, z: i32) -> Point {
+    let deep: i32 = kit.max(z + EYE_BACK, 256)
+    Point { x: 192 + x * EYE_WIDE / deep, y: FAR_LINE + (EYE_HIGH - h) * EYE_WIDE / deep }
+}
+
+/// How many dots something is that is so long and stands at `z`.
+@inline(never)
+pub fn dots_near(long: i32, z: i32) -> i32 { long * EYE_WIDE / kit.max(z + EYE_BACK, 256) }
+
+// --------------------------------------------------------------------------------------------------------------- The backdrop
+
+/// Rays of a printed sun, as on the label of a matchbox.
+@overflow(wrap)
+fn rays(mut pic: [u8], x: i32, y: i32, bottom: i32, c: [u8; 4]) {
+    for row in 0i32..bottom {
+        let from: i32 = 0
+        // The upper half of a circle goes from 128 on the left to 256 on the right, and a ray is 10 wide.
+        let ray: i32 = 13
+        while from < kit.DOTS_WIDE {
+            let edge: i32 = (ray + 1) * 10 - 5
+            let to: i32 = if edge > 252 { kit.DOTS_WIDE } else { kit.clamp(x + (y - row) * kit.cos(edge) / kit.max(-kit.sin(edge), 1), from, kit.DOTS_WIDE) }
+            box(mut pic, from, row, to - from, 1, if ray & 1 == 0 { c[0] } else { c[1] })
+            // One dot of a third ink where the two do not quite meet.
+            if to < kit.DOTS_WIDE && to > from { box(mut pic, to - 1, row, 2, 1, c[2]) }
+            from = to
+            ray += 1
+        }
+    }
+}
+
+/// A house with open galleries: rooms in a row, a wooden rail in front, and the washing of everybody.
+@inline(never) @overflow(wrap)
+fn chawl(mut pic: [u8], x: i32, y: i32, w: i32, floors: i32, hue: i32, late: i32, time: i32) {
+    let high: i32 = floors * 17
+    // The roof of old tiles sticks out on both sides.
+    box(mut pic, x, y, w, high, kit.tone(hue, 4))
+    box(mut pic, x + w - 5, y, 5, high, kit.tone(hue, 3))
+    for i in 0i32..6 { box(mut pic, x - 3 + i * 2, y - 6 + 5 - i, w + 6 - i * 4, 1, kit.tone(kit.RED, 2 + (i & 1))) }
+    box(mut pic, x - 3, y, w + 6, 1, 'k')
+    for f in 0..floors {
+        let top: i32 = y + 1 + f * 17
+        // The gallery lies in the shade.
+        box(mut pic, x + 2, top + 1, w - 4, 10, kit.tone(kit.WOOD, 1))
+        let rooms: i32 = (w - 4) / 12
+        for r in 0..rooms {
+            let left: i32 = x + 4 + r * 12
+            let n: i32 = kit.hash(f * 17 + r * 5 + x).to_i32()
+            let is_lit: bool = late > 100 && (n & 7) * 12 < late - 90
+            box(mut pic, left, top + 2, 5, 9, if is_lit { 'y' } else { kit.tone(if n & 8 == 0 { kit.SEA } else { kit.BLUE }, 3) })
+            if is_lit { box(mut pic, left + 1, top + 3, 2, 3, 'z') }
+            box(mut pic, left + 8, top + 1, 2, 10, kit.tone(hue, 5))
+            // Somebody leans on the rail.
+            if n & 48 == 0 {
+                box(mut pic, left + 5, top + 5, 4, 3, kit.tone(kit.SKIN, 3))
+                box(mut pic, left + 5, top + 4, 4, 2, 'k')
+                box(mut pic, left + 4, top + 8, 6, 4, kit.tone(2 + (n >> 6) % 6, 5))
+            }
+        }
+        box(mut pic, x + 1, top + 11, w - 2, 1, kit.tone(kit.WOOD, 5))
+        for r in 0..w / 4 { box(mut pic, x + 2 + r * 4, top + 12, 1, 3, kit.tone(kit.WOOD, 4)) }
+        box(mut pic, x + 1, top + 15, w - 2, 2, kit.tone(hue, 2))
+        // Washing over the rail moves a little.
+        for r in 0i32..3 {
+            let n: i32 = kit.hash(f * 7 + r + x * 3).to_i32()
+            let left: i32 = x + 5 + (n >> 4) % (w - 14)
+            let sway: i32 = kit.sin(time + n) / 180
+            box(mut pic, left, top + 11, 5, 5, kit.tone([1i32, 2, 5, 7, 11, 4][(n % 6).to_u64()], 5))
+            box(mut pic, left + sway, top + 16, 5, 1, kit.tone([1i32, 2, 5, 7, 11, 4][(n % 6).to_u64()], 4))
+        }
+    }
+}
+
+/// The mill: a roof like a saw, a long brick wall, and the chimney that has not smoked for years.
+@overflow(wrap)
+fn mill(mut pic: [u8], x: i32, y: i32, w: i32) {
+    for i in 0..w / 22 {
+        let left: i32 = x + i * 22
+        kit.shape_of(mut pic, [left, y, left + 6, y - 12, left + 22, y], kit.tone(kit.STONE, 2))
+        kit.shape_of(mut pic, [left, y, left + 6, y - 12, left + 7, y], kit.tone(kit.SEA, 5))
+    }
+    box(mut pic, x, y, w, 24, kit.tone(kit.RED, 2))
+    for row in 0i32..5 { box(mut pic, x, y + 3 + row * 4, w, 1, kit.tone(kit.RED, 1)) }
+    for i in 0..w / 15 {
+        box(mut pic, x + 4 + i * 15, y + 5, 7, 10, 'k')
+        box(mut pic, x + 5 + i * 15, y + 6, 2, 8, kit.tone(kit.NIGHT, 4))
+        box(mut pic, x + 8 + i * 15, y + 6, 2, 8, kit.tone(kit.NIGHT, 3))
+    }
+}
+
+@overflow(wrap)
+fn chimney(mut pic: [u8], x: i32, top: i32, low: i32) {
+    for row in top..low {
+        let half: i32 = 4 + (row - top) * 4 / (low - top)
+        box(mut pic, x - half - 1, row, half * 2 + 3, 1, 'k')
+        box(mut pic, x - half, row, half * 2 + 1, 1, kit.tone(kit.RED, if row & 3 == 3 { 2 } else { 3 }))
+        box(mut pic, x - half, row, half * 2 / 3, 1, kit.tone(kit.RED, if row & 3 == 3 { 3 } else { 4 }))
+        box(mut pic, x + half - 1, row, 2, 1, kit.tone(kit.RED, 1))
+    }
+    for i in 0i32..3 { box(mut pic, x - 6, top + 1 + i * 4, 13, 2, kit.tone(kit.STONE, 5 - i)) }
+    box(mut pic, x - 7, top - 1, 15, 2, 'k')
+}
+
+/// The railway on its arches.
+@overflow(wrap)
+fn viaduct(mut pic: [u8], y: i32, time: i32) {
+    box(mut pic, 0, y, kit.DOTS_WIDE, 24, kit.tone(kit.STONE, 3))
+    box(mut pic, 0, y, kit.DOTS_WIDE, 1, 'k')
+    box(mut pic, 0, y + 1, kit.DOTS_WIDE, 2, kit.tone(kit.STONE, 5))
+    box(mut pic, 0, y + 4, kit.DOTS_WIDE, 1, kit.tone(kit.STONE, 2))
+    for i in 0i32..13 {
+        let mid: i32 = 10 + i * 31
+        for row in 0i32..16 {
+            let half: i32 = if row > 9 { 10 } else { kit.root(100 - (10 - row) * (10 - row)) }
+            box(mut pic, mid - half, y + 7 + row, half * 2 + 1, 1, kit.tone(kit.STONE, 0))
+            box(mut pic, mid - half, y + 7 + row, 2, 1, kit.tone(kit.STONE, 1))
+        }
+        // The posts for the wires.
+        box(mut pic, mid + 15, y - 22, 1, 22, kit.tone(kit.NIGHT, 2))
+        box(mut pic, mid + 11, y - 20, 9, 1, kit.tone(kit.NIGHT, 2))
+    }
+    box(mut pic, 0, y - 19, kit.DOTS_WIDE, 1, kit.tone(kit.NIGHT, 3))
+}
+
+/// A local train: cream above and dark red below, with people in the open doors.
+@overflow(wrap)
+fn local_train(mut pic: [u8], x: i32, y: i32, late: i32) {
+    for car in 0i32..8 {
+        let left: i32 = x + car * 58
+        if left > kit.DOTS_WIDE || left < -58 { continue }
+        box(mut pic, left, y - 15, 56, 15, 'k')
+        box(mut pic, left + 1, y - 14, 54, 7, kit.tone(kit.GOLD, 6))
+        box(mut pic, left + 1, y - 14, 54, 1, kit.tone(kit.SAND, 7))
+        box(mut pic, left + 1, y - 7, 54, 5, kit.tone(kit.RED, 3))
+        for w in 0i32..9 {
+            let is_door: bool = w == 2 || w == 6
+            let at: i32 = left + 3 + w * 6
+            if is_door {
+                box(mut pic, at - 1, y - 13, 6, 11, 'k')
+                box(mut pic, at, y - 11, 2, 3, kit.tone(kit.SKIN, 4))
+                box(mut pic, at, y - 8, 3, 5, kit.tone(3 + (car + w) % 5, 5))
+            } else {
+                box(mut pic, at, y - 12, 4, 4, if late > 110 { 'y' } else { kit.tone(kit.NIGHT, 3) })
+            }
+        }
+    }
+}
+/// The old tree with its hanging roots, and the notice on its trunk.
+@inline(never) @overflow(wrap)
+fn banyan(mut pic: [u8], x: i32, y: i32, time: i32) {
+    let sway: i32 = kit.sin(time / 2) / 200
+    kit.shadow(mut pic, x + 6, y + 1, 34, 5)
+    // The trunk is many roots grown together.
+    rod(mut pic, x - 9, y, x - 3, y - 46, 5, 4, 'k')
+    rod(mut pic, x + 10, y, x + 5, y - 46, 5, 4, 'k')
+    rod(mut pic, x, y - 1, x, y - 48, 9, 8, 'k')
+    tube(mut pic, x + 10, y - 1, x + 5, y - 46, 4, 3, kit.WOOD, 2)
+    tube(mut pic, x, y - 2, x, y - 48, 8, 7, kit.WOOD, 3)
+    tube(mut pic, x - 9, y - 1, x - 3, y - 46, 4, 3, kit.WOOD, 4)
+    tube(mut pic, x, y - 40, x - 34, y - 62, 5, 2, kit.WOOD, 3)
+    for i in 0i32..5 {
+        let at: i32 = x - 44 + i * 13 + (if i > 2 { 22 } else { 0 })
+        kit.line(mut pic, at, y - 60, at + sway, y - 26 - (i * 7) % 11, kit.tone(kit.WOOD, 2))
+    }
+    // Leaves in three depths.
+    for i in 0i32..11 {
+        let n: i32 = kit.hash(i + 90).to_i32()
+        kit.egg(mut pic, x - 54 + i * 11 + sway, y - 64 - (n & 15) - kit.sin(i * 11) / 22, 15, 11, kit.LEAF, 2)
+    }
+    for i in 0i32..9 {
+        let n: i32 = kit.hash(i + 40).to_i32()
+        kit.egg(mut pic, x - 48 + i * 12, y - 76 - (n & 15) - kit.sin(i * 14) / 20, 13, 9, kit.LEAF, 3)
+    }
+    for i in 0i32..8 {
+        let n: i32 = kit.hash(i + 7).to_i32()
+        kit.egg(mut pic, x - 48 + i * 11 - sway, y - 84 - (n & 15) - kit.sin(i * 16) / 18, 8, 5, kit.LEAF, 4)
+    }
+    for i in 0i32..26 {
+        let n: i32 = kit.hash(i + 300).to_i32()
+        box(mut pic, x - 56 + n % 108, y - 104 + (n >> 7) % 44, 3, 2, kit.tone(kit.LEAF, 5))
+    }
+    // The notice: white, with a red stamp, and four nails.
+    box(mut pic, x - 9, y - 36, 17, 20, 'k')
+    box(mut pic, x - 8, y - 35, 15, 18, kit.tone(kit.SAND, 7))
+    box(mut pic, x - 6, y - 33, 11, 2, kit.tone(kit.RED, 3))
+    for i in 0i32..4 { box(mut pic, x - 6, y - 29 + i * 2, 10 - (i * 5) % 4, 1, kit.tone(kit.STONE, 3)) }
+    box(mut pic, x + 1, y - 22, 4, 4, kit.tone(kit.RED, 4))
+}
+
+/// Everything behind the rope.
+@overflow(wrap)
+fn backdrop_near(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    let c: [u8; 4] = sky_of(g.light)
+    rays(mut pic, 198, 88, 80, c)
+    // The sun goes down behind the houses.
+    let sun_y: i32 = 42 + g.light / 3
+    if sun_y < 98 {
+        kit.disc(mut pic, 198, sun_y, 23, c[2])
+        kit.disc(mut pic, 198, sun_y, 20, c[3])
+    }
+    if g.light > 165 {
+        for i in 0i32..16 {
+            let n: i32 = kit.hash(i + 500).to_i32()
+            kit.dot(mut pic, 110 + n % 200, 6 + (n >> 8) % 40, if (time / 16 + n) & 7 == 0 { 's' } else { 'c' })
+        }
+    }
+    // New towers and a crane, still pale: somebody has plans for this part of the town.
+    box(mut pic, 236, 22, 16, 60, kit.tone(kit.STONE, 6))
+    box(mut pic, 254, 34, 12, 50, kit.tone(kit.STONE, 5))
+    for i in 0i32..9 { box(mut pic, 238, 25 + i * 5, 12, 2, kit.tone(kit.STONE, 5)) }
+    box(mut pic, 226, 12, 2, 60, kit.tone(kit.STONE, 4))
+    box(mut pic, 210, 14, 44, 2, kit.tone(kit.STONE, 4))
+    kit.line(mut pic, 227, 8, 212, 14, kit.tone(kit.STONE, 4))
+    kit.line(mut pic, 227, 8, 250, 14, kit.tone(kit.STONE, 4))
+    box(mut pic, 215, 16, 1, 10 + kit.sin(time / 8) / 64, kit.tone(kit.STONE, 4))
+    chimney(mut pic, 282, 8, 84)
+    mill(mut pic, 256, 66, 128)
+    chawl(mut pic, 96, 34, 58, 3, kit.GOLD, g.light, time)
+    chawl(mut pic, 22, 44, 66, 2, kit.PINK, g.light, time)
+    let shift: i32 = 0
+    if g.train_t > 0 { local_train(mut pic, 390 - g.train_t * 9 / 5, 73, g.light) }
+    viaduct(mut pic, 73 + shift, time)
+    birds(mut pic, time)
+    wall(g, mut pic, time)
+}
+
+/// Kites and crows turn around the chimney.
+@overflow(wrap)
+fn birds(mut pic: [u8], time: i32) {
+    for i in 0i32..4 {
+        let turn: i32 = time / 3 + i * 61
+        let x: i32 = 262 + kit.cos(turn) * (30 + i * 9) / 256
+        let y: i32 = 20 + i * 5 + kit.sin(turn) * 8 / 256
+        let up: i32 = if (time / 9 + i) & 3 < 2 { 1 } else { -1 }
+        kit.line(mut pic, x - 4, y - up, x, y, 'x')
+        kit.line(mut pic, x, y, x + 4, y - up, 'x')
+        kit.dot(mut pic, x, y + 1, 'x')
+    }
+}
+
+/// The wall with those who watch, and the bed sheet behind the bowler's hand.
+@inline(never) @overflow(wrap)
+fn wall(g: Game, mut pic: [u8], time: i32) {
+    let glad: bool = g.sign_t > 20 && (g.sign == FOUR || g.sign == SIX || g.sign == GO_ON)
+    let mood: i32 = if glad { kit.CHEERING_ON } else { if g.mode == FLIGHT { kit.KEEN } else { kit.QUIET } }
+    kit.onlookers(mut pic, 0, WALL_TOP + 8, 162, 27, 3, time, mood)
+    kit.onlookers(mut pic, 222, WALL_TOP + 8, 162, 27, 8, time, mood)
+    box(mut pic, 0, WALL_TOP, kit.DOTS_WIDE, WALL_LOW - WALL_TOP, kit.tone(kit.SAND, 4))
+    box(mut pic, 0, WALL_TOP, kit.DOTS_WIDE, 1, 'k')
+    box(mut pic, 0, WALL_TOP + 1, kit.DOTS_WIDE, 2, kit.tone(kit.SAND, 6))
+    box(mut pic, 0, WALL_LOW - 4, kit.DOTS_WIDE, 4, kit.tone(kit.SAND, 2))
+    for i in 0i32..34 {
+        // Old plaster: stains, and bricks where it has come off.
+        let n: i32 = kit.hash(i + 70).to_i32()
+        let x: i32 = n % 384
+        if (x > 8 && x < 118) || (x > 226 && x < 350) { continue }
+        let y: i32 = WALL_TOP + 4 + (n >> 9) % 11
+        box(mut pic, x, y, 5 + (n >> 5 & 7), 2, kit.tone(if n & 6 == 0 { kit.RED } else { kit.SAND }, 3))
+    }
+    kit.tiny(mut pic, 18, WALL_TOP + 5, "MILL LANE XI", kit.tone(kit.RED, 3))
+    kit.tiny(mut pic, 250, WALL_TOP + 5, "NO BILLS", kit.tone(kit.NIGHT, 3))
+    // The sight screen: a sheet laced into a wooden frame that rolls on two wheels.
+    box(mut pic, 164, 72, 57, 40, 'k')
+    box(mut pic, 165, 73, 55, 38, kit.tone(kit.WOOD, 4))
+    box(mut pic, 165, 73, 55, 1, kit.tone(kit.WOOD, 6))
+    for col in 0i32..51 {
+        let fold: i32 = kit.sin(col * 19 + kit.sin(col * 6) / 9 + time / 2) / 110
+        box(mut pic, 167 + col, 75, 1, 33, kit.tone(kit.SAND, if col > 42 { 5 } else { if fold < -1 { 6 } else { 7 } }))
+    }
+    box(mut pic, 167, 75, 51, 3, kit.tone(kit.SAND, 5))
+    for i in 0i32..6 { box(mut pic, 171 + i * 9, 73, 1, 4, kit.tone(kit.WOOD, 2)) }
+    box(mut pic, 204, 90, 9, 10, kit.tone(kit.STONE, 5))
+    for i in 0i32..4 { kit.dot(mut pic, 204 + i * 3, 89 + (i & 1), kit.tone(kit.WOOD, 2)) }
+    for i in 0i32..2 {
+        let at: i32 = 171 + i * 42
+        kit.disc(mut pic, at, 114, 4, 'k')
+        kit.disc(mut pic, at, 114, 3, kit.tone(kit.WOOD, 3))
+        kit.dot(mut pic, at, 114, kit.tone(kit.GOLD, 6))
+    }
+}
+
+/// The ground: worn grass, red earth, and the pitch with its lines.
+@inline(never) @overflow(wrap)
+fn ground_near(g: Game, mut pic: [u8]) {
+    box(mut pic, 0, WALL_LOW, kit.DOTS_WIDE, 40, kit.tone(kit.LEAF, 4))
+    box(mut pic, 0, WALL_LOW + 40, kit.DOTS_WIDE, kit.DOTS_HIGH - WALL_LOW - 40, kit.tone(kit.LEAF, 5))
+    // Where the far grass goes over into the near one.
+    for row in 0i32..18 {
+        let gap: i32 = 2 + row / 2
+        for i in 0..kit.DOTS_WIDE / gap / 4 + 1 { box(mut pic, i * gap * 4 + (kit.hash(row).to_i32() & 15), WALL_LOW + 40 + row, 5, 1, kit.tone(kit.LEAF, 4)) }
+        for i in 0..kit.DOTS_WIDE / gap / 4 + 1 { box(mut pic, i * gap * 4 + (kit.hash(row + 60).to_i32() & 15), WALL_LOW + 39 - row, 4, 1, kit.tone(kit.LEAF, 5)) }
+    }
+    // The low sun lies gold on the far grass, and the near corners are already cool.
+    if g.light < 130 {
+        for row in 0i32..12 {
+            let step: i32 = 3 + row / 2
+            let x: i32 = (row * 3) % step
+            while x < kit.DOTS_WIDE {
+                kit.dot(mut pic, x, WALL_LOW + row, kit.tone(kit.GOLD, 5))
+                x += step
+            }
+        }
+    }
+    kit.edges(mut pic, 0, WALL_LOW, kit.DOTS_WIDE, kit.DOTS_HIGH - WALL_LOW, 1)
+    // Where everybody walks there is no grass.
+    for i in 0i32..15 {
+        let n: i32 = kit.hash(i + 120).to_i32()
+        let y: i32 = WALL_LOW + 5 + i * 11 + (n & 7)
+        let deep: i32 = y - FAR_LINE
+        patch(mut pic, (n >> 4) % 384, y, deep / 3 + (n >> 3 & 15), 1 + deep / 24, kit.tone(kit.SAND, 4))
+    }
+    for i in 0i32..96 {
+        let n: i32 = kit.hash(i + 700).to_i32()
+        let y: i32 = WALL_LOW + 3 + (i * i * 172) / 9216
+        let x: i32 = n % 384
+        let big: i32 = 1 + (y - WALL_LOW) / 60
+        let c: u8 = kit.tone(kit.LEAF, if n & 512 == 0 { 3 } else { 6 })
+        box(mut pic, x, y - big, 1, big + 1, c)
+        box(mut pic, x + big, y - big - 1, 1, big + 2, c)
+        box(mut pic, x + big * 2, y - big, 1, big + 1, c)
+    }
+    // The rope, with small flags.
+    box(mut pic, 0, 126, kit.DOTS_WIDE, 1, kit.tone(kit.SAND, 7))
+    box(mut pic, 0, 127, kit.DOTS_WIDE, 1, kit.tone(kit.LEAF, 2))
+    pitch_near(mut pic)
+}
+
+/// A flat egg in one colour with a ragged edge.
+@inline(never) @overflow(wrap)
+fn patch(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, c: u8) {
+    for dy in -ry..ry + 1 {
+        let half: i32 = rx * kit.root((ry * ry - dy * dy) * 64 + 40) / (ry * 8 + 1)
+        let n: i32 = kit.hash(y + dy).to_i32() & 7
+        box(mut pic, x - half + n, y + dy, half * 2 - 4, 1, c)
+    }
+}
+
+/// Half as wide as the pitch: 1.5 metres.
+@overflow(wrap)
+fn pitch_near(mut pic: [u8]) {
+    for y in 159i32..kit.DOTS_HIGH {
+        let half: i32 = (y - FAR_LINE) * 65 / 128
+        let n: i32 = kit.hash(y).to_i32() & 3
+        box(mut pic, 192 - half - n, y, half * 2 + n * 2, 1, kit.tone(kit.SAND, 4))
+        // The middle is rolled and lighter.
+        box(mut pic, 192 - half * 3 / 4 - n, y, half * 3 / 2 + n * 2, 1, kit.tone(kit.SAND, 5))
+        box(mut pic, 192 - half - n, y, 2, 1, kit.tone(kit.SAND, 3))
+        box(mut pic, 192 + half + n - 2, y, 2, 1, kit.tone(kit.SAND, 3))
+    }
+    // Cracks and the marks of many feet.
+    for i in 0i32..14 {
+        let n: i32 = kit.hash(i + 33).to_i32()
+        let y: i32 = 170 + i * 8
+        let half: i32 = (y - FAR_LINE) * 60 / 128
+        let x: i32 = 192 - half + n % (half * 2 - 14)
+        kit.line(mut pic, x, y, x + 6 + (n >> 6 & 7), y + 2 - (n & 3), kit.tone(kit.SAND, 3))
+    }
+    kit.shadow(mut pic, 214, 250, 20, 4)
+    kit.shadow(mut pic, 180, 232, 13, 3)
+    kit.shadow(mut pic, 205, 170, 9, 2)
+    // White lines at both ends.
+    crease(mut pic, 0)
+    crease(mut pic, MEET + 8)
+    crease(mut pic, PITCH - MEET - 8)
+}
+
+@inline(never) @overflow(wrap)
+fn crease(mut pic: [u8], z: i32) {
+    let a: Point = spot_near(-440, 0, z)
+    let b: Point = spot_near(440, 0, z)
+    box(mut pic, a.x, a.y - 1, b.x - a.x, if z < 1000 { 3 } else { 1 }, kit.tone(kit.STONE, 7))
+}
+
+/// Three stumps with two bails. `gone` is how many steps ago they were hit, or 0.
+@inline(never) @overflow(wrap)
+fn stumps_near(mut pic: [u8], z: i32, gone: i32) {
+    let foot: Point = spot_near(0, 0, z)
+    let high: i32 = dots_near(182, z)
+    let apart: i32 = kit.max(dots_near(31, z), 3)
+    let thick: i32 = if z < 1000 { 1 } else { 0 }
+    for i in -1i32..2 {
+        // The middle one falls back, and the others lean to their sides.
+        let fall: i32 = if gone > 0 { kit.min(gone * 3, 40) } else { 0 }
+        let tip_x: i32 = foot.x + i * apart + i * fall * high / 90
+        let tip_y: i32 = foot.y - high + (if i == 0 { fall * high / 60 } else { fall * high / 150 })
+        rod(mut pic, foot.x + i * apart, foot.y, tip_x, tip_y, thick + 1, thick + 1, 'k')
+        tube(mut pic, foot.x + i * apart, foot.y, tip_x, tip_y, thick, thick, kit.GOLD, 5)
+    }
+    for i in 0i32..2 {
+        let side: i32 = i * 2 - 1
+        let x: i32 = foot.x + side * apart / 2 + side * kit.min(gone, 40) * 2
+        let y: i32 = foot.y - high - 2 - (if gone > 0 { gone * 4 - gone * gone / 9 } else { 0 })
+        if gone < 60 {
+            box(mut pic, x - apart / 2 - 1, y - 1, apart + 2, thick + 2, 'k')
+            box(mut pic, x - apart / 2, y, apart, kit.max(thick, 1), kit.tone(kit.GOLD, 7))
+        }
+    }
+}

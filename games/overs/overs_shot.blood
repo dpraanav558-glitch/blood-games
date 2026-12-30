@@ -1,0 +1,129 @@
+// The shots of a batter: where each one sends the ball, and which ball it suits.
+//
+// The eight directions are those of the stick, as the batter sees the ground: up is back over the bowler's head, and right is
+// the side in front of the batter's chest.
+
+namespace overs
+
+pub const PUSH: i32 = 0
+pub const DRIVE: i32 = 1
+pub const COVER: i32 = 2
+pub const CUT: i32 = 3
+pub const LATE: i32 = 4
+pub const BLOCK: i32 = 5
+pub const SWEEP: i32 = 6
+pub const PULL: i32 = 7
+pub const FLICK: i32 = 8
+
+/// Where the shots go: 0 is straight, 64 square to the right and -64 square to the left.
+pub const WAYS: [i32; 9] = [0, 0, 34, 66, 100, 0, -98, -66, -34]
+/// How hard a perfect hit is, in tenths of a metre in a second.
+const HARD: [i32; 9] = [132, 272, 272, 262, 205, 42, 232, 266, 252]
+
+/// The shot of a direction: `x` is -1 for left and 1 for right, `y` is -1 for up and 1 for down.
+pub fn shot_of(x: i32, y: i32) -> i32 {
+    if y < 0 { return if x < 0 { FLICK } else { if x > 0 { COVER } else { DRIVE } } }
+    if y > 0 { return if x < 0 { SWEEP } else { if x > 0 { LATE } else { BLOCK } } }
+    if x < 0 { PULL } else { if x > 0 { CUT } else { PUSH } }
+}
+
+/// How well a shot suits a ball: 2 it is made for it, 1 it can be done, 0 it should not be tried. For each shot five lengths,
+/// from the yorker to the bouncer, with the lines leg, middle and off.
+const SUITS: [str; 9] = [
+    "111 111 121 111 000", // push
+    "010 122 121 000 000", // drive
+    "000 012 012 001 000", // cover drive
+    "000 000 001 012 011", // cut
+    "000 000 012 012 001", // late cut
+    "222 222 222 111 000", // block
+    "000 210 210 000 000", // sweep
+    "000 000 100 221 222", // pull
+    "110 210 210 100 100", // flick
+]
+
+pub fn suits(shot: i32, length: i32, line: i32) -> i32 {
+    let row: str = SUITS[shot.to_u64()]
+    (row.byte((length * 4 + line).to_u64()) - '0').to_i32()
+}
+
+// How the bat met the ball.
+pub const MISSED: i32 = 0
+pub const EDGED: i32 = 1
+pub const GOOD_HIT: i32 = 2
+pub const PERFECT: i32 = 3
+
+/// How well a hit is timed that is `off` steps late, or early when it is below 0.
+pub fn timing(p: Plan, off: i32, suit: i32, is_loft: bool, help: u32) -> i32 {
+    let more: i32 = if help == 1 { 1 } else { 0 }
+    let away: i32 = kit.abs(off)
+    // A shot that does not suit has narrower windows, and less so for somebody who is new here.
+    let less: i32 = 2 - suit
+    let much: i32 = if p.perfect > 2 { 1 } else { 2 }
+    // A ball that goes up has to be met in the very middle of the bat.
+    if away <= p.perfect + more - less - (if is_loft && p.perfect > 1 { 1 } else { 0 }) { return PERFECT }
+    if away <= p.good + more - less * much { return GOOD_HIT }
+    if away <= p.edge + more - less * much { return EDGED }
+    MISSED
+}
+
+/// What a hit does with the ball.
+@derive(Copy, Default)
+@repr(C)
+pub struct Hit {
+    pub quality: i32
+    pub tenths: i32
+    pub way: i32
+    pub up: i32
+    /// 1 when it flies to the keeper behind the stumps, who holds it.
+    pub is_behind: i32
+}
+
+/// The way of a hit. `roll` is chance: a number from 0 to 65535 that is another one for every ball.
+pub fn meet(p: Plan, shot: i32, suit: i32, quality: i32, off: i32, is_loft: bool, roll: i32) -> Hit {
+    let a: i32 = roll & 15
+    let b: i32 = (roll >> 4) & 15
+    let c: i32 = (roll >> 8) * 100 / 256
+    let base: i32 = WAYS[shot.to_u64()]
+    let hard: i32 = HARD[shot.to_u64()] * (if suit == 2 { 100 } else { if suit == 1 { 84 } else { 62 } }) / 100
+    let h: Hit = Hit.default()
+    h.quality = quality
+    if quality == EDGED {
+        if shot == BLOCK || (shot == PUSH && !is_loft) {
+            // Soft hands: it only drops beside the pitch.
+            h.tenths = 60 + a * 2
+            h.way = if off < 0 { -30 - b } else { 40 + b * 2 }
+            return h
+        }
+        if off < 0 {
+            // Too early: the ball climbs up the bat.
+            h.tenths = 96 + a * 4
+            h.way = base / 2 - 24 + b * 3
+            h.up = if is_loft { 40 } else { if c < p.carry { 30 } else { 7 } }
+        } else {
+            // Too late: off the outside of the bat, behind the stumps.
+            h.is_behind = if c < p.carry && !is_loft { 1 } else { 0 }
+            h.tenths = 120 + a * 5
+            h.way = 104 + b
+            h.up = if is_loft { 34 } else { 5 }
+        }
+        return h
+    }
+    // Early hits go more to the left, late ones more to the right.
+    h.way = base + off * 3 + (a & 3) - 1
+    let away: i32 = kit.abs(off)
+    if quality == PERFECT {
+        h.tenths = hard
+        h.up = if is_loft { 29 } else { 2 }
+    } else {
+        h.tenths = hard * (92 - away * 4) / 100
+        h.up = if is_loft { 25 + (b >> 1) } else { 2 + (b >> 2) }
+    }
+    if suit == 0 { h.up = if is_loft { 34 + (b >> 1) } else { 8 + (b >> 1) } }
+    if is_loft {
+        h.tenths = h.tenths * (if quality == PERFECT { 98 } else { 88 }) / 100
+        // Nobody lifts a ball with a soft push or a block: these come up only a little.
+        if shot == PUSH { h.tenths = hard * 3 / 2 }
+        if shot == BLOCK { h.up = 12 }
+    }
+    h
+}

@@ -1,0 +1,531 @@
+// The Letter Writer: a typewriter on the pavement outside the post office, and people who cannot write.
+//
+// A client says a line, and the machine lifts three words to the paper. One of them fits. LEFT, UP and RIGHT choose, or a
+// tap on the word, before the ribbon has run through. A wrong word and a ribbon that has run out make a blot, and three
+// blots spoil the sheet. From letter 9 on there are places where the machine lifts only two words. Both of them are true,
+// nobody says which one is right, and the game remembers: the clients come back.
+//
+// Of every letter there is a carbon copy. It has to say the same, so its words are struck once more, quickly and from
+// memory, also the ones that were chosen.
+//
+// The rules are here. letters_plan.blood says how hard a letter is, letters_sheet.blood reads the letters, which stand in
+// letters_story.blood and letters_free.blood, and the picture begins in letters_art.blood.
+
+namespace letters
+
+/// Lines on a sheet, and words on the bars: LEFT, UP and RIGHT.
+const MOST: i32 = 8
+const BARS: i32 = 3
+/// How many choices the game can remember: 0 to 25 for A to Z, and 26 to 51 for a to z.
+const PLACES: u64 = 52
+
+// What happens now.
+/// A client sits down. Who was here before says what the words have done.
+const ARRIVES: i32 = 0
+/// The words are on the bars, and the ribbon runs.
+const ASKS: i32 = 1
+/// A bar strikes, and the machine types to the end of the line.
+const TYPES: i32 = 2
+/// The carriage goes back.
+const TURNS: i32 = 3
+/// The client wants another word after all.
+const MINDS: i32 = 4
+/// The sheet comes out, is folded and stamped, and the client pays.
+const SENDS: i32 = 5
+/// Three blots: the sheet goes into the basket.
+const SPOILT: i32 = 6
+/// The letter goes by once more, before its copy is written from memory.
+const SHOWS: i32 = 7
+
+// The kinds of letters: one that is typed, one of a child, a telegram, an answer that is read aloud, and Dilip's own.
+const TYPED: u8 = 'L'
+const CHILDS: u8 = 'C'
+const WIRE: u8 = 'T'
+const READ: u8 = 'R'
+const OWN: u8 = 'O'
+
+/// Steps in which the bars rise. Nobody can choose before that.
+const RISE: i32 = 10
+/// Steps after a wrong word in which the bars are stuck.
+const JAM: i32 = 26
+/// From the choice until the bar hits the paper.
+const HIT: i32 = 6
+const TURN_LONG: i32 = 16
+const MIND_LONG: i32 = 44
+const SEND_LONG: i32 = 132
+const STAMP_AT: i32 = 58
+const SPOIL_LONG: i32 = 100
+/// How long each line of the letter stays when it goes by, and how long a word of the copy takes to be typed.
+const SHOW_LINE: i32 = 27
+const COPY_LONG: i32 = 14
+/// How long the title stays, and how long somebody speaks who comes back, when nobody presses anything.
+const TITLE_LONG: i32 = 96
+const NEWS_LONG: i32 = 250
+const TELLS_LONG: i32 = 420
+
+// The words of a place.
+/// One of three words fits.
+const PLAIN: i32 = 0
+/// Two words, and both are true.
+const CHOICE: i32 = 1
+/// A telegram: short and true is right.
+const SHORT: i32 = 2
+/// The client wants one word, and then another one.
+const CHANGE: i32 = 3
+
+/// A line of a letter. Places in the tables are numbers, see `word_at` in letters_sheet.blood; 0 is nothing.
+@derive(Copy, Default)
+@repr(C)
+pub struct Line {
+    text: i32
+    kind: i32
+    /// The three words on the bars.
+    left: i32
+    up: i32
+    right: i32
+    /// Which bar is the right one, and which one after the client has changed their mind. In a choice it is the soft word.
+    fits: i32
+    then: i32
+    /// The picture that the client has in mind, or -1, and the one after that.
+    icon: i32
+    icon_then: i32
+    /// Where a choice is remembered, and the face that belongs to it.
+    slot: i32
+    face: i32
+    /// The word that was typed.
+    said: i32
+    /// With two clients: which of them says it.
+    side: i32
+}
+
+fn no_line() -> Line { Line.default() }
+
+/// The word on a bar.
+fn Line.word(l: Line, bar: i32) -> i32 {
+    match bar {
+        0 => l.left
+        1 => l.up
+        _ => l.right
+    }
+}
+
+fn Line.put(mut l: Line, bar: i32, word: i32) {
+    match bar {
+        0 => { l.left = word }
+        1 => { l.up = word }
+        _ => { l.right = word }
+    }
+}
+
+/// A word of the copy: its place in the tables together with its length, its line, and its column there.
+@derive(Copy, Default)
+@repr(C)
+pub struct Word {
+    place: i32
+    line: i32
+    col: i32
+}
+
+fn no_word() -> Word { Word.default() }
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+    phase: i32
+    /// Steps since it began.
+    clock: i32
+    lines: [Line; 8] = [no_line(); 8]
+    count: i32
+    /// The line that is written now.
+    row: i32
+    /// Who sits there, and the second one when there are two.
+    client: i32
+    other: i32
+    /// L, C, T, R or O.
+    kind: i32
+    title: i32
+    /// What the client says who comes back, or 0, and with which face.
+    tells: i32
+    face: i32
+    /// The line that did it, and the word that was typed there.
+    old_text: i32
+    old_word: i32
+    /// 1 for the carbon copy. Then the words of `list` are asked, one after the other, and `asked` has the bars for the one
+    /// at `now`.
+    is_copy: i32
+    list: [Word; 16] = [no_word(); 16]
+    words: i32
+    now: i32
+    asked: Line
+    /// How many letters of the line are ink.
+    ink: i32
+    /// The ribbon: steps until it has run through, and how long it was.
+    ribbon: i32
+    ribbon_all: i32
+    blots: i32
+    /// How many blots spoil the sheet.
+    most_blots: i32
+    /// Steps in which the bars are stuck, and the bar that did it.
+    jam: i32
+    jammed: i32
+    /// The bar that was chosen last.
+    bar: i32
+    /// Right and quick words in a row, up to 5.
+    flow: i32
+    /// How the client looks for a while, and for how long.
+    mood: i32
+    mood_left: i32
+    /// Right words of this letter, and what it brought.
+    done: i32
+    paid: i32
+    /// The choices: 0 is unknown, 1 the soft word and 2 the hard one.
+    chosen: [i32; 52] = [0; 52]
+    /// How many copies hang on the spike.
+    copies: i32
+}
+
+fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
+
+/// What is asked now.
+fn Game.line(g: Game) -> Line { if g.is_copy == 1 { g.asked } else { g.lines[g.row.to_u64()] } }
+
+/// How long the bars are stuck: longer in the first letter, so that one sees what has happened.
+fn Game.jam_long(g: Game) -> i32 { if g.level() == 1 { JAM * 2 } else { JAM } }
+
+fn Game.goes(mut g: Game, phase: i32) {
+    g.phase = phase
+    g.clock = 0
+}
+
+/// Whether nobody has to hurry: Dilip's own letter.
+fn Game.is_own(g: Game) -> bool { g.kind == OWN.to_i32() }
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(14)
+    g.points.start()
+    g.flow = 0
+    g.copies = 0
+    g.paid = 0
+    g.bar = 1
+    for one in mut g.chosen { one = 0 }
+    for one in mut g.list { one = Word.default() }
+    g.asked = Line.default()
+    g.words = 0
+    g.now = 0
+    begin(mut g)
+}
+
+/// The next client.
+fn begin(mut g: Game) {
+    g.plan = plan(g.level())
+    g.row = 0
+    g.is_copy = 0
+    g.ink = 0
+    g.blots = 0
+    g.most_blots = g.plan.blots + g.head.help.to_i32()
+    g.jam = 0
+    g.jammed = -1
+    g.mood = kit.CALM
+    g.mood_left = 0
+    g.done = 0
+    make_sheet(mut g)
+    fill_ribbon(mut g)
+    g.goes(ARRIVES)
+}
+
+/// A new ribbon for the line that is asked now.
+fn fill_ribbon(mut g: Game) {
+    if g.is_copy == 1 {
+        // One ribbon is for all words of the copy.
+        if g.now > 0 { return }
+        g.ribbon = g.words * g.plan.recall
+        if g.head.help == 1 { g.ribbon += g.ribbon / 5 }
+        g.ribbon_all = g.ribbon
+        return
+    }
+    let slack: i32 = g.plan.slack
+    // Nobody has to choose between two true words in a hurry.
+    if g.line().kind == CHOICE { slack = kit.max(slack, 60) + 240 }
+    let long: i32 = reading(g) + slack
+    // With the night mail one ribbon is for the whole letter.
+    if g.plan.has(MAIL) {
+        if g.row > 0 { return }
+        long = long * g.count
+    }
+    if g.head.help == 1 { long += long / 5 }
+    g.ribbon = long
+    g.ribbon_all = long
+}
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { go_on(mut g, buttons, x, y) }
+
+/// One step of the game.
+fn go_on(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    g.sparks.step()
+    g.points.step()
+    if g.head.over == 1 { return }
+    g.clock += 1
+    g.mood_left = kit.max(g.mood_left - 1, 0)
+    if g.mood_left == 0 { g.mood = kit.CALM }
+    g.head.tempo = if g.phase == ASKS && g.ribbon < g.ribbon_all / 4 && g.line().kind != CHOICE { 118 } else { 100 }
+    match g.phase {
+        0 => arrive(mut g)
+        1 => ask(mut g)
+        2 => type_on(mut g)
+        3 => {
+            if g.clock >= TURN_LONG { next_line(mut g) }
+        }
+        4 => change_mind(mut g)
+        5 => send(mut g)
+        7 => {
+            // Whoever knows it by heart can go on.
+            if g.clock % SHOW_LINE == 8 { g.head.say(kit.KNOCK, 57) }
+            if g.clock > 30 + g.count * SHOW_LINE || (g.clock > 40 && is_press(g)) { open_word(mut g) }
+        }
+        _ => {
+            if g.clock >= SPOIL_LONG { g.head.over = 1 }
+        }
+    }
+}
+
+/// Whether somebody has pressed anything.
+fn is_press(g: Game) -> bool { g.head.pressed & (kit.LEFT | kit.RIGHT | kit.UP | kit.DOWN | kit.FIRE | kit.TOUCH) != 0 }
+
+fn arrive(mut g: Game) {
+    if g.clock == 1 { g.head.say(kit.KNOCK, 52) }
+    if g.tells != 0 {
+        // First what the words have done, and then the title.
+        if g.clock == 34 { g.head.say(kit.NOTE, 64) }
+        let is_enough: bool = g.clock > TELLS_LONG || (g.clock > 50 && is_press(g))
+        if !is_enough { return }
+        g.tells = 0
+        g.clock = 30
+        g.head.say(kit.TICK, 60)
+        return
+    }
+    let long: i32 = if kit.is_new(g.level()) { NEWS_LONG } else { TITLE_LONG }
+    // The title is typed, too.
+    if g.clock > 30 && g.clock < 62 && g.clock % 4 == 0 { g.head.say(kit.TICK, 60) }
+    if g.clock > long || (g.clock > 44 && is_press(g)) { open_line(mut g) }
+}
+
+fn open_line(mut g: Game) {
+    g.ink = 0
+    g.jam = 0
+    g.jammed = -1
+    fill_ribbon(mut g)
+    g.goes(ASKS)
+    g.head.say(kit.SWISH, 60)
+}
+
+/// The bar that the player chooses in this step, or -1.
+fn choice_of(g: Game) -> i32 {
+    let bar: i32 = -1
+    if g.head.is_pressed(kit.LEFT) { bar = 0 }
+    if g.head.is_pressed(kit.UP) || g.head.is_pressed(kit.FIRE) { bar = 1 }
+    if g.head.is_pressed(kit.RIGHT) { bar = 2 }
+    if g.head.is_pressed(kit.TOUCH) { bar = bar_at(g, g.head.x, g.head.y) }
+    if bar >= 0 && g.line().word(bar) == 0 { -1 } else { bar }
+}
+
+/// The bar whose word is at a place of the grid, or -1.
+fn bar_at(g: Game, x: i32, y: i32) -> i32 {
+    if y < 104 { return -1 }
+    if g.line().kind == CHOICE { return if x < kit.WIDE / 2 { 0 } else { 2 } }
+    kit.clamp(x / 64, 0, 2)
+}
+
+fn ask(mut g: Game) {
+    let one: Line = g.line()
+    if g.is_copy == 0 { run_ink(mut g, gap_of(one.text)) }
+    if g.jam > 0 {
+        g.jam -= 1
+        return
+    }
+    if g.clock < RISE { return }
+    // On the very first line the ribbon waits until somebody has found out how it goes.
+    let is_waiting: bool = g.is_own() || (g.level() == 1 && g.row == 0)
+    if !is_waiting { g.ribbon -= 1 }
+    if one.kind != CHOICE && g.ribbon > 0 && g.ribbon < g.ribbon_all / 4 && g.ribbon % 20 == 0 { g.head.say(kit.TICK, 72) }
+    let bar: i32 = choice_of(g)
+    if bar >= 0 {
+        if one.kind == CHOICE { choose(mut g, bar) } else { if bar == one.fits { hit(mut g, bar) } else { miss(mut g, bar) } }
+        return
+    }
+    if g.ribbon <= 0 {
+        // Who does not choose between two true words has chosen what the client says.
+        if one.kind == CHOICE { choose(mut g, one.fits) } else { miss(mut g, -1) }
+    }
+}
+
+/// Two words were true, and now one of them stands there. Nothing says which one was right, and it brings nothing.
+fn choose(mut g: Game, bar: i32) {
+    let one: Line = g.line()
+    if one.slot >= 0 { g.chosen[one.slot.to_u64()] = if bar == one.fits { 1 } else { 2 } }
+    g.copies = kit.min(g.copies + 1, 9)
+    strike(mut g, bar)
+    g.head.say(kit.NOTE, if bar == 0 { 57 } else { 60 })
+}
+
+fn hit(mut g: Game, bar: i32) {
+    let is_quick: bool = if g.is_copy == 1 { g.clock < 70 } else { g.ribbon * 2 > g.ribbon_all }
+    g.flow = if is_quick { kit.min(g.flow + 1, 5) } else { kit.max(g.flow - 1, 1) }
+    let points: i32 = if g.is_copy == 1 { 5 * g.flow } else { 10 * g.flow + 10 * g.ribbon / kit.max(g.ribbon_all, 1) }
+    g.head.score += points.to_u32()
+    g.paid += points
+    g.points.show(182, 64, points, 'z')
+    g.done += 1
+    g.mood = kit.HAPPY
+    g.mood_left = 50
+    strike(mut g, bar)
+    g.head.say(kit.PICK, 64 + g.flow * 2)
+}
+
+fn strike(mut g: Game, bar: i32) {
+    if g.is_copy == 1 { g.asked.said = g.asked.word(bar) } else { g.lines[g.row.to_u64()].said = g.line().word(bar) }
+    g.bar = bar
+    g.goes(TYPES)
+}
+
+/// A wrong word, or none in time.
+fn miss(mut g: Game, bar: i32) {
+    g.blots += 1
+    g.flow = 0
+    g.jam = g.jam_long()
+    g.jammed = bar
+    g.mood = kit.CROSS
+    g.mood_left = 70
+    g.head.say(kit.BAD, 52)
+    g.head.say(kit.THUD, 45)
+    g.sparks.burst(mut g.head, 96, 96, 12, 320, 'n')
+    // The word is off the bars. What is left of the ribbon stays, but at least the half of it.
+    if bar >= 0 {
+        if g.is_copy == 1 { g.asked.put(bar, 0) } else { g.lines[g.row.to_u64()].put(bar, 0) }
+    }
+    if g.plan.has(MAIL) || g.is_copy == 1 {
+        if g.ribbon <= 0 { g.ribbon = g.ribbon_all / 3 }
+    } else {
+        g.ribbon = if bar < 0 { g.ribbon_all } else { kit.max(g.ribbon, g.ribbon_all / 2) }
+    }
+    if g.blots >= g.most_blots {
+        g.goes(SPOILT)
+        g.mood = kit.SAD
+        g.mood_left = SPOIL_LONG
+    }
+}
+
+/// The machine types until so many letters of the line are ink.
+fn run_ink(mut g: Game, goal: i32) {
+    if g.ink >= goal { return }
+    if g.clock & 1 == 0 { g.ink += 1 }
+    if g.ink % 3 == 0 && g.clock & 1 == 0 { g.head.say(if g.ink % 2 == 0 { kit.TICK } else { kit.KNOCK }, 62 + g.ink % 5) }
+}
+
+fn type_on(mut g: Game) {
+    if g.is_copy == 1 { return copy_on(mut g) }
+    let one: Line = g.line()
+    let before: i32 = gap_of(one.text)
+    // Somebody was quicker than the machine: it catches up at once.
+    if g.clock == 1 { g.ink = kit.max(g.ink, before) }
+    if g.clock < HIT { return }
+    if g.clock == HIT {
+        g.head.say(kit.THUD, 60)
+        g.sparks.burst(mut g.head, 20 + g.ink * 6, 97, 5, 200, 'n')
+    }
+    // A word that was chosen between two is typed slowly, letter by letter.
+    let is_slow: bool = one.kind == CHOICE && g.ink < before + long_of(one.said)
+    if is_slow {
+        if g.clock % 7 == 0 {
+            g.ink += 1
+            g.head.say(kit.TICK, 50)
+        }
+    } else {
+        run_ink(mut g, long_line(one))
+    }
+    if g.ink < long_line(one) || g.clock < 16 { return }
+    if one.kind == CHANGE && one.icon_then >= 0 {
+        g.goes(MINDS)
+        g.mood = kit.AMAZED
+        g.mood_left = MIND_LONG
+        g.head.say(kit.NOTE, 69)
+        return
+    }
+    g.goes(TURNS)
+    g.head.say(kit.NOTE, 88)
+}
+
+/// A word of the copy is struck in one go, and then the next one is asked.
+fn copy_on(mut g: Game) {
+    if g.clock == HIT {
+        g.head.say(kit.THUD, 60 + g.now % 5)
+        g.sparks.burst(mut g.head, 96, 97, 5, 200, 'n')
+    }
+    if g.clock < COPY_LONG { return }
+    g.now += 1
+    if g.now < g.words {
+        open_word(mut g)
+    } else {
+        g.goes(SENDS)
+        g.head.say(kit.NOTE, 88)
+    }
+}
+
+/// "No, no": the word is crossed out, and the client thinks of something else.
+fn change_mind(mut g: Game) {
+    if g.clock > 14 && g.clock < 34 && g.clock % 4 == 0 { g.head.say(kit.KNOCK, 55) }
+    if g.clock < MIND_LONG { return }
+    let at: u64 = g.row.to_u64()
+    g.lines[at].icon = g.lines[at].icon_then
+    g.lines[at].fits = g.lines[at].then
+    g.lines[at].icon_then = -1
+    g.lines[at].said = 0
+    let before: i32 = gap_of(g.lines[at].text)
+    open_line(mut g)
+    g.ink = before
+}
+
+fn next_line(mut g: Game) {
+    g.row += 1
+    if g.row < g.count {
+        open_line(mut g)
+        return
+    }
+    g.row = g.count - 1
+    if g.plan.copied > 0 && !g.is_own() {
+        make_copy(mut g)
+        g.goes(SHOWS)
+    } else {
+        g.goes(SENDS)
+    }
+    g.head.say(kit.SWISH, 55)
+}
+
+fn send(mut g: Game) {
+    if g.clock == STAMP_AT {
+        // Every eighth letter sounds a little prouder. An answer needs no stamp.
+        if g.kind != READ.to_i32() { g.head.say(kit.THUD, 48) }
+        g.head.say(if g.level() % 8 == 0 { kit.FANFARE } else { kit.GOOD }, 67)
+        g.mood = kit.HAPPY
+        g.mood_left = 80
+        // Dilip's own letter brings nothing.
+        if !g.is_own() {
+            let clean: i32 = if g.blots == 0 { 50 } else { 0 }
+            let pay: i32 = 40 + 5 * kit.min(g.level(), kit.LEVELS) + clean
+            g.head.score += pay.to_u32()
+            g.points.show(178, 62, pay, 'y')
+        }
+    }
+    if g.clock > STAMP_AT + 14 && g.clock < STAMP_AT + 44 && g.clock % 7 == 0 && !g.is_own() { g.head.say(kit.PICK, 76 + g.clock % 5) }
+    if g.clock < SEND_LONG { return }
+    g.head.mark += 1
+    g.head.level = kit.min(g.level() + 1, 9999).to_u32()
+    begin(mut g)
+}
