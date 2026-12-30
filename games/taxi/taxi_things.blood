@@ -1,3 +1,221 @@
+// What stands on the road: holes, breakers, dogs, stalls, cones, barriers, waves, lamps for the traffic, and a balloon.
+
 namespace taxi
-fn paint_things(g: Game, mut pic: [u8], road: Way_ahead, i: u64, time: i32) {}
-fn paint_stop_sign(g: Game, mut pic: [u8], road: Way_ahead, time: i32) {}
+
+@overflow(wrap)
+fn paint_things(g: Game, mut pic: [u8], road: Way_ahead, i: u64, time: i32) {
+    let eye: i32 = g.z - AHEAD
+    let from: i32 = road.far[i - 1]
+    let to: i32 = road.far[i]
+    for t in g.things {
+        if t.kind == 0 { continue }
+        let far: i32 = t.z - eye
+        // Cones and plumes come again every five metres.
+        let again: i32 = far + (to - 1 - far) / (5 * M) * 5 * M
+        let is_along: bool = far < to && far + t.long > from && again >= from
+        if t.kind == WORKS && is_along && again > far { paint_cone(mut pic, road.at(i, again), if t.x < 0 { -LANE / 2 - 20 } else { -LANE / 2 + 20 }) }
+        if t.kind == TIDE && is_along { paint_plume(mut pic, road.at(i, again), t.t, (again - far) / M, time) }
+        for line in 0i32..4 {
+            let at: i32 = far + line * (if t.kind == PARADE { 6 * M } else { ZIGZAG })
+            if at < from || at >= to { continue }
+            if t.kind == POLICE && line < 2 { paint_barrier(mut pic, road.at(i, at), if line == 0 { t.x } else { -LANE - t.x }, line, time) }
+            if t.kind == PARADE { paint_wedding(mut pic, road.at(i, at), line, time) }
+        }
+        if far >= from && far < to { paint_thing(mut pic, t, road, i, far, time) }
+    }
+    if g.fare == 1 && g.head.time < 700 {
+        // The last bus drives off.
+        let far: i32 = 34 * M + time * 190 - eye - AHEAD
+        if far >= from && far < to { paint_bus(mut pic, road, i, far, -LANE, "LAST BUS", true) }
+    }
+    paint_kerb(g, mut pic, road, i, time)
+}
+
+@overflow(wrap)
+fn paint_thing(mut pic: [u8], t: Thing, road: Way_ahead, i: u64, far: i32, time: i32) {
+    let s: Spot = road.at(i, far)
+    let x: i32 = s.at(t.x)
+    match t.kind {
+        HOLE => {
+            // Water stands in it, and a lamp looks out of the water.
+            let r: i32 = kit.max(s.wide(88), 2)
+            let high: i32 = kit.max(r / 4, 1)
+            for dy in -high..high + 1 {
+                let half: i32 = r * kit.root((high * high + high - dy * dy) * 64) / (high * 8) + kit.sin(dy * 50 + t.z / 99) * r / 1800
+                box(mut pic, x - half, s.y + dy, half * 2, 1, if dy < 2 - high { 'k' } else { if dy == high { kit.tone(kit.STONE, 5) } else { kit.tone(kit.NIGHT, 0) } })
+                if dy > -high / 2 && dy < high { box(mut pic, x - half * 3 / 4, s.y + dy, half * 3 / 2, 1, if dy & 1 == 0 { kit.tone(kit.VIOLET, 3) } else { kit.tone(kit.BLUE, 2) }) }
+            }
+            box(mut pic, x - r / 3, s.y, r / 2, kit.max(high / 4, 1), kit.tone(kit.GOLD, 6))
+        }
+        BREAKERS => paint_breaker(mut pic, road, far, s)
+        DOG => {
+            let size: i32 = s.wide(170)
+            let hue: i32 = if t.z & 256 == 0 { kit.SKIN } else { kit.SAND }
+            let is_running: bool = t.x > -KERB - 80
+            if size < 9 { s.box(mut pic, t.x - 60, 0, 120, 50, kit.tone(hue, 4)) } else {
+                if t.t == 0 { kit.dog_asleep(mut pic, x, s.y, size, -1, hue, 4, kit.BY_DAY, time) } else { kit.dog(mut pic, x, s.y, size, if is_running { -1 } else { 1 }, hue, 4, if is_running { time * 16 } else { 0 }, kit.BY_DAY) }
+            }
+        }
+        CART => paint_cart(mut pic, s, t.z / 256, time)
+        WORKS => {
+            for k in 0i32..2 { s.box(mut pic, t.x - 96 + k * 180, 0, 12, 90, kit.tone(kit.STONE, 4)) }
+            striped(mut pic, s, t.x - 116, 50, 232, 66, 'k')
+            for k in 0i32..2 {
+                let lx: i32 = s.at(t.x - 90 + k * 180)
+                kit.disc(mut pic, lx, s.up(132), kit.max(s.wide(16), 1), if time / 12 & 1 == 0 { 'R' } else { kit.tone(kit.RED, 2) })
+                if time / 12 & 1 == 0 && s.lane > 4000 { kit.glow(mut pic, lx, s.up(132), s.wide(50)) }
+            }
+        }
+        LIGHTS => paint_light(mut pic, t, s)
+        BALLOON => if t.t > 0 && t.t < 330 {
+            // Small lamps glow in it, and its string swings.
+            let y: i32 = s.up(300 + kit.sin(time * 3) / 8)
+            let r: i32 = kit.max(s.wide(62), 3)
+            for k in 0i32..r * 2 { kit.dot(mut pic, x + kit.sin(time * 4 + k * 9) * k / 900, y + r + k, kit.tone(kit.SAND, 6)) }
+            kit.glow(mut pic, x, y, r * 7 / 4)
+            kit.disc(mut pic, x, y, r, 'k')
+            kit.ball(mut pic, x, y, r - 1, kit.PINK, 5)
+            for k in 0i32..7 { box(mut pic, x + kit.cos(k * 37 + time) * r / 400, y + kit.sin(k * 37 + time) * r / 400, kit.max(r / 7, 1), kit.max(r / 7, 1), b"YCWGYWO"[((k + time / 8) % 7).to_u64()]) }
+            box(mut pic, x - r / 2, y - r / 2, kit.max(r / 4, 1), kit.max(r / 6, 1), 'W')
+        }
+        _ => {}
+    }
+}
+
+/// A yellow board with slanting stripes in another colour.
+@overflow(wrap)
+fn striped(mut pic: [u8], s: Spot, across: i32, up: i32, w: i32, h: i32, other: u8) {
+    let x: i32 = s.at(across)
+    let wide: i32 = kit.max(s.wide(w), 3)
+    let high: i32 = kit.max(s.wide(h), 2)
+    let y: i32 = s.up(up) - high
+    let step: i32 = kit.max(high * 2 / 3, 2)
+    box(mut pic, x - 1, y - 1, wide + 2, high + 2, 'k')
+    for row in 0..high {
+        for k in -1i32..wide / step + 2 {
+            let from: i32 = kit.max(k * step - row * 2 / 3 + step / 2, 0)
+            let to: i32 = kit.min((k + 1) * step - row * 2 / 3 + step / 2, wide)
+            box(mut pic, x + from, y + row, to - from, 1, if k & 1 == 0 { 'Y' } else { other })
+        }
+    }
+    box(mut pic, x, y, wide, kit.max(high / 7, 1), kit.tone(kit.GOLD, 7))
+}
+
+/// A breaker over the whole road, painted yellow and black, and its board at the kerb.
+@overflow(wrap)
+fn paint_breaker(mut pic: [u8], road: Way_ahead, far: i32, s: Spot) {
+    let back: Spot = road.find(far + 360)
+    let top: i32 = kit.min(back.up(30), s.y - 2)
+    for row in top..s.y + 1 {
+        let part: i32 = (s.y - row) * 256 / kit.max(s.y - top, 1)
+        let here: Spot = Spot { x: between(s.x, back.x, part), y: row, lane: between(s.lane, back.lane, part) }
+        let more: i32 = if part > 150 { 2 } else { 0 }
+        for k in 0i32..12 { span(mut pic, here, k * 64 - KERB, k * 64 - KERB + 64, if k & 1 == 0 { kit.tone(kit.GOLD, 5 + more) } else { kit.tone(kit.NIGHT, more) }, 0, 384) }
+    }
+    s.box(mut pic, -KERB - 78, 0, 14, 250, kit.tone(kit.STONE, 4))
+    let x: i32 = s.at(-KERB - 71)
+    let y: i32 = s.up(300)
+    let r: i32 = kit.max(s.wide(74), 3)
+    for dy in -r..r + 1 { box(mut pic, x - r + kit.abs(dy), y + dy, (r - kit.abs(dy)) * 2 + 1, 1, if kit.abs(dy) > r - 2 || r < 5 { 'k' } else { 'Y' }) }
+    if r > 7 {
+        for k in 0i32..2 { kit.disc(mut pic, x - r / 4 + k * r / 2, y, r / 5, 'k') }
+        box(mut pic, x - r / 2, y + r / 5, r, kit.max(r / 8, 1), 'k')
+    }
+}
+
+@overflow(wrap)
+fn paint_cone(mut pic: [u8], s: Spot, across: i32) {
+    let high: i32 = kit.max(s.wide(84), 3)
+    let x: i32 = s.at(across)
+    box(mut pic, x - high / 2, s.y - kit.max(high / 8, 1), high, kit.max(high / 8, 1), kit.tone(kit.RED, 2))
+    for r in 0..high {
+        let half: i32 = r / 3 + 1
+        let is_white: bool = r > high * 2 / 5 && r < high * 3 / 5
+        let y: i32 = s.y - high + r - high / 8
+        box(mut pic, x - half, y, half, 1, if is_white { 'W' } else { kit.tone(kit.RED, 6) })
+        box(mut pic, x, y, half, 1, if is_white { kit.tone(kit.STONE, 5) } else { kit.tone(kit.RED, 4) })
+    }
+}
+
+/// A line of the police: a barrier in each lane that is shut, and somebody with a lit stick.
+@overflow(wrap)
+fn paint_barrier(mut pic: [u8], s: Spot, gap: i32, line: i32, time: i32) {
+    for lane in -1i32..2 {
+        let x: i32 = lane * LANE
+        if x == gap { continue }
+        for k in 0i32..2 { s.box(mut pic, x - 104 + k * 196, 0, 12, 100, kit.tone(kit.STONE, 4)) }
+        striped(mut pic, s, x - 118, 82, 236, 48, kit.tone(kit.RED, 4))
+        s.box(mut pic, x - 112, 20, 224, 50, kit.tone(kit.GOLD, 5))
+        if s.lane > 13000 { kit.tiny_mid(mut pic, s.at(x), s.up(45) - 5, "POLICE", kit.tone(kit.BLUE, 1)) } else { s.box(mut pic, x - 80, 36, 160, 18, kit.tone(kit.BLUE, 1)) }
+        kit.disc(mut pic, s.at(x), s.up(146), kit.max(s.wide(14), 1), if (time / 10 + lane + line) & 1 == 0 { 'R' } else { 'B' })
+    }
+    let high: i32 = s.wide(230)
+    if line == 0 && high > 14 {
+        let pose: kit.Pose = kit.standing(time)
+        pose.near_arm = 70 + kit.sin(time * 4) / 10
+        pose.near_hand = 84 + kit.sin(time * 4) / 7
+        let b: kit.Bones = kit.person(mut pic, s.at(-KERB - 70), s.y, high, kit.looks(4, kit.SHORT_HAIR, kit.UNIFORM, kit.BLUE, 3, kit.BLUE, 2, kit.CAP | kit.MOUSTACHE), pose, 1)
+        kit.rod(mut pic, b.near_hand_x, b.near_hand_y, b.near_hand_x + high / 6, b.near_hand_y - high / 9, kit.max(high / 40, 1), kit.max(high / 40, 1), 'R')
+    }
+}
+
+/// The spray over the wall: it swells, it falls, and it is gone.
+@overflow(wrap)
+fn paint_plume(mut pic: [u8], s: Spot, t: i32, k: i32, time: i32) {
+    if t < 12 || t > LIES { return }
+    let high: i32 = if t < SWELLS { (t - 12) * 6 } else { (LIES - t) * 7 }
+    let place: i32 = kit.hash(k & 63).to_i32()
+    let top: i32 = 90 + high * (70 + place % 50) / 100
+    for j in 0i32..5 {
+        let up: i32 = top * (j + 1) / 5
+        let across: i32 = SEA_WALL + 60 - (if t > SWELLS - 14 { up / 3 } else { 0 }) + kit.sin(time * 5 + j * 50 + place) / 12
+        let r: i32 = kit.max(s.wide(64 - j * 7), 1)
+        kit.disc(mut pic, s.at(across), s.up(up), r, if j > 2 { 'W' } else { kit.tone(kit.SEA, 5 + (j & 1)) })
+        kit.disc(mut pic, s.at(across) - r / 3, s.up(up) - r / 3, r / 2, 'W')
+        let fall: i32 = kit.hash(k * 7 + j + time / 5).to_i32()
+        s.box(mut pic, SEA_WALL - fall % 420, top * (fall % 90 + 20) / 100, 10, 10, 'W')
+    }
+}
+
+/// The lamps for the traffic hang from a bar over the road.
+@overflow(wrap)
+fn paint_light(mut pic: [u8], t: Thing, s: Spot) {
+    let is_go: bool = is_green(t)
+    // The line where one stops.
+    s.box(mut pic, -KERB + 6, 0, KERB + 115, 16, 'W')
+    s.box(mut pic, -KERB - 70, 0, 24, 600, kit.tone(kit.STONE, 3))
+    s.box(mut pic, -KERB - 70, 0, 6, 600, kit.tone(kit.STONE, 5))
+    s.box(mut pic, -KERB - 70, 584, KERB + 180, 18, kit.tone(kit.STONE, 3))
+    for lane in 0i32..2 {
+        let x: i32 = s.at(lane * LANE - LANE)
+        let r: i32 = kit.max(s.wide(44), 2)
+        let y: i32 = s.up(600)
+        let lamp_y: i32 = y + (if is_go { r * 3 + 2 } else { r + 1 })
+        box(mut pic, x - r - 2, y - 1, r * 2 + 5, r * 4 + 6, 'k')
+        // Stop is on top and go is below, so it does not take the colour to tell them apart.
+        kit.disc(mut pic, x, y + r + 1, r - 1, kit.tone(kit.RED, 1))
+        kit.disc(mut pic, x, y + r * 3 + 2, r - 1, kit.tone(kit.LEAF, 1))
+        kit.glow(mut pic, x, lamp_y, r * 2)
+        kit.disc(mut pic, x, lamp_y, r - 1, if is_go { 'G' } else { 'R' })
+        if r > 7 { kit.number_mid(mut pic, x + 1, lamp_y - 3, (if is_go { t.t } else { t.t - GREEN }) / 60 + 1, 'k') }
+    }
+}
+
+/// Coconuts or corn: a cart with a big umbrella and a lamp under it.
+@overflow(wrap)
+fn paint_cart(mut pic: [u8], s: Spot, k: i32, time: i32) {
+    let hue: i32 = [kit.RED, kit.SEA, kit.GOLD][(k % 3).to_u64()]
+    let x: i32 = -KERB - 150
+    let r: i32 = s.wide(130)
+    s.box(mut pic, x - 4, 60, 9, 260, kit.tone(kit.WOOD, 4))
+    if s.lane > 3500 { kit.glow(mut pic, s.at(x + 10), s.up(200), kit.min(s.wide(120), 34)) }
+    for dy in 0..r / 2 {
+        let half: i32 = kit.root(r * r - (r - dy * 2) * (r - dy * 2))
+        for j in 0i32..6 { box(mut pic, s.at(x) - half + half * j / 3, s.up(330) - r / 2 + dy, half / 3 + 1, 1, if j & 1 == 0 { kit.tone(hue, 4) } else { kit.tone(kit.SAND, 6) }) }
+    }
+    if s.lane > 4000 { paint_back(mut pic, s.at(x - 40), s.y, s.wide(230), kit.BLUE, kit.NIGHT, 0) }
+    s.box(mut pic, x - 100, 40, 200, 70, kit.tone(kit.WOOD, 3))
+    s.box(mut pic, x - 100, 96, 200, 14, kit.tone(kit.WOOD, 5))
+    for j in 0i32..7 { kit.ball(mut pic, s.at(x - 84 + j * 28), s.up(120 + (j & 1) * 18), kit.max(s.wide(17), 1), if k % 3 == 0 { kit.LEAF } else { kit.GOLD }, 4) }
+    for j in 0i32..2 { kit.disc(mut pic, s.at(x - 62 + j * 124), s.up(28), kit.max(s.wide(28), 1), kit.tone(kit.NIGHT, 0)) }
+}

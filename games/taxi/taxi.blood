@@ -131,6 +131,17 @@ fn tell(mut g: Game, word: i32, steps: i32) {
     g.word_left = steps
 }
 
+// These are called from everywhere, so there is one copy of each.
+@inline(never)
+fn Game.say(mut g: Game, kind: u32, note: i32) { g.head.say(kind, note) }
+
+@inline(never)
+fn Game.below(mut g: Game, count: i32) -> i32 { g.head.below(count) }
+
+fn Game.between(mut g: Game, low: i32, high: i32) -> i32 { low + g.below(high - low + 1) }
+
+fn Game.chance(mut g: Game, part: i32, whole: i32) -> bool { g.below(whole) < part }
+
 fn Game.across(g: Game) -> i32 { g.x >> 4 }
 
 @export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
@@ -147,12 +158,12 @@ fn Game.across(g: Game) -> i32 { g.x >> 4 }
     g.tail = 100 * M
     g.against = 160 * M
     g.ouch = 999
-    g.deck = g.head.below(GUESTS)
+    g.deck = g.below(GUESTS)
     g.hour = hour_of(g.fare)
     g.old_hour = g.hour
     g.hour_part = 256
     // Always other houses.
-    g.base = (g.head.below(400) + 40) * 66 * M
+    g.base = (g.below(400) + 40) * 66 * M
     make_fare(mut g)
 }
 
@@ -211,6 +222,7 @@ fn weather(mut g: Game) {
 /// Which hour of the night belongs to a fare: a big moon at eleven, stars after midnight, clouds and the tide, the fog of
 /// the last ride, and the morning. Then the next night begins.
 fn hour_of(fare: i32) -> i32 {
+    if plan(fare).has(RAIN) { return 2 }
     if fare < LAST { return [0i32, 0, 0, 0, 1, 1, 2, 2, 2][fare.to_u64()] }
     [3i32, 4, 0, 0, 1, 2][((fare - LAST) % EVERY).to_u64()]
 }
@@ -218,10 +230,10 @@ fn hour_of(fare: i32) -> i32 {
 fn drive(mut g: Game) {
     if g.clock > 0 && g.last == 0 {
         g.clock -= 1
-        if g.clock > 0 && g.clock < TIGHT && g.clock % 60 == 0 { g.head.say(kit.TICK, 60) }
+        if g.clock > 0 && g.clock < TIGHT && g.clock % 60 == 0 { g.say(kit.TICK, 60) }
         if g.clock == 0 {
             tell(mut g, NO_TIME, 200)
-            g.head.say(kit.BAD, 55)
+            g.say(kit.BAD, 55)
         }
     }
     g.safe = kit.max(g.safe - 1, 0)
@@ -260,6 +272,7 @@ fn push_pedals(mut g: Game) {
     }
 }
 
+@inline(never)
 fn steer(mut g: Game) {
     let way: i32 = g.head.across() * 16
     let is_touched: bool = g.head.is_held(kit.TOUCH)
@@ -293,11 +306,12 @@ fn steer(mut g: Game) {
         hurt(mut g, 1)
         g.lift_v = 14
         if g.last == RIDING { g.doze = kit.max(g.doze - 40, 0) }
-        g.head.say(kit.KNOCK, 42)
+        g.say(kit.KNOCK, 42)
     }
 }
 
 /// Takes a bit of the smile of whoever sits in the car. Some are more careful than others.
+@inline(never)
 fn hurt(mut g: Game, by: i32) {
     if g.has_rider == 0 { return }
     let much: i32 = if g.rider.need == GENTLY { by * 2 } else { by }
@@ -305,6 +319,7 @@ fn hurt(mut g: Game, by: i32) {
     if g.rider.need == ASLEEP && by > 4 { wake(mut g) }
 }
 
+@inline(never)
 fn wake(mut g: Game) {
     if g.is_woken == 0 {
         g.is_woken = 1
@@ -312,6 +327,7 @@ fn wake(mut g: Game) {
     }
 }
 
+@inline(never)
 fn win(mut g: Game, points: i32) {
     g.head.score += points.to_u32()
     if points > 0 { g.points.show(car_x(g), 100, points, 'Y') }
@@ -321,13 +337,14 @@ fn win(mut g: Game, points: i32) {
 fn car_x(g: Game) -> i32 { 96 + g.across() * 25 / 256 }
 
 /// Over the marked strip on the left lane the car stops by itself.
+@inline(never)
 fn look_for_stop(mut g: Game) {
     for i in 0i32..STRIPS {
         let z: i32 = g.strip(i)
         if z == 0 || g.z < z - STRIP { continue }
         if g.z < z + STRIP {
             if g.across() < -100 && g.safe < 30 {
-                g.head.say(kit.KNOCK, 60)
+                g.say(kit.KNOCK, 60)
                 stop_at(mut g, i)
                 return
             }
@@ -367,20 +384,21 @@ fn miss(mut g: Game, i: i32, z: i32) {
             g.stall = 0
             hurt(mut g, 15)
             tell(mut g, MISSED_STALL, 110)
-            g.head.say(kit.BAD, 60)
+            g.say(kit.BAD, 60)
             return
         }
         _ => {
             g.home = to
             hurt(mut g, 10)
             tell(mut g, MISSED_OUT, 110)
-            if g.last == 0 { g.head.say(kit.BAD, 60) }
+            if g.last == 0 { g.say(kit.BAD, 60) }
         }
     }
     clear_near(mut g, to)
 }
 
 /// Rolls to a stop at the kerb.
+@inline(never)
 fn halt(mut g: Game) {
     g.is_braking = 1
     g.v = kit.max(g.v - 110, 0)
@@ -393,7 +411,7 @@ fn board(mut g: Game) {
     halt(mut g)
     if g.t == 52 {
         g.lift_v = 18
-        g.head.say(kit.GOOD, 60)
+        g.say(kit.GOOD, 60)
         g.has_rider = 1
         g.said = 0
         let one: Wait = g.rider
@@ -411,7 +429,7 @@ fn at_stall(mut g: Game) {
         g.stall = 0
         g.smile = kit.min(g.smile + 25, FULL)
         win(mut g, 300)
-        g.head.say(kit.GOOD, 64)
+        g.say(kit.GOOD, 64)
         tell(mut g, PAAN, 90)
     }
     if g.t > 58 { start(mut g, DRIVE) }
@@ -431,13 +449,13 @@ fn pay(mut g: Game) {
     if g.t > 24 && g.t & 3 == 0 && g.paid < hearts {
         g.paid += 1
         win(mut g, if g.rider.need == GENTLY { 80 } else { 50 })
-        g.head.say(kit.PICK, 60 + g.paid * 2)
+        g.say(kit.PICK, 60 + g.paid * 2)
     }
     if g.t == 68 {
         g.gift = gift_for(g, hearts)
         g.clock = kit.min(g.clock + g.gift * 60, MOST_CLOCK)
         g.still = 0
-        g.head.say(if hearts == 10 { kit.FANFARE } else { kit.GOOD }, 67)
+        g.say(if hearts == 10 { kit.FANFARE } else { kit.GOOD }, 67)
         win(mut g, extra_for(g, hearts))
         g.sparks.burst(mut g.head, 96, 46, 14, 420, 'Y')
     }

@@ -39,17 +39,21 @@ struct Spot {
 
 /// How many dots something is wide or high there. 256 is as much as one lane.
 @inline(never)
+@overflow(wrap)
 fn Spot.wide(s: Spot, size: i32) -> i32 { (s.lane * size) >> 16 }
 
 /// Where a place across the road is in the picture.
 @inline(never)
+@overflow(wrap)
 fn Spot.at(s: Spot, across: i32) -> i32 { (s.x + (s.lane * across >> 8)) >> 8 }
 
 /// The row of something that is `up` above the ground.
+@overflow(wrap)
 fn Spot.up(s: Spot, up: i32) -> i32 { s.y - ((s.lane * up) >> 16) }
 
 /// A box that stands there, all in the sizes of the road: from `across` on, `up` above the ground. It has at least one dot.
 @inline(never)
+@overflow(wrap)
 fn Spot.box(s: Spot, mut pic: [u8], across: i32, up: i32, w: i32, h: i32, c: u8) {
     let x: i32 = s.at(across)
     let high: i32 = kit.max(s.wide(h), 1)
@@ -57,6 +61,7 @@ fn Spot.box(s: Spot, mut pic: [u8], across: i32, up: i32, w: i32, h: i32, c: u8)
 }
 
 @inline(never)
+@overflow(wrap)
 fn box(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) { kit.fill(mut pic, x, y, w, h, c) }
 
 /// A piece of one column, from the row `from` to the one before `to`.
@@ -75,8 +80,10 @@ fn column(mut pic: [u8], x: i32, from: i32, to: i32, c: u8) {
 
 /// From one number to another one, `part` of 256.
 @inline(never)
+@overflow(wrap)
 fn between(from: i32, to: i32, part: i32) -> i32 { from + (to - from) * part / 256 }
 
+@overflow(wrap)
 fn look_ahead(g: Game, mut road: Way_ahead) {
     let far: i32 = 1500
     let slope: i32 = 0
@@ -94,6 +101,7 @@ fn look_ahead(g: Game, mut road: Way_ahead) {
 
 /// A place between the cut `i` and the one in front of it.
 @inline(never)
+@overflow(wrap)
 fn Way_ahead.at(road: Way_ahead, i: u64, far: i32) -> Spot {
     let part: i32 = (road.far[i] - far) * 256 / (road.far[i] - road.far[i - 1])
     let lane: i32 = NEAR_LANE / far
@@ -101,6 +109,7 @@ fn Way_ahead.at(road: Way_ahead, i: u64, far: i32) -> Spot {
 }
 
 /// A place at any distance.
+@overflow(wrap)
 fn Way_ahead.find(road: Way_ahead, far: i32) -> Spot {
     let there: i32 = kit.clamp(far, road.far[0], road.far[89])
     let i: u64 = 1
@@ -108,11 +117,14 @@ fn Way_ahead.find(road: Way_ahead, far: i32) -> Spot {
     road.at(i, there)
 }
 
+@overflow(wrap)
 @export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
     let time: i32 = g.head.time.to_i32()
     let road: Way_ahead = Way_ahead.default()
     look_ahead(g, mut road)
     let c: Hues = hues_of(g.hour)
+    let glass: [u8; 5456] = [0; 5456]
+    look_back(g, mut pic, mut glass)
     paint_far(g, mut pic, road, time)
     paint_ground(g, mut pic, road, c, time)
     for back in 1..CUTS.to_u64() {
@@ -127,7 +139,7 @@ fn Way_ahead.find(road: Way_ahead, far: i32) -> Spot {
     paint_stop_sign(g, mut pic, road, time)
     g.sparks.paint_fine(mut pic)
     g.points.paint_fine(mut pic)
-    paint_signs(g, mut pic, time)
+    paint_signs(g, mut pic, glass, time)
 }
 
 // -------------------------------------------------------------------------------------------------------------- The ground
@@ -143,6 +155,7 @@ struct Hues {
     kerb: [u8; 4]
 }
 
+@overflow(wrap)
 fn hues_of(hour: i32) -> Hues {
     let v = kit.VIOLET
     let s = kit.STONE
@@ -187,6 +200,7 @@ fn hues_of(hour: i32) -> Hues {
 }
 
 /// The ground, row by row.
+@overflow(wrap)
 fn paint_ground(g: Game, mut pic: [u8], road: Way_ahead, c: Hues, time: i32) {
     let i: u64 = 89
     let car: i32 = g.across()
@@ -227,6 +241,7 @@ fn paint_ground(g: Game, mut pic: [u8], road: Way_ahead, c: Hues, time: i32) {
 /// One row of footpath, kerb, road and the walk at the sea. `lit` is 0 in the shade and 2 in the light, and only the part
 /// from `left` to `right` is painted.
 @inline(never)
+@overflow(wrap)
 fn paint_row(mut pic: [u8], s: Spot, c: Hues, tone: u64, stone: u64, lit: u64, left: i32, right: i32) {
     if right <= left { return }
     span(mut pic, s, -4000, -KERB, c.path[stone + lit], left, right)
@@ -242,6 +257,7 @@ fn paint_row(mut pic: [u8], s: Spot, c: Hues, tone: u64, stone: u64, lit: u64, l
 
 /// A piece of a row, from one place across the road to another.
 @inline(never)
+@overflow(wrap)
 fn span(mut pic: [u8], s: Spot, from: i32, to: i32, c: u8, left: i32, right: i32) {
     let x0: i32 = kit.max(s.at(from), left)
     // A line that is too thin for the distance still shows one dot.
@@ -250,6 +266,7 @@ fn span(mut pic: [u8], s: Spot, from: i32, to: i32, c: u8, left: i32, right: i32
 }
 
 /// The strip where one stops, and the water of a wave.
+@overflow(wrap)
 fn paint_on_road(g: Game, mut pic: [u8], s: Spot, z: i32, time: i32) {
     for i in 0i32..STRIPS {
         let stop: i32 = g.strip(i)
@@ -294,6 +311,7 @@ fn paint_on_road(g: Game, mut pic: [u8], s: Spot, z: i32, time: i32) {
 }
 
 /// Up to where a wave lies on the road.
+@overflow(wrap)
 fn reach_of(t: i32) -> i32 {
     if t < SWELLS - 12 { return SEA_WALL }
     if t < SWELLS { return SEA_WALL - (t - SWELLS + 12) * 58 }
@@ -302,6 +320,7 @@ fn reach_of(t: i32) -> i32 {
 }
 
 /// Banks of fog over the road and the water, in long flat stripes. The lamps shine through it.
+@overflow(wrap)
 fn paint_fog(g: Game, mut pic: [u8], road: Way_ahead, i: u64, time: i32) {
     let eye: i32 = g.base + g.z - AHEAD
     let gap: i32 = 7 * M
@@ -323,6 +342,7 @@ fn paint_fog(g: Game, mut pic: [u8], road: Way_ahead, i: u64, time: i32) {
 }
 
 /// A strip of fog that lets half of the picture through. `kind` is another weave of its dots.
+@overflow(wrap)
 fn veil(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, kind: i32) {
     let c: u8 = if kind == 1 { kit.tone(kit.STONE, 6) } else { kit.tone(kit.VIOLET, 6) }
     for row in kit.max(y, 0)..kit.min(y + h, 288) {
@@ -338,6 +358,7 @@ fn veil(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, kind: i32) {
     }
 }
 
+@overflow(wrap)
 fn paint_rain(mut pic: [u8], time: i32, is_calm: bool) {
     let fast: i32 = if is_calm { 2 } else { 9 }
     for i in 0i32..(if is_calm { 30 } else { 70 }) {
