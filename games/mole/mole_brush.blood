@@ -12,6 +12,8 @@ const CALM: i32 = 0
 const LISTENING: i32 = 1
 const SURPRISED: i32 = 2
 const SAD: i32 = 3
+/// Worn out, and glad that somebody is there.
+const TIRED: i32 = 4
 
 // How a mole lies in a tunnel.
 const SIDEWAYS: i32 = 0
@@ -74,7 +76,13 @@ fn mole_figure(mut pic: [u8], x: i32, y: i32, s: i32, how: i32, side: i32, phase
     kit.disc(mut pic, nx + k * 5 / 64, ny - sniff, s * 6 / 64 + (if s > 40 { e } else { 0 }), 'k')
     kit.ball(mut pic, nx + k * 5 / 64, ny - sniff, kit.max(s * 6 / 64, 1), kit.PINK, 5)
     whiskers(mut pic, nx, ny, s, k, is_her, time)
-    eye(mut pic, hx + k * 5 / 64, hy - s * 5 / 64, s, side, mood, time)
+    eye(mut pic, hx + k * 5 / 64, hy - s * 5 / 64, s, side, mood, hue, time)
+    if (mood == TIRED || mood == LISTENING) && s > 40 {
+        // A small smile.
+        let sx: i32 = hx + k * 17 / 64
+        let sy: i32 = hy + s * 10 / 64
+        for i in -3i32..4 { kit.fill(mut pic, sx + i * s / 90, sy - i * i * s / 700, kit.max(s / 70, 1), kit.max(s / 70, 1), 'k') }
+    }
     if mood != SAD && s > 40 { kit.egg(mut pic, hx + k * 4 / 64, hy + s * 8 / 64, s * 4 / 64, s * 3 / 64, kit.PINK, 6) }
     // The big paw in front.
     if is_up {
@@ -146,11 +154,24 @@ fn whiskers(mut pic: [u8], x: i32, y: i32, s: i32, k: i32, is_her: bool, time: i
 }
 
 @inline(never)
-fn eye(mut pic: [u8], x: i32, y: i32, s: i32, side: i32, mood: i32, time: i32) {
+fn eye(mut pic: [u8], x: i32, y: i32, s: i32, side: i32, mood: i32, fur: i32, time: i32) {
     let r: i32 = kit.max(s * 4 / 64, 1)
     let is_shut: bool = mood == LISTENING || time % 190 < 7
     if is_shut {
         for i in -2i32..3 { kit.fill(mut pic, x + i * r / 2, y + (4 - i * i) * r / 6, kit.max(r / 2, 1) + 1, kit.max(s / 50, 1), 'k') }
+        return
+    }
+    if mood == TIRED {
+        // Heavy lids that still look up, and a brow that is soft and lifted in the middle.
+        for dy in 0..r + 1 {
+            let half: i32 = kit.root(r * r - dy * dy)
+            kit.fill(mut pic, x - half, y + dy, half * 2 + 1, 1, 'k')
+        }
+        kit.disc(mut pic, x + side * r / 4, y + r * 2 / 5, kit.max(r / 4, 1), 'W')
+        let t: i32 = kit.max(s / 90, 0)
+        for i in -4i32..5 { kit.fill(mut pic, x + i * r / 3, y - 1 + i * i * r / 60, kit.max(r / 3, 1) + 1, t + 1, 'k') }
+        kit.rod(mut pic, x - side * r * 3 / 2, y - r * 3 / 2, x, y - r * 2, t, t, kit.tone(fur, 3))
+        kit.rod(mut pic, x, y - r * 2, x + side * r, y - r * 9 / 4, t, 0, kit.tone(fur, 3))
         return
     }
     let big: i32 = if mood == SURPRISED || mood == SAD { r + kit.max(s / 50, 1) } else { r }
@@ -228,8 +249,11 @@ fn person(mut pic: [u8], x: i32, foot: i32, h: i32, way: i32, phase: i32, does: 
             kit.fill(mut pic, dx + way * half / 2, hand + h / 10 - h / 9, 1 + t, h * 2 / 9, 'Y')
         }
         PIPE => {
+            // The tarpa: a gourd at the mouth, and a long horn that ends in a wide curl of palm leaf.
             kit.rod(mut pic, x + way * half, neck, x + way * h / 4, neck + h / 20, t, t, c)
-            kit.rod(mut pic, x + way * r, neck - r, x + way * h * 38 / 100, neck + h / 9, t, t + kit.max(h / 40, 1), 'Y')
+            kit.disc(mut pic, x + way * h / 6, neck - r, kit.max(h / 14, 2), 'o')
+            kit.rod(mut pic, x + way * h / 6, neck - r, x + way * h * 38 / 100, waist + h / 8, t, t + kit.max(h / 30, 1), 'o')
+            kit.rod(mut pic, x + way * h * 38 / 100, waist + h / 8, x + way * h / 2, waist, t + kit.max(h / 30, 1), t + kit.max(h / 22, 1), 'Y')
         }
         HORN => {
             kit.rod(mut pic, x + way * half, neck, x + way * h / 4, neck - h / 14, t, t, c)
@@ -338,9 +362,19 @@ fn pebble(mut pic: [u8], x: i32, y: i32, s: i32, look: i32) {
     let my: i32 = y + s / 2
     let r: i32 = s * 11 / 24
     kit.disc(mut pic, mx, my, r + 1, 'k')
-    kit.ball(mut pic, mx, my, r, kit.STONE, 4)
+    // Five stones: grey basalt, red laterite, brown, pale quartz and dark slate, each with its own face.
+    let kind: i32 = look % 5
+    let hues: [i32; 5] = [kit.STONE, kit.SKIN, kit.WOOD, kit.STONE, kit.NIGHT]
+    let mids: [i32; 5] = [4, 4, 4, 5, 4]
+    let hue: i32 = hues[kind.to_u64()]
+    let mid: i32 = mids[kind.to_u64()]
+    kit.ball(mut pic, mx, my, r, hue, mid)
     let c: u8 = kit.tone(kit.SAND, 7)
-    match look % 5 {
+    // A chip out of its side and two pits.
+    kit.line(mut pic, mx + r * 5 / 10, my + r * 5 / 10, mx + r * 8 / 10, my + r / 10, kit.tone(hue, mid - 3))
+    kit.fill(mut pic, mx - r * 6 / 10, my + r * 4 / 10, 2, 1, kit.tone(hue, mid - 3))
+    kit.fill(mut pic, mx + r * 2 / 10, my - r * 7 / 10, 2, 1, kit.tone(hue, mid + 2))
+    match kind {
         0 => {
             kit.ring(mut pic, mx, my, r * 6 / 10, c)
             kit.disc(mut pic, mx, my, r / 5, c)
