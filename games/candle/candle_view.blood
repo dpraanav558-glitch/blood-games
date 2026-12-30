@@ -19,12 +19,21 @@ const STROKES: [u8; 64] = [
     0, 6, 14, 22, 27, 20, 12, 4, 5, 13, 21, 28, 19, 11, 3, 1, 12, 20, 29, 18, 10, 2, 0, 7, 23, 28, 17, 9, 3, 1, 6, 15,
     27, 16, 8, 2, 0, 5, 14, 22, 17, 9, 1, 0, 6, 13, 21, 28, 10, 2, 1, 7, 12, 22, 29, 18, 3, 0, 5, 15, 23, 27, 19, 11,
 ]
-/// What the hues turn into when it is dark: warm things go brown, and everything pale goes blue and violet.
-const DUSK: [i32; 12] = [8, 1, 8, 4, 4, 5, 6, 6, 6, 10, 10, 6]
+/// What the hues turn into a few steps from the flame: brown, and only what is green stays itself.
+const BROWN: [i32; 12] = [0, 0, 8, 3, 4, 10, 10, 0, 8, 9, 10, 8]
+/// Old rose, which the pink of the sheets becomes: plaster that has faded for sixty years.
+const ROSE: [u8; 8] = [136, 137, 'F', 'E', 133, 'p', 134, 143]
+/// The moods of the light.
+const RAINY: i32 = 1
+const WARM: i32 = 2
+const MORNING: i32 = 3
 
-/// The colours in every step of light: 9 is as they are painted.
+/// The colours in every step of light, one table for every mood: gold next to the flame, then as they were painted, then
+/// brown, and at last blue black, where only brass still glints.
 @inline(never)
-fn paint_lights(mut table: [u8]) {
+fn paint_lights(mut table: [u8], mood: i32) {
+    let own_from: i32 = if mood == WARM { 4 } else { 6 }
+    let near: i32 = if mood == WARM { 10 } else { 11 }
     for step in 0i32..16 {
         for c in 0i32..256 {
             let now: u8 = c.to_u8()
@@ -32,11 +41,36 @@ fn paint_lights(mut table: [u8]) {
             let is_own: bool = now == 'a' || now == 'y' || now == 'z' || now == 'O' || now == 'Y' || now == 'W'
             if now >= 128 && now < 224 {
                 let hue: i32 = kit.hue_of(now)
-                let shade: i32 = (c & 7) - less * 3 / 4
-                if less > 3 { hue = DUSK[hue.to_u64()] }
-                // Grey stone takes the colour of the flame.
-                if hue == kit.STONE && less < 2 { hue = kit.SAND }
-                now = if less > 7 && shade < 1 { 'k' } else { ink(hue, kit.max(shade, 0)) }
+                let full: i32 = c & 7
+                let shade: i32 = full - less * 3 / 4
+                if step >= near {
+                    // Near the flame the lime wash turns to gold.
+                    if (hue == kit.SAND && full >= 5) || (hue == kit.WOOD && full >= 5) { hue = kit.GOLD }
+                    if hue == kit.STONE { hue = kit.SAND }
+                } else {
+                    if step >= own_from {
+                        if mood == RAINY {
+                            if hue == kit.SAND || hue == kit.WOOD { hue = kit.STONE }
+                            if hue == kit.PINK { hue = kit.STONE }
+                        } else {
+                            if hue == kit.STONE && mood == MORNING { hue = kit.SAND }
+                        }
+                    } else {
+                        if step >= own_from - 3 {
+                            hue = if mood == RAINY && hue != kit.LEAF { kit.NIGHT } else { BROWN[hue.to_u64()] }
+                        } else {
+                            if hue == kit.GOLD && full >= 5 {
+                                hue = kit.WOOD
+                                shade = kit.max(shade, 2)
+                            } else {
+                                hue = if mood == WARM { kit.SKIN } else { kit.NIGHT }
+                                shade = full / 3
+                            }
+                        }
+                    }
+                }
+                let sure: i32 = kit.max(shade, 0)
+                now = if step == 0 && sure == 0 { 'k' } else { if hue == kit.PINK { ROSE[sure.to_u64() & 7] } else { ink(hue, sure) } }
             } else {
                 if !is_own && now != 0 && less > 0 { for _ in 0..less / 2 { now = kit.darker(now) } }
                 if step < 2 && is_own { now = 'y' }
@@ -44,6 +78,20 @@ fn paint_lights(mut table: [u8]) {
             table[(step * 256 + c).to_u64()] = now
         }
     }
+}
+
+/// Whether Aaji is near, or the roof or a window lets the rain in.
+fn mood(g: Night) -> i32 {
+    if g.number == DAWN { return MORNING }
+    if g.aaji == 1 && g.lost == 0 { return WARM }
+    for t in g.things {
+        if t.kind == AAJI && t.at / FLOOR == g.at / FLOOR && kit.abs(col_of(t.at) - col_of(g.at)) + kit.abs(row_of(t.at) - row_of(g.at)) < 5 { return WARM }
+    }
+    if is_windy(g, g.at) { return RAINY }
+    for leak in g.leaks {
+        if leak >= 0 && g.at < FLOOR && kit.abs(col_of(leak) - col_of(g.at)) + kit.abs(row_of(leak) - row_of(g.at)) < 2 { return RAINY }
+    }
+    0
 }
 
 /// Where the eyes are, in 1/256 of a square, and where they look: 256 is a whole turn.
@@ -208,8 +256,8 @@ fn paint_view(g: Night, sheets: [u8], mut pic: [u8]) {
     // The shorter the candle, the nearer the night.
     let see: View = View {
         level: if is_still || g.turning != 0 { EYES } else { EYES + kit.sin(g.slide * 128 / WALK) / 85 },
-        light: 176 + flicker - gloom(g) - (if is_windy(g, g.at) && !is_still { kit.abs(kit.sin(time * 9)) / 12 } else { 0 }),
-        night: if is_dawn { 12 } else { 24 + 16 * (g.longest - g.burn) / g.longest + g.shade / 2 },
+        light: (if is_dawn { 176 } else { 186 }) + flicker * 2 - gloom(g) - (if is_windy(g, g.at) && !is_still { kit.abs(kit.sin(time * 9)) / 12 } else { 0 }),
+        night: if is_dawn { 14 } else { 34 + 18 * (g.longest - g.burn) / g.longest + g.shade / 2 },
         depth: [0; 192],
         mirror: [0; 192],
         upper: [0; 192],
@@ -219,10 +267,10 @@ fn paint_view(g: Night, sheets: [u8], mut pic: [u8]) {
         shine: [0; 480],
     }
     // The candle is on the right.
-    for col in 0i32..192 { see.aside[col.to_u64()] = (col - 142) * (col - 142) / 420 }
+    for col in 0i32..192 { see.aside[col.to_u64()] = (col - 142) * (col - 142) / (if is_dawn { 1600 } else { 420 }) }
     for row in 0i32..288 { see.above[row.to_u64()] = (row - 150) * (row - 150) / 900 }
     for t in g.things {
-        if t.kind == LIT_LAMP {
+        if t.kind == LIT_LAMP || t.kind == AAJI {
             for dy in -1i32..2 {
                 for dx in -1i32..2 {
                     let at: i32 = t.at + dy * ROW + dx
@@ -270,7 +318,7 @@ fn columns(g: Night, sheets: [u8], mut pic: [u8], mut see: View, eye: [i32; 3]) 
         if hit.mirror > 0 { light -= 14 }
         match what {
             NICHE => { light = kit.max(light, 92 - kit.abs(hit.u - 64)) }
-            ARCH => { light = kit.max(light, 130 - gloom(g)) }
+            ARCH => { light = kit.max(light, (if g.number == DAWN { 160 } else { 146 }) - gloom(g)) }
             STAIRS_UP | STAIRS_DOWN => { light = kit.max(light, 110 - gloom(g)) }
             KEY_DOOR | 7 | 8 => { light = kit.max(light, 64 - gloom(g)) }
             _ => {}
@@ -349,17 +397,19 @@ fn ground(g: Night, sheets: [u8], mut pic: [u8], see: View, eye: [i32; 3]) {
         let is_floor: bool = row > see.level
         // The distance of this row.
         let far: i32 = kit.min(TALL * 4096 / kit.max(kit.abs(row * 2 + 1 - see.level * 2), 1), 81_920)
-        let light: i32 = see.light - see.above[row.to_u64()] - far / 64 * see.night / 64 - (if is_floor { 6 } else { 34 })
+        let light: i32 = see.light - see.above[row.to_u64()] - far / 64 * see.night / 64 - (if is_floor { 6 } else { if g.number == DAWN { 14 } else { 34 } })
         let x: i32 = eye[0] * 256 + far * (ahead_x + ahead_y * 3 / 4) / 256
         let y: i32 = eye[1] * 256 + far * (ahead_y - ahead_x * 3 / 4) / 256
         let more_x: i32 = far * (-ahead_y * 3 / 4) / 12288
         let more_y: i32 = far * (ahead_x * 3 / 4) / 12288
         let line: i32 = row * 384
         let base: i32 = if is_floor { FLOOR_AT } else { CEILING_AT }
+        // The stone is worn so smooth that the flame shines in it.
+        let gleam: i32 = if is_floor { 58 - kit.abs(row - 234) * 2 } else { 0 }
         for col in 0i32..192 {
             if (is_floor && row >= see.lower[col.to_u64()]) || (!is_floor && row < see.upper[col.to_u64()]) {
                 let texel: i32 = sheets[(base + (y >> 10 & 63) * 384 + (x >> 10 & 63)).to_u64()].to_i32()
-                let own: i32 = light - see.aside[col.to_u64()] + see.shine[(floor + (y >> 16 & 15) * ROW + (x >> 16 & 15)).to_u64() % 480]
+                let own: i32 = light + kit.max(gleam - kit.abs(col - 140), 0) - see.aside[col.to_u64()] + see.shine[(floor + (y >> 16 & 15) * ROW + (x >> 16 & 15)).to_u64() % 480]
                 let slot: i32 = (row & 7) * 8 + (col * 2 & 7)
                 let one: i32 = kit.clamp(own - STROKES[slot.to_u64()].to_i32(), 0, 255) >> 4
                 let two: i32 = kit.clamp(own - STROKES[(slot + 1).to_u64()].to_i32(), 0, 255) >> 4
@@ -426,7 +476,10 @@ fn paint_things(g: Night, sheets: [u8], mut pic: [u8], see: View, eye: [i32; 3])
                     s = piece(SHEET_D + 160 * 384 + 122, 46, 70, 130)
                     s.is_bright = 1
                 }
-                AAJI => { s = piece(SHEET_C + 164 * 384, 72, 122, 190) }
+                AAJI => {
+                    s = piece(SHEET_C + 164 * 384, 72, 122, 232)
+                    s.is_bright = 3
+                }
                 CAT | HAPPY_CAT => {
                     s = piece(SHEET_C + 76 * 384 + 240, 74, 68, 86)
                     if g.cat_left > 0 {
@@ -471,7 +524,9 @@ fn paint_things(g: Night, sheets: [u8], mut pic: [u8], see: View, eye: [i32; 3])
         let next: u64 = 0
         for i in 1..n { if list[i].far > list[next].far { next = i } }
         let s: Sprite = list[next]
+        if s.is_bright == 3 { warm_room(mut pic, see, s) }
         stand(sheets, mut pic, see, s)
+        if s.is_bright == 2 { glints(mut pic, see, s, if g.head.calm == 1 { 100 } else { time }) }
         // Water into the pot.
         if s.w == 36 { pour(g, mut pic, see, s) }
         list[next].far = 0
@@ -521,14 +576,15 @@ fn piece(from: i32, w: i32, h: i32, high: i32) -> Sprite {
 @inline(never)
 fn stand(sheets: [u8], mut pic: [u8], see: View, s: Sprite) {
     let table: [u8] = sheets[LIGHTS..LIGHTS + 4096]
-    let high: i32 = s.high * TALL / s.far
+    // She is never too far to be loved.
+    let high: i32 = if s.is_bright == 3 { kit.max(s.high * TALL / s.far, 118) } else { s.high * TALL / s.far }
     let wide: i32 = high * s.w / s.h
     let foot: i32 = see.level + TALL * 128 / s.far - s.up * TALL / s.far
     if high < 3 || wide < 3 { return }
     let top: i32 = foot - high
     let left: i32 = s.middle - wide / 2
     let light: i32 = see.light + 8 - s.far / 4 * see.night / 64
-    if s.is_bright > 0 { light = kit.max(light, if s.is_bright == 1 { 128 } else { 96 }) }
+    if s.is_bright > 0 { light = kit.max(light, if s.is_bright == 2 { 124 } else { 156 }) }
     // Something dark under it, so that it stands on the floor.
     let shadow: i32 = see.level + TALL * 128 / s.far
     for col in kit.max(left, 0)..kit.min(left + wide, 384) {
@@ -554,5 +610,78 @@ fn stand(sheets: [u8], mut pic: [u8], see: View, s: Sprite) {
                 row += 1
             }
         }
+    }
+}
+
+/// The glow of the warm room around Aaji: from gold in the middle to brown at the arch.
+const GLOW: [u8; 6] = [151, 150, 149, 133, 196, 195]
+
+/// The end of the dark way: an arch full of lamp light, the chains of her swing, a red mat and two lamps.
+@overflow(wrap)
+@inline(never)
+fn warm_room(mut pic: [u8], see: View, s: Sprite) {
+    let high: i32 = kit.max(s.high * TALL / s.far, 118)
+    let foot: i32 = see.level + TALL * 128 / s.far
+    let half: i32 = high * 9 / 16
+    let cy: i32 = foot - high * 5 / 8
+    for col in kit.max(s.middle - half - 5, 0)..kit.min(s.middle + half + 5, 384) {
+        if s.far * 16 < see.depth[(col / 2).to_u64()] {
+            let off: i32 = kit.abs(col - s.middle)
+            let part: i32 = off * 64 / half
+            // Five cusps.
+            let cusp: i32 = kit.abs(part % 26 - 13)
+            let top: i32 = foot - high * 5 / 4 + high * (part * part / 14 + cusp) / 800
+            let across: i32 = part * part
+            for row in kit.max(top - 5, 0)..kit.min(foot + 6, 288) {
+                let down: i32 = (row - cy) * 80 / high
+                let d: i32 = (across + down * down) / 9 + STROKES[((row & 7) * 8 + (col & 7)).to_u64()].to_i32() * 3
+                let c: u8 = GLOW[kit.min(d / 100, 5).to_u64()]
+                if off > half || row < top { c = if off > half + 2 || row < top - 2 { 194 } else { 198 } }
+                if row >= foot {
+                    c = if row == foot + 1 || off > half - 6 { ink(kit.GOLD, 5) } else { ink(kit.RED, 3) }
+                }
+                // The chains of the swing, link by link, and its seat.
+                let is_chain: bool = off > half * 11 / 16 && off < half * 11 / 16 + 3 && row > top && row < foot - high / 4
+                if is_chain { c = if row & 4 == 0 { 198 } else { 147 } }
+                if off < half * 13 / 16 && row >= foot - high / 4 && row < foot - high / 4 + 5 { c = if row == foot - high / 4 { 197 } else { 194 } }
+                pic[(row * 384 + col).to_u64()] = c
+            }
+        }
+    }
+    for side in 0i32..2 {
+        let x: i32 = s.middle + (side * 2 - 1) * half * 3 / 4
+        if x > 4 && x < 380 && s.far * 16 < see.depth[(x / 2).to_u64()] {
+            box(mut pic, x - 4, foot - 3, 9, 3, ink(kit.GOLD, 3))
+            box(mut pic, x - 3, foot - 4, 7, 1, ink(kit.GOLD, 7))
+            box(mut pic, x - 1, foot - 10, 3, 6, 'y')
+            box(mut pic, x, foot - 8, 1, 3, 'W')
+        }
+    }
+}
+
+/// From far away a cat is two green eyes, a bell that catches the light and a tail that stands up.
+@overflow(wrap)
+@inline(never)
+fn glints(mut pic: [u8], see: View, s: Sprite, time: i32) {
+    if s.w != 74 { return }
+    let high: i32 = s.high * TALL / s.far
+    let wide: i32 = high * s.w / s.h
+    let left: i32 = s.middle - wide / 2
+    let top: i32 = see.level + TALL * 128 / s.far - high
+    if s.middle < 4 || s.middle > 379 || top < 0 || s.far * 16 >= see.depth[(s.middle / 2).to_u64()] { return }
+    let size: i32 = kit.max(high / 34, 2)
+    if time % 170 < 158 {
+        for i in 0i32..2 {
+            let x: i32 = left + (40 + i * 9) * wide / s.w - size / 2
+            box(mut pic, x, top + 16 * high / s.h, size, size, 'G')
+            box(mut pic, x, top + 16 * high / s.h, 1, 1, 'W')
+        }
+    }
+    let x: i32 = left + 44 * wide / s.w
+    let y: i32 = top + 33 * high / s.h
+    box(mut pic, x - 1, y - 1, size + 1, size + 1, 'y')
+    if time % 64 < 20 {
+        box(mut pic, x - size, y, size * 3, 1, 'W')
+        box(mut pic, x, y - size, 1, size * 3, 'W')
     }
 }

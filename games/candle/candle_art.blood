@@ -35,6 +35,7 @@ fn stamp(sheets: [u8], from: i32, w: i32, h: i32, mut pic: [u8], x: i32, y: i32)
 fn paint_her(g: Night, sheets: [u8], mut pic: [u8]) {
     if g.aaji == 0 || g.dying > 40 { return }
     let time: i32 = g.head.time.to_i32()
+    if g.behind < 3 && g.lost == 0 && g.number != DAWN { her_shadow(sheets, mut pic, time, g.head.calm == 1) }
     // Rukmini's shoulder, with the scarf over it.
     let breath: i32 = if g.head.calm == 1 { 0 } else { kit.sin(time) / 200 }
     let off: i32 = kit.max(g.behind - 1, 0) * 44 - (if g.behind > 1 { g.aaji_left } else { 0 })
@@ -275,16 +276,23 @@ fn paint_pocket(g: Night, mut pic: [u8]) {
             box(mut pic, x, 28 - high, 1, 6, 'Y')
         }
     }
+    let left: i32 = 373 - g.plan.doors * 22
+    paper_card(mut pic, left, 43, g.plan.doors * 22 + 4, 27)
     for i in 0i32..g.plan.doors {
-        let x: i32 = 370 - (g.plan.doors - 1 - i) * 22
-        let has_it: bool = g.keys & (1 << i.to_u32()) != 0
-        blot(mut pic, x, 56, i, 9, 'k')
-        blot(mut pic, x, 56, i, 7, if has_it { COLOURS[i.to_u64()] } else { ink(kit.NIGHT, 3) })
-        if has_it { box(mut pic, x - 4, 52, 3, 2, 'W') }
-        if g.opened & (1 << i.to_u32()) != 0 {
-            // A tick: this door is done.
-            kit.rod(mut pic, x - 5, 56, x - 1, 61, 1, 1, 'W')
-            kit.rod(mut pic, x - 1, 61, x + 7, 49, 1, 1, 'W')
+        let x: i32 = left + 13 + i * 22
+        let bit: u32 = 1 << i.to_u32()
+        if g.opened & bit != 0 {
+            // The cat has put its paw on it: this door is done.
+            kit.egg(mut pic, x, 61, 6, 4, kit.WOOD, 1)
+            for k in 0i32..4 { kit.disc(mut pic, x - 8 + k * 5 + (k & 1), 54 - (if k == 1 || k == 2 { 4 } else { 0 }), 2, ink(kit.WOOD, 1)) }
+        } else {
+            // Its key: only a drawing until it is found.
+            let c: u8 = if g.keys & bit != 0 { COLOURS[i.to_u64()] } else { ink(kit.SAND, 3) }
+            blot(mut pic, x, 51, i, 5, c)
+            blot(mut pic, x, 51, i, 2, ink(kit.SAND, 6))
+            box(mut pic, x - 1, 56, 3, 11, c)
+            box(mut pic, x + 2, 62, 3, 2, c)
+            box(mut pic, x + 2, 65, 4, 2, c)
         }
     }
 }
@@ -293,17 +301,17 @@ fn paint_pocket(g: Night, mut pic: [u8]) {
 
 /// What the signs say, in the order of the numbers from CARD on.
 const TITLES: [str; 22] = [
-    "", "FIND ITS DOOR", "LOCKED", "A PLAN OF THE HOUSE", "ANOTHER CANDLE", "A DRAUGHT", "NOW FIND THE WAY OUT",
-    "NEARLY DOWN", "CLACK", "A MOTH", "LIGHT", "SLAM", "THE CAT KNOWS THE WAY", "PURRR", "A GATE", "HISSS", "IT SOUNDS HOLLOW",
-    "NOT SO FAST", "WAIT FOR AAJI", "SOMEBODY LIVES HERE", "INTO THE COURTYARD",
+    "", "FIND ITS DOOR", "LOCKED", "A HOUSE PLAN", "ANOTHER CANDLE", "A DRAUGHT", "NOW THE WAY OUT",
+    "NEARLY DOWN", "CLACK", "A MOTH", "LIGHT", "SLAM", "THE CAT KNOWS", "PURRR", "A GATE", "HISSS", "IT SOUNDS HOLLOW",
+    "NOT SO FAST", "WAIT FOR AAJI", "SOMEBODY IS HERE", "INTO THE COURTYARD",
     "FOLLOW THE BELL",
 ]
 const LINES: [str; 22] = [
-    "", "THE SAME COLOUR AND SHAPE", "IT NEEDS THE KEY WITH THIS SHAPE", "SOMEBODY DREW ALL OF IT",
-    "LIT WITH THE LAST OF THE OLD ONE", "HERE THE CANDLE BURNS FASTER", "THE BELL HAS GONE AHEAD", "THIS CANDLE IS SHORT NOW",
-    "ONE GATE OPENS, ONE SHUTS", "STAND STILL, AND IT GOES", "NEAR A LAMP THE CANDLE LASTS", "THE WIND MOVED A DOOR: SEE THE MAP",
-    "IT GOES AHEAD AND WAITS", "IT GIVES YOU THE KEY", "SOMEWHERE THERE IS A LEVER", "WAIT UNTIL THE WATER STOPS",
-    "AAJI KNOWS HOW IT OPENS", "SHE NEEDS YOUR LIGHT", "NOBODY LEAVES WITHOUT HER", "TAKE MY KEY. AND MY HAND, BETA", "SECONDS OF CANDLE LEFT",
+    "", "SAME COLOUR AND SHAPE", "FIND THE KEY OF THIS SHAPE", "SOMEBODY DREW ALL OF IT",
+    "LIT FROM THE OLD ONE", "HERE THE CANDLE BURNS FASTER", "THE BELL HAS GONE AHEAD", "THIS CANDLE IS SHORT NOW",
+    "ONE GATE OPENS, ONE SHUTS", "STAND STILL, AND IT GOES", "NEAR A LAMP THE CANDLE LASTS", "A DOOR MOVED: SEE THE MAP",
+    "IT GOES AHEAD AND WAITS", "IT GIVES YOU THE KEY", "THERE IS A LEVER", "WAIT UNTIL THE WATER STOPS",
+    "AAJI KNOWS HOW IT OPENS", "SHE NEEDS YOUR LIGHT", "NOBODY LEAVES WITHOUT HER", "MY KEY, AND MY HAND, BETA", "SECONDS OF CANDLE LEFT",
     "UP WALKS, LEFT AND RIGHT TURN",
 ]
 /// What is new every eight levels, and what one should know about it. The last one is Aaji.
@@ -335,33 +343,31 @@ fn paper_card(mut pic: [u8], x: i32, y: i32, w: i32, h: i32) {
 @inline(never)
 fn paint_sign(g: Night, mut pic: [u8]) {
     let is_counting: bool = g.count > 0 || (g.wait > 0 && g.dying == 0)
-    if g.words_left == 0 && !is_counting { return }
+    if g.words_left < 35 && !is_counting { return }
     let words: i32 = if is_counting { OUT } else { g.words }
     let blue: u8 = ink(kit.BLUE, 2)
     let dark: u8 = ink(kit.WOOD, 1)
     if words == CARD {
         if is_new(g.number) { return paint_news(g, mut pic) }
-        paper_card(mut pic, 74, 100, 236, 66)
+        paper_card(mut pic, 100, 58, 184, 40)
         let long: i32 = 11 + kit.long(g.number)
-        kit.text(mut pic, 192 - long * 6, 109, "COURTYARD", dark)
-        kit.count(mut pic, 192 - long * 6 + 120, 109, g.number, -1, ink(kit.RED, 3))
-        box(mut pic, 86, 128, 212, 1, ink(kit.SAND, 3))
-        kit.tiny(mut pic, 86, 135, "CONDITION", ink(kit.SAND, 2))
-        kit.tiny_mid(mut pic, 192, 149, if g.number == DAWN { "IT IS GETTING LIGHT" } else { CONDITION[wing(g.number).to_u64()] }, blue)
+        kit.text(mut pic, 192 - long * 6, 63, "COURTYARD", dark)
+        kit.count(mut pic, 192 - long * 6 + 120, 63, g.number, -1, ink(kit.RED, 3))
+        kit.tiny_mid(mut pic, 192, 84, if g.number == DAWN { "IT IS GETTING LIGHT" } else { CONDITION[wing(g.number).to_u64()] }, blue)
         return
     }
     let has_shape: bool = words == FIND_DOOR || words == LOCKED
     let title: str = TITLES[words.to_u64()]
     let line: str = LINES[words.to_u64()]
     let half: i32 = kit.max(title.len().to_i32() * 6 + (if has_shape { 16 } else { 0 }), line.len().to_i32() * 4 + (if is_counting { 14 } else { 0 })) + 12
-    paper_card(mut pic, 192 - half, 66, half * 2, 42)
-    kit.text_mid(mut pic, if has_shape { 204 } else { 192 }, 72, title, if words == TOO_FAST || words == WAIT_FOR || words == MEETS { ink(kit.LEAF, 2) } else { dark })
-    kit.tiny_mid(mut pic, if is_counting { 180 } else { 192 }, 92, line, blue)
-    if is_counting { kit.tiny_count(mut pic, 192 + line.len().to_i32() * 4 - 4, 92, g.count, -1, ink(kit.RED, 3)) }
+    paper_card(mut pic, 192 - half, 58, half * 2, 39)
+    kit.text_mid(mut pic, if has_shape { 204 } else { 192 }, 63, title, if words == TOO_FAST || words == WAIT_FOR || words == MEETS { ink(kit.LEAF, 2) } else { dark })
+    kit.tiny_mid(mut pic, if is_counting { 180 } else { 192 }, 83, line, blue)
+    if is_counting { kit.tiny_count(mut pic, 192 + line.len().to_i32() * 4 - 4, 83, g.count, -1, ink(kit.RED, 3)) }
     if has_shape {
         let x: i32 = 204 - title.len().to_i32() * 6 - 14
-        blot(mut pic, x, 79, g.opening, 8, 'k')
-        blot(mut pic, x, 79, g.opening, 6, COLOURS[(g.opening % 3).to_u64()])
+        blot(mut pic, x, 70, g.opening, 8, 'k')
+        blot(mut pic, x, 70, g.opening, 6, COLOURS[(g.opening % 3).to_u64()])
     }
 }
 
@@ -371,12 +377,36 @@ fn paint_sign(g: Night, mut pic: [u8]) {
 fn paint_news(g: Night, mut pic: [u8]) {
     let what: i32 = if g.number == 29 { 13 } else { kit.chapter(g.number) }
     let title: str = NEWS[(what - 1).to_u64()]
-    paper_card(mut pic, 74, 92, 236, 84)
-    kit.panel(mut pic, 86, 100, 42, 20, ink(kit.RED, 3), ink(kit.RED, 1))
-    kit.tiny(mut pic, 95, 105, "NEW", 'W')
-    kit.tiny(mut pic, 136, 105, "COURTYARD", ink(kit.SAND, 2))
-    kit.tiny_count(mut pic, 216, 105, g.number, -1, ink(kit.SAND, 2))
-    kit.text_mid(mut pic, 192, 128, title, if what == 13 { ink(kit.LEAF, 2) } else { ink(kit.WOOD, 1) })
-    box(mut pic, 86, 146, 212, 1, ink(kit.SAND, 3))
-    kit.tiny_mid(mut pic, 192, 154, HINTS[(what - 1).to_u64()], ink(kit.BLUE, 2))
+    paper_card(mut pic, 92, 58, 200, 40)
+    kit.text_mid(mut pic, 192, 63, title, if what == 13 { ink(kit.LEAF, 2) } else { ink(kit.WOOD, 1) })
+    kit.tiny_mid(mut pic, 192, 84, HINTS[(what - 1).to_u64()], ink(kit.BLUE, 2))
+}
+
+/// Her shadow on the wall on the left, thrown by the candle: the bun, the head bent a little, the small shoulders.
+@overflow(wrap)
+@inline(never)
+fn her_shadow(sheets: [u8], mut pic: [u8], time: i32, is_still: bool) {
+    let x: i32 = 56 + (if is_still { 0 } else { kit.sin(time * 2) / 80 })
+    let y: i32 = 128 + (if is_still { 0 } else { kit.abs(kit.sin(time * 5)) / 80 })
+    for row in y - 34..250 {
+        let v: i32 = row - y
+        // How wide she is in this row: her bun, her head, her neck, and her sari from the shoulders down.
+        let from: i32 = 0
+        let to: i32 = 0
+        if v < 22 {
+            let half: i32 = 20 - v * v / 24
+            from = x - half
+            to = x + half + (if v < 0 { 0 } else { 2 })
+            if v < -6 { from = x - 27 + (v + 20) * (v + 20) / 12 }
+        } else {
+            let half: i32 = if v < 30 { 9 } else { kit.min(12 + (v - 30) * 2, 42 + (v - 30) / 8) }
+            from = x - half
+            to = x + half
+        }
+        for col in kit.max(from, 0)..to {
+            let at: u64 = (row * 384 + col).to_u64()
+            let edge: bool = col - from < 3 || to - col < 4
+            if !edge || (col + row) & 1 == 0 { pic[at] = sheets[LIGHTS + (5 * 256 + pic[at].to_i32()).to_u64()] }
+        }
+    }
 }
