@@ -1,17 +1,17 @@
 # Blood Games
 
-[![Pictures of all twenty games around the words Blood Games](built/share.png)](https://blood-games.pranavdhabale.workers.dev/)
+[![Pictures of all thirty-two games around the words Blood Games](built/share.png)](https://blood-games.pranavdhabale.workers.dev/)
 
 **Play them here: [blood-games.pranavdhabale.workers.dev](https://blood-games.pranavdhabale.workers.dev/)**
 
-Twenty small arcade games for the browser. Each one is another kind of game from another place in India, with its own way of drawing and its own music, and it tells a small story in five moments while you play. They work with the keyboard, the mouse and a finger, on a computer and on a phone.
+Thirty-two small arcade games for the browser. Each one is another kind of game from another place in India, with its own way of drawing and its own music, and it tells a small story in five moments while you play. They work with the keyboard, the mouse and a finger, on a computer and on a phone.
 
 They are written in [Blood](https://github.com/anomalyco/blood), a young programming language. There is no blood in them.
 
 | | |
 |---|---|
-| Games | 20 |
-| Two kinds | Runs, where only the score counts, and games with a hundred levels. A robot has to win every level before a game comes in |
+| Games | 32 |
+| Two kinds | 15 runs, where only the score counts, and 17 games with a hundred levels. A robot has to win every level before a game comes in |
 | Stories | Five moments for each game. They open while you play, and stay in the story book |
 | Size | One WebAssembly file for each game, 180 kilobytes at most, and about a third of that when it is packed |
 | Pictures and music | Made in code. There is no picture file and no sound file in any game |
@@ -24,26 +24,38 @@ I'm [Pranav Dhabale](https://pranavdhabale.vercel.app), a research analyst in Mu
 
 | | Kind | What you do |
 |---|---|---|
-| [**Down to the Source**](https://blood-games.pranavdhabale.workers.dev/#source) | Dungeon | Follow a number down through an archive to the page it came from. |
+| [**Down to the Source**](https://blood-games.pranavdhabale.workers.dev/#source) | Dungeon | Follow one number down through an old record room to where it began. |
 | [**Sea Face Taxi**](https://blood-games.pranavdhabale.workers.dev/#taxi) | Road racer | Drive people home along the bay, as fast and as gently as you can. |
-| [**Four Birds**](https://blood-games.pranavdhabale.workers.dev/#birds) | Memory | Listen to the birds on the wire, and answer them in the same order. |
-| [**Soft Landing**](https://blood-games.pranavdhabale.workers.dev/#landing) | Lander | Bring a box to every flat place, and come down like a feather. |
-| [**Flower Market**](https://blood-games.pranavdhabale.workers.dev/#flowers) | Bubble shooter | Toss flowers onto hanging garlands and fill each customer's order. |
-| [**Candle and Keys**](https://blood-games.pranavdhabale.workers.dev/#candle) | 3D maze | Find the keys, open the doors and reach the stairs before it is dark. |
-| [**Three Overs**](https://blood-games.pranavdhabale.workers.dev/#overs) | Sport | Read the field, time your swing, and chase the runs in three overs. |
-| [**Window by Window**](https://blood-games.pranavdhabale.workers.dev/#windows) | Bat and ball | Bounce a firefly off a leaf and light a dark street, window by window. |
-| [**Cutting Chai**](https://blood-games.pranavdhabale.workers.dev/#chai) | Serving game | Carry six glasses of tea through a busy yard, and bring the empties back. |
-| [**Month End**](https://blood-games.pranavdhabale.workers.dev/#month) | Rows of invaders | Stamp alternating debits and credits before the pile reaches your desk. |
-| [**Ledge by Ledge**](https://blood-games.pranavdhabale.workers.dev/#ledges) | Jump up | Hop up a folded paper mountain to reach the best grass at the top. |
-| [**Slow Local**](https://blood-games.pranavdhabale.workers.dev/#train) | Train driving | Stop a long local train right at its board along a sunlit coastal line. |
+| [**Lunch by One**](https://blood-games.pranavdhabale.workers.dev/#lunch) | Lunch round | Ride home-cooked lunch from the station to the right doors before one. |
+| [**Cutting Chai**](https://blood-games.pranavdhabale.workers.dev/#chai) | Serving game | Carry six glasses of tea through a mill yard, and bring the empties back. |
+| [**Slow Local**](https://blood-games.pranavdhabale.workers.dev/#train) | Train driving | Stop an old Mumbai local at its board, so softly that nobody notices. |
+| [**Window by Window**](https://blood-games.pranavdhabale.workers.dev/#windows) | Bat and ball | Bounce a firefly off a banana leaf and light a dark lane, window by window. |
+| [**Three Overs**](https://blood-games.pranavdhabale.workers.dev/#overs) | Cricket | Read the ball, hit it into the gaps, and run so that the match goes on. |
+| [**Candle and Keys**](https://blood-games.pranavdhabale.workers.dev/#candle) | 3D maze | Follow the bell to the key, and get out before the candles are down. |
+| [**The Letter Writer**](https://blood-games.pranavdhabale.workers.dev/#letters) | Word game | Type the right words for people who cannot write, and see what they do. |
+| [**The Quiet Whale**](https://blood-games.pranavdhabale.workers.dev/#whale) | Deep sea | Follow one voice through a black sea that only sound can draw. |
+| [**Fair Weight**](https://blood-games.pranavdhabale.workers.dev/#weight) | Weighing | Pour spice until the scale is level, and remember who is owed a pinch more. |
+| [**Stunt Double**](https://blood-games.pranavdhabale.workers.dev/#stunt) | Duel | Meet every blow, fall for the last one, and never let the star look slow. |
+| [**Last Kite**](https://blood-games.pranavdhabale.workers.dev/#kite) | Kite fighting | Give line at the right moment, and cut every kite over Ahmedabad. |
+| [**The Returner**](https://blood-games.pranavdhabale.workers.dev/#returner) | Stealth | Sneak through sleeping bungalows at night and put back what you once stole. |
+| [**Last Procession**](https://blood-games.pranavdhabale.workers.dev/#drums) | Rhythm | Two drums lead a procession to the sea. Play each beat as it reaches you. |
+| [**Monsoon Post**](https://blood-games.pranavdhabale.workers.dev/#post) | Crossing | Hop through a flooded city, row by row, and keep one letter dry. |
+| [**Wrong Number**](https://blood-games.pranavdhabale.workers.dev/#calls) | Telephone exchange | Plug callers through on a switchboard in Bombay, before they hang up. |
+| [**Second Hand**](https://blood-games.pranavdhabale.workers.dev/#clock) | Gear puzzle | Put wheels on pins until an old clock goes as it should. |
+| [**One-Man Show**](https://blood-games.pranavdhabale.workers.dev/#show) | Echo puzzle | Play every part of the last play yourself, one after the other. |
+| [**One Tiger**](https://blood-games.pranavdhabale.workers.dev/#tiger) | Stealth | Creep through tall grass with an old camera, and never be the one who moves. |
+| [**Four Birds**](https://blood-games.pranavdhabale.workers.dev/#birds) | Memory | Listen to the birds on the wire, and whistle their row back to them. |
 | [**Mole and Metal**](https://blood-games.pranavdhabale.workers.dev/#mole) | Digging | Dig up the metals for a radio, and be home before the sun goes down. |
-| [**Up the Scale**](https://blood-games.pranavdhabale.workers.dev/#scale) | Cave flyer | Sing through the windows of a palace, from the first note to the last. |
+| [**Soft Landing**](https://blood-games.pranavdhabale.workers.dev/#landing) | Lander | Bring a box to every flat place, and come down like a feather. |
+| [**Flower Market**](https://blood-games.pranavdhabale.workers.dev/#flowers) | Bubble shooter | Toss flowers up to their own kind, and keep the pole from sinking. |
+| [**Month End**](https://blood-games.pranavdhabale.workers.dev/#month) | Rows of paper | Stamp debit and credit in turn, before the slips land on your desk. |
 | [**Root to Root**](https://blood-games.pranavdhabale.workers.dev/#roots) | Rope swinging | Swing from root to root through an old banyan, and let go just in time. |
-| [**One More Book**](https://blood-games.pranavdhabale.workers.dev/#books) | Stacking | Stack one book on the next, up through a hundred storeys to the moon. |
-| [**Down to Primes**](https://blood-games.pranavdhabale.workers.dev/#primes) | Rock shooter | Fly a paper plane, break the numbers into factors, and collect the primes. |
-| [**Fill the Cloth**](https://blood-games.pranavdhabale.workers.dev/#cloth) | Area filling | Print a cotton cloth with a wooden block, around five golden knots. |
-| [**Lunch by One**](https://blood-games.pranavdhabale.workers.dev/#lunch) | Maze delivery | Ride home-cooked lunch to the right doors while it is still hot. |
+| [**Ledge by Ledge**](https://blood-games.pranavdhabale.workers.dev/#ledges) | Jump up | Hop up through the Sahyadri hills in the rains, always ahead of the cloud. |
+| [**Up the Scale**](https://blood-games.pranavdhabale.workers.dev/#scale) | Singing | Sing through the windows of a palace in Gwalior, and learn when to breathe. |
+| [**Fill the Cloth**](https://blood-games.pranavdhabale.workers.dev/#cloth) | Area filling | Print a cloth with an old wooden block, and mind the loose drop of indigo. |
 | [**Pin to Pin**](https://blood-games.pranavdhabale.workers.dev/#pins) | Growing line | Lead a red thread from pin to pin, and see what somebody has taken. |
+| [**One More Book**](https://blood-games.pranavdhabale.workers.dev/#books) | Stacking | Drop book on book, through the neighbours' ceilings and up to the moon. |
+| [**Down to Primes**](https://blood-games.pranavdhabale.workers.dev/#primes) | Number shooter | Fly a paper plane, break the numbers into factors, and collect the primes. |
 
 A run always begins at the beginning and gets harder while you play. A game with levels begins at any level that you have reached, and every eighth level brings something new. Only a game from the first level counts for the high scores; the others are practice. After three lost games in a row the page offers a little help: one more life and a little more time, for a game that does not count.
 
@@ -98,7 +110,7 @@ const LAMP: str = """
 
 A dot lets the ground show through. There are 52 colours with a letter, one for each small and each capital letter, in [`colours.json`](colours.json). The small ones come from the room in my portfolio, and the capitals are the loud ones of old arcade screens. Twelve more hues have eight shades each, from dark to light, for round things and skies. They have the numbers from 128 to 223.
 
-**The levels.** Half of the games have a hundred of them, each harder than the one before, and every eighth one brings something new. In each game one function, `plan(level)`, turns the number of the level into everything that makes it hard. The tests check that it rises, and the robot has to win all hundred. A run uses the same function for its stages, but never shows a number.
+**The levels.** 17 of the games have a hundred of them, each harder than the one before, and every eighth one brings something new. In each game one function, `plan(level)`, turns the number of the level into everything that makes it hard. The tests check that it rises, and the robot has to win all hundred. A run uses the same function for its stages, but never shows a number.
 
 **The music.** The page makes the tones from simple waves, with the instruments of old machines and with some from here: sitar, santoor, harmonium, shehnai, sarangi, bansuri and tanpura, and the drums tabla, dhol and manjira.
 
