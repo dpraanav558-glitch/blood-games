@@ -27,10 +27,11 @@ import show from "../built/show.wasm";
 import source from "../built/source.wasm";
 import stunt from "../built/stunt.wasm";
 import taxi from "../built/taxi.wasm";
+import tiger from "../built/tiger.wasm";
 import train from "../built/train.wasm";
 import weight from "../built/weight.wasm";
 import whale from "../built/whale.wasm";
 import windows from "../built/windows.wasm";
 
-export const GAMES = { birds, books, calls, candle, chai, clock, cloth, drums, flowers, kite, landing, ledges, letters, lunch, mole, month, overs, pins, post, primes, returner, roots, scale, show, source, stunt, taxi, train, weight, whale, windows };
-export const ORDER = ["source", "taxi", "lunch", "chai", "train", "windows", "overs", "candle", "letters", "whale", "weight", "stunt", "kite", "returner", "drums", "post", "calls", "clock", "show", "birds", "mole", "landing", "flowers", "month", "roots", "ledges", "scale", "cloth", "pins", "books", "primes"];
+export const GAMES = { birds, books, calls, candle, chai, clock, cloth, drums, flowers, kite, landing, ledges, letters, lunch, mole, month, overs, pins, post, primes, returner, roots, scale, show, source, stunt, taxi, tiger, train, weight, whale, windows };
+export const ORDER = ["source", "taxi", "lunch", "chai", "train", "windows", "overs", "candle", "letters", "whale", "weight", "stunt", "kite", "returner", "drums", "post", "calls", "clock", "show", "tiger", "birds", "mole", "landing", "flowers", "month", "roots", "ledges", "scale", "cloth", "pins", "books", "primes"];
