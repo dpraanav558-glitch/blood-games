@@ -1,0 +1,211 @@
+// The waves of a day: three with the siren, one in which it stays silent, and the last one, in which everybody comes. And
+// then a glass of tea for her.
+
+namespace chai
+
+/// Steps of a breath between two waves.
+const BREATH: i32 = 200
+/// How long the weaver needs, and when he puts the glass down.
+const GLASS_LONG: i32 = 780
+const PUT_DOWN: i32 = 520
+
+fn is_silent(g: Game) -> bool { g.part % PARTS == SILENT }
+fn is_last(g: Game) -> bool { g.part % PARTS == LAST }
+
+/// The breath before a part.
+@inline(never) fn begin_part(mut g: Game) {
+    g.is_open = 0
+    g.part_t = 0
+    g.plan = plan(g.level(), g.part)
+    g.left = 0
+    g.came = 0
+    g.next = 0
+    g.lost = 0
+    // On the first day the regulars come one after the other, and in the silent part they have an order of their own.
+    g.due = if g.part == 0 { 1 } else { if g.part == 1 { 3 } else { 7 } }
+    lay_yard(mut g)
+}
+
+/// The siren goes, or it does not.
+@inline(never) fn open_part(mut g: Game) {
+    g.is_open = 1
+    g.part_t = 0
+    g.plan = plan(g.level(), g.part)
+    g.left = g.plan.long
+    g.next = 20
+    g.order_in = if g.plan.has(ORDER) { 420 } else { 0 }
+    if is_silent(g) {
+        tell(mut g, SILENT_NEWS, 220)
+        return
+    }
+    tell(mut g, if is_last(g) { LAST_NEWS } else { SIREN_NEWS }, 120)
+    g.head.say(kit.FANFARE, 55)
+}
+
+/// Whether the siren sounds now.
+fn is_loud(g: Game) -> bool { g.phase == PLAY && g.is_open == 1 && g.part_t < 130 && !is_silent(g) }
+
+@inline(never) fn day_step(mut g: Game) {
+    g.part_t += 1
+    if g.is_open == 0 {
+        if g.part_t >= BREATH { open_part(mut g) }
+        return
+    }
+    if is_loud(g) && g.part_t % 26 == 0 { g.head.say(kit.NOTE, if g.part_t % 52 == 0 { 57 } else { 64 }) }
+    guests_come(mut g)
+    if g.left > 0 || !is_quiet(g) { return }
+    for one in g.tables { if one.phase == PARTING || (is_last(g) && one.phase != FREE && one.phase != LEAVING) { return } }
+    // This wave is over.
+    if g.lost == 0 {
+        win(mut g, 50 + (g.part % PARTS) * 25, 96, 60)
+        g.head.say(kit.GOOD, 67)
+        tell(mut g, ALL_SERVED, 100)
+        // Who sends nobody away gets a heart back.
+        if g.hearts < (if g.part < LAST { HEARTS } else { MOST_HEARTS }) { g.hearts += 1 }
+    }
+    if is_last(g) {
+        g.phase = GLASS
+        g.t = 0
+        // The clerk puts what is left of his debts under the glass.
+        if g.khata > 0 { pay(mut g, 121, 60) }
+        return
+    }
+    g.part += 1
+    begin_part(mut g)
+}
+
+@inline(never) fn pay(mut g: Game, x: i32, y: i32) {
+    win(mut g, g.khata, x, y)
+    g.khata = 0
+}
+
+@inline(never) fn guests_come(mut g: Game) {
+    g.left = kit.max(g.left - 1, 0)
+    if g.left == 0 { return }
+    if g.order_in > 0 {
+        g.order_in -= 1
+        if g.order_in == 0 {
+            sit(mut g, OFFICE, 1, OFFICE_BOY)
+            tell(mut g, ORDER_NEWS, 170)
+            g.head.say(kit.NOTE, 64)
+        }
+    }
+    g.next = kit.max(g.next - 1, 0)
+    // When nobody waits for tea, the next ones come sooner. In the silent part nobody hurries.
+    if g.next > 40 && is_quiet(g) && !is_silent(g) { g.next -= 1 }
+    if g.next > 0 { return }
+    let regular: i32 = next_regular(g)
+    if regular >= 0 {
+        g.due &= ~bit(regular)
+        sit(mut g, regular, 1, regular)
+        g.came += 1
+        g.next = if is_last(g) { 30 } else { g.plan.gap }
+        return
+    }
+    let at: i32 = free_table(mut g)
+    if at < 0 { return }
+    // The far tables are the quiet ones.
+    if is_silent(g) && is_free(g, 5) && g.came & 1 == 1 { at = 5 }
+    let size: i32 = g.head.between(1, g.plan.party)
+    sit(mut g, at, size, PLAIN)
+    g.came += 1
+    g.next = g.plan.gap
+}
+
+/// The regular who comes now, or -1.
+@inline(never) fn next_regular(g: Game) -> i32 {
+    for i in 0i32..3 {
+        // In the last wave they come first and together. In the silent one the weaver is the last to come.
+        let at: i32 = if is_last(g) { 0 } else { if is_silent(g) { [5i32, 2, 0][i.to_u64()] } else { 1 + i * 2 } }
+        if g.due & bit(i) != 0 && g.came >= at && is_free(g, i) { return i }
+    }
+    -1
+}
+
+/// Somebody gives the glass back and goes for good.
+@inline(never) fn say_bye(mut g: Game, i: u64) {
+    let one: Table = g.tables[i]
+    if one.empty > 0 {
+        one.empty -= 1
+        put(mut g, EMPTY)
+    }
+    go_to(mut one, GONE)
+    g.tables[i] = one
+    let at: (i32, i32) = bye_at(one)
+    g.head.say(kit.GOOD, 72)
+    g.sparks.burst(mut g.head, at.0, at.1 - 16, 12, 200, kit.tone(kit.GOLD, 6))
+    if one.kind == CLERK {
+        g.khata += 150
+        pay(mut g, at.0, at.1 - 24)
+        tell(mut g, PAID_NEWS, 170)
+    } else {
+        win(mut g, 150, at.0, at.1 - 24)
+        tell(mut g, LEFT_NEWS, 170)
+    }
+}
+
+/// The weaver washes a glass, fills it, and puts it down in front of her. The way he goes, as steps and places.
+const HIS_WAY: [i32; 21] = [0, 71, 82, 90, 42, 113, 210, 42, 113, 262, 42, 73, 340, 42, 73, 490, 137, 80, 520, 137, 71]
+
+@inline(never) fn his_place(t: i32) -> (i32, i32, i32) {
+    for k in 0u64..6 {
+        let from: i32 = HIS_WAY[k * 3]
+        let to: i32 = HIS_WAY[k * 3 + 3]
+        if t < to {
+            let dx: i32 = HIS_WAY[k * 3 + 4] - HIS_WAY[k * 3 + 1]
+            let dy: i32 = HIS_WAY[k * 3 + 5] - HIS_WAY[k * 3 + 2]
+            let part: i32 = t - from
+            let is_going: i32 = if dx == 0 && dy == 0 { 0 } else { if dx < 0 { -1 } else { 1 } }
+            return (HIS_WAY[k * 3 + 1] + dx * part / (to - from), HIS_WAY[k * 3 + 2] + dy * part / (to - from), is_going)
+        }
+    }
+    (137, 71, 0)
+}
+
+/// Where she sits then.
+const HER_X: i32 = 106
+const HER_Y: i32 = 69
+
+@inline(never) fn for_her(mut g: Game) {
+    if g.t == 1 {
+        lay_tables(mut g)
+        g.frame = [0; 6]
+        g.clean = GLASSES
+        g.goal = 0
+        g.job = IDLE
+        g.cart = Cart.default()
+        g.dog.is_here = 0
+        g.news_left = 0
+    }
+    g.head.tempo = 84
+    // She sits down, for the first time today.
+    if g.t < 90 {
+        g.x += (HER_X * 256 - g.x) * g.t / 90 / 4
+        g.y += (HER_Y * 256 - g.y) * g.t / 90 / 4
+        g.steps += 1
+    } else {
+        g.x = HER_X * 256
+        g.y = HER_Y * 256
+        g.steps = 0
+    }
+    if g.t > 110 && g.t < 210 && g.t % 22 == 0 {
+        g.head.say(kit.BOUNCE, 76 + g.t / 40)
+        g.sparks.burst(mut g.head, 26, TUB_Y - 6, 3, 160, kit.tone(kit.BLUE, 6))
+    }
+    if g.t > 270 && g.t < 336 && g.t % 16 == 0 { g.head.say(kit.PICK, 58 + g.t / 16) }
+    if g.t == PUT_DOWN {
+        g.clean = GLASSES - 1
+        let day: i32 = g.part / PARTS + 1
+        win(mut g, 500 * kit.min(day, 4), 121, 44)
+        g.hearts = kit.min(g.hearts + 1, MOST_HEARTS)
+        tell(mut g, FOR_YOU, GLASS_LONG - PUT_DOWN)
+        g.head.say(kit.FANFARE, 72)
+    }
+    let is_skipped: bool = g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH)
+    if g.t >= GLASS_LONG || (is_skipped && g.t > PUT_DOWN + 60) {
+        g.phase = PLAY
+        g.t = 0
+        g.part += 1
+        begin_day(mut g)
+    }
+}
