@@ -4,8 +4,12 @@ namespace pins
 
 @overflow(wrap) @export("g_robot") pub fn g_robot(g: Game) -> u32 {
     if g.phase != RUN { return 0 }
-    // Once for each square is enough, because the needle remembers where the finger was.
-    let is_time: bool = if g.is_going == 0 { g.rest % 16 == 8 } else { if g.stuck > 0 { g.stuck % 5 == 1 } else { g.gone < g.plan.speed } }
+    // A finger goes to a corner once, and then on to the next one as soon as the needle has turned. Before that it is enough
+    // to look once in every square whether something has changed.
+    let is_turned: bool = g.aim < 0 || g.aim % COLS == g.to % COLS || g.aim / COLS == g.to / COLS
+    let is_time: bool = if g.is_going == 0 { g.rest % 16 == 8 } else {
+        if g.stuck > 0 { g.stuck % 5 == 1 } else { g.gone < (if is_turned { SQUARE * 3 / 4 } else { g.plan.speed }) }
+    }
     if !is_time { return 0 }
     let start: i32 = if g.is_going == 0 || g.stuck > 0 { g.here() } else { g.to }
     let stop: i32 = g.next
@@ -22,7 +26,7 @@ namespace pins
 
     // Out on one side of the board, when the way goes on behind it.
     let first: i32 = way_to(g, start, whole[0])
-    if beside(start, first) < 0 { return out_by(start, first) }
+    if beside(start, first) < 0 { return new_one(g, start, first) }
     // To the end of the first straight part, and when the needle goes that way already, around the corner behind it.
     let end: i32 = straight(whole, 0, long, first)
     if g.is_going == 1 && first == g.dir && end + 1 < long {
@@ -32,13 +36,16 @@ namespace pins
     let aim: i32 = whole[end.to_u64()]
     if end + 1 < long {
         let after: i32 = way_to(g, aim, whole[(end + 1).to_u64()])
-        if beside(aim, after) < 0 { return out_by(aim, after) }
+        if beside(aim, after) < 0 { return new_one(g, aim, after) }
     }
-    kit.touch(x_of(aim), y_of(aim), true)
+    new_one(g, aim, NOBODY)
 }
 
-/// A finger on the frame, next to a square at the side of the board.
-@inline(never) @overflow(wrap) fn out_by(at: i32, way: i32) -> u32 { kit.touch(if way == 0 { RIGHT + 2 } else { 1 }, y_of(at), true) }
+/// A finger on a square, or on the frame next to it when `out` is a way. Nothing when the needle goes there already.
+@inline(never) @overflow(wrap) fn new_one(g: Game, at: i32, out: i32) -> u32 {
+    if g.is_going == 1 && g.stuck == 0 && g.aim == at && g.out == out { return 0 }
+    kit.touch(if out < 0 { x_of(at) } else { if out == 0 { RIGHT + 2 } else { 1 } }, y_of(at), true)
+}
 
 /// Only to the next stop, when there is no way over all of them any more.
 @inline(never) @overflow(wrap) fn one_leg(g: Game, start: i32, stop: i32, mut whole: [i32]) -> i32 {
