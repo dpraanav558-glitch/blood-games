@@ -1,134 +1,104 @@
-// What a careful player would do in Flower Market: understands all 12 mechanics including wind curve, swinging
-// pole timing, thorns avoidance, brass bells, bee chasing, buds, bunches, wheel rotation, and two poles.
+// What a careful player would do: look at every throw that is possible, take the best one, and go to Mr Dixit when there is
+// a quiet moment.
 
 namespace flowers
 
-/// Traces a shot at kit-angle `ang` under the current wind and pole position.
-/// Returns the snap cell index, -2 if it hits a thorn, or -1 if nothing hit.
-fn sim_snap(g: Game, py: i32, ox: i32, ang: i32) -> i32 {
-    let x: i32 = SHOOT_X * 256
-    let y: i32 = SHOOT_Y * 256
-    let vx: i32 = kit.cos(ang) * 512 / 256
-    let vy: i32 = kit.sin(ang) * 512 / 256
-    // Wind per 2-dot step scales with flight ratio (512 / 1152 ≈ 4 / 9).
-    let wa: i32 = wind_accel(g) * 4 / 9
-    for _ in 0..125 {
-        vx = kit.clamp(vx + wa, -600, 600)
-        x += vx
-        y += vy
-        if x < WALL_L * 256 {
-            x = WALL_L * 256 * 2 - x
-            vx = -vx
-        }
-        if x > WALL_R * 256 {
-            x = WALL_R * 256 * 2 - x
-            vx = -vx
-        }
-        let sx: i32 = x >> 8
-        let sy: i32 = y >> 8
-        let hit: i32 = hit_garland(g, py, ox, sx, sy)
-        if hit != -1 {
-            if hit >= 0 && cell_at(g, hit) == CELL_THORN { return -2 }
-            return find_snap_cell(g, py, ox, sx, sy)
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { careful(g) }
+
+/// How many flowers hang together with each cell, and a number for each group.
+priv fn groups(g: Game, mut group: [u8], mut size: [u8]) {
+    let n: i32 = 0
+    for at in 0i32..CELLS {
+        let kind: i32 = cell_at(g, at)
+        if kind >= 1 && kind <= PEA && group[at.to_u64()] == 0 {
+            n += 1
+            let seen: [u8; 120] = [0; 120]
+            let many: i32 = together(g, at, kind, mut seen)
+            size[n.to_u64()] = many.to_u8()
+            for i in at..CELLS { if seen[i.to_u64()] == 1 { group[i.to_u64()] = n.to_u8() } }
         }
     }
-    -1
 }
 
-fn score_shot(g: Game, snap: i32, kind: i32) -> i32 {
-    if snap == -2 { return -25000 }
-    if snap < 0 { return -20000 }
-    let sr: i32 = snap / COLS
-    let sc: i32 = snap % COLS
-    let py: i32 = POLE_TOP + g.pole_rows * DY
-
-    // Huge bonus for ringing a Brass Bell!
-    let nbs: [i32; 6] = hex_neighbors(sr, sc)
-    for nb in nbs {
-        if nb >= 0 && cell_at(g, nb) == CELL_BELL { return 1800 }
-    }
-
-    let seen: [u8; 112] = [0; 112]
-    let qn: i32 = flood_same(g, snap, kind, mut seen)
-    let would_lose: bool = py + 12 + sr * DY > DANGER_Y
-    if qn >= 3 {
-        let anc: [u8; 112] = [0; 112]
-        flood_anchored(g, seen, mut anc)
-        let drops: i32 = 0
-        let ord_hit: i32 = 0
-        if (kind == g.ord_k1 && g.ord_n1 > 0) || (kind == g.ord_k2 && g.ord_n2 > 0) { ord_hit += qn }
-        for at in 0i32..CELLS {
-            let k: i32 = cell_at(g, at)
-            if k > 0 && k != CELL_HUB && seen[at.to_u64()] == 0 && anc[at.to_u64()] == 0 {
-                drops += 1
-                if (k == g.ord_k1 && g.ord_n1 > 0) || (k == g.ord_k2 && g.ord_n2 > 0) { ord_hit += 1 }
-            }
-        }
-        let s: i32 = 420 + qn * 65 + drops * 135 + ord_hit * 140 + sr * 20
-        if g.pole_rows > 0 && ord_hit > 0 { s += 200 }
-        return s
-    }
-    if would_lose { return -15000 }
-
-    // Value chasing away a bee sitting on a useful flower.
-    let bee_bonus: i32 = 0
-    for nb in nbs {
-        if nb >= 0 && g.meta[nb.to_u64()] == META_BEE { bee_bonus = 240 }
-    }
-    if bee_bonus > 0 { return bee_bonus - sr * 12 }
-
-    if qn == 2 {
-        let ord_b: i32 = if (kind == g.ord_k1 && g.ord_n1 > 0) || (kind == g.ord_k2 && g.ord_n2 > 0) { 60 } else { 0 }
-        return 170 + ord_b - sr * 12
-    }
-    -sr * 30 - kit.abs(sc - 5) * 3
-}
-
-@export("g_robot") pub fn g_robot(g: Game) -> u32 {
-    if g.dying > 0 || g.head.over == 1 { return 0 }
-    if g.scene > 0 {
-        return if g.scene > 100 && g.head.held & kit.FIRE == 0 { kit.FIRE } else { 0 }
-    }
-    if g.intro > 0 || g.tally > 0 {
-        return if g.head.time % 14 == 0 && g.head.held & kit.FIRE == 0 { kit.FIRE } else { 0 }
-    }
-    if g.shot_on == 1 || g.reload > 2 || g.rescue > 0 { return 0 }
-
-    let py: i32 = POLE_TOP + g.pole_rows * DY
-    // Predict pole sway ~12 steps ahead (flight time) on Swinging Pole days!
-    let ox: i32 = if g.plan.has(NEW_SWAY) {
-        kit.sin((g.head.time.to_i32() + 12) * 3) * g.plan.sway_amp / 256
-    } else {
-        0
-    }
-    let best_cur: i32 = -30000
-    let best_ang: i32 = 192
-    let best_next: i32 = -30000
-    let can_swap: bool = (g.next_kind != g.cur_kind || g.next_bunch != g.cur_bunch) && g.swap_anim == 0
-
-    for pass in 0i32..2 {
-        if pass == 1 && (best_cur >= 380 || best_next >= 380) { break }
-        for step in 0i32..27 {
-            let ang: i32 = 140 + step * 4 + pass * 2
-            if ang <= 244 {
-                let snap: i32 = sim_snap(g, py, ox, ang)
-                let sc: i32 = score_shot(g, snap, g.cur_kind)
-                if sc > best_cur {
-                    best_cur = sc
-                    best_ang = ang
-                }
-                if can_swap {
-                    let sn: i32 = score_shot(g, snap, g.next_kind)
-                    if sn > best_next { best_next = sn }
+/// How good it is when a flower of this kind lands there.
+priv fn worth(g: Game, at: i32, kind: i32, group: [u8], size: [u8]) -> i32 {
+    let row: i32 = at / COLS
+    let n: i32 = 1
+    let extra: i32 = 0
+    let used: [i32; 6] = [0; 6]
+    let far: i32 = 0
+    for side in 0i32..6 {
+        let to: i32 = beside(g, at, side)
+        if to >= 0 {
+            let there: i32 = cell_at(g, to)
+            if there == BELL { extra += 600 }
+            if there >= BEE { extra += 70 }
+            if there == kind {
+                let id: i32 = group[to.to_u64()].to_i32()
+                let is_new: bool = true
+                for one in used { if one == id { is_new = false } }
+                if is_new {
+                    used[side.to_u64()] = id
+                    n += size[id.to_u64()].to_i32()
+                    far = kit.max(far, to)
                 }
             }
         }
     }
-    if can_swap && best_next > best_cur + 80 && g.head.held & kit.ALT == 0 { return kit.ALT }
-
-    let diff: i32 = best_ang * 16 - g.aim
-    if kit.abs(diff) <= 16 {
-        return if g.head.held & kit.FIRE == 0 { kit.FIRE } else { 0 }
+    let need: i32 = 0
+    for one in g.guests { if one.does == WAITS && one.kind == kind { need = kit.max(need, one.need) } }
+    if n >= 3 {
+        let gone: [u8; 120] = [0; 120]
+        let _ = together(g, at, kind, mut gone)
+        let stays: [u8; 120] = [0; 120]
+        held(g, gone, mut stays)
+        let falls: i32 = 0
+        for i in 0..120 { if g.cells[i] != 0 && stays[i] == 0 { falls += 1 } }
+        return 420 + extra + falls * 45 + kit.min(n, need) * 80 + (if need > 0 && n >= need { 160 } else { 0 }) + row * 12
     }
-    if diff < 0 { kit.LEFT } else { kit.RIGHT }
+    if row_y(g, row) > LINE_Y { return extra - 600 }
+    if n == 2 { return 160 + extra + (if need > 0 { 50 } else { 0 }) - row * 14 }
+    extra - row * 24
+}
+
+fn careful(g: Game) -> u32 {
+    if g.head.over == 1 || g.dying > 0 || g.away > 0 { return 0 }
+    if g.is_nail == 1 && g.is_flying == 0 && g.nail_time > 90 {
+        // It has to be quiet for this, but one can't wait forever.
+        if g.asks > 0 || g.nail_time > 1500 || row_y(g, lowest_row(g)) < LINE_Y - 2 * ROW_HIGH { return kit.DOWN }
+    }
+    if !is_ready(g) || g.head.held & (kit.FIRE + kit.ALT) != 0 { return 0 }
+    let group: [u8; 120] = [0; 120]
+    let size: [u8; 120] = [0; 120]
+    groups(g, mut group, mut size)
+    // What was found out about a cell already: 1 when it was looked at.
+    let known: [u8; 120] = [0; 120]
+    let best: i32 = -9999
+    let other: i32 = -9999
+    let to: i32 = UPWARDS
+    let goal: i32 = NOWHERE
+    for i in 0i32..53 {
+        // From the place where she looks now to both sides: of two that are as good, the nearer one.
+        let half: i32 = (i + 1) / 2 * 32
+        let aim: i32 = UPWARDS + (if i & 1 == 0 { half } else { -half })
+        let at: i32 = trace(g, aim)
+        if at >= 0 {
+            let turn: i32 = kit.abs(aim - g.aim) / 40
+            if known[at.to_u64()] == 0 {
+                known[at.to_u64()] = 1
+                let mine: i32 = worth(g, at, g.flower, group, size) - turn
+                if mine > best {
+                    best = mine
+                    to = aim
+                    goal = at
+                }
+                if g.next != g.flower { other = kit.max(other, worth(g, at, g.next, group, size) - turn) }
+            } else {
+                if at == goal && kit.abs(aim - g.aim) < kit.abs(to - g.aim) { to = aim }
+            }
+        }
+    }
+    if other > best + 90 { return kit.ALT }
+    if kit.abs(to - g.aim) <= 16 || trace(g, g.aim) == goal || g.idle > 420 { return kit.FIRE }
+    if to < g.aim { kit.LEFT } else { kit.RIGHT }
 }
