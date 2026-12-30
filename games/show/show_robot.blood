@@ -6,14 +6,8 @@ namespace show
 @overflow(wrap)
 fn by_book(g: Game, p: u64) -> u32 {
     let a: Actor = g.actors[p]
-    let many: i32 = g.book.many[p]
-    if many == 0 { return 0 }
-    let at: i32 = g.book.now[p]
-    while at < many - 1 && g.t >= g.book.stays[p * STAYS + at.to_u64()].until { at += 1 }
-    // After her song she goes on while the time stands still.
-    let sung: Stay = g.book.stays[p * STAYS + at.to_u64()]
-    if sung.act == SINGS && g.songs < sung.songs && at < many - 1 { at += 1 }
-    let s: Stay = g.book.stays[p * STAYS + at.to_u64()]
+    if g.book.many[p] == 0 { return 0 }
+    let s: Stay = stay_of(g, p)
     if a.mode == CLIMBS { return if s.up == 1 { kit.UP } else { kit.DOWN } }
     if a.mode == DROPS { return 0 }
     if s.up != a.up && s.act != RIDES {
@@ -27,27 +21,37 @@ fn by_book(g: Game, p: u64) -> u32 {
     // A button has to come up before it can be pressed again.
     let press: u32 = if a.was & kit.FIRE != 0 { 0 } else { kit.FIRE }
     match s.act {
-        1 => {
-            let is_lift: bool = is_rope_of_lift(g.set, s.x, s.up)
-            if g.t >= s.from - (if is_lift { 0 } else { 60 }) { kit.FIRE } else { 0 }
+        1 => if can_pull(g, p, s) { kit.FIRE } else { 0 }
+        2 => {
+            // The lamp stays where it is as long as somebody needs its light.
+            let is_needed: bool = s.what == LAMP && (g.t < s.from + g.book.late[p] || somebody_in_dark(g, p, s.up) || will_come(g, p, AT_DARK, -1))
+            let is_here: bool = false
+            for one in g.set.things { if one.kind == s.what && one.holder == 0 && one.up == a.up && kit.abs(one.x - a.x) <= 8 { is_here = true } }
+            if a.carry == 0 && a.crown == 0 && is_here && !is_needed { press } else { 0 }
         }
-        2 => if a.carry == 0 && a.crown == 0 && g.t >= s.from { press } else { 0 }
         3 => if a.carry > 0 { press } else { 0 }
         5 => {
-            if a.face != s.songs { return if s.songs > 0 { kit.RIGHT } else { kit.LEFT } }
-            let is_burning: bool = false
-            for one in g.set.things { if one.kind == TALL && one.up == a.up && one.open > 0 && (one.x - a.x) * a.face > -8 { is_burning = true } }
-            if is_burning { 0 } else { press }
+            if a.face != s.what { return if s.what > 0 { kit.RIGHT } else { kit.LEFT } }
+            press
         }
-        6 => if g.songs == s.songs && g.t >= s.from { press } else { 0 }
+        6 => press
         _ => 0
     }
 }
 
 fn toward_x(from: i32, to: i32) -> u32 { if to > from { kit.RIGHT } else { kit.LEFT } }
 
-fn is_rope_of_lift(s: Set, x: i32, up: i32) -> bool {
-    for one in s.things { if one.kind == ROPE && one.up == up && kit.abs(one.x - x) < 7 { return find(s, LIFT, one.link) >= 0 } }
+/// A rope can be pulled at any time, except for the one of a lift: first somebody has to stand on it.
+fn can_pull(g: Game, p: u64, s: Stay) -> bool {
+    let at: i32 = find(g.set, LIFT, s.what)
+    if at < 0 { return true }
+    for q in 0..PARTS { if q != p && is_on(g, q) && g.actors[q].rides == at + 1 { return true } }
+    g.t >= s.from && !will_come(g, p, RIDES, s.what)
+}
+
+fn somebody_in_dark(g: Game, but: u64, up: i32) -> bool {
+    let z: Zone = g.set.dark[up.to_u64()]
+    for q in 0..PARTS { if q != but && is_on(g, q) && g.actors[q].up == up && g.actors[q].x > z.x0 - 2 && g.actors[q].x < z.x1 + 2 { return true } }
     false
 }
 

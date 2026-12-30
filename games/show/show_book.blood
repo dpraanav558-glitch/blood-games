@@ -17,7 +17,8 @@ namespace show
 
 const NEVER: i32 = 9999
 
-// What somebody does at a place.
+// What somebody does at a place before he goes on.
+/// Nothing. He only comes by.
 const STANDS: i32 = 0
 const HOLDS: i32 = 1
 const TAKES: i32 = 2
@@ -25,6 +26,14 @@ const PUTS: i32 = 3
 const RIDES: i32 = 4
 const LIGHTS: i32 = 5
 const SINGS: i32 = 6
+/// He waits until a door is open, until there is light in the dark, or until her light is out.
+const AT_DOOR: i32 = 7
+const AT_DARK: i32 = 8
+const AT_GLOW: i32 = 9
+/// He is there at the time of a cue.
+const ON_CUE: i32 = 10
+/// He stands on a plate for the others.
+const PRESSES: i32 = 11
 
 @derive(Copy, Default)
 @repr(C)
@@ -35,11 +44,10 @@ pub struct Stay {
     x: i32
     up: i32
     act: i32
-    /// How many songs are left before this one.
-    songs: i32
+    /// The link of a door, a plate or a rope, the way she looks, or how many songs are left before this one.
+    what: i32
 }
 
-@cold @overflow(wrap)
 fn no_stay() -> Stay { Stay.default() }
 
 const STAYS: u64 = 14
@@ -49,9 +57,11 @@ const STAYS: u64 = 14
 pub struct Book {
     stays: [Stay; 84] = [no_stay(); 84]
     many: [i32; 6] = [0; 6]
-    /// The stay that comes next for each part in this run.
+    /// The stay that comes next for each part in this run, since when he is there, and how late he is.
     now: [i32; 6] = [0; 6]
-    /// When a part did not do in this run what the book says. NEVER when all went well.
+    since: [i32; 6] = [0; 6]
+    late: [i32; 6] = [0; 6]
+    /// When it became clear in this run that a part cannot do any more what the book says. NEVER when all went well.
     broke: [i32; 6] = [0; 6]
     /// The same from the last run in which that was seen.
     slip: [i32; 6] = [0; 6]
@@ -119,13 +129,13 @@ fn walk_to(s: Set, plan: Plan, mut d: Draft, p: u64, x: i32, up: i32) -> i32 {
 }
 
 @cold @overflow(wrap)
-fn write(mut b: Book, p: u64, from: i32, until: i32, x: i32, up: i32, act: i32) {
+fn write(mut b: Book, p: u64, from: i32, until: i32, x: i32, up: i32, act: i32, what: i32) {
     let at: u64 = b.many[p].to_u64()
     if at >= STAYS {
         b.is_good = 0
         return
     }
-    b.stays[p * STAYS + at] = Stay { from, until, x, up, act, songs: 0 }
+    b.stays[p * STAYS + at] = Stay { from, until, x, up, act, what }
     b.many[p] += 1
 }
 
@@ -185,7 +195,7 @@ fn write_book(mut g: Game) {
 }
 
 /// Somebody is needed by the others from this time on.
-@cold @overflow(wrap)
+@cold
 fn need(mut b: Book, p: u64, from: i32) { b.first[p] = kit.min(b.first[p], from) }
 
 @cold @overflow(wrap)
@@ -207,7 +217,7 @@ fn write_act(mut g: Game, mut d: Draft, p: u64, what: u8) {
         let_go(plan, mut g.book, mut d, p)
         let from: i32 = walk_to(g.set, plan, mut d, p, one.x, one.up) + ease
         if find(g.set, LIFT, link) >= 0 { from = kit.max(from, d.boards[k] + ease) }
-        write(mut g.book, p, from, from, one.x, one.up, if is_rope { HOLDS } else { STANDS })
+        write(mut g.book, p, from, from, one.x, one.up, if is_rope { HOLDS } else { PRESSES }, link)
         let works: i32 = from + (if is_rope { 36 } else { 8 })
         d.link_from[k] = if is_heavy { kit.max(d.link_from[k], works) } else { works }
         d.link_need[k] = d.link_from[k]
@@ -234,15 +244,15 @@ fn write_act(mut g: Game, mut d: Draft, p: u64, what: u8) {
         if d.gift[p] > 0 {
             // After a song she goes straight through, before anything moves again.
             let end: i32 = walk_to(g.set, plan, mut d, p, one.x - side * 11, one.up) + ease
-            write(mut g.book, p, end, end, d.x[p], one.up, STANDS)
+            write(mut g.book, p, end, end, d.x[p], one.up, STANDS, 0)
             d.free[p] = end
             return
         }
         let there: i32 = walk_to(g.set, plan, mut d, p, one.x + side * 11, one.up)
         let start: i32 = if is_own { there } else { kit.max(there + ease / 2, d.link_from[k]) + 2 }
-        write(mut g.book, p, start, start, one.x + side * 11, one.up, STANDS)
+        write(mut g.book, p, start, start, one.x + side * 11, one.up, AT_DOOR, link)
         let end: i32 = start + 22 + ease
-        write(mut g.book, p, end, end, one.x - side * 11, one.up, STANDS)
+        write(mut g.book, p, end, end, one.x - side * 11, one.up, STANDS, 0)
         d.x[p] = one.x - side * 11
         d.free[p] = end
         d.link_need[k] = kit.max(d.link_need[k], end)
@@ -254,7 +264,7 @@ fn write_act(mut g: Game, mut d: Draft, p: u64, what: u8) {
             for one in g.set.things {
                 if one.kind == LIFT {
                     let there: i32 = walk_to(g.set, plan, mut d, p, one.x, one.up) + ease
-                    write(mut g.book, p, there, there, one.x, 0, RIDES)
+                    write(mut g.book, p, there, there, one.x, 0, RIDES, one.link)
                     d.boards[one.link.to_u64()] = there
                     d.free[p] = there
                 }
@@ -275,7 +285,7 @@ fn write_act(mut g: Game, mut d: Draft, p: u64, what: u8) {
         'l' => {
             let there: i32 = walk_to(g.set, plan, mut d, p, d.lamp_x, d.lamp_up)
             let from: i32 = kit.max(there, d.lit_need[d.lamp_up.to_u64()])
-            write(mut g.book, p, from, from + ease, d.lamp_x, d.lamp_up, TAKES)
+            write(mut g.book, p, from, from + ease, d.lamp_x, d.lamp_up, TAKES, LAMP)
             d.free[p] = from + ease
             d.carry[p] = 1
             d.lit_from[0] = NEVER
@@ -284,7 +294,7 @@ fn write_act(mut g: Game, mut d: Draft, p: u64, what: u8) {
         }
         'k' => {
             let there: i32 = kit.max(walk_to(g.set, plan, mut d, p, d.crown_x, d.crown_up), d.crown_from)
-            write(mut g.book, p, there, there + ease, d.crown_x, d.crown_up, TAKES)
+            write(mut g.book, p, there, there + ease, d.crown_x, d.crown_up, TAKES, CROWN)
             d.free[p] = there + ease
             d.carry[p] = if p == KING { 0 } else { 2 }
             need(mut g.book, p, there)
@@ -307,11 +317,11 @@ fn write_act(mut g: Game, mut d: Draft, p: u64, what: u8) {
                 // A cue is at a time that is easy to read from the bar.
                 let time: i32 = (there / 20 + 1) * 20
                 g.set.cues[spot] = Cue { part: p.to_i32() + 1, x: d.x[p], up: d.up[p], time, met: 0 }
-                write(mut g.book, p, time - 3, time + 3, d.x[p], d.up[p], STANDS)
+                write(mut g.book, p, time - 3, time + 3, d.x[p], d.up[p], ON_CUE, spot.to_i32())
                 d.free[p] = time + 3
                 return
             }
-            write(mut g.book, p, there, there + ease / 2, d.x[p], d.up[p], if d.carry[p] > 0 { PUTS } else { STANDS })
+            write(mut g.book, p, there, there + ease / 2, d.x[p], d.up[p], if d.carry[p] > 0 { PUTS } else { STANDS }, 0)
             d.free[p] = there + ease / 2
             if d.carry[p] == 1 {
                 d.lamp_x = d.x[p]
@@ -332,10 +342,10 @@ fn write_act(mut g: Game, mut d: Draft, p: u64, what: u8) {
             let is_right: bool = d.x[p] < z.x0 + 1
             let there: i32 = walk_to(g.set, plan, mut d, p, if is_right { z.x0 - 6 } else { z.x1 + 6 }, up.to_i32())
             let start: i32 = kit.max(there + ease / 2, d.lit_from[up])
-            write(mut g.book, p, start, start, d.x[p], up.to_i32(), STANDS)
+            write(mut g.book, p, start, start, d.x[p], up.to_i32(), AT_DARK, 0)
             d.free[p] = start
             let end: i32 = walk_to(g.set, plan, mut d, p, if is_right { z.x1 + 6 } else { z.x0 - 6 }, up.to_i32()) + ease
-            write(mut g.book, p, end, end, d.x[p], up.to_i32(), STANDS)
+            write(mut g.book, p, end, end, d.x[p], up.to_i32(), STANDS, 0)
             d.free[p] = end
             d.lit_need[up] = kit.max(d.lit_need[up], end)
         }
@@ -345,10 +355,10 @@ fn write_act(mut g: Game, mut d: Draft, p: u64, what: u8) {
             let there: i32 = walk_to(g.set, plan, mut d, p, if is_right { z.x0 - 6 } else { z.x1 + 6 }, z.up) + ease / 2
             let through: i32 = (z.x1 - z.x0 + 12) * plan.pace / 100 + ease
             let start: i32 = if there + through < z.from { there } else { kit.max(there, z.until + 6) }
-            write(mut g.book, p, start, start, d.x[p], z.up, STANDS)
+            write(mut g.book, p, start, start, d.x[p], z.up, AT_GLOW, 0)
             d.x[p] = if is_right { z.x1 + 6 } else { z.x0 - 6 }
             d.free[p] = start + through
-            write(mut g.book, p, d.free[p], d.free[p], d.x[p], z.up, STANDS)
+            write(mut g.book, p, d.free[p], d.free[p], d.x[p], z.up, STANDS, 0)
         }
         'i' | 'j' => {
             let at: i32 = find(g.set, TALL, if what == 'i' { 0 } else { 1 })
@@ -358,9 +368,8 @@ fn write_act(mut g: Game, mut d: Draft, p: u64, what: u8) {
             }
             let one: Thing = g.set.things[at.to_u64()]
             let from: i32 = d.free[p]
-            write(mut g.book, p, from, from + ease, d.x[p], d.up[p], LIGHTS)
             // Which way she has to look.
-            g.book.stays[p * STAYS + (g.book.many[p] - 1).to_u64()].songs = if one.x < d.x[p] { -1 } else { 1 }
+            write(mut g.book, p, from, from + ease, d.x[p], d.up[p], LIGHTS, if one.x < d.x[p] { -1 } else { 1 })
             d.free[p] = from + ease
             d.lit_from[one.up.to_u64()] = from + ease + 32
             d.lit_need[one.up.to_u64()] = 0
@@ -370,15 +379,14 @@ fn write_act(mut g: Game, mut d: Draft, p: u64, what: u8) {
             // Beside a rope the button would only pull it.
             for one in g.set.things { if one.kind == ROPE && one.up == d.up[p] && kit.abs(one.x - d.x[p]) < 7 { let _ = walk_to(g.set, plan, mut d, p, d.x[p] + 8, d.up[p]) } }
             let from: i32 = d.free[p]
-            write(mut g.book, p, from, from + ease, d.x[p], d.up[p], SINGS)
-            g.book.stays[p * STAYS + (g.book.many[p] - 1).to_u64()].songs = d.songs
+            write(mut g.book, p, from, from + ease, d.x[p], d.up[p], SINGS, d.songs)
             d.songs -= 1
             d.gift[p] = SONG - 10
             need(mut g.book, p, from)
         }
         'm' => {
             let there: i32 = walk_to(g.set, plan, mut d, p, g.set.mark_x[p], g.set.mark_up[p]) + ease
-            write(mut g.book, p, there, NEVER, d.x[p], d.up[p], STANDS)
+            write(mut g.book, p, there, NEVER, d.x[p], d.up[p], STANDS, 0)
             d.free[p] = there
             d.end = kit.max(d.end, there)
         }
@@ -386,25 +394,113 @@ fn write_act(mut g: Game, mut d: Draft, p: u64, what: u8) {
     }
 }
 
-/// Looks after every step whether everybody does what the book says.
+/// The stay that comes next for somebody.
+fn stay_of(g: Game, p: u64) -> Stay { g.book.stays[p * STAYS + g.book.now[p].to_u64()] }
+
+/// Whether one of the others on stage will still do something of this kind in this run: an echo only as long as there are
+/// buttons on its tape.
+@overflow(wrap)
+fn will_come(g: Game, but: u64, act: i32, what: i32) -> bool {
+    for q in 0..PARTS {
+        if q != but && is_on(g, q) && g.used[q] < g.kept[q] {
+            for i in g.book.now[q]..g.book.many[q] {
+                let s: Stay = g.book.stays[q * STAYS + i.to_u64()]
+                if s.act == act && (what < 0 || s.what == what) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// Whether somebody opens this link now, or will do it later.
+fn is_held(g: Game, but: u64, link: i32) -> bool {
+    for one in g.set.things { if one.is_down == 1 && one.link == link { return true } }
+    will_come(g, but, PRESSES, link) || will_come(g, but, HOLDS, link)
+}
+
+/// Whether there is light all the way through the dark part of a floor.
+fn is_bright(s: Set, up: i32) -> bool {
+    let z: Zone = s.dark[up.to_u64()]
+    for i in 1i32..4 { if is_dark(s, z.x0 + (z.x1 - z.x0) * i / 4, up) { return false } }
+    for one in s.things { if one.kind == LAMP && one.holder > 0 && one.up == up { return false } }
+    !is_dark(s, z.x0 + 1, up) && !is_dark(s, z.x1 - 1, up)
+}
+
+/// Whether somebody is still busy with what this link moves: he goes through the door, or stands on the lift.
+fn is_in_use(g: Game, but: u64, link: i32) -> bool {
+    for i in 0..g.set.many {
+        let one: Thing = g.set.things[i]
+        if one.link == link && (one.kind == DOOR || one.kind == LIFT) {
+            for q in 0..PARTS {
+                let a: Actor = g.actors[q]
+                if q != but && is_on(g, q) && one.kind == DOOR && a.up == one.up && kit.abs(a.x - one.x) < 10 { return true }
+                if q != but && is_on(g, q) && one.kind == LIFT && a.rides == i.to_i32() + 1 { return true }
+            }
+        }
+    }
+    false
+}
+
+/// Whether somebody has done what the book wants from him here, so that he can go on.
+@overflow(wrap)
+fn is_finished(g: Game, p: u64, s: Stay) -> bool {
+    let a: Actor = g.actors[p]
+    if s.act == SINGS && g.songs < s.what { return true }
+    if s.act == RIDES { return a.up == 1 && a.y == STOREY }
+    if a.mode != WALKS || a.up != s.up || kit.abs(a.x - s.x) > 7 { return false }
+    match s.act {
+        0 => true
+        1 | 11 => {
+            // As long as the book says, and when he came late, as long as that would have been.
+            let since: i32 = g.book.since[p]
+            (s.act == PRESSES || a.hold > 0) && since >= 0 && g.t >= s.until && g.t >= since + s.until - s.from && !is_in_use(g, p, s.what)
+        }
+        2 => a.carry > 0 || a.crown > 0
+        3 => a.carry == 0
+        5 => {
+            for one in g.set.things { if one.kind == TALL && one.up == a.up && one.open > 0 { return true } }
+            false
+        }
+        7 => {
+            for one in g.set.things { if one.kind == DOOR && one.link == s.what && one.open >= 40 { return true } }
+            false
+        }
+        8 => is_bright(g.set, s.up)
+        9 => g.t >= g.set.glow.until || g.t + g.set.glow.x1 - g.set.glow.x0 + 24 < g.set.glow.from
+        10 => g.t > s.until
+        _ => false
+    }
+}
+
+/// Whether it is too late for what the book wants from somebody now. Then he should begin again, or somebody else first.
+@overflow(wrap)
+fn is_hopeless(g: Game, p: u64, s: Stay) -> bool {
+    if s.until == NEVER { return way(g.set, g.actors[p].x, g.actors[p].up, s.x, s.up) > g.long - g.t + 6 }
+    if s.act == ON_CUE { return g.t >= s.from + 4 && g.set.cues[s.what.to_u64()].met != 1 }
+    if g.t < s.until + 24 { return false }
+    match s.act {
+        4 => g.actors[p].y == 0 && !is_held(g, p, s.what)
+        7 => !is_held(g, p, s.what)
+        8 => !will_come(g, p, PUTS, -1) && !will_come(g, p, LIGHTS, -1)
+        _ => false
+    }
+}
+
+/// Looks after every step how far everybody is in the book.
 @overflow(wrap)
 fn follow_book(mut g: Game) {
     for p in 0..PARTS {
         if is_on(g, p) && g.book.broke[p] == NEVER {
-            while g.book.now[p] < g.book.many[p] - 1 && g.t > g.book.stays[p * STAYS + g.book.now[p].to_u64()].until { g.book.now[p] += 1 }
-            let s: Stay = g.book.stays[p * STAYS + g.book.now[p].to_u64()]
+            let s: Stay = stay_of(g, p)
             let a: Actor = g.actors[p]
-            // After her song she is far away already.
-            let has_sung: bool = s.act == SINGS && g.songs < s.songs
-            if g.t >= s.from && g.t <= s.until && !has_sung {
-                let is_there: bool = kit.abs(a.x - s.x) <= 8 && a.mode == WALKS && (s.act == RIDES || a.up == s.up)
-                let is_done: bool = match s.act {
-                    1 => a.hold > 0 || g.t < s.from + 12
-                    2 => a.carry > 0 || a.crown > 0 || g.t < s.until
-                    3 => a.carry == 0 || g.t < s.until
-                    _ => true
-                }
-                if !is_there || !is_done { g.book.broke[p] = g.t }
+            let is_there: bool = a.mode == WALKS && a.up == s.up && kit.abs(a.x - s.x) <= 6 && (s.act != HOLDS || a.hold > 0)
+            if is_there && g.book.since[p] < 0 { g.book.since[p] = g.t }
+            if g.book.now[p] < g.book.many[p] - 1 && is_finished(g, p, s) {
+                g.book.now[p] += 1
+                g.book.since[p] = -1
+                g.book.late[p] = kit.max(g.t - s.until, 0)
+            } else {
+                if is_hopeless(g, p, s) { g.book.broke[p] = kit.max(kit.min(s.until, g.t), 1) }
             }
         }
     }
