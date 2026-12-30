@@ -16,7 +16,7 @@ const TOP: i32 = 30
 /// way home darker.
 const LIGHTS: [[u8; 9]; 8] = [
     b"\xDF\x97\x97\x96\x95\x94\x93\x92\x91",
-    b"\x97\x96\x95\x8E\x8D\x8C\x8B\x8A\x89",
+    b"\x97\x96\x8E\x8D\x8C\xBC\xBB\xBA\xB9",
     b"\xDF\xA7\xA7\xA6\xA5\xA4\xA3\xA2\xA1",
     b"\xBF\xB7\xB6\xB5\xB4\xB3\xB2\xB1\xB1",
     b"\xDF\xBF\xBF\xBE\xBD\xBC\xBB\xBA\xB9",
@@ -70,9 +70,18 @@ fn light(g: Game) -> i32 {
 
 @export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
     let s: Stage = stage(g)
-    cloth(mut pic, s.look, s.light, s.river + 20)
-    paint_far(mut pic, s)
+    // A flame is never quite still.
+    let breath: i32 = if g.head.calm == 1 { 0 } else { kit.sin(s.time * 3) / 70 + kit.sin(s.time * 8) / 120 }
+    cloth(mut pic, if g.plan.has(RAIN) { 5 } else { s.look }, s.light + breath, s.river + 20)
+    weave(mut pic, s.river + 20)
+    let is_evening: bool = s.way < 0
+    let is_wet: bool = g.plan.has(RAIN)
+    hall_behind(mut pic, s.edge, s.time, s.river, is_evening, is_wet)
     paint_middle(mut pic, s)
+    shrines(mut pic, s.edge, s.time, s.river, is_evening)
+    if is_wet { for y in TOP..kit.min(s.river, kit.DOTS_HIGH) { veil(mut pic, 0, y, kit.DOTS_WIDE, 1) } }
+    if !is_wet { mist(mut pic, s.edge, s.time, s.river) }
+    if s.light < 200 { guttering(mut pic, s.time) }
     if g.moth == 1 { paint_moth(mut pic, in_picture(g, g.moth_x) * 2, moth_y(g) * 2, s.way, s.time) }
     if g.plan.has(GUSTS) { paint_wind(g, mut pic, s) }
     paint_river(mut pic, s.river, 0, s.edge, s.time, s.look)
@@ -88,10 +97,22 @@ fn light(g: Game) -> i32 {
     paint_hero(g, mut pic, s)
     paint_river(mut pic, s.river, 1, s.edge, s.time, s.look)
     paint_river(mut pic, s.river, 2, s.edge, s.time, s.look)
+    glitter(mut pic, s.river, s.time, if is_evening { kit.tone(kit.GOLD, 4) } else { kit.tone(kit.GOLD, 7) })
+    lotus(mut pic, s.edge, s.time, s.river + 24)
+    fish(mut pic, s.edge, s.time, s.river)
+    if is_evening && !is_wet { fireflies(mut pic, s.edge, s.time, s.river) }
     if g.plan.has(RAIN) { paint_rain(mut pic, s) }
     g.sparks.paint_fine(mut pic)
     if g.shaking > 0 && g.head.calm == 0 { kit.shake(mut pic, kit.cos(s.time * 90) / 64, 0) }
     paint_signs(g, mut pic, s)
+}
+
+/// When the lamp is nearly out, one sees its little flame behind the cloth, fighting.
+fn guttering(mut pic: [u8], time: i32) {
+    let lick: i32 = kit.sin(time * 11) / 50
+    kit.shine(mut pic, LAMP_X, LAMP_Y, 26 + lick, 2)
+    kit.rod(mut pic, LAMP_X, LAMP_Y + 8, LAMP_X + lick, LAMP_Y - 8, 5, 0, kit.tone(kit.GOLD, 4))
+    kit.rod(mut pic, LAMP_X, LAMP_Y + 8, LAMP_X + lick / 2, LAMP_Y, 2, 0, kit.tone(kit.GOLD, 7))
 }
 
 /// The light on the cloth, from the top down to `bottom`.
