@@ -1,0 +1,211 @@
+// What flies up when a beat is right, and the few signs in the picture: how often the crowd can still fall out of step, how
+// much a beat counts, and a banner across the street when something is new.
+
+namespace drums
+
+/// How early each dot of a square of 4 by 4 is covered.
+const COVER: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// A cloud of coloured powder: thick in the middle, and only single grains at its edge. `thin` goes from 0 to 16.
+@overflow(wrap)
+fn powder(mut pic: [u8], x: i32, y: i32, r: i32, hue: i32, shade: i32, thin: i32) {
+    if r < 2 { return }
+    for row in kit.max(y - r, 0)..kit.min(y + r + 1, 288) {
+        for col in kit.max(x - r, 0)..kit.min(x + r + 1, 384) {
+            let away: i32 = (col - x) * (col - x) + (row - y) * (row - y)
+            if away <= r * r {
+                let full: i32 = 18 - away * 14 / (r * r) - thin
+                if COVER[((row & 3) * 4 + (col & 3)).to_u64()].to_i32() < full {
+                    pic[(row * 384 + col).to_u64()] = kit.tone(hue, shade + (if (col - x) + (row - y) < -r / 2 { 1 } else { 0 }))
+                }
+            }
+        }
+    }
+}
+
+/// Everything that was just played flies up from its ring: petals, and for a true beat a cloud of powder.
+@overflow(wrap)
+pub fn bursts(g: Game, mut pic: [u8]) {
+    let time: i32 = g.time()
+    let times: i32 = g.times()
+    for i in 0i32..96 {
+        let n: Note = g.notes[i.to_u64()]
+        let age: i32 = time - n.mark
+        if n.kind == 0 || n.kind == STEP || n.mark == 0 || age > 26 || (n.state != HIT && n.state != TRUE_HIT) { continue }
+        let x: i32 = lane_x(n.lane, RING_Y)
+        if n.kind == REST {
+            // A gap that was left open: the ring grows and is gone.
+            if age < 14 { for k in 0i32..12 { fill(mut pic, x + kit.cos(k * 21) * (16 + age * 2) / 256, RING_Y + kit.sin(k * 21) * (9 + age) / 256, 2, 2, kit.tone(kit.SAND, 7 - age / 4)) } }
+            continue
+        }
+        let is_true: bool = n.state == TRUE_HIT
+        let hue: i32 = if n.kind == HERS { kit.PINK } else { if n.drum == 0 { kit.GOLD } else { kit.PINK } }
+        if is_true && n.kind != HERS && age < 22 {
+            let big: i32 = 7 + times * 2 + n.pair * 4
+            powder(mut pic, x + kit.sin(i * 40) * age / 200, RING_Y - 10 - age * 2, big + age / 2, hue, 5, age * 2 / 3)
+        }
+        let many: i32 = if is_true { 7 } else { 3 }
+        for k in 0..many {
+            let own: i32 = kit.hash(i * 17 + k * 5).to_i32()
+            let vx: i32 = own % 9 - 4
+            let px: i32 = x + vx * age / 3
+            let py: i32 = RING_Y - 4 - age * (3 + own / 9 % 3) + age * age / 7
+            if age < 20 + own % 6 { fill(mut pic, px, py, 3, 2, kit.tone(if n.drum == 0 { kit.GOLD } else { kit.SAND }, 5 + own % 2)) }
+        }
+    }
+}
+
+/// Clouds of powder that the crowd throws while the row of beats is long.
+@overflow(wrap)
+pub fn gulal(g: Game, mut pic: [u8]) {
+    let times: i32 = g.times()
+    if times < 3 { return }
+    for k in 0..(times - 2) * 2 {
+        let long: i32 = 110 + k * 13
+        let t: i32 = (g.time() + k * 41) % long
+        if t > 60 { continue }
+        let turn: i32 = (g.time() + k * 41) / long
+        let own: i32 = kit.hash(turn * 7 + k).to_i32()
+        let side: i32 = (k & 1) * 2 - 1
+        let x: i32 = MIDDLE + side * (150 - t - own % 40)
+        let y: i32 = 128 - t + t * t / 60
+        powder(mut pic, x, y, 6 + t / 4, if own / 64 % 3 == 0 { kit.GOLD } else { kit.PINK }, 4, t / 4)
+    }
+}
+
+/// A small dhol: one for each time that the crowd may still fall out of step.
+@overflow(wrap)
+fn small_dhol(mut pic: [u8], x: i32, y: i32, is_there: bool) {
+    let body: u8 = if is_there { kit.tone(kit.RED, 4) } else { kit.tone(kit.VIOLET, 1) }
+    let rope: u8 = if is_there { kit.tone(kit.SAND, 6) } else { kit.tone(kit.VIOLET, 2) }
+    fill(mut pic, x + 2, y, 13, 10, body)
+    if is_there { fill(mut pic, x + 2, y + 1, 13, 2, kit.tone(kit.RED, 5)) }
+    for i in 0i32..3 {
+        line(mut pic, x + 3 + i * 4, y + 1, x + 5 + i * 4, y + 8, rope)
+        line(mut pic, x + 5 + i * 4, y + 8, x + 7 + i * 4, y + 1, rope)
+    }
+    flat_egg(mut pic, x + 1, y + 5, 1, 4, rope)
+    flat_egg(mut pic, x + 15, y + 5, 1, 4, rope)
+}
+
+@overflow(wrap)
+pub fn counters(g: Game, mut pic: [u8]) {
+    let time: i32 = g.time()
+    let wide: i32 = g.most * 20 + 6
+    let is_hurt: bool = g.lost_at > 0 && time - g.lost_at < 40
+    kit.panel(mut pic, 4, 4, wide, 18, kit.tone(kit.VIOLET, 0), if is_hurt && time / 5 % 2 == 0 { 'R' } else { kit.tone(kit.GOLD, 4) })
+    for i in 0..g.most { small_dhol(mut pic, 9 + i * 20, 8, i < g.lives) }
+    if g.this_bar().kind == FEET {
+        // The steps that were kept in a row.
+        kit.panel(mut pic, 326, 4, 54, 18, kit.tone(kit.VIOLET, 0), kit.tone(kit.GOLD, 4))
+        flat_egg(mut pic, 338, 14, 3, 5, kit.tone(kit.SAND, 6))
+        disc(mut pic, 337, 7, 1, kit.tone(kit.SAND, 6))
+        dot(mut pic, 341, 8, kit.tone(kit.SAND, 6))
+        kit.count(mut pic, 376, 6, g.kept, 1, if g.kept > 11 { 'Y' } else { kit.tone(kit.SAND, 6) })
+        return
+    }
+    let times: i32 = g.times()
+    kit.panel(mut pic, 338, 4, 42, 22, kit.tone(kit.VIOLET, 0), kit.tone(kit.GOLD, 4))
+    kit.text(mut pic, 345, 6, "X", kit.tone(kit.GOLD, 5))
+    kit.count(mut pic, 360, 6, times, -1, if times > 1 { 'Y' } else { kit.tone(kit.SAND, 5) })
+    // How far it is to the next one.
+    let from: i32 = [0i32, 10, 24, 48][(times - 1).to_u64()]
+    let to: i32 = [10i32, 24, 48, 48][(times - 1).to_u64()]
+    kit.bar(mut pic, 342, 21, 34, 2, if times == 4 { 1 } else { g.streak - from }, if times == 4 { 1 } else { to - from }, kit.tone(kit.PINK, 5), kit.tone(kit.VIOLET, 2))
+}
+
+/// A banner across the street.
+@overflow(wrap)
+fn banner(mut pic: [u8], words: str, age: i32, hue: i32) {
+    let wide: i32 = words.len().to_i32() * kit.TEXT + 20
+    let x: i32 = MIDDLE - wide / 2
+    // It drops in, and hangs still.
+    let y: i32 = if age < 8 { 4 - (8 - age) * 4 } else { 4 }
+    fill(mut pic, x - 1, y - 1, wide + 2, 24, EDGE)
+    fill(mut pic, x, y, wide, 22, kit.tone(hue, 3))
+    fill(mut pic, x, y, wide, 2, kit.tone(kit.GOLD, 5))
+    fill(mut pic, x, y + 20, wide, 2, kit.tone(kit.GOLD, 4))
+    for i in 0..wide / 8 { disc(mut pic, x + 4 + i * 8, y + 23, 1, kit.tone(if i % 2 == 0 { kit.GOLD } else { kit.PINK }, 5)) }
+    kit.text_mid(mut pic, MIDDLE, y + 4, words, kit.tone(kit.SAND, 7))
+}
+
+/// What is new gets a few words, the first times.
+@overflow(wrap)
+pub fn banners(g: Game, mut pic: [u8]) {
+    let age: i32 = (g.now % BAR) / kit.max(g.bpm, 1)
+    let b: Bar = g.this_bar()
+    let at: i32 = g.bar % 4
+    let bonus_age: i32 = g.time() - g.bonus_at
+    if g.bonus > 0 && g.bonus_at > 0 && bonus_age < 150 {
+        banner(mut pic, if g.kept_most >= FEET_ALL / 2 { "NOBODY WOKE UP" } else { "THE DRUMS ARE BACK" }, bonus_age, kit.RED)
+        kit.count_edged(mut pic, MIDDLE, 34, g.bonus, 0, 'Y', EDGE)
+        return
+    }
+    let lost_age: i32 = g.time() - g.lost_at
+    if g.lost_at > 0 && lost_age < 70 {
+        banner(mut pic, "OUT OF STEP", lost_age, kit.VIOLET)
+        return
+    }
+    let gain_age: i32 = g.time() - g.gain_at
+    if g.gain_at > 0 && gain_age < 70 {
+        banner(mut pic, "BACK IN STEP", gain_age, kit.LEAF)
+        return
+    }
+    let phrase: i32 = g.phrase()
+    if b.kind == SHE { banner(mut pic, if g.swapped == 1 { "HIS TURN" } else { "HER TURN" }, age, kit.RED) }
+    if b.place == CALL && b.kind == PLAY && age < 70 { banner(mut pic, "YOUR TURN", age, kit.RED) }
+    if phrase == 5 && at < 2 { banner(mut pic, "LET THE RING PASS", age + at * 100, kit.RED) }
+    if phrase == 8 && at < 2 { banner(mut pic, "GIVE IT TO HER", age + at * 100, kit.RED) }
+    if phrase == 11 && at == 0 { banner(mut pic, "HOLD", age, kit.RED) }
+    if b.kind == STICKS && g.given < 2 { banner(mut pic, if g.given == 0 { "HOLD OUT THE STICKS" } else { "TAKE THEM" }, age, kit.RED) }
+    if phrase >= FIRST_YEAR && b.place == LANE && turn_of(phrase) == 0 && at == 0 { banner(mut pic, "A YEAR LATER", age, kit.RED) }
+}
+
+/// The first two bars show which side is which: a big arrow on each lane.
+@overflow(wrap)
+pub fn arrows(g: Game, mut pic: [u8]) {
+    // They come again when the two drums have changed their sides.
+    let is_after: bool = g.bar == HAND_OVER * 4 + 2 || g.bar == HAND_OVER * 4 + 3
+    if g.bar > 2 && !is_after { return }
+    let time: i32 = g.time()
+    for lane in 0i32..2 {
+        let way: i32 = lane * 2 - 1
+        let x: i32 = lane_x(lane, 236) - way * 34 + (if time / 24 % 2 == 0 { way * 2 } else { 0 })
+        let y: i32 = 208
+        let c: i32 = if lane == low_side(g) { kit.GOLD } else { kit.SEA }
+        kit.panel(mut pic, x - 14, y - 12, 28, 25, kit.tone(c, 2), EDGE)
+        fill(mut pic, x - 12, y - 11, 24, 2, kit.tone(c, 4))
+        for i in 0i32..8 { fill(mut pic, x + way * (7 - i) - 1, y - i + 1, 2, i * 2 + 1, kit.tone(kit.SAND, 7)) }
+        fill(mut pic, if way > 0 { x - 9 } else { x }, y - 1, 9, 5, kit.tone(kit.SAND, 7))
+    }
+}
+
+/// Too early or too late, in small letters beside the ring.
+@overflow(wrap)
+pub fn timing(g: Game, mut pic: [u8]) {
+    let age: i32 = g.time() - g.off_at
+    if g.off_at == 0 || g.off == 0 || age > 24 { return }
+    let x: i32 = lane_x(g.off_lane, RING_Y) + (g.off_lane * 2 - 1) * 46
+    kit.tiny_mid(mut pic, x + 1, RING_Y - 4, if g.off < 0 { "EARLY" } else { "LATE" }, EDGE)
+    kit.tiny_mid(mut pic, x, RING_Y - 5, if g.off < 0 { "EARLY" } else { "LATE" }, if g.off < 0 { kit.tone(kit.BLUE, 6) } else { kit.tone(kit.RED, 6) })
+}
+
+/// A cloud of powder goes over the street when one place turns into the next one. `much` goes from 0 to 17.
+@overflow(wrap)
+pub fn powder_wall(mut pic: [u8], foot: i32, much: i32, hue: i32, shade: i32, seed: i32) {
+    if much < 1 { return }
+    // Soft lumps, so that some of the wall comes earlier than the rest: one wave for the columns and two for the rows.
+    let across: [i32; 384] = [0; 384]
+    for x in 0i32..384 { across[x.to_u64()] = kit.sin(x * 2 + seed * 40) + kit.sin(x * 5 + seed * 9) / 2 }
+    for y in 0..foot {
+        let from: u64 = (y * 384).to_u64()
+        let shift: i32 = kit.sin(y * 3 + seed * 70) / 6
+        let row: i32 = kit.sin(y * 4 + seed * 25)
+        // It thins out towards its lower edge.
+        let edge: i32 = if foot < 288 { kit.max(y - foot + 34, 0) / 2 } else { 0 }
+        for x in 0i32..384 {
+            let lump: i32 = (across[kit.clamp(x + shift, 0, 383).to_u64()] + row) / 90
+            if COVER[((y & 3) * 4 + (x & 3)).to_u64()].to_i32() < much * 3 / 2 + lump - 6 - edge { pic[from + x.to_u64()] = kit.tone(hue, shade + (if lump > 1 { 1 } else { if lump < -2 { -1 } else { 0 } })) }
+        }
+    }
+}
