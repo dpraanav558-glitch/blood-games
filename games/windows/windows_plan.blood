@@ -1,0 +1,320 @@
+// What the number of a level decides, and how its house is made.
+
+namespace windows
+
+// What is new, in the order in which it comes: the first one in house 9, and one more in every eighth house.
+const CURTAIN: i32 = 1
+const NURSE: i32 = 2
+const JAR: i32 = 3
+const SHUTTERS: i32 = 4
+const CAT: i32 = 5
+const WIND: i32 = 6
+const WIRE: i32 = 7
+const FUSE: i32 = 8
+const DRIPS: i32 = 9
+const MOTH: i32 = 10
+const BABY: i32 = 11
+const CANDLES: i32 = 12
+/// From this house on it costs a firefly to wake her, and in this one the power comes back.
+const TURN: i32 = 29
+const POWER: i32 = 40
+
+/// Everything that makes a house hard. What is not there is 0.
+@derive(Copy, Default)
+@repr(C)
+pub struct Plan {
+    /// How fast the fireflies are, in 1/256 of a step of the grid.
+    fast: i32
+    /// Half of the leaf.
+    half: i32
+    /// How far a firefly strays from its way when it leaves a window: a part of a whole turn of 256.
+    stray: i32
+    windows: i32
+    /// 1 when somebody pulls the curtain of one window.
+    nurse: i32
+    baby: i32
+    jars: i32
+    shutters: i32
+    candles: i32
+    cat: i32
+    wind: i32
+    wires: i32
+    fuse: i32
+    drips: i32
+    moth: i32
+}
+
+/// How hard every house is besides its things: a digit from 0 to 9 and on to z, one for each of the hundred. A step makes
+/// the fireflies a little faster, and every third one the leaf a little smaller. They were found by letting a crowd play
+/// every house, because the things in it make some houses harder than others.
+const PACES: str = "468acdhkkkmnnnmmpoppopopqmqpmimihklinjlimimiljikmilkjlmomnjipnkmnotnnpprpnmllotnpoqnmptrjhdjjnqgornn"
+
+fn pace_of(level: i32) -> i32 {
+    let digit: i32 = PACES.byte(kit.clamp(level - 1, 0, kit.LEVELS - 1).to_u64()).to_i32()
+    if digit > 96 { digit - 87 } else { digit - 48 }
+}
+
+fn set_pace(mut p: Plan, pace: i32) {
+    p.fast = 230 + pace * 18
+    p.half = 19 - pace / 3
+    p.stray = 3 + pace / 2
+}
+
+/// Whether a house has the new thing number `what`. Where it is new, it is alone.
+fn is_there(level: i32, what: i32) -> bool {
+    if level > kit.LEVELS { return kit.hash(level * 13 + what) % 100 < 40 }
+    if kit.is_new(level) || level == TURN || level == POWER { return what == kit.chapter(level) && level != TURN }
+    kit.has(level, what, 34)
+}
+
+fn count_of(level: i32, what: i32, count: i32) -> i32 { if is_there(level, what) { count } else { 0 } }
+
+fn plan(level: i32) -> Plan {
+    let p: Plan = Plan.default()
+    set_pace(mut p, pace_of(level))
+    // Six at first, sixteen before the turn. Then the way around her makes it hard, and there are a few less.
+    p.windows = if level < TURN { 6 + level * 9 / 28 } else { 13 + kit.min(level, kit.LEVELS) / 25 }
+    p.nurse = if level >= 9 { 1 } else { 0 }
+    p.baby = count_of(level, BABY, 1)
+    p.jars = count_of(level, JAR, 1)
+    p.shutters = count_of(level, SHUTTERS, kit.ramp(level, 2, 6))
+    p.candles = count_of(level, CANDLES, 3)
+    p.cat = count_of(level, CAT, 1)
+    p.wind = count_of(level, WIND, 1)
+    p.wires = count_of(level, WIRE, 1)
+    p.fuse = count_of(level, FUSE, 1)
+    p.drips = count_of(level, DRIPS, 1)
+    p.moth = count_of(level, MOTH, 1)
+    p
+}
+
+// ---- The houses ----
+
+const COLS: i32 = 7
+const ROWS: i32 = 4
+const PLACES: i32 = 28
+
+/// The house of a level: 7 by 4 places.
+@derive(Default)
+@repr(C)
+pub struct House {
+    level: i32
+    plan: Plan
+    design: i32
+    is_mirrored: i32
+    /// What is at each place. 'w' is a window, 's' one behind shutters, 'j' one with a firefly in a jar, 'c' one with a
+    /// candle that burns down, 'f' a fuse box, 'x' one end of a wire, 'n' the window of the nurse and 'b' that of a baby.
+    /// '=' is a wall, '#' the door, 'r' a roof, and '.' is air.
+    kinds: [u8; 28] = [0; 28]
+    /// The letter that the place had in DESIGNS.
+    letters: [u8; 28] = [0; 28]
+    /// Which life goes on behind each window.
+    lives: [i32; 28] = [0; 28]
+    /// Her window, or -1.
+    nurse: i32
+    /// The two places that a wire joins.
+    wire: i32
+    wire_end: i32
+}
+
+/// 'w' is a window, 'o' one in a roof, 'r' a piece of a roof, '#' the door, '=' a wall. The rows from the top.
+const DESIGNS: [[u8; 7]; 52] = [
+    b".......", b"..ror..", b"..www..", b"..w#w..",
+    b".......", b".o...o.", b".w.r.w.", b".w#www.",
+    b".......", b".rooor.", b".wwwww.", b".ww#ww.",
+    b".o.....", b".w.ror.", b".wwwww.", b".w#www.",
+    b"..ror..", b"..www..", b".wwwww.", b".ww#ww.",
+    b".......", b"rorroor", b"wwwwwww", b"ww#w=ww",
+    b"...o...", b".rrwrr.", b"wwwwwww", b"www#www",
+    b"o.....o", b"w.ror.w", b"wwwwwww", b"ww=#=ww",
+    b".rooor.", b".wwwww.", b".wwwww.", b".ww#ww.",
+    b"..ror..", b".wwwww.", b"wwwwwww", b"www#www",
+    b"o.ror.o", b"w.www.w", b"wwwwwww", b"ww=#=ww",
+    b"....ror", b".rrwwww", b"wwwwwww", b"ww#wwww",
+    b"ro.r.or", b"wwwwwww", b"wwwwwww", b"www#www",
+]
+const DESIGN_COUNT: i32 = 13
+
+fn letter_at(design: i32, is_mirrored: i32, place: i32) -> u8 {
+    let col: i32 = if is_mirrored == 1 { COLS - 1 - place % COLS } else { place % COLS }
+    DESIGNS[(design * ROWS + place / COLS).to_u64()][col.to_u64()]
+}
+
+fn has_glass(letter: u8) -> bool { letter == 'w' || letter == 'o' }
+
+fn is_window(kind: u8) -> bool {
+    kind == 'w' || kind == 's' || kind == 'j' || kind == 'c' || kind == 'f' || kind == 'x' || is_sleeper(kind)
+}
+
+/// Whether somebody sleeps there, so that it must stay dark.
+fn is_sleeper(kind: u8) -> bool { kind == 'n' || kind == 'b' }
+
+/// How many windows a design has room for.
+fn room_in(design: i32) -> i32 {
+    let count: i32 = 0
+    for place in 0..PLACES { if has_glass(letter_at(design, 0, place)) { count += 1 } }
+    count
+}
+
+/// Takes one of the designs that are about as big as the plan wants, another one in every level.
+fn choose_design(level: i32, p: Plan) -> i32 {
+    let need: i32 = p.windows + p.nurse + p.baby
+    for spare in 2i32..20 {
+        let count: i32 = 0
+        for d in 0..DESIGN_COUNT { if room_in(d) >= need && room_in(d) <= need + spare { count += 1 } }
+        if count > 2 || (count > 0 && spare > 6) || (level < 3 && count > 0) {
+            let skip: i32 = (level - 1) % count
+            for d in 0..DESIGN_COUNT {
+                if room_in(d) >= need && room_in(d) <= need + spare {
+                    if skip == 0 { return d }
+                    skip -= 1
+                }
+            }
+        }
+    }
+    DESIGN_COUNT - 1
+}
+
+/// The middle of a place of the house, in steps of the grid.
+fn middle_x(place: i32) -> i32 { HOUSE_X + place % COLS * WIDE_PLACE + WIDE_PLACE / 2 }
+
+fn middle_y(place: i32) -> i32 { HOUSE_Y + place / COLS * HIGH_PLACE + HIGH_PLACE / 2 }
+
+fn make_house(mut g: Game, level: i32) {
+    let p: Plan = plan(level)
+    if g.head.help == 1 { p.fast = p.fast * 4 / 5 }
+    g.house.level = level
+    g.house.plan = p
+    g.house.design = choose_design(level, p)
+    g.house.is_mirrored = if level > 4 { (kit.hash(level) & 1).to_i32() } else { 0 }
+    g.house.nurse = -1
+    g.house.wire = -1
+    g.house.wire_end = -1
+    for i in 0..PLACES {
+        let at: u64 = i.to_u64()
+        let letter: u8 = letter_at(g.house.design, g.house.is_mirrored, i)
+        g.house.letters[at] = letter
+        g.house.kinds[at] = if letter == 'o' { 'w' } else { letter }
+        g.house.lives[at] = (level * 5 + i * 7) % LIVES_COUNT
+        g.flash[at] = 0
+        g.doze[at] = 0
+    }
+    if p.nurse == 1 { give_bed(mut g) }
+    wall_up(mut g)
+    furnish(mut g, p)
+    for i in 0..28 {
+        g.dark[i] = match g.house.kinds[i] {
+            's' => 2
+            kind => if is_window(kind) { 1 } else { 0 }
+        }
+    }
+}
+
+/// How many windows are there to be lit.
+fn count_windows(h: House) -> i32 {
+    let count: i32 = 0
+    for kind in h.kinds { if is_window(kind) && !is_sleeper(kind) { count += 1 } }
+    count
+}
+
+/// Her window is one in the middle of the house, with others to light around it.
+fn give_bed(mut g: Game) {
+    let best: i32 = -1
+    let most: i32 = -1
+    for i in 0..PLACES {
+        if g.house.letters[i.to_u64()] == 'w' && i / COLS < 3 {
+            let worth: i32 = neighbours_of(g.house, i) * 4 + g.head.below(9)
+            if worth > most {
+                most = worth
+                best = i
+            }
+        }
+    }
+    g.house.kinds[best.to_u64()] = 'n'
+    g.house.nurse = best
+}
+
+fn are_neighbours(a: i32, b: i32) -> bool { a != b && kit.abs(a % COLS - b % COLS) < 2 && kit.abs(a / COLS - b / COLS) < 2 }
+
+fn neighbours_of(h: House, place: i32) -> i32 {
+    let count: i32 = 0
+    for i in 0..PLACES { if are_neighbours(i, place) && is_window(h.kinds[i.to_u64()]) { count += 1 } }
+    count
+}
+
+/// Closes some windows for good until as many are left as the plan wants.
+fn wall_up(mut g: Game) {
+    let extra: i32 = count_windows(g.house) - g.house.plan.windows - g.house.plan.baby
+    for _ in 0..200 {
+        if extra < 1 { return }
+        let place: i32 = plain_window(mut g)
+        if place < 0 { return }
+        g.house.kinds[place.to_u64()] = '='
+        extra -= 1
+    }
+}
+
+/// Any plain window, or -1 when there is hardly one left.
+fn plain_window(mut g: Game) -> i32 {
+    for _ in 0..200 {
+        let place: i32 = g.head.below(PLACES)
+        if g.house.kinds[place.to_u64()] == 'w' { return place }
+    }
+    -1
+}
+
+/// Turns plain windows into what the plan wants.
+fn furnish(mut g: Game, p: Plan) {
+    if p.baby == 1 {
+        // Not beside her and not in the lowest row, so that there is always a way between the two.
+        for i in 0i32..100 {
+            let place: i32 = plain_window(mut g)
+            if place >= 0 && ((place / COLS < 3 && !are_neighbours(place, g.house.nurse)) || i > 60) {
+                g.house.kinds[place.to_u64()] = 'b'
+                break
+            }
+        }
+    }
+    if p.fuse == 1 { place_fuse(mut g) }
+    if p.wires == 1 { lay_wire(mut g) }
+    change(mut g, p.jars, 'j')
+    change(mut g, p.candles, 'c')
+    change(mut g, p.shutters, 's')
+}
+
+fn change(mut g: Game, count: i32, kind: u8) {
+    for _ in 0..count {
+        let place: i32 = plain_window(mut g)
+        if place >= 0 { g.house.kinds[place.to_u64()] = kind }
+    }
+}
+
+/// The fuse box goes where it lights at least two more.
+fn place_fuse(mut g: Game) {
+    for i in 0i32..60 {
+        let place: i32 = plain_window(mut g)
+        if place < 0 { return }
+        let more: i32 = 0
+        for col in 0..COLS { if g.house.kinds[(place / COLS * COLS + col).to_u64()] == 'w' { more += 1 } }
+        if more > 2 || i > 40 {
+            g.house.kinds[place.to_u64()] = 'f'
+            return
+        }
+    }
+}
+
+/// A wire joins two windows that are close to each other.
+fn lay_wire(mut g: Game) {
+    for _ in 0..200 {
+        let a: i32 = plain_window(mut g)
+        let b: i32 = plain_window(mut g)
+        if a < 0 || b < 0 { return }
+        if are_neighbours(a, b) {
+            g.house.kinds[a.to_u64()] = 'x'
+            g.house.kinds[b.to_u64()] = 'x'
+            g.house.wire = a
+            g.house.wire_end = b
+            return
+        }
+    }
+}
