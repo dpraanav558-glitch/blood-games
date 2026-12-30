@@ -1,0 +1,197 @@
+// How hard a day is, what is new on it, and how light it is.
+
+namespace tiger
+
+// What is new, in the order in which it comes: the first one on day 9, and one more on every eighth day.
+const THE_ALBUM: i32 = 1
+const LANGURS: i32 = 2
+const MIST: i32 = 3
+/// A night, and a flash for one picture.
+const NIGHT: i32 = 4
+const CUBS: i32 = 5
+const JEEP: i32 = 6
+const RAIN: i32 = 7
+const PORCUPINE: i32 = 8
+const FIRE_LINE: i32 = 9
+const DEER: i32 = 10
+const TURNING_WIND: i32 = 11
+const DRY_LEAVES: i32 = 12
+
+/// From here on the wind blows.
+const WINDY: i32 = 5
+/// From here on she knows that there is only one.
+const KNOWS: i32 = 17
+/// From here on only a picture after a long wait is worth something.
+const PATIENT: i32 = 29
+/// The last night of the story.
+const STORY_END: i32 = 40
+
+/// Everything that the number of a day decides. Times are in steps of the clock.
+@derive(Default)
+@repr(C)
+pub struct Plan {
+    /// Stripes that are needed, and pictures on the film.
+    need: i32
+    film: i32
+    light: i32
+    /// How long her ears go up before she looks, how long she looks, and how long she is busy in between.
+    warn: i32
+    look: i32
+    busy: i32
+    /// About how long she stays at a spot.
+    stay: i32
+    /// How often she may notice Sunita: the last time it is a charge.
+    chances: i32
+    /// How quickly she notices, in percent.
+    keen: i32
+    /// Steps until a picture is sharp, and how much of that her breath takes away again.
+    focus: i32
+    breath: i32
+    /// Steps without a movement until a picture counts.
+    patience: i32
+    spots: i32
+    wind: i32
+    air: i32
+    album: i32
+    langurs: i32
+    cubs: i32
+    jeep: i32
+    rain: i32
+    porcupine: i32
+    burnt: i32
+    deer: i32
+    turning: i32
+    leaves: i32
+}
+
+/// How kind each day is, from 0 to 9, measured with many players: more light, and a tigress who is less keen.
+const KIND: str = "5343232222222323353442322542323232223222222222232022323222212322222222232222222322235453324282254421"
+
+/// A number that goes from day 1 over 20 and 40 to 100, with a value for each of them.
+@inline(never)
+@overflow(wrap)
+fn slope(level: i32, first: i32, early: i32, middle: i32, last: i32) -> i32 {
+    if level < 20 { return first + (early - first) * (level - 1) / 19 }
+    if level < 40 { return early + (middle - early) * (level - 20) / 20 }
+    middle + (last - middle) * (kit.min(level, kit.LEVELS) - 40) / 60
+}
+
+fn kind_of(level: i32) -> i32 {
+    let zero: u8 = '0'
+    KIND.byte((kit.clamp(level, 1, 100) - 1).to_u64()).to_i32() - zero.to_i32()
+}
+
+@inline(never)
+@overflow(wrap)
+fn plan(level: i32) -> Plan {
+    let kind: i32 = kind_of(level)
+    let need: i32 = if level < 4 { 2 + level } else { slope(level, 55, 80, 95, 120) / 10 }
+    // Where something is new, nothing older distracts from it.
+    let share: i32 = if kit.is_new(level) || level == PATIENT || level == STORY_END { 0 } else { 30 }
+    let is_night: bool = kit.has(level, NIGHT, share / 2) || level == STORY_END
+    let is_misty: bool = !is_night && kit.has(level, MIST, share / 2)
+    let is_wet: bool = !is_night && !is_misty && kit.has(level, RAIN, share / 2)
+    Plan {
+        need: need
+        film: need / 2 + (if level < 6 { 2 } else { 1 })
+        light: (slope(level, 67, 47, 56, 60) + kind * 5) * 60
+        warn: slope(level, 40, 28, 25, 20)
+        look: slope(level, 66, 90, 96, 110)
+        busy: slope(level, 260, 200, 180, 150)
+        stay: if level < PATIENT { 640 } else { 470 }
+        chances: if level < 8 { 3 } else { 2 }
+        keen: slope(level, 81, 245, 369, 450) * (150 - kind * 10) / 100
+        focus: slope(level, 34, 44, 48, 56) + (if is_wet { 12 } else { 0 })
+        breath: slope(level, 6, 26, 32, 48)
+        patience: if level < PATIENT { 0 } else { if level < STORY_END { 240 + (level - PATIENT) * 6 } else { slope(level, 0, 0, 260, 330) } }
+        spots: if level < 6 { 3 } else { 4 }
+        wind: if level < WINDY || is_wet { 0 } else { 1 }
+        air: if is_night { kit.AT_NIGHT } else { if is_misty { kit.IN_MIST } else { if is_wet { kit.IN_RAIN } else {
+            match level % 4 {
+                1 => kit.BY_DAY
+                2 => kit.AT_DAWN
+                3 => kit.BY_DAY
+                _ => kit.AT_DUSK
+            }
+        } } }
+        album: if level < 9 || (level >= KNOWS && level <= STORY_END) { 0 } else { if level < KNOWS || kit.hash(level * 7) % 100 < 25 { 1 } else { 0 } }
+        // One kind of animal that tells is enough for a day.
+        langurs: if kit.has(level, LANGURS, share) && !kit.has(level, PORCUPINE, share) && !kit.has(level, DEER, share) { 1 } else { 0 }
+        cubs: if level > STORY_END { 1 } else { 0 }
+        jeep: if kit.has(level, JEEP, share) { 1 } else { 0 }
+        rain: if is_wet { 1 } else { 0 }
+        porcupine: if kit.has(level, PORCUPINE, share) { 1 } else { 0 }
+        burnt: if kit.has(level, FIRE_LINE, share) { 1 } else { 0 }
+        deer: if kit.has(level, DEER, share) { 1 } else { 0 }
+        turning: if !is_wet && kit.has(level, TURNING_WIND, share) { 1 } else { 0 }
+        leaves: if !is_wet && kit.has(level, DRY_LEAVES, share) { 1 } else { 0 }
+    }
+}
+
+/// How many tigers the register still has after the comparing of a day: every pair that is the same strikes some out.
+fn in_register(level: i32) -> i32 {
+    if level < 9 { return 12 }
+    if level >= KNOWS { return if level > STORY_END { 3 } else { 1 } }
+    [10i32, 9, 7, 6, 5, 3, 2, 1][(level - 9).to_u64()]
+}
+
+// What the words in the picture say.
+const SAY_CREEP: i32 = 1
+const SAY_FREEZE: i32 = 2
+const SAY_CAMERA: i32 = 3
+const SAY_WIND: i32 = 4
+const SAY_NEW: i32 = 5
+const SAY_LIGHT: i32 = 6
+const SAY_GONE: i32 = 7
+const SAY_CHARGE: i32 = 8
+const SAY_NO_FILM: i32 = 9
+const SAY_DARK: i32 = 10
+const SAY_DONE: i32 = 11
+const SAY_VIGIL: i32 = 12
+const SAY_WAIT: i32 = 13
+const SAY_THREE: i32 = 14
+const SAY_BIRD: i32 = 15
+const SAY_SOON: i32 = 16
+const SAY_WRONG: i32 = 17
+
+/// Up to 44 letters.
+@inline(never)
+fn say(words: i32, level: i32) -> str {
+    match words {
+        SAY_CREEP => "CREEP UP THROUGH THE TALL GRASS"
+        SAY_FREEZE => "EARS UP! DO NOT MOVE"
+        SAY_CAMERA => "HOLD THE CAMERA. LET GO WHEN IT IS SHARP"
+        SAY_WIND => "THE WIND CARRIES YOUR SMELL TO HER"
+        SAY_LIGHT => "THE LIGHT IS GOING"
+        SAY_GONE => "SHE SAW YOU. SHE WILL COME BACK"
+        SAY_CHARGE => "A BLUFF. SHE WANTS TO BE ALONE"
+        SAY_NO_FILM => "THE FILM IS FULL"
+        SAY_DARK => "TOO DARK FOR A PICTURE"
+        SAY_DONE => "THAT IS ENOUGH FOR TODAY"
+        SAY_VIGIL => "ONE PICTURE IS LEFT. SIT STILL"
+        SAY_WAIT => "DO NOT MOVE. NOT YET"
+        SAY_THREE => "NOW"
+        SAY_BIRD => "BE STILL UNTIL A BIRD SITS ON YOUR CAP"
+        SAY_SOON => "SHE STILL KNOWS THAT YOU ARE HERE"
+        SAY_WRONG => "LOOK AGAIN. IT NEEDS ANOTHER PICTURE"
+        SAY_NEW => news(kit.chapter(level))
+        _ => ""
+    }
+}
+
+priv fn news(what: i32) -> str {
+    match what {
+        THE_ALBUM => "TODAY THE STRIPES GO INTO THE ALBUM"
+        LANGURS => "LANGURS! PASS THEM SLOWLY OR NOT AT ALL"
+        MIST => "MIST. GO NEARER THAN YOU LIKE"
+        NIGHT => "NIGHT. THE FLASH WORKS ONLY ONCE"
+        CUBS => "HER CUBS. BOTH IN ONE PICTURE COUNT MORE"
+        JEEP => "TOURISTS! THEIR NOISE HIDES YOUR STEPS"
+        RAIN => "RAIN. NOBODY HEARS OR SMELLS YOU"
+        PORCUPINE => "A PORCUPINE. BE STILL UNTIL IT IS BY"
+        FIRE_LINE => "BURNT GRASS HIDES NOBODY"
+        DEER => "DEER. THEY RUN FROM QUICK STEPS"
+        TURNING_WIND => "THE WIND TURNS TODAY"
+        _ => "DRY TEAK LEAVES. EVERY STEP IS LOUD"
+    }
+}

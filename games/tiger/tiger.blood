@@ -1,0 +1,468 @@
+// One Tiger: Sunita, a forest guard in a small sanctuary in Vidarbha, has to photograph the twelve tigers of the register.
+//
+// A day is one place in the forest. The tigress goes her round: she drinks, lies in the shade, sharpens her claws. When her
+// ears go up, whoever moves is seen. Tall grass hides, the wind carries the smell of a person, and holding the button
+// raises the camera. A picture is worth one to three stripes, and a day needs a certain number of them before the light
+// or the film is gone.
+//
+// The turn: from day 9 on the pictures lie side by side, and the stripes have to be compared. From day 17 on she knows that
+// there is only one tiger. From day 29 on a picture is worth something only after a long time without a movement, when a
+// bird has sat down on her cap. In the last night of the story there is nothing to do but wait.
+//
+// Places are in steps of the grid, those of Sunita and the tigress in 1/256 of it. The place is wider than the picture.
+//
+// The rules are here. tiger_plan.blood says how hard a day is, tiger_place.blood lays the place out, tiger_cat.blood is the
+// tigress and what she notices, and tiger_album.blood compares the pictures and keeps the last watch.
+
+namespace tiger
+
+const WORLD: i32 = 240
+/// The rows of the ground, the far one and the near one.
+const FAR: i32 = 64
+const NEAR: i32 = 134
+/// When she knows that somebody is there.
+const KNOWN: i32 = 1000
+/// Steps of walking without a stop, after which a step can be heard.
+const LOUD: i32 = 50
+
+// The parts of a day.
+const PLAY: i32 = 0
+const ALBUM: i32 = 1
+const DONE: i32 = 2
+const LOST: i32 = 3
+const VIGIL: i32 = 4
+
+// Why a day was lost.
+const CHARGED: i32 = 1
+const NO_FILM: i32 = 2
+const DARK: i32 = 3
+
+// What the tigress does.
+const AWAY: i32 = 0
+const WALK: i32 = 1
+const BUSY: i32 = 2
+/// Her ears go up: a moment to stop in.
+const PRICK: i32 = 3
+const LOOK: i32 = 4
+const LEAVE: i32 = 5
+const CHARGE: i32 = 6
+
+// Where she likes to be.
+const WATER: i32 = 0
+const SHADE: i32 = 1
+const BARK: i32 = 2
+const ROCK: i32 = 3
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Spot {
+    x: i32
+    y: i32
+    kind: i32
+}
+
+/// Tall grass. Burnt grass hides nobody.
+@derive(Copy, Default)
+@repr(C)
+pub struct Clump {
+    x: i32
+    y: i32
+    r: i32
+    is_burnt: i32
+}
+
+/// Something that stands in the way of a foot, and of a look.
+@derive(Copy, Default)
+@repr(C)
+pub struct Thing {
+    x: i32
+    y: i32
+    r: i32
+    kind: i32
+}
+
+/// Somebody who tells the whole forest: langurs, deer or a porcupine.
+@derive(Copy, Default)
+@repr(C)
+pub struct Beast {
+    kind: i32
+    x: i32
+    y: i32
+    way: i32
+    /// Steps since it called, and 0 when it is quiet.
+    call: i32
+}
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Tigress {
+    x: i32
+    y: i32
+    way: i32
+    mode: i32
+    /// Steps in this mode, and steps that it still lasts.
+    time: i32
+    left: i32
+    /// The spot that she is at or goes to, and how long she stays there.
+    to: i32
+    stay: i32
+    alarm: i32
+    /// 1 when she smells somebody now, for the picture.
+    smells: i32
+    phase: i32
+    /// How low her head is, how far she lies, and how far her face is turned to us, each from 0 to 100.
+    dip: i32
+    lie: i32
+    turn: i32
+}
+
+/// The last picture that was taken.
+@derive(Default)
+@repr(C)
+pub struct Shot {
+    time: i32
+    stripes: i32
+    q: i32
+    cat: Tigress
+    dx: i32
+    is_flash: i32
+}
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Album {
+    time: i32
+    seed: i32
+    is_other: i32
+    choice: i32
+    answered: i32
+    light: i32
+}
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+    part: i32
+    part_time: i32
+    why: i32
+    x: i32
+    y: i32
+    side: i32
+    /// Steps of walking without a stop, and steps without any movement.
+    run: i32
+    still: i32
+    /// Steps since the camera went up. `lock` is 1 until the button is let go.
+    aim: i32
+    lock: i32
+    rest: i32
+    film: i32
+    film_all: i32
+    /// Pictures of the same moment: each one more shows less that is new.
+    again: i32
+    got: i32
+    chances: i32
+    light: i32
+    wind: i32
+    wind_left: i32
+    flash: i32
+    cat: Tigress
+    spots: [Spot; 4] = [no_spot(); 4]
+    many_spots: i32
+    clumps: [Clump; 10] = [no_clump(); 10]
+    many_clumps: i32
+    things: [Thing; 5] = [no_thing(); 5]
+    many_things: i32
+    beasts: [Beast; 2] = [no_beast(); 2]
+    /// Where the jeep is, and -1 when there is none.
+    jeep: i32
+    jeep_left: i32
+    shot: Shot
+    album: Album
+    /// How far the last watch is, and whether its picture is taken.
+    vigil: i32
+    words: i32
+    words_left: i32
+    cam: i32
+    place: i32
+}
+
+fn no_spot() -> Spot { Spot.default() }
+fn no_clump() -> Clump { Clump.default() }
+fn no_thing() -> Thing { Thing.default() }
+fn no_beast() -> Beast { Beast.default() }
+
+fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
+
+fn Game.goes(mut g: Game, part: i32) {
+    g.part = part
+    g.part_time = 0
+}
+
+fn tell(mut g: Game, words: i32, steps: i32) {
+    g.words = words
+    g.words_left = steps
+}
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) { begin(mut g, seed, wish) }
+
+fn begin(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(6)
+    g.points.start()
+    g.lock = 0
+    make_day(mut g)
+}
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { step(mut g, buttons, x, y) }
+
+fn step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    g.sparks.step()
+    g.points.step()
+    g.part_time += 1
+    g.words_left = kit.max(g.words_left - 1, 0)
+    if g.shot.time > 0 { g.shot.time += 1 }
+    if g.shot.time > 110 { g.shot.time = 0 }
+    match g.part {
+        ALBUM => album_step(mut g)
+        DONE => done_step(mut g)
+        LOST => lost_step(mut g)
+        VIGIL => vigil_step(mut g)
+        _ => play_step(mut g)
+    }
+    // The picture follows the middle between the two.
+    let goal: i32 = cam_goal(g)
+    let far: i32 = goal - g.cam
+    g.cam += if kit.abs(far) > 15 { far / 16 } else { kit.sign(far) }
+}
+
+/// Where the left side of the picture should be, in 1/16 of a step.
+fn cam_goal(g: Game) -> i32 {
+    let cat: i32 = if g.cat.mode == AWAY { g.x } else { g.cat.x }
+    kit.clamp((g.x * 3 + cat * 2) / 80 - kit.WIDE * 8, 0, (WORLD - kit.WIDE) * 16)
+}
+
+fn left_side(g: Game) -> i32 { g.cam >> 4 }
+
+@inline(never)
+fn play_step(mut g: Game) {
+    g.light -= 1
+    g.rest = kit.max(g.rest - 1, 0)
+    g.head.tempo = if g.light < 900 { 115 } else { 100 }
+    if g.light == 900 { tell(mut g, SAY_LIGHT, 130) }
+    if g.light <= 0 {
+        lose(mut g, DARK)
+        return
+    }
+    wind_step(mut g)
+    jeep_step(mut g)
+    let is_up: bool = camera_step(mut g)
+    if g.part != PLAY { return }
+    if is_up { stop(mut g) } else { walk(mut g) }
+    for i in 0..2 { if g.beasts[i].kind > 0 { beast_step(mut g, i) } }
+    cat_step(mut g)
+    if g.level() == 1 && g.film == g.film_all && g.words != SAY_CAMERA && g.words_left < 60 && g.cat.mode == BUSY && from_cat(g) < 74 { tell(mut g, SAY_CAMERA, 260) }
+    watch(mut g)
+}
+
+fn stop(mut g: Game) {
+    g.still += 1
+    // The bird is there: from now on a picture counts.
+    if g.still == g.plan.patience { g.head.say(kit.BOUNCE, 88) }
+    g.run = kit.max(g.run - 5, 0)
+}
+
+/// Moves Sunita. The first steps are slow and quiet.
+@inline(never)
+@overflow(wrap)
+fn walk(mut g: Game) {
+    let dx: i32 = g.head.across()
+    let dy: i32 = g.head.along()
+    if g.head.is_held(kit.TOUCH) {
+        let to_x: i32 = g.head.x + left_side(g) - (g.x >> 8)
+        let to_y: i32 = g.head.y - (g.y >> 8)
+        if kit.abs(to_x) > 3 { dx = kit.sign(to_x) }
+        if kit.abs(to_y) > 3 { dy = kit.sign(to_y) }
+    }
+    if dx == 0 && dy == 0 {
+        stop(mut g)
+        return
+    }
+    if g.still >= g.plan.patience && g.plan.patience > 0 { g.head.say(kit.SWISH, 84) }
+    g.still = 0
+    g.run += 1
+    if dx != 0 { g.side = dx }
+    let fast: i32 = if g.run > LOUD { 175 } else { 110 }
+    if clump_at(g, g.x >> 8, g.y >> 8) >= 0 { fast = fast * 7 / 8 }
+    if dx != 0 && dy != 0 { fast = fast * 181 / 256 }
+    let old_x: i32 = g.x
+    let old_y: i32 = g.y
+    g.x = kit.clamp(g.x + dx * fast, 6 * 256, (WORLD - 7) * 256)
+    // A row is seen from above, so a step to the back looks shorter.
+    g.y = kit.clamp(g.y + dy * fast * 3 / 4, FAR * 256, NEAR * 256)
+    // Around what stands there: along its edge, on the side that is nearer to the way one goes.
+    for i in 0..g.many_things.to_u64() {
+        let one: Thing = g.things[i]
+        let off_x: i32 = (g.x >> 8) - one.x
+        let off_y: i32 = ((g.y >> 8) - one.y) * 2
+        if off_x * off_x + off_y * off_y < one.r * one.r {
+            let far: i32 = kit.max(kit.length(off_x, off_y), 1)
+            let side: i32 = if off_x * dy - off_y * dx >= 0 { 1 } else { -1 }
+            g.x = old_x + (off_x / 2 - off_y * side) * fast / far
+            g.y = old_y + (off_y / 2 + off_x * side) * fast / far / 2
+        }
+    }
+    if g.head.time % (if g.run > LOUD { 14 } else { 22 }) == 0 { g.head.say(kit.KNOCK, if g.run > LOUD { 50 } else { 40 }) }
+}
+
+/// The camera goes up while the button is down, and takes the picture when it is let go. An arrow lowers it again.
+/// True while it is up.
+@inline(never)
+fn camera_step(mut g: Game) -> bool {
+    let is_down: bool = g.head.is_held(kit.FIRE)
+    // Who plays with one finger holds it on the tigress.
+    if g.head.is_held(kit.TOUCH) && g.cat.mode != AWAY {
+        let near_x: i32 = kit.abs(g.head.x + left_side(g) - (g.cat.x >> 8))
+        let near_y: i32 = kit.abs(g.head.y - (g.cat.y >> 8) + 12)
+        if g.aim > 0 || (g.head.is_pressed(kit.TOUCH) && near_x < 26 && near_y < 18) { is_down = true }
+    }
+    if !is_down {
+        g.lock = 0
+        let was: i32 = g.aim
+        g.aim = 0
+        if was >= 8 && g.cat.mode != AWAY && g.film > 0 { take(mut g, was) }
+        return false
+    }
+    if g.lock == 1 { return false }
+    if g.head.pressed & 15 != 0 && g.aim > 0 {
+        g.aim = 0
+        g.lock = 1
+        return false
+    }
+    if g.rest > 0 || g.film == 0 { return false }
+    g.aim += 1
+    if g.aim == 1 { g.head.say(kit.TICK, 64) }
+    if g.aim == g.plan.focus { g.head.say(kit.TICK, 76) }
+    true
+}
+
+/// How sharp a picture is after so many steps, from 0 to 100. Later it moves with her breath.
+@overflow(wrap)
+fn sharp(g: Game, aim: i32) -> i32 {
+    if aim < g.plan.focus { return aim * 100 / g.plan.focus }
+    let wave: i32 = 256 - kit.cos((aim - g.plan.focus) * 3)
+    100 - g.plan.breath * wave / 512
+}
+
+/// What a picture from a place is worth when it is sharp, from 0 to 100.
+@inline(never)
+@overflow(wrap)
+fn worth(g: Game, x: i32, y: i32, cat_x: i32, cat_y: i32) -> i32 {
+    let far: i32 = apart(x, y, cat_x, cat_y)
+    if g.plan.air == kit.IN_MIST { far = far * 112 / 100 }
+    if g.plan.air == kit.AT_NIGHT && g.flash == 0 { far = far * 112 / 100 }
+    let near: i32 = kit.clamp((132 - far) * 10 / 9, 0, 92)
+    if is_blocked(g, x, y, cat_x, cat_y) { near = near * 2 / 5 }
+    near
+}
+
+fn quality(g: Game, aim: i32) -> i32 {
+    if g.cat.mode == AWAY { return 0 }
+    let near: i32 = worth(g, g.x >> 8, g.y >> 8, g.cat.x >> 8, g.cat.y >> 8)
+    let face: i32 = if g.cat.turn > 60 { 10 } else { 0 }
+    let much: i32 = (near + (if near > 20 { face } else { 0 })) * sharp(g, aim) / 100
+    // Whoever has just moved gets a picture of a tigress who knows it.
+    if g.still < g.plan.patience { kit.min(much, 13) } else { much }
+}
+
+/// What a picture of now would bring: two stripes less for every one that is the same again.
+fn stripes_now(g: Game, q: i32) -> i32 { kit.max(stripes_of(q) - g.again * 2, 0) }
+
+fn stripes_of(q: i32) -> i32 { if q >= 75 { 3 } else { if q >= 44 { 2 } else { if q >= 14 { 1 } else { 0 } } } }
+
+@inline(never)
+fn take(mut g: Game, aim: i32) {
+    let q: i32 = quality(g, aim)
+    let stripes: i32 = stripes_now(g, q)
+    let has_flash: bool = g.flash > 0
+    g.shot = Shot {
+        time: 1
+        stripes, q
+        cat: g.cat
+        dx: (g.cat.x >> 8) - (g.x >> 8)
+        is_flash: if has_flash { 1 } else { 0 }
+    }
+    g.film -= 1
+    g.got += stripes
+    if stripes > 0 { g.again += 1 }
+    g.rest = 45
+    g.head.say(kit.TICK, 90)
+    let score: i32 = stripes * stripes * 20 + (if g.cat.turn > 60 && stripes > 0 { 30 } else { 0 })
+    if stripes > 0 {
+        g.head.say(kit.PICK, 58 + stripes * 5)
+        g.head.score += score.to_u32()
+        g.points.show((g.cat.x >> 8) - left_side(g), (g.cat.y >> 8) - 34, score, 'z')
+    }
+    if stripes == 0 && g.still < g.plan.patience { tell(mut g, SAY_SOON, 130) }
+    // She hears the click, and a flash is worse.
+    let far: i32 = apart(g.x >> 8, g.y >> 8, g.cat.x >> 8, g.cat.y >> 8)
+    g.cat.alarm += (if far < 110 { 90 } else { 30 }) + (if has_flash { 260 } else { 0 })
+    if has_flash { g.flash = 0 }
+    if far < 110 { startle(mut g) }
+    if g.got >= g.plan.need {
+        g.head.say(kit.GOOD, 67)
+        g.goes(if g.level() == STORY_END { VIGIL } else { DONE })
+        if g.part == VIGIL {
+            g.vigil = 0
+            g.still = 0
+            g.lock = 1
+            tell(mut g, SAY_VIGIL, 200)
+        } else {
+            tell(mut g, SAY_DONE, 90)
+        }
+        return
+    }
+    if g.film == 0 { lose(mut g, NO_FILM) }
+}
+
+@inline(never)
+fn lose(mut g: Game, why: i32) {
+    g.why = why
+    g.aim = 0
+    g.goes(LOST)
+    g.head.say(if why == CHARGED { kit.THUD } else { kit.BAD }, 40)
+    tell(mut g, if why == CHARGED { SAY_CHARGE } else { if why == NO_FILM { SAY_NO_FILM } else { SAY_DARK } }, 200)
+}
+
+fn lost_step(mut g: Game) {
+    if g.why == CHARGED { charge_step(mut g) } else { cat_step(mut g) }
+    if g.part_time > 110 { g.head.over = 1 }
+}
+
+/// A quiet moment, and then the album or the next day.
+@inline(never)
+fn done_step(mut g: Game) {
+    g.cat.alarm = 0
+    cat_step(mut g)
+    if g.part_time < 80 { return }
+    if g.album.answered == 0 && g.plan.album == 1 {
+        open_album(mut g)
+        return
+    }
+    next_day(mut g)
+}
+
+@inline(never)
+fn next_day(mut g: Game) {
+    let score: i32 = 100 + g.chances * 40 + g.film * 60 + g.light / 60 * 2
+    g.head.score += score.to_u32()
+    g.head.level += 1
+    g.head.say(kit.GOOD, 72)
+    make_day(mut g)
+}
