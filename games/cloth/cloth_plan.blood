@@ -1,18 +1,18 @@
-// How each of the 100 cloths is planned and laid out: difficulty ramp, the 12 new things, knots, pegs, silk, holes,
-// cat, and dye drops.
+// How each of the 100 cloths is planned and laid out: how hard it is, what is new on it, and where everything lies.
 
 namespace cloth
 
-// The 12 new things, one every eight levels from level 9 up to level 97.
-const TWO_DROPS: i32 = 1
-const PEGS: i32 = 2
-const SHEARS: i32 = 3
-const BLEACH: i32 = 4
+// The new things, one every eight levels from level 9 up to level 97.
+/// The old stain in the corner: the drop longs for it.
+const STAIN: i32 = 1
+const TWO_DROPS: i32 = 2
+const PEGS: i32 = 3
+const SHEARS: i32 = 4
 const TWO_INKS: i32 = 5
 const SILK: i32 = 6
 const HOLES: i32 = 7
 const CAT: i32 = 8
-const SPLIT_DROP: i32 = 9
+const BLEACH: i32 = 9
 const WIND: i32 = 10
 const MIRROR: i32 = 11
 const DYE_RAIN: i32 = 12
@@ -20,62 +20,70 @@ const DYE_RAIN: i32 = 12
 // Bit flags for active mechanics on a cloth.
 fn flag_of(what: i32) -> u32 { 1u32 << what.to_u32() }
 
-/// Everything that the level number decides. All difficulty terms rise smoothly from level 1 to 100.
+/// How kind each cloth is, from 0 (hard) to 9, ten cloths to a word. The crowd of tools/crowd.mjs has chosen these digits.
+const KIND: str = "5555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555"
+
+/// Everything that the level number decides.
 @derive(Copy, Default)
 @repr(C)
 pub struct Plan {
-    /// Drop speed in 1/256 of a dot per step. Rises by 2 on every single level.
+    /// Speed of the drops in 1/256 of a step of the grid.
     speed: i32
-    /// Base count of dye drops (1..3).
+    /// How many drops at most.
     drops: i32
     /// How eagerly a lively drop bends toward a wet line (0..75).
     temper: i32
-    /// How far knots spread toward the middle of the cloth (2..6).
+    /// How many of a hundred squares have to be printed.
+    share: i32
+    /// For how many white squares the block holds dye.
+    dye: i32
+    /// How far the knots lie from the edge, at least.
     spread: i32
-    /// Shears pace along the print edge (0 before chapter 3, then rising).
     shear_speed: i32
-    /// How often bleach nibbles the print (0 before chapter 4, then rising).
+    /// How often lime nibbles the print.
     bleach_rate: i32
-    /// How often wind gusts turn the drops (0 before chapter 10, then rising).
     wind_rate: i32
-    /// How often dye rain drips from above (0 before chapter 12, then rising).
     rain_rate: i32
-    /// Which of the 12 new things are active on this cloth.
+    /// Which of the new things are on this cloth.
     features: u32
 }
 
+fn kindness(level: i32) -> i32 {
+    let zero: u8 = '0'
+    KIND.byte((kit.clamp(level, 1, kit.LEVELS) - 1).to_u64()).to_i32() - zero.to_i32()
+}
+
+/// How fast the drops are in a cloth of middling kindness: quicker from cloth to cloth up to the twentieth, then slowly.
+fn speed_of(level: i32) -> i32 { if level < 20 { 120 + level * 4 } else { 200 + (kit.min(level, kit.LEVELS) - 20) * 5 / 4 } }
+
+fn share_of(level: i32) -> i32 { kit.ramp(level, 78, 90) }
+
 fn plan(level: i32) -> Plan {
     let part: i32 = kit.chapter(level)
-    let features: u32 = 0
-    if kit.is_new(level) {
-        // Every new thing is met alone and in peace on its first cloth.
-        features = flag_of(part)
-    } else {
-        if part > 0 {
-            features |= flag_of(part)
-            // Mix in a handful of older things, keeping early levels clean and late levels rich.
-            let share: i32 = kit.ramp(level, 26, 46)
-            let cap: i32 = if level >= 100 { 6 } else { 2 + part / 4 }
-            let count: i32 = 1
-            // Walk older chapters in a mixed order so the same ones do not always win the cap.
-            for k in 1i32..13 {
-                let what: i32 = ((k * 5 + level) % 12) + 1
-                if what < part && count < cap && kit.has(level, what, share) {
-                    features |= flag_of(what)
-                    count += 1
-                }
-            }
-            // Level 100 is a grand finale cloth with rich mechanics, still fair.
-            if level == kit.LEVELS {
-                features |= flag_of(TWO_DROPS) | flag_of(PEGS) | flag_of(SHEARS) | flag_of(TWO_INKS) | flag_of(SILK) | flag_of(DYE_RAIN)
+    let features: u32 = if part > 0 { flag_of(part) } else { 0 }
+    // Every new thing is met alone on its first cloth. Afterwards some of the older ones come with it. The first cloths
+    // after the turn have only the corner to think of.
+    if !kit.is_new(level) && level != TURN && level != TURN + 1 {
+        let share: i32 = kit.ramp(level, 30, 50)
+        let cap: i32 = 2 + part / 4
+        let count: i32 = 1
+        for k in 1i32..13 {
+            let what: i32 = ((k * 5 + level) % 12) + 1
+            if what > STAIN && what < part && count < cap && kit.has(level, what, share) {
+                features |= flag_of(what)
+                count += 1
             }
         }
     }
+    if level == TURN || level == TURN + 1 { features = flag_of(STAIN) }
+    if level >= kit.LEVELS { features = flag_of(TWO_DROPS) | flag_of(PEGS) | flag_of(SHEARS) | flag_of(TWO_INKS) | flag_of(SILK) | flag_of(DYE_RAIN) }
     Plan {
-        speed: kit.ramp(level, 124, 322)
-        drops: 1 + (if part >= TWO_DROPS { 1 } else { 0 }) + (if part >= HOLES { 1 } else { 0 })
+        speed: speed_of(level) * (140 - kindness(level) * 8) / 100
+        drops: if level < 17 { 1 } else { if level < 57 { 2 } else { 3 } }
         temper: if part >= TWO_DROPS { kit.ramp(level, 14, 74) } else { 0 }
-        spread: kit.ramp(level, 2, 6)
+        share: share_of(level)
+        dye: 8
+        spread: if level < 3 { 2 } else { if level < 24 { 3 } else { 4 } }
         shear_speed: if part >= SHEARS { kit.ramp(level, 54, 130) } else { 0 }
         bleach_rate: if part >= BLEACH { kit.ramp(level, 28, 92) } else { 0 }
         wind_rate: if part >= WIND { kit.ramp(level, 32, 96) } else { 0 }
@@ -91,6 +99,9 @@ fn make_cloth(mut g: Game) {
     let level: i32 = g.head.level.to_i32()
     g.cloth_level = level
     g.plan = plan(level)
+    // A hand from the page: one rag more, and slower drops.
+    if g.head.help == 1 { g.plan.speed = g.plan.speed * 4 / 5 }
+    g.rags = RAGS + g.head.help.to_i32()
     let p: Plan = g.plan
 
     // Clear the cloth and print a border of one square all around.
@@ -134,12 +145,17 @@ fn make_cloth(mut g: Game) {
     g.cloth_hurt = 0
     g.quiet = 120
     g.safe = 0
-    g.card_timer = if kit.is_new(level) { 150 } else { if level == 1 { 52 } else { 64 } }
+    g.card_timer = if kit.is_new(level) || level == TURN { 150 } else { if level == 1 { 52 } else { 64 } }
     g.celebrate = 0
+    g.corner = NOT_YET
+    g.is_homing = 0
+    g.blot_x = 0
+    g.blot_y = 0
     g.bonus_area = 0
-    g.bonus_clean = 0
-    g.bonus_hearts = 0
+    g.bonus_corner = 0
+    g.bonus_rags = 0
     g.bonus_paid = 0
+    g.waited = 0
 
     // Reset mirror block.
     g.mirror_active = if has_feat(p, MIRROR) { 1 } else { 0 }
@@ -180,7 +196,7 @@ fn make_cloth(mut g: Game) {
                 if !placed {
                     let cx: i32 = g.head.between(3, COLS - 4)
                     let cy: i32 = g.head.between(3, ROWS - 4)
-                    if is_clear_patch(g, cx, cy) {
+                    if !is_near_home(cx, cy) && is_clear_patch(g, cx, cy) {
                         g.cell[idx(cx, cy)] = PEG
                         placed = true
                     }
@@ -198,7 +214,7 @@ fn make_cloth(mut g: Game) {
                 if !placed {
                     let cx: i32 = g.head.between(3, COLS - 4)
                     let cy: i32 = g.head.between(3, ROWS - 4)
-                    if is_clear_patch(g, cx, cy) {
+                    if !is_near_home(cx, cy) && is_clear_patch(g, cx, cy) {
                         g.cell[idx(cx, cy)] = HOLE
                         placed = true
                     }
@@ -216,10 +232,10 @@ fn make_cloth(mut g: Game) {
         // Spread knots gently around the cloth in five zones so they feel balanced.
         for turn in 0i32..80 {
             if !placed {
-                let pad: i32 = if turn > 40 { 2 } else { kit.clamp(p.spread / 2 + 1, 2, 4) }
+                let pad: i32 = if turn > 40 { 2 } else { p.spread }
                 let cx: i32 = g.head.between(pad, COLS - 1 - pad)
                 let cy: i32 = g.head.between(pad, ROWS - 1 - pad)
-                let ok: bool = g.cell[idx(cx, cy)] == WHITE && open_neighbors(g, cx, cy) >= 3
+                let ok: bool = !is_near_home(cx, cy) && g.cell[idx(cx, cy)] == WHITE && open_neighbors(g, cx, cy) >= 3
                 if ok && turn < 55 {
                     for prev in 0i32..k {
                         let o: Knot = g.knots[prev.to_u64()]
@@ -234,7 +250,7 @@ fn make_cloth(mut g: Game) {
             }
         }
         if !placed {
-            knot.cx = 3 + k * 3
+            knot.cx = 7 + k * 3
             knot.cy = 3 + (k % 3) * 3
             g.cell[idx(knot.cx, knot.cy)] = WHITE
         }
@@ -261,27 +277,29 @@ fn make_cloth(mut g: Game) {
     // Spawn dye drops. On a quiet "new thing" cloth, keep just one calm drop unless the new thing IS drops.
     for i in 0..MAX_DROPS { g.drops[i.to_u64()] = Drop.default() }
     let is_intro: bool = kit.is_new(level)
-    let normal_count: i32 = if is_intro {
+    let count: i32 = if is_intro {
         if kit.chapter(level) == TWO_DROPS { 2 } else { 1 }
     } else {
-        if has_feat(p, SPLIT_DROP) || has_feat(p, BLEACH) { kit.min(p.drops, 2) } else { p.drops }
+        if has_feat(p, BLEACH) { kit.min(p.drops, 2) } else { p.drops }
     }
     let slot: i32 = 0
-    for d in 0i32..normal_count {
-        if slot < MAX_DROPS {
-            let kind: i32 = if d == 1 && has_feat(p, TWO_DROPS) { DROP_TEMPER } else { DROP_NORMAL }
-            spawn_drop(mut g, slot, kind, p.speed + (if kind == DROP_TEMPER { 22 } else { 0 }))
-            slot += 1
-        }
+    for d in 0i32..count {
+        let kind: i32 = if d == 1 { DROP_TEMPER } else { DROP_NORMAL }
+        spawn_drop(mut g, slot, kind, p.speed + (if kind == DROP_TEMPER { 12 } else { 0 }))
+        slot += 1
     }
     if has_feat(p, BLEACH) && slot < MAX_DROPS {
         spawn_drop(mut g, slot, DROP_BLEACH, kit.max(p.speed - 25, 110))
         slot += 1
     }
-    if has_feat(p, SPLIT_DROP) && slot < MAX_DROPS {
-        spawn_drop(mut g, slot, DROP_SPLITTER, kit.max(p.speed - 15, 115))
-        slot += 1
+
+    // How much of the cotton has to be printed.
+    let cotton: i32 = 0
+    for i in 0..GRID {
+        if i.to_i32() < COLS * ROWS && g.cell[i] == WHITE { cotton += 1 }
     }
+    g.goal = cotton * p.share / 100
+    g.frozen = 0
 
     // Tailor shears on the far bottom edge of the printed border so nobody is hit for 10+ seconds.
     g.shears = Shears.default()
@@ -320,6 +338,9 @@ fn make_cloth(mut g: Game) {
     g.spool_vx = 0
     g.spool_vy = 0
 }
+
+/// The corner of the drop stays free of knots, pegs and holes.
+fn is_near_home(cx: i32, cy: i32) -> bool { cx < 6 && cy < 5 }
 
 /// True when a 3x3 patch around `(cx, cy)` is all white cotton so pegs and holes stay cleanly separated.
 fn is_clear_patch(g: Game, cx: i32, cy: i32) -> bool {
@@ -365,6 +386,10 @@ fn spawn_drop(mut g: Game, slot: i32, kind: i32, speed: i32) {
         wait: 0
         aim_x: cell_mid_x(cx)
         aim_y: cell_mid_y(cy)
+        bounces: 0
+        leap: 0
+        from_x: 0
+        from_y: 0
     }
     g.drops[slot.to_u64()] = d
     update_drop_aim(mut g, slot.to_u64())

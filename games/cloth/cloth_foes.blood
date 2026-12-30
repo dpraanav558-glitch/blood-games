@@ -1,10 +1,43 @@
-// Everything that moves across the cloth: stray dye drops, temperamental drops, bleach drops, splitting drops, tailor
-// shears, the sleeping workshop cat, wind gusts, overhead dye rain, and the golden bonus spool.
+// Everything that moves across the cloth: the indigo drop that looks for its corner, the red one with a temper, the lime that
+// eats the print, the tailor's shears, the cat of the workshop, the wind, the drip from the roof, and a golden spool.
 
 namespace cloth
 
+/// Late in the day the drops get restless: a little quicker every five seconds.
+fn stir(mut g: Game) {
+    if g.cloth_time < RESTLESS || g.cloth_time > RESTLESS + 3000 || g.cloth_time % 300 != 0 { return }
+    for i in 0..8 {
+        g.drops[i].vx = g.drops[i].vx * 18 / 17
+        g.drops[i].vy = g.drops[i].vy * 18 / 17
+    }
+}
+
+/// From cloth 9 on the indigo drop turns towards its corner at every third bounce, if the way there leads away from what it
+/// bounced off.
+fn long_for_home(mut d: Drop) {
+    let dx: i32 = cell_mid_x(HOME_X) - (d.x >> 8)
+    let dy: i32 = cell_mid_y(HOME_Y) - (d.y >> 8)
+    if kit.abs(dx) + kit.abs(dy) < 24 || dx * d.vx < 0 || dy * d.vy < 0 { return }
+    let speed: i32 = kit.length(d.vx, d.vy)
+    let far: i32 = kit.max(kit.length(dx, dy), 1)
+    d.vx = dx * speed / far
+    d.vy = dy * speed / far
+}
+
 /// Moves all active drops, bounces them off printed cloth and pegs, and checks smudges against wet lines and the block.
 fn step_drops(mut g: Game) {
+    stir(mut g)
+    if g.frozen > 0 {
+        g.frozen -= 1
+        for i in 0..8 {
+            if g.drops[i].leap > 0 {
+                g.drops[i].leap -= 1
+                continue
+            }
+            if g.drops[i].kind != DROP_NONE && g.dying == 0 { check_smudge(mut g, i) }
+        }
+        return
+    }
     for i in 0..8 {
         let d: Drop = g.drops[i]
         if d.kind != DROP_NONE {
@@ -16,6 +49,11 @@ fn step_drops(mut g: Game) {
 
 fn step_one_drop(mut g: Game, slot: u64) {
     let d: Drop = g.drops[slot]
+    if d.leap > 0 {
+        // In the air it touches nothing.
+        g.drops[slot].leap -= 1
+        return
+    }
     if d.wait > 0 { d.wait -= 1 }
 
     // Temperamental second drop leans subtly toward the player's wet line when nearby.
@@ -91,6 +129,10 @@ fn step_one_drop(mut g: Game, slot: u64) {
         }
     }
 
+    if bounced && slot == 0 && g.cloth_level >= 9 {
+        d.bounces += 1
+        if d.bounces % 3 == 0 { long_for_home(mut d) }
+    }
     g.drops[slot] = d
 
     if bounced {
@@ -102,6 +144,11 @@ fn step_one_drop(mut g: Game, slot: u64) {
         update_drop_aim(mut g, slot)
     }
 
+    check_smudge(mut g, slot)
+}
+
+/// Whether a drop touches the wet line, the block on white cotton, or the line of the mirror block.
+fn check_smudge(mut g: Game, slot: u64) {
     // Check smudge against player wet line, player block on white, or mirror wet line!
     let px: i32 = g.drops[slot].x >> 8
     let py: i32 = g.drops[slot].y >> 8
@@ -207,47 +254,6 @@ fn update_drop_aim(mut g: Game, slot: u64) {
     }
     g.drops[slot].aim_x = d.x >> 8
     g.drops[slot].aim_y = d.y >> 8
-}
-
-/// Splits a splitting drop into two nimble small drops when its white pocket gets cornered.
-fn check_splitters(mut g: Game, seen: [u8; 332]) {
-    for i in 0..8 {
-        if g.drops[i].kind == DROP_SPLITTER {
-            let d: Drop = g.drops[i]
-            let cx: i32 = kit.clamp(((d.x >> 8) - CLOTH_X) / CELL, 1, COLS - 2)
-            let cy: i32 = kit.clamp(((d.y >> 8) - CLOTH_Y) / CELL, 1, ROWS - 2)
-            // Count how many of the 4 neighbors are printed/blocked, or whether the pocket shrunk tightly.
-            let walls: i32 = 0
-            if drop_blocked(g, cx - 1, cy) { walls += 1 }
-            if drop_blocked(g, cx + 1, cy) { walls += 1 }
-            if drop_blocked(g, cx, cy - 1) { walls += 1 }
-            if drop_blocked(g, cx, cy + 1) { walls += 1 }
-            let open: i32 = 0
-            for y in 1i32..ROWS - 1 {
-                for x in 1i32..COLS - 1 {
-                    if g.cell[idx(x, y)] == WHITE && seen[idx(x, y)] == 1 { open += 1 }
-                }
-            }
-            if walls >= 2 || open < 90 {
-                // Find a free slot for the twin drop.
-                let free_slot: i32 = -1
-                for s in 0i32..MAX_DROPS {
-                    if g.drops[s.to_u64()].kind == DROP_NONE && free_slot < 0 { free_slot = s }
-                }
-                g.drops[i].kind = DROP_SMALL
-                if free_slot >= 0 {
-                    let twin: Drop = d
-                    twin.kind = DROP_SMALL
-                    twin.vx = -d.vx
-                    twin.vy = d.vy
-                    g.drops[free_slot.to_u64()] = twin
-                    update_drop_aim(mut g, free_slot.to_u64())
-                }
-                g.sparks.burst(mut g.head, d.x >> 8, d.y >> 8, 12, 260, 'B')
-                g.head.say(kit.BOUNCE, 70)
-            }
-        }
-    }
 }
 
 // ---- Tailor Shears (run along the edge of the print in one direction) ----
