@@ -594,7 +594,6 @@ priv fn arm_of(mut pic: [u8], f: Build, k: Look, sx: i32, sy: i32, ex: i32, ey: 
             let oy: i32 = dx * wide / long
             let band: u8 = ink(if k.wear == SARI { k.low_hue } else { hue }, if k.wear == SARI { k.low_shade - dim } else { shade - 2 })
             line(mut pic, last_x - ox, last_y - oy, last_x + ox, last_y + oy, band)
-            if f.high >= 70 { line(mut pic, last_x - ox - dx / long, last_y - oy - dy / long, last_x + ox - dx / long, last_y + oy - dy / long, band) }
         }
     }
     hand_of(mut pic, f, ex, ey, hx, hy, skin)
@@ -619,10 +618,7 @@ priv fn hand_of(mut pic: [u8], f: Build, ex: i32, ey: i32, hx: i32, hy: i32, ski
     let by: i32 = hy + (ux * side * (r + 1) + uy * r / 2) / 256
     if !f.is_edge { limb(mut pic, hx, hy, bx, by, max(r / 2, 1), max(r / 3, 0), SKIN, skin + 1) }
     if !f.is_edge && f.high >= 70 {
-        let px: i32 = -uy * side / 200
-        let py: i32 = ux * side / 200
         line(mut pic, hx + ux / 128, hy + uy / 128, tx + ux / 256, ty + uy / 256, ink(SKIN, skin - 2))
-        if f.high >= 110 { line(mut pic, hx + ux / 96 - px, hy + uy / 96 - py, tx + ux / 256 - px, ty + uy / 256 - py, ink(SKIN, skin - 2)) }
     }
 }
 
@@ -771,20 +767,11 @@ priv fn cloth_of(mut pic: [u8], f: Build, b: Bones, k: Look) {
         for fold in 0i32..3 {
             let to: i32 = (low_left + low_right) / 2 + f.way * (fold - 1) * (low_right - low_left) / 5
             line(mut pic, px, top + 2, to, hem - 1, ink(hue, shade - 2))
-            if high >= 56 { line(mut pic, px + 1, b.hip_y + 2, to + 1, hem - 1, ink(hue, shade + 1)) }
         }
     } else {
         // Folds that run to the knees.
         line(mut pic, b.hip_x - f.waist / 3, b.hip_y, (b.far_knee_x + low_left) / 2, hem - 1, ink(hue, shade - 2))
         line(mut pic, b.hip_x + f.waist / 3, b.hip_y - 1, (b.near_knee_x + low_right) / 2, hem - 2, ink(hue, shade - 2))
-        if high >= 56 { line(mut pic, b.hip_x - f.waist / 3 + 1, b.hip_y + 3, (b.far_knee_x + low_left) / 2 + 1, hem - 1, ink(hue, shade + 1)) }
-        if k.wear == LUNGI && high >= 50 {
-            // Its checks.
-            for i in 1i32..3 {
-                let at: i32 = top + (hem - top) * i / 3
-                line(mut pic, b.hip_x - f.hips, at, b.hip_x + f.hips, at + 1, ink(hue, shade - 1))
-            }
-        }
     }
     if k.wear != KURTA {
         let thick: i32 = max(high / 38, 1)
@@ -986,16 +973,6 @@ pub const ASLEEP: i32 = 5
 /// The mouth is open: somebody who talks. Change between this and CALM.
 pub const TALKING: i32 = 6
 
-@overflow(wrap)
-priv fn blush(mut pic: [u8], x: i32, y: i32, rx: i32, ry: i32, c: u8) {
-    for dy in -ry..ry + 1 {
-        let half: i32 = rx * root((ry * ry - dy * dy) * 64) / max(ry * 8, 1)
-        for dx in -half..half + 1 {
-            if (dx + dy) & 1 == 0 { dot(mut pic, x + dx, y + dy, c) }
-        }
-    }
-}
-
 /// A big face with shoulders for a moment of the story. (`x`, `y`) is the middle of the head and `r` half its height: 40 to
 /// 70 fills a scene. `turn` goes from -8 to 8 and turns the head. `time` lets the eyes blink.
 @inline(never)
@@ -1094,7 +1071,7 @@ priv fn head_close(mut pic: [u8], x: i32, y: i32, r: i32, k: Look, mood: i32, tu
     face_of(mut pic, x + to_side / 3, y + r / 14, rx, r * 15 / 16, k.skin, if child { 80 } else { if woman { 148 } else { 108 } })
     let fx: i32 = x + to_side
     // A hint of warmth on the cheek in the light.
-    if (woman || child) && !old { blush(mut pic, fx - rx * 9 / 16, y + r * 13 / 32, r / 7, r / 14, ink(SKIN, k.skin + 1)) }
+    if (woman || child) && !old { mist(mut pic, fx - rx * 11 / 16, y + r * 3 / 8, r / 4, r / 10, ink(SKIN, k.skin + 1)) }
     if has_hair {
         // The line of the hair over the forehead, with a parting and strands of light.
         let part_x: i32 = x + to_side - (if woman { 0 } else { rx / 3 })
@@ -1108,9 +1085,9 @@ priv fn head_close(mut pic: [u8], x: i32, y: i32, r: i32, k: Look, mood: i32, tu
         }
         if woman { line(mut pic, part_x, top_y + r / 10, part_x, y - r * 9 / 16, ink(SKIN, k.skin - 1)) }
     } else {
-        blush(mut pic, x - rx / 3, y - r * 5 / 8, r / 5, r / 9, ink(SKIN, k.skin + 2))
+        mist(mut pic, x - rx / 2, y - r * 11 / 16, r / 3, r / 8, ink(SKIN, k.skin + 2))
     }
-    if k.signs & FLOWERS != 0 { for i in 0i32..6 { ball(mut pic, x + rx * 7 / 8 + (i & 1) * r / 12, y - r / 3 + i * r / 6, max(r / 12, 2), SAND, 6) } }
+    if k.signs & FLOWERS != 0 { for i in 0i32..6 { ball(mut pic, x + (if turn > 0 { -rx } else { rx }) * 7 / 8 + (i & 1) * r / 12, y - r / 3 + i * r / 6, max(r / 12, 2), SAND, 6) } }
     // Eyes and brows: the mood is in them.
     let eye_y: i32 = y + (if child { r / 8 } else { r / 16 })
     let apart: i32 = rx * 7 / 16
@@ -1170,11 +1147,6 @@ priv fn head_close(mut pic: [u8], x: i32, y: i32, r: i32, k: Look, mood: i32, tu
             rod(mut pic, ex - ew / 2, top_y, ex + ew / 2, top_y, w, w, 'k')
             rod(mut pic, ex + ew / 2, top_y, ex + ew, right_y, w, 0, 'k')
             if woman { line(mut pic, out_x - away, eye_y - eh / 4, out_x + away * r / 16, eye_y - eh / 2, 'k') }
-            if r >= 30 {
-                // The crease of the lid, and the lower edge.
-                line(mut pic, ex - ew / 2, eye_y - eh - r / 14, ex + ew / 2, eye_y - eh - r / 14, ink(SKIN, k.skin - 1))
-                line(mut pic, ex - ew / 2, eye_y + eh + 1, ex + ew / 2, eye_y + eh + 1, ink(SKIN, k.skin - 1))
-            }
         }
         // Brows, bent in the middle.
         let inner: i32 = match mood {
@@ -1220,7 +1192,6 @@ priv fn head_close(mut pic: [u8], x: i32, y: i32, r: i32, k: Look, mood: i32, tu
     egg(mut pic, nose_x, nose_y, nw, max(r * 5 / 64, 1), SKIN, k.skin)
     fill(mut pic, nose_x - nw, nose_y + r / 24, max(r / 16, 1), max(r / 32, 1), ink(SKIN, k.skin - 2))
     fill(mut pic, nose_x + nw - max(r / 16, 1) + 1, nose_y + r / 24, max(r / 16, 1), max(r / 32, 1), ink(SKIN, k.skin - 2))
-    if !child { line(mut pic, nose_x - nw / 3, eye_y + r / 12, nose_x - nw / 3, nose_y - r / 10, ink(SKIN, k.skin + 1)) }
     fill(mut pic, nose_x - nw / 2, nose_y - r / 24, max(r / 28, 1), max(r / 36, 1), ink(SKIN, k.skin + 2))
     if k.signs & NOSE_PIN != 0 { ball(mut pic, nose_x - nw, nose_y, max(r / 36, 1), GOLD, 6) }
     if k.signs & BEARD != 0 {
