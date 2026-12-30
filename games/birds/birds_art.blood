@@ -1,5 +1,371 @@
-// What it looks like.
+// What it looks like: the wires over the yard, the birds on them, and the strip of dark glass with the signs.
+//
+// The signs are printed on the glass as on the small electronic games of that time: each of them is always there as a
+// shadow, and lights up when it counts.
 
 namespace birds
 
-@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) { kit.clear(mut pic, 'k') }
+/// Dots of a bird on the wire.
+const TALL: i32 = 54
+
+fn hour_of(g: Game) -> i32 { kit.min(g.head.time.to_i32() / 18, 1000) }
+
+fn place_x(place: i32) -> i32 { PLACE_X[(place & 3).to_u64()] * 2 }
+fn place_y(place: i32) -> i32 { PLACE_Y[(place & 3).to_u64()] * 2 }
+
+/// How wide a beak is open: it goes up fast, stays, and closes.
+fn sings(left: i32, all: i32) -> i32 { if left <= 0 { 0 } else { kit.clamp(kit.min((all - left + 2) * 4, left * 2), 0, 16) } }
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    let slow: i32 = if g.head.calm == 1 { time / 2 } else { time }
+    let air: i32 = if g.round < 4 { kit.AT_DAWN } else { kit.BY_DAY }
+    far_side(mut pic, hour_of(g), g.folk, air, slow)
+    yard_people(g, mut pic, slow, air)
+    near_window(mut pic, mood_of(g), if whistles(g) { 1 } else { 0 }, air, time)
+    poles_and_wires(g, mut pic, air)
+    for place in 0i32..4 { one_bird(g, mut pic, place, slow) }
+    for place in 0i32..4 { sound_of(g, mut pic, place) }
+    arrows(g, mut pic)
+    hum(g, mut pic)
+    fly(g, mut pic)
+    if g.phase == RESTING { the_gap(g, mut pic) }
+    if g.phase == SHOW { lost_feather(g, mut pic) }
+    inset(g, mut pic, time)
+    strip(g, mut pic)
+}
+
+fn whistles(g: Game) -> bool {
+    if g.phase == CHORUS { return g.tick > SINGS_FROM && g.tick < chorus_long(g) - 100 }
+    (g.phase == TURN || g.phase == DONE) && g.points_left > 42
+}
+
+fn mood_of(g: Game) -> i32 {
+    match g.phase {
+        SHOW => if g.tick < 60 { kit.SAD } else { kit.CALM }
+        LEAVING => kit.SAD
+        DONE | CHORUS => kit.HAPPY
+        HEARS | GIVES => kit.AMAZED
+        RESTING => if g.is_clean == 1 { kit.HAPPY } else { kit.CALM }
+        _ => kit.CALM
+    }
+}
+
+/// Notes of the tune that are given back up to now.
+fn given_back(g: Game) -> i32 {
+    if g.phase == CHORUS { return NOTES }
+    if g.phase == TURN { return kit.max(g.sung, g.upto - g.asked + g.answered) }
+    g.sung
+}
+
+@overflow(wrap)
+@inline(never) fn yard_people(g: Game, mut pic: [u8], time: i32, air: i32) {
+    let stopped: i32 = if g.phase == HEARS { g.tick - 60 } else { if g.is_heard == 1 { 999 } else { -1 } }
+    if g.phase == CHORUS && g.tick > 20 { kit.onlookers(mut pic, 200, FAR_FLOOR + 3, 184, 40, 11, time, kit.CHEERING_ON) }
+    // She sweeps from one end of the gallery to the other and back.
+    let walk: i32 = kit.around(g.head.time.to_i32() / 6, 200)
+    let x: i32 = if g.is_heard == 1 || g.phase == HEARS { 226 } else { 176 + (if walk > 100 { 200 - walk } else { walk }) }
+    sweeper(mut pic, x, FAR_FLOOR + 2, 46, kit.max(stopped, -1), time)
+    // The milkman comes through the yard now and then.
+    let ride: i32 = g.head.time.to_i32() % 2700
+    if ride > 700 && ride < 1300 && g.head.calm == 0 {
+        kit.bicycle(mut pic, 410 - (ride - 700) / 2, FAR_FLOOR + 10, 40, -1, true, -ride * 3, air)
+    }
+    pots(mut pic, given_back(g), time)
+}
+
+@overflow(wrap)
+@inline(never) fn poles_and_wires(g: Game, mut pic: [u8], air: i32) {
+    kit.wire_pole(mut pic, 362, 300, 276, air)
+    for place in 0i32..4 {
+        let x: i32 = place_x(place)
+        let y: i32 = place_y(place)
+        match place {
+            0 => wire(mut pic, 0, y - 10, 362, y - 8, x, y)
+            2 => wire(mut pic, 0, y - 22, 362, y - 14, x, y)
+            1 => {
+                wire(mut pic, 192, y + 3, 362, y - 9, x, y)
+                wire(mut pic, 0, y - 6, 192, y + 3, place_x(3), y)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Where a bird is now: on its place, or on its way there.
+@derive(Copy)
+struct Spot { x: i32, y: i32, part: i32, from: i32 }
+
+fn spot_of(g: Game, place: i32) -> Spot {
+    let from: i32 = g.came[place.to_u64()]
+    if g.phase == LEAVING {
+        // All of them fly away, each in its own direction.
+        let far: i32 = kit.max(g.tick - place * 7, 0)
+        return Spot { x: place_x(place) + (place - 1) * far * 2 + far, y: place_y(place) - far * 4, part: if far > 0 { 128 } else { 256 }, from: place }
+    }
+    if g.flight == 0 || from == place { return Spot { x: place_x(place), y: place_y(place), part: 256, from: place } }
+    let part: i32 = 256 - g.flight * 256 / FLIGHT
+    let arc: i32 = kit.sin(part / 2) * 26 / 256
+    Spot {
+        x: place_x(from) + (place_x(place) - place_x(from)) * part / 256
+        y: place_y(from) + (place_y(place) - place_y(from)) * part / 256 - (if from > place { arc } else { arc / 3 })
+        part, from
+    }
+}
+
+/// Towards the middle, or away from it when the row goes backwards.
+fn way_of(g: Game, place: i32) -> i32 {
+    let way: i32 = if place == 1 || place == 2 { -1 } else { 1 }
+    if g.tricks & BACK != 0 && g.phase != CHORUS { -way } else { way }
+}
+
+fn hides(g: Game) -> bool { g.tricks & WINDY != 0 && (g.phase == TURN || (g.phase == SHOW && g.tick < 30)) }
+
+@overflow(wrap)
+@inline(never) fn one_bird(g: Game, mut pic: [u8], place: i32, time: i32) {
+    let who: i32 = g.birds[place.to_u64()]
+    let at: Spot = spot_of(g, place)
+    let left: i32 = g.beaks[who.to_u64()]
+    let open: i32 = sings(left, g.opened[who.to_u64()])
+    let is_asleep: bool = g.tricks & SLEEPY != 0 && who == g.sleeper && (left == 0 || g.is_muttering == 1) && g.phase < RESTING
+    let way: i32 = way_of(g, place)
+    let act: Act = Act { sings: if g.is_muttering == 1 { open / 3 } else { open }, wing: 0, leans: 0, is_shut: if is_asleep { 1 } else { 0 }, is_flying: 0 }
+    if at.part < 256 {
+        act.is_flying = 1
+        act.wing = kit.sin(g.head.time.to_i32() * 24 + place * 60) / 18
+        if act.wing == 0 { act.wing = 1 }
+        way = if at.x < place_x(place) { 1 } else { -1 }
+    } else {
+        // Whoever is wrong shakes its head, and the others listen while one sings.
+        if g.phase == SHOW && who == g.wrong && g.tick < 34 { way = if g.tick / 5 & 1 == 0 { way } else { -way } }
+        if g.phase == RESTING || g.phase == TURN { act.leans = 5 }
+        if g.phase == GIVES && who != MYNAH { act.leans = 6 }
+        if g.phase == GIVES && who == MYNAH { at.y -= kit.max(kit.sin(g.tick * 4 & 127) / 24, 0) }
+        if open > 10 && g.is_muttering == 0 { act.wing = -7 }
+        if is_asleep { act.leans = 7 }
+    }
+    let is_hidden: bool = hides(g)
+    if open > 0 && !is_hidden && g.is_muttering == 0 { kit.shine(mut pic, at.x, at.y - 30, 36, 1 + open / 6) }
+    bird(mut pic, at.x, at.y, TALL, who, way, act, time)
+    if is_hidden { cloth(mut pic, at.x, at.y, if left > 0 { open * 2 } else { 0 }, place, time, kit.min(g.tick * 5, 60)) }
+    if is_asleep && left == 0 && g.phase != SHOW {
+        let k: i32 = (time + who * 20) % 90
+        kit.text_edged(mut pic, at.x + 14, at.y - 52 - k / 8, "Z", kit.tone(kit.STONE, 7), 'k')
+    }
+}
+
+/// A sheet from the washing line that the wind has laid over a bird. Its feet are still there.
+@overflow(wrap)
+@inline(never) fn cloth(mut pic: [u8], x: i32, y: i32, lift: i32, place: i32, time: i32, down: i32) {
+    let top: i32 = y - 56 - lift
+    let high: i32 = kit.min(down, 46)
+    for row in 0..high {
+        let half: i32 = kit.min(6 + kit.root(row * 40), 25) + row / 10
+        let sway: i32 = kit.sin(time * 3 + row * 5 + place * 70) * row / 2600 * 2
+        let left: i32 = x - half + sway
+        box(mut pic, left - 1, top + row, half * 2 + 2, 1, 'k')
+        box(mut pic, left, top + row, half * 2, 1, kit.tone(kit.SAND, 6))
+        // Folds, light on the left and shadow on the right.
+        box(mut pic, left + half / 3, top + row, 4, 1, kit.tone(kit.SAND, 7))
+        box(mut pic, left + half, top + row, 3, 1, kit.tone(kit.SAND, 5))
+        box(mut pic, left + half * 3 / 2, top + row, half / 2, 1, kit.tone(kit.SAND, 4))
+        if row > high - 8 && row < high - 4 { box(mut pic, left, top + row, half * 2, 1, kit.tone(kit.SEA, 4)) }
+    }
+}
+
+/// A note that rises from every open beak, and a Z from somebody who talks in its sleep.
+@overflow(wrap)
+@inline(never) fn sound_of(g: Game, mut pic: [u8], place: i32) {
+    let who: i32 = g.birds[place.to_u64()]
+    let left: i32 = g.beaks[who.to_u64()]
+    if left <= 0 { return }
+    let gone: i32 = g.opened[who.to_u64()] - left
+    let side: i32 = if place == 3 { -1 } else { 1 }
+    let x: i32 = place_x(place) + side * (36 + gone / 3)
+    let y: i32 = place_y(place) - 26 - kit.min(gone, 20) / 2
+    if g.is_muttering == 1 {
+        kit.text_edged(mut pic, x - 14, y - 20, "ZZ", kit.tone(kit.STONE, 7), 'k')
+        return
+    }
+    note_sign(mut pic, x, y, 5, note_hue(who), note_shade(who))
+}
+
+/// Which button belongs to which bird: a small sign under each of them.
+@overflow(wrap)
+@inline(never) fn arrows(g: Game, mut pic: [u8]) {
+    if g.phase >= LEAVING { return }
+    let is_mine: bool = g.phase == TURN
+    for place in 0i32..4 {
+        let x: i32 = place_x(place)
+        let y: i32 = place_y(place) + 13
+        let c: u8 = if is_mine { kit.tone(kit.GOLD, 6) } else { kit.tone(kit.STONE, 3) }
+        kit.disc(mut pic, x, y, 7, 'k')
+        kit.disc(mut pic, x, y, 6, if is_mine { kit.tone(kit.NIGHT, 1) } else { kit.tone(kit.NIGHT, 2) })
+        match place {
+            0 => tri(mut pic, x - 4, y + 2, x, y - 3, x + 4, y + 2, c)
+            1 => tri(mut pic, x - 2, y - 4, x + 3, y, x - 2, y + 4, c)
+            2 => tri(mut pic, x - 4, y - 2, x, y + 3, x + 4, y - 2, c)
+            _ => tri(mut pic, x + 2, y - 4, x - 3, y, x + 2, y + 4, c)
+        }
+    }
+}
+
+/// Mrs Rege hums the first note, and it goes to the bird that it belongs to.
+@overflow(wrap)
+@inline(never) fn hum(g: Game, mut pic: [u8]) {
+    if g.is_heard == 0 || g.phase != TURN || g.answered > 0 || g.given > 0 { return }
+    let who: i32 = lowest(wanted(g).who)
+    let place: i32 = place_of(g, who)
+    let part: i32 = kit.min(g.since * 8, 256)
+    let x: i32 = 226 + (place_x(place) - 226) * part / 256
+    let y: i32 = 222 + (place_y(place) - 30 - 222) * part / 256
+    if part < 256 { note_sign(mut pic, x, y, 4, kit.LEAF, 5) } else {
+        for i in 0i32..12 {
+            let a: i32 = i * 21 + g.since
+            kit.disc(mut pic, x + kit.cos(a) * 33 / 256, y + kit.sin(a) * 33 / 256, 1, kit.tone(kit.LEAF, 6))
+        }
+    }
+}
+
+@overflow(wrap)
+@inline(never) fn fly(g: Game, mut pic: [u8]) {
+    if g.fly == NOBODY || g.phase != TURN { return }
+    let t: i32 = g.head.time.to_i32()
+    let side: i32 = if g.fly == 3 { -1 } else { 1 }
+    let x: i32 = place_x(g.fly) + side * 30 + kit.sin(t * 5) / 60
+    let y: i32 = place_y(g.fly) - 52 + kit.cos(t * 7) / 80
+    kit.shine(mut pic, x, y, 9, 2)
+    let up: i32 = if t / 3 & 1 == 0 { 5 } else { 2 }
+    kit.rod(mut pic, x, y, x - 5, y - up, 2, 2, kit.tone(kit.SEA, 7))
+    kit.rod(mut pic, x, y, x + 4, y - up, 2, 2, kit.tone(kit.SEA, 7))
+    kit.egg(mut pic, x, y + 1, 5, 4, kit.NIGHT, 0)
+    kit.egg(mut pic, x, y + 1, 4, 3, kit.LEAF, 5)
+}
+
+/// Where the row stops: three notes that nobody knows.
+@overflow(wrap)
+@inline(never) fn the_gap(g: Game, mut pic: [u8]) {
+    if g.tick < 30 { return }
+    for i in 0i32..3 {
+        if g.tick > 30 + i * 22 {
+            let x: i32 = 168 + i * 24
+            let y: i32 = 120 - i * 3 + kit.sin(g.tick * 3 + i * 50) / 128
+            // Only the outline of a note, in white dots.
+            for k in 0i32..10 { if k & 1 == 0 || g.head.calm == 1 { kit.disc(mut pic, x + kit.cos(k * 26 + g.tick) * 7 / 256, y + kit.sin(k * 26 + g.tick) * 6 / 256, 1, 'W') } }
+            for k in 0i32..4 { box(mut pic, x + 6, y - 8 - k * 5, 2, 3, 'W') }
+        }
+    }
+}
+
+@overflow(wrap)
+@inline(never) fn feather(mut pic: [u8], x: i32, y: i32, lean: i32, is_there: bool) {
+    let c: i32 = if is_there { kit.SAND } else { kit.NIGHT }
+    let shade: i32 = if is_there { 7 } else { 2 }
+    kit.rod(mut pic, x - 3 - lean, y + 6, x + 2 + lean, y - 4, 2, 3, kit.tone(c, shade))
+    kit.line(mut pic, x - 5 - lean, y + 9, x + 2 + lean, y - 5, kit.tone(c, shade - 3 + (if is_there { 0 } else { 2 })))
+    if is_there { kit.line(mut pic, x, y + 3, x + 3, y + 1, kit.tone(c, 4)) }
+}
+
+@overflow(wrap)
+fn lost_feather(g: Game, mut pic: [u8]) {
+    if g.is_free == 1 { return }
+    let x: i32 = 244 + kit.sin(g.tick * 4) * 14 / 256
+    feather(mut pic, x, 34 + g.tick, kit.cos(g.tick * 4) / 80, true)
+}
+
+/// A picture in the picture: Mrs Rege when she looks up, and the mynah when it makes up its mind.
+@overflow(wrap)
+@inline(never) fn inset(g: Game, mut pic: [u8], time: i32) {
+    let is_her: bool = g.phase == HEARS && g.tick > 96
+    let is_mynah: bool = g.phase == GIVES && g.tick > 14
+    if !is_her && !is_mynah { return }
+    let (since, all): (i32, i32) = if is_her { (g.tick - 96, HEARS_LONG - 96) } else { (g.tick - 14, GIVES_LONG - 14) }
+    let part: i32 = kit.clamp(kit.min(since * 14, (all - since) * 14), 0, 110)
+    let w: i32 = 118
+    let h: i32 = 112
+    let x: i32 = 252
+    let y: i32 = 292 - part * 122 / 110
+    box(mut pic, x - 3, y - 3, w + 6, h + 6, 'k')
+    box(mut pic, x - 2, y - 2, w + 4, h + 4, kit.tone(kit.GOLD, 6))
+    kit.sky(mut pic, x, y, w, h, if is_her { kit.PINK } else { kit.VIOLET }, 40, 96)
+    let inner: i32 = y + h
+    if is_her {
+        kit.portrait(mut pic, x + 56, y + 52, 35, mrs_rege(), if g.tick < 170 { kit.AMAZED } else { if g.tick < 250 { kit.TALKING } else { kit.HAPPY } }, -8, time)
+        for i in 0i32..3 { if g.tick > 180 + i * 22 { note_sign(mut pic, x + 14, y + 74 - i * 26, 4, kit.LEAF, 5) } }
+    } else {
+        let act: Act = Act { sings: if g.tick > 90 { kit.min(g.tick - 90, 10) } else { 0 }, wing: 0, leans: if g.tick < 60 { 8 } else { 0 }, is_shut: 0, is_flying: 0 }
+        bird(mut pic, x + 54, y + h + 26, 118, MYNAH, if g.tick < 60 && g.tick / 18 & 1 == 0 { -1 } else { 1 }, act, time)
+    }
+    // What hangs out of the frame below is cut off again.
+    if inner < kit.DOTS_HIGH {
+        box(mut pic, x - 3, inner, w + 6, 2, kit.tone(kit.GOLD, 6))
+        box(mut pic, x - 3, inner + 2, w + 6, 1, 'k')
+        let below: i32 = inner + 3
+        if below < kit.DOTS_HIGH { box(mut pic, x - 40, below, w + 60, kit.DOTS_HIGH - below, kit.tone(kit.STONE, 3)) }
+    }
+}
+
+/// The dark glass on top: feathers, what to do now, the notes of the row, and the points.
+@overflow(wrap)
+@inline(never) fn strip(g: Game, mut pic: [u8]) {
+    let off: u8 = kit.tone(kit.NIGHT, 2)
+    box(mut pic, 0, 0, kit.DOTS_WIDE, 22, kit.tone(kit.NIGHT, 0))
+    box(mut pic, 0, 0, kit.DOTS_WIDE, 1, kit.tone(kit.NIGHT, 3))
+    box(mut pic, 0, 22, kit.DOTS_WIDE, 1, kit.tone(kit.GOLD, 4))
+    box(mut pic, 0, 23, kit.DOTS_WIDE, 1, 'k')
+    for i in 0i32..FEATHERS + g.head.help.to_i32() {
+        let is_blinking: bool = g.phase == SHOW && g.is_free == 0 && i == g.feathers && g.tick / 6 & 1 == 0
+        feather(mut pic, 12 + i * 13, 10, 0, i < g.feathers || is_blinking)
+    }
+    let is_mine: bool = g.phase == TURN
+    let c: u8 = if is_mine { kit.tone(kit.GOLD, 6) } else { kit.tone(kit.SAND, 7) }
+    kit.tiny(mut pic, 80, 6, word_of(g), c)
+    if g.points_left > 0 && g.phase != LEAVING {
+        kit.tiny_count(mut pic, 380, 6, g.points, 1, if g.is_gold == 1 { kit.tone(kit.GOLD, 7) } else { kit.tone(kit.SAND, 6) })
+    }
+    if g.phase > SHOW { return }
+    let is_back: bool = g.tricks & BACK != 0
+    let done: i32 = if g.phase == CALL { heard(g) } else { if g.phase == MOVES { g.asked } else { g.answered } }
+    let left: i32 = 250 - g.asked * 7
+    for i in 0i32..g.asked {
+        let k: i32 = if is_back && g.phase != CALL { g.asked - 1 - i } else { i }
+        let x: i32 = left + 7 + k * 14
+        let is_next: bool = i == done && is_mine && g.head.time / 10 & 1 == 0
+        kit.ring(mut pic, x, 10, 5, if is_next { 'W' } else { off })
+        kit.disc(mut pic, x, 10, 3, if i < done { c } else { kit.tone(kit.NIGHT, 1) })
+    }
+    if is_back {
+        let x: i32 = left - 6
+        tri(mut pic, x - 5, 10, x, 5, x, 15, if g.phase == CALL { off } else { kit.tone(kit.RED, 5) })
+    }
+    // How long they still wait.
+    if is_mine {
+        let most: i32 = patience(g)
+        let wide: i32 = g.asked * 14
+        let now: i32 = wide * kit.max(g.patience, 0) / kit.max(most, 1)
+        box(mut pic, left, 19, wide, 2, off)
+        box(mut pic, left, 19, now, 2, if g.patience * 3 < most { kit.tone(kit.RED, 5) } else { kit.tone(kit.LEAF, 5) })
+    }
+}
+
+/// How many notes of the row have been sung that count.
+fn heard(g: Game) -> i32 {
+    let count: i32 = 0
+    for i in 0i32..g.at + 1 { if g.row[i.to_u64()].kind == PLAIN && (i < g.at || g.left > 0) && i < g.row_long { count += 1 } }
+    count
+}
+
+fn word_of(g: Game) -> str {
+    match g.phase {
+        CALL => if g.sung == 0 && g.at == 0 && g.left < 0 && g.less == 0 { trick_name(g.tricks) } else { "LISTEN" }
+        MOVES => "THEY MOVE"
+        TURN => if g.tricks & BACK != 0 { "BACKWARDS" } else { "ANSWER" }
+        SHOW => if g.wrong == NOBODY { "ASLEEP?" } else { "THIS ONE" }
+        DONE => if g.in_time >= g.asked - 1 { "IN TIME!" } else { "GOOD" }
+        RESTING => "AND THEN?"
+        HEARS => if g.tick < 60 { "AND THEN?" } else { "HUSH" }
+        GIVES => "THE MYNAH?"
+        CHORUS => "EVERYBODY!"
+        _ => "THE BELL"
+    }
+}
