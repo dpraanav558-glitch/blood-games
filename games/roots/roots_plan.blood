@@ -1,32 +1,36 @@
-// How hard a grove is, and what grows in it. This is the only place that asks for the number of a grove, apart from
-// colours, words and music.
+// How hard the river is, and what grows over it. This is the only place that turns the stage of a run into numbers.
+//
+// A run is made of crossings, and a crossing of two legs: out to the fig tree, and home with the figs. Every leg after the
+// first two brings something new, and every root is a little harder than the one before.
 
 namespace roots
 
-// The new things, in the order in which they come: the first in grove 9, and then one every eight groves.
-const THIN: i32 = 1
-const HIVES: i32 = 2
-const GUSTS: i32 = 3
-const BRANCHES: i32 = 4
+// The new things, in the order in which they come: one with every leg from the third one on.
+const HIVES: i32 = 1
+const PILLARS: i32 = 2
+/// A friend hangs in the tree, and his tail is as good as a root. But it sways.
+const TAILS: i32 = 3
+const GUSTS: i32 = 4
 const SPRINGY: i32 = 5
 const OWLS: i32 = 6
-const BOATS: i32 = 7
-const RAIN: i32 = 8
-const WHEELS: i32 = 9
-const FLICKER: i32 = 10
-const ARMS: i32 = 11
-const BACK: i32 = 12
+const RAIN: i32 = 7
+const FLICKER: i32 = 8
+// These two are not in the row of the new things.
+/// A root on the way out that tears soon. On the way home they all do.
+const THIN: i32 = 9
+/// A round boat, from which one can hop on.
+const CORACLES: i32 = 10
 
-/// Everything that the number of a grove decides. Lengths are in dots, times in steps, shares in percent.
+/// So many roots of a run bring it one stage further.
+const ROOTS_A_STAGE: i32 = 3
+
+/// Everything that decides how hard a leg is. Lengths are in steps of the grid, times in steps, shares in percent.
 @derive(Copy, Default)
 @repr(C)
 pub struct Plan {
-    /// How far the fig tree is, in metres of 10 dots.
-    metres: i32
-    /// From root to root, and how much that changes.
-    gap: i32
-    spread: i32
-    /// How far away the langur can take a root.
+    /// How long the good moment to let go lasts: that is what makes a gap easy or hard.
+    window: i32
+    /// How far away he can take a root.
     reach: i32
     /// How many roots are not strong ones, and between how many of them something is in the way.
     odd: i32
@@ -34,68 +38,76 @@ pub struct Plan {
     /// How much room is left between the best way and what is in the way, and how far that swings.
     room: i32
     sway: i32
-    /// Steps until a thin root tears.
+    /// Steps until a tired root tears.
     wear: i32
     /// How strong a gust is, and how long the air is still between two of them.
     gust: i32
     still: i32
-    /// How fast wet hands slip, in 1/256 of a dot.
+    /// How fast wet hands slip, in 1/256 of a step of the grid.
     slip: i32
     /// How long the lamp stays dark.
     dark: i32
+    /// How far the river rises until the end of the leg.
+    rise: i32
     /// One bit for each of the new things.
     things: u32
 }
 
 fn Plan.has(p: Plan, what: i32) -> bool { p.things & (1 << what.to_u32()) != 0 }
 
-fn plan(level: i32) -> Plan {
+fn is_home(leg: i32) -> bool { leg & 1 == 1 }
+
+/// How many roots a leg has. Every crossing is wider than the one before.
+fn roots_of(leg: i32) -> i32 { kit.min(13 + leg / 2 * 2, MOST_ROOTS - 2) }
+
+fn stage_of(passed: i32) -> i32 { kit.min(1 + passed / ROOTS_A_STAGE, 100) }
+
+/// The good moment of one root.
+fn window_of(stage: i32) -> i32 {
+    // Long while one learns, then quickly shorter, and after a minute and a half slowly for the rest of the run.
+    if stage < 9 { 48 - stage * 3 / 2 } else { if stage < 18 { 54 - stage * 9 / 4 } else { 13 - (stage - 18) / 16 } }
+}
+
+fn plan(stage: i32, leg: i32) -> Plan {
+    let new: i32 = leg - 1
     let things: u32 = 0
-    for what in THIN..BACK + 1 {
-        // A new thing comes alone. The last grove has more of the old ones than any other.
-        let share: i32 = if kit.is_new(level) { 0 } else { if level >= kit.LEVELS { 75 } else { 45 } }
-        if kit.has(level, what, share) { things |= 1 << what.to_u32() }
+    for what in HIVES..kit.clamp(new, 0, FLICKER) + 1 {
+        // The new thing, and one that is known. When everything is known, about half of it.
+        let is_there: bool = if new > FLICKER { kit.hash(leg * 13 + what) % 100 < 50 } else { what == new || what == 1 + leg * 5 % kit.max(new - 1, 1) }
+        if is_there { things |= 1 << what.to_u32() }
     }
-    // Hands that slip cannot wait for a root that goes around.
-    let moving: u32 = (1 << BOATS.to_u32()) | (1 << WHEELS.to_u32())
-    if things & moving != 0 && things & (1 << RAIN.to_u32()) != 0 {
-        things &= if kit.chapter(level) == RAIN { moving ^ 0xFFFFFFFF } else { (1 << RAIN.to_u32()) ^ 0xFFFFFFFF }
-    }
-    // On a wet and thin root in a storm there would sometimes be no good moment at all.
-    let storm: u32 = (1 << THIN.to_u32()) | (1 << RAIN.to_u32())
-    if things & storm == storm { things &= (1 << GUSTS.to_u32()) ^ 0xFFFFFFFF }
-    // Only some of the last groves go back again, and the finale goes home.
-    if level & 1 == 0 { things &= (1 << BACK.to_u32()) - 1 }
-    // The first ten groves, in which one learns to swing, get harder more quickly than the others.
-    let start: i32 = kit.clamp(level - 1, 0, 10)
+    if leg > 1 { things |= (1 << THIN.to_u32()) | (1 << CORACLES.to_u32()) }
+    // Hands that slip cannot wait for a tail that sways, nor for a gust.
+    if things & (1 << RAIN.to_u32()) != 0 { things &= ((1 << TAILS.to_u32()) | (1 << GUSTS.to_u32())) ^ 0xFFFFFFFF }
     Plan {
-        metres: kit.ramp(level, 100, 180)
-        gap: kit.ramp(level, 50, 62) + start * 3 / 2
-        spread: kit.ramp(level, 3, 12)
-        reach: kit.ramp(level, 71, 67) - start * 4 / 5
-        odd: kit.ramp(level, 30, 70)
-        trouble: kit.ramp(level, 30, 75)
-        room: kit.ramp(level, 22, 9)
-        sway: kit.ramp(level, 0, 6)
-        wear: kit.ramp(level, 200, 132)
-        gust: kit.ramp(level, 1, 6)
-        still: kit.ramp(level, 330, 170)
-        slip: kit.ramp(level, 10, 32)
-        dark: kit.ramp(level, 30, 90)
+        window: window_of(stage)
+        reach: 60
+        odd: kit.ramp(stage, 40, 90)
+        trouble: kit.ramp(stage, 35, 80)
+        room: kit.ramp(stage, 20, 9)
+        sway: kit.ramp(stage, 0, 6)
+        wear: if stage < 12 { 420 - stage * 8 } else { kit.ramp(stage, 330, 170) }
+        gust: kit.ramp(stage, 1, 5)
+        still: kit.ramp(stage, 330, 170)
+        slip: kit.ramp(stage, 8, 24)
+        dark: kit.ramp(stage, 30, 80)
+        rise: if is_home(leg) { kit.min(4 + leg, 12) } else { 0 }
         things
     }
 }
 
-/// What grows at one place of a branch.
+/// What grows at one place of the tree.
 @derive(Copy, Default)
 @repr(C)
 pub struct Root {
-    /// 0 for a strong root, or THIN, SPRINGY, BOATS or WHEELS.
+    /// 0 for a strong root, or THIN, SPRINGY or TAILS.
     kind: i32
-    /// Where it grows, in dots. On a boat or a wheel that is the middle of its way.
+    /// Where it grows, in steps of the grid. For a tail that is the middle of its way.
     x: i32
     y: i32
     phase: i32
+    /// How many steps the good moment to let go of it lasts.
+    window: i32
     /// Steps until a torn root has grown again.
     torn: i32
     /// Steps that somebody let go of it ago, while it still swings.
@@ -106,14 +118,14 @@ pub struct Root {
 @derive(Copy, Default)
 @repr(C)
 pub struct Gap {
-    /// 0, HIVES, BRANCHES or OWLS.
+    /// 0, HIVES, PILLARS, OWLS or CORACLES.
     kind: i32
     x: i32
     y: i32
     /// 1 when it stands in the river, 0 when it hangs from above.
     is_low: i32
     phase: i32
-    /// 1 after he came very near, and 2 when that has been counted.
+    /// 1 after he came very near, and 2 when that has been counted. For a coracle 1 when he has used it.
     close: i32
     /// Steps that an owl stays awake, or that a hive is angry.
     awake: i32
@@ -121,193 +133,211 @@ pub struct Gap {
 
 @derive(Copy, Default)
 @repr(C)
-pub struct Fig {
+pub struct Flower {
     x: i32
     y: i32
     /// 1 while it still hangs there.
     is_there: i32
 }
 
-const MOST_ROOTS: i32 = 60
-/// From the last root to the fig tree, in dots.
-const LAST_GAP: i32 = 64
-const MOST_FIGS: i32 = 240
-/// How many figs hang between two roots at most.
-const FIGS: i32 = 4
+const MOST_ROOTS: i32 = 34
+/// From the last root to the fig tree, and to the bank at home: that is too far for everybody.
+const LAST_GAP: i32 = 60
+const WIDE_GAP: i32 = 152
+/// Where the search for the next root begins, and the same for tails that sway.
+const FAR_GAP: i32 = 124
+const MOVING_GAP: i32 = 100
+const MOST_FLOWERS: i32 = 136
+/// How many flowers hang between two roots at most.
+const FLOWERS: i32 = 4
 
 fn no_root() -> Root { Root.default() }
 fn no_gap() -> Gap { Gap.default() }
-fn no_fig() -> Fig { Fig.default() }
+fn no_flower() -> Flower { Flower.default() }
 
-/// Whether a root goes around on its own.
-fn is_moving(kind: i32) -> bool { kind == BOATS || kind == WHEELS }
+/// Where a place of this leg is on the river. Both legs go over the same land.
+fn on_land(g: Game, x: i32) -> i32 { if g.way > 0 { g.land + x } else { g.land - x } }
 
-/// Makes a grove: the roots, and between them the figs along a good way to fly, and trouble beside that way. So
-/// whatever is in the way, there is always at least one way that is free.
-fn grow(mut g: Game) {
-    g.plan = plan(g.level())
+/// How deep the crown of the banyan hangs over a place of the river.
+fn crown(at: i32) -> i32 { 28 + (kit.sin(at * 2) * 5 + kit.sin(at * 5 + 40) * 3) / 256 }
+
+/// Clears the leg, and plants its first roots. The others grow in the next steps, one in each: see `grow`.
+fn plant(mut g: Game) {
+    g.plan = plan(stage_of(g.passed), g.leg)
     for r in mut g.roots { r = no_root() }
     for one in mut g.gaps { one = no_gap() }
-    for f in mut g.figs { f = no_fig() }
-    g.goal = g.plan.metres * METRE
+    for f in mut g.flowers { f = no_flower() }
     let first: Root = no_root()
     first.x = FIRST
-    first.y = 26
+    first.y = crown(on_land(g, FIRST))
     g.roots[0] = first
     g.count = 1
-    while g.roots[(g.count - 1).to_u64()].x < g.goal - LAST_GAP && g.count < MOST_ROOTS { add_root(mut g) }
-    // The tree stands where the last root ends.
-    g.goal = g.roots[(g.count - 1).to_u64()].x + LAST_GAP
+    g.want = roots_of(g.leg)
+    g.tries = 0
+    // Until everything has grown, the goal is somewhere behind it all.
+    g.goal = 9000
+}
+
+/// Works on the next root, when the leg still needs one. To find out how far away it may hang takes a lot of flying, so
+/// there is only one attempt in each step.
+fn grow(mut g: Game) {
+    if g.count >= g.want { return }
+    let at: u64 = g.count.to_u64()
+    let i: i32 = g.count - 1
+    let before: Root = g.roots[at - 1]
+    if g.tries == 0 {
+        g.next = no_root()
+        g.next.kind = kind_of(mut g)
+        g.next.phase = g.head.below(65536)
+        g.next.window = window_of(stage_of(g.passed + i)) + g.head.below(5) + g.head.help.to_i32() * 4
+        let is_moving: bool = g.next.kind == TAILS || before.kind == TAILS
+        g.next.x = before.x + (if is_moving { MOVING_GAP } else { FAR_GAP }) - g.head.below(7)
+    }
+    // It hangs as far away as it can, so that the good moment is as long as it should be.
+    g.next.y = if g.next.kind == TAILS { 40 } else { crown(on_land(g, g.next.x)) }
+    let one: Root = g.next
+    one.window = 0
+    g.roots[at] = one
+    g.count += 1
+    let m: Moments = moments(g, i)
+    g.tries += 1
+    let is_near: bool = g.next.x < before.x + 48
+    if m.count * EVERY < g.next.window && g.tries < 24 && !(is_near && m.count > 0) {
+        g.next.x -= 4
+        g.count -= 1
+        return
+    }
+    g.tries = 0
+    g.roots[at - 1].window = m.count * EVERY
+    fill_gap(mut g, i, m)
+    if g.count == g.want { g.goal = one.x + (if is_home(g.leg) { WIDE_GAP } else { LAST_GAP }) }
 }
 
 /// The kind of the next root. Two that move never come one after the other, and the way begins and ends easily.
-fn kind_of(mut g: Game, x: i32) -> i32 {
+fn kind_of(mut g: Game) -> i32 {
     let last: i32 = g.roots[(g.count - 1).to_u64()].kind
-    if g.count < 3 || x > g.goal - 200 || last == BOATS || last == WHEELS { return 0 }
+    if g.count < 3 || g.count > g.want - 3 || last == TAILS { return 0 }
     if !g.head.chance(g.plan.odd, 100) { return 0 }
-    // Counts the kinds that there are, and takes one of them.
-    let kinds: [i32; 4] = [THIN, SPRINGY, BOATS, WHEELS]
-    let start: i32 = g.head.below(4)
-    for i in 0i32..4 {
-        let kind: i32 = kinds[((start + i) & 3).to_u64()]
-        // After a thin root nobody has the time to wait.
-        if g.plan.has(kind) && (!is_moving(kind) || last == 0) { return kind }
-    }
-    0
+    let kind: i32 = [THIN, SPRINGY, TAILS][g.head.below(3).to_u64()]
+    if !g.plan.has(kind) || (kind == TAILS && last != 0) || (kind == THIN && is_home(g.leg)) { 0 } else { kind }
 }
 
-fn add_root(mut g: Game) {
-    let at: u64 = g.count.to_u64()
-    let before: Root = g.roots[at - 1]
-    let long: i32 = g.plan.gap + g.head.between(-g.plan.spread, g.plan.spread)
-    let one: Root = no_root()
-    one.kind = kind_of(mut g, before.x + long)
-    one.phase = g.head.below(65536)
-    one.y = g.head.between(20, 38)
-    if one.kind == BOATS { one.y = 40 }
-    if one.kind == WHEELS { one.y = 46 }
-    if is_moving(one.kind) || is_moving(before.kind) { long = kit.min(long, 58) + (if one.kind == WHEELS || before.kind == WHEELS { 6 } else { 0 }) }
-    // Wet hands do not get as high, and even less so against the wind or on a root that tears.
-    if g.plan.has(RAIN) {
-        long -= if g.plan.has(GUSTS) { 14 } else { 11 }
-        if before.kind == THIN { long = kit.min(long, 54) }
-    }
-    one.x = before.x + long
-    g.roots[at] = one
-    g.count += 1
-    let i: i32 = g.count - 2
-    if is_moving(one.kind) || is_moving(before.kind) {
-        hang_row(mut g, i, before.x + long / 2)
-        return
-    }
-    // The generator flies to the new root itself. When it cannot, the root comes nearer.
-    let way: Way = find_way(mut g, i)
-    for _ in 0..8 {
-        if way.is_good == 0 {
-            g.roots[at].x -= 5
-            way = find_way(mut g, i)
-        }
-    }
-    if way.is_good == 0 { return }
-    // Figs from just before he lets go until he hangs under the next root, never closer than one can tell them apart.
+/// Flowers along a good way from a root to the next one, and trouble beside it.
+fn fill_gap(mut g: Game, i: i32, m: Moments) {
+    let at: u64 = (i + 1).to_u64()
+    let left: Root = g.roots[i.to_u64()]
+    let right: Root = g.roots[at]
+    let way: Way = find_way(g, i, m.first + m.count * EVERY / 2)
+    // Flowers from just before he lets go until he hangs under the next root, never closer than one can tell them apart.
     let hung: i32 = 0
-    for k in kit.max(way.first - 2, 0)..way.count {
-        let fig: Fig = Fig { x: way.xs[k.to_u64()], y: way.ys[k.to_u64()], is_there: 1 }
-        if hung < FIGS && fig.x < g.roots[at].x - 2 && has_room(g, i, fig) {
-            g.figs[(i * FIGS + hung).to_u64()] = fig
+    for k in kit.max(way.first - 1, 0)..way.count {
+        let one: Flower = Flower { x: way.xs[k.to_u64()], y: way.ys[k.to_u64()], is_there: 1 }
+        if hung < FLOWERS && one.x < right.x - 2 && has_room(g, i, one) {
+            g.flowers[(i * FLOWERS + hung).to_u64()] = one
             hung += 1
         }
     }
-    // From a thin root in the rain there is only one good moment to let go, so there the way is free.
-    let is_hasty: bool = before.kind == THIN && g.plan.has(RAIN)
-    if i > 0 && !is_hasty && g.head.chance(g.plan.trouble, 100) { put_trouble(mut g, i, way) }
+    if i < 1 || left.kind == TAILS || right.kind == TAILS { return }
+    if g.head.chance(g.plan.trouble, 100) { put_trouble(mut g, i, way) }
+    if g.gaps[i.to_u64()].kind == 0 && g.plan.has(CORACLES) && g.head.chance(30, 100) {
+        g.gaps[i.to_u64()] = Gap { kind: CORACLES, x: left.x + (right.x - left.x) * 3 / 5, y: 0, is_low: 1, phase: g.head.below(65536), close: 0, awake: 0 }
+    }
 }
 
-/// Whether a fig touches none of those that hang in this gap and in the one before.
-fn has_room(g: Game, i: i32, fig: Fig) -> bool {
-    for k in kit.max(i - 1, 0) * FIGS..(i + 1) * FIGS {
-        let other: Fig = g.figs[k.to_u64()]
-        if other.is_there == 1 && kit.length(fig.x - other.x, fig.y - other.y) < 10 { return false }
+/// Whether a flower touches none of those that hang in this gap and in the one before.
+fn has_room(g: Game, i: i32, one: Flower) -> bool {
+    for k in kit.max(i - 1, 0) * FLOWERS..(i + 1) * FLOWERS {
+        let other: Flower = g.flowers[k.to_u64()]
+        if other.is_there == 1 && kit.length(one.x - other.x, one.y - other.y) < 11 { return false }
     }
     true
 }
 
-/// Figs over a place where the root moves: in a flat arc.
-fn hang_row(mut g: Game, i: i32, x: i32) {
-    for k in 0i32..3 {
-        g.figs[(i * FIGS + k).to_u64()] = Fig { x: x + (k - 1) * 10, y: 76 + kit.abs(k - 1) * 4, is_there: 1 }
+/// How often the generator tries to let go: with every third step.
+const EVERY: i32 = 3
+
+/// The good moments to let go of a root in the first swing: the step of the first one, and how many follow.
+@derive(Copy, Default)
+@repr(C)
+pub struct Moments {
+    first: i32
+    count: i32
+}
+
+/// Somebody who has just taken a root and swings back.
+fn swinger(g: Game, i: i32) -> Body {
+    let from: Root = g.roots[i.to_u64()]
+    let b: Body = Body.default()
+    b.held = i
+    b.last = i
+    b.long = 52 * ONE
+    b.x = (from.x - 44) * ONE
+    b.y = (from.y + 28) * ONE
+    b
+}
+
+fn moments(g: Game, i: i32) -> Moments {
+    let m: Moments = Moments.default()
+    let b: Body = swinger(g, i)
+    let x: i32 = g.roots[i.to_u64()].x * ONE
+    for t in 0i32..130 {
+        swing_on(g, mut b, true, t)
+        if t % EVERY == 0 && b.held == i && b.x > x - 10 * ONE && b.vx > 0 {
+            if can_fly(g, b, i + 1, t) {
+                if m.count == 0 { m.first = t }
+                m.count += 1
+            } else {
+                if m.count > 0 { return m }
+            }
+        }
     }
+    m
+}
+
+/// Whether somebody who lets go now has the root `to` in his hand in time.
+fn can_fly(g: Game, from: Body, to: i32, time: i32) -> bool {
+    let b: Body = from
+    swing_on(g, mut b, false, time)
+    for t in 1i32..80 {
+        if swing_on(g, mut b, true, time + t) >= TORN { return false }
+        // Not at the last moment, so that everybody else has some room, too.
+        if b.held >= 0 { return b.held == to && b.y < (surface(g, b.x / ONE) - 26) * ONE }
+        if b.y > (surface(g, b.x / ONE) - 20) * ONE { return false }
+    }
+    false
 }
 
 /// A good way from one root to the next: a place for every third step.
 @derive(Default)
 @repr(C)
 pub struct Way {
-    is_good: i32
     count: i32
-    /// Where on the list he lets go, and where he has the next root.
+    /// Where on the list he lets go.
     first: i32
-    caught: i32
     xs: [i32; 64] = [0; 64]
     ys: [i32; 64] = [0; 64]
 }
 
-/// Swings on a root and lets go at one of the good moments, by chance an early or a late one.
-fn find_way(mut g: Game, i: i32) -> Way {
-    let from: Root = g.roots[i.to_u64()]
-    let start: Body = Body.default()
-    start.held = i
-    start.last = i
-    start.long = 52 * ONE
-    start.x = from.x * ONE - 44 * ONE
-    start.y = from.y * ONE + 28 * ONE
-    // The good moments, among every fourth step of the first swing.
-    let good: [i32; 40] = [0; 40]
-    let many: i32 = 0
-    let b: Body = start
-    for t in 0i32..150 {
-        glide(g, mut b, true, 0)
-        if t % 4 == 0 && b.x > from.x * ONE && b.vx > 0 && many < 40 {
-            let there: Body = b
-            if can_fly(g, mut there, i + 1) {
-                good[many.to_u64()] = t
-                many += 1
-            }
-        }
-    }
+/// Swings on a root and lets go after `leave` steps.
+fn find_way(g: Game, i: i32, leave: i32) -> Way {
     let way: Way = Way.default()
-    if many < 3 { return way }
-    let leave: i32 = good[g.head.below(many - 1).to_u64()]
-    b = start
+    let b: Body = swinger(g, i)
     for t in 0i32..190 {
-        glide(g, mut b, t != leave + 1, 0)
+        // Nobody flies on below the water.
+        if swing_on(g, mut b, t != leave + 1, t) >= TORN { return way }
         if t == leave + 1 { way.first = way.count }
-        if way.caught == 0 && b.held == i + 1 { way.caught = way.count }
         if t % 3 == 0 && way.count < 64 {
             way.xs[way.count.to_u64()] = b.x / ONE
             way.ys[way.count.to_u64()] = b.y / ONE + MIDDLE
             way.count += 1
         }
     }
-    way.is_good = if way.caught > way.first { 1 } else { 0 }
     way
 }
 
-/// Whether somebody who lets go now has the root `to` in his hand in time.
-fn can_fly(g: Game, mut b: Body, to: i32) -> bool {
-    glide(g, mut b, false, 0)
-    for _ in 0..70 {
-        glide(g, mut b, true, 0)
-        // Not at the last moment, so that everybody else has some room, too.
-        if b.held == to { return b.y < (WATER - 30) * ONE }
-        if b.held >= 0 || b.y > (WATER - 24) * ONE { return false }
-    }
-    false
-}
-
-/// Puts a hive, a branch or an owl next to the way.
+/// Puts a hive, a pillar or an owl next to the way, and takes it away again when it leaves too little time.
 fn put_trouble(mut g: Game, i: i32, way: Way) {
-    let kinds: [i32; 3] = [HIVES, BRANCHES, OWLS]
+    let kinds: [i32; 3] = [HIVES, PILLARS, OWLS]
     let start: i32 = g.head.below(3)
     let one: Gap = no_gap()
     for k in 0i32..3 {
@@ -318,43 +348,50 @@ fn put_trouble(mut g: Game, i: i32, way: Way) {
     one.phase = g.head.below(65536)
     let left: i32 = g.roots[i.to_u64()].x
     let right: i32 = g.roots[(i + 1).to_u64()].x
+    let water: i32 = surface(g, left)
     let room: i32 = size_of(one.kind) + g.plan.room + g.plan.sway
     let best: i32 = room + 14
     for _ in 0..32 {
         one.is_low = if one.kind == HIVES { 0 } else { g.head.below(2) }
         // Nothing stands where he hangs, or he could not begin to swing.
         one.x = if one.is_low == 1 { g.head.between(left + 27, right - 18) } else { g.head.between(left + 19, right - 15) }
-        one.y = if one.is_low == 1 { g.head.between(76, WATER - 14) } else { g.head.between(48, 72) }
+        one.y = if one.is_low == 1 { g.head.between(76, water - 14) } else { g.head.between(48, 72) }
         // How near the good way comes to it.
         let near: i32 = 999
-        for k in 0i32..way.count {
-            let x: i32 = way.xs[k.to_u64()]
-            let y: i32 = way.ys[k.to_u64()]
-            near = kit.min(near, from_trouble(one, one.x, x, y))
-        }
+        for k in 0i32..way.count { near = kit.min(near, from_trouble(one, one.x, way.xs[k.to_u64()], way.ys[k.to_u64()])) }
         // The nearest place that leaves enough room.
         if near > room && near < best {
             best = near
             g.gaps[i.to_u64()] = one
         }
     }
+    if g.gaps[i.to_u64()].kind == 0 { return }
+    let left_over: i32 = moments(g, i).count * EVERY
+    if left_over < g.roots[i.to_u64()].window * 3 / 5 {
+        g.gaps[i.to_u64()] = no_gap()
+    } else {
+        g.roots[i.to_u64()].window = left_over
+    }
 }
 
 /// How near one may come to something before it hurts.
-fn size_of(kind: i32) -> i32 { if kind == HIVES { 12 } else { if kind == OWLS { 17 } else { 8 } } }
+fn size_of(kind: i32) -> i32 { if kind == HIVES { 12 } else { if kind == OWLS { 15 } else { 8 } } }
 
-/// How far a place is from something in the way that hangs or stands at `x`. The whole length of a branch counts.
+/// How far a place is from something in the way that hangs or stands at `x`. The whole length of a pillar counts.
 fn from_trouble(one: Gap, x: i32, at_x: i32, at_y: i32) -> i32 {
     let down: i32 = at_y - one.y
-    if one.kind == BRANCHES {
+    if one.kind == PILLARS {
         if one.is_low == 1 { down = kit.min(down, 0) } else { down = kit.max(down, 0) }
     }
     kit.length(kit.clamp(at_x - x, -400, 400), kit.clamp(down, -400, 400))
 }
 
-/// Where it is now: from grove to grove it swings a little more.
+/// Where it is now: a hive swings a little more from stage to stage, and a coracle turns on the water.
 fn trouble_x(g: Game, i: i32, time: i32) -> i32 {
     let one: Gap = g.gaps[i.to_u64()]
-    if one.kind != HIVES { return one.x }
-    one.x + (wave(one.phase + time * 420) * g.plan.sway / 256)
+    match one.kind {
+        1 => one.x + wave(one.phase + time * 420) * g.plan.sway / 256
+        10 => one.x + wave(one.phase + time * 200) * 8 / 256
+        _ => one.x
+    }
 }

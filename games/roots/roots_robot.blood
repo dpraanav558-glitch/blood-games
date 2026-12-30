@@ -1,60 +1,50 @@
-// What a careful player would do. It tries in its head what would happen if it let go now, and lets go when nothing
-// better comes. The page shows it before somebody starts, and the tests use it to see that every grove can be won.
+// What a careful player would do. It tries in its head what would happen if it let go now, and lets go in the middle of
+// the good moment, so that there is room on both sides. The page shows it before somebody starts.
 
 namespace roots
 
-@export("g_robot") pub fn g_robot(g: Game) -> u32 {
-    if g.phase == CARD || g.phase == SCENE { return if g.clock > 60 && g.head.held == 0 { kit.FIRE } else { 0 } }
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { careful(g) }
+
+fn careful(g: Game) -> u32 {
     if g.phase != SWINGING { return 0 }
     if g.sits == 1 || g.body.held < 0 { return kit.FIRE }
-    let now: i32 = worth(g, 0)
-    if now <= 0 { return kit.FIRE }
-    for wait in [3i32, 7, 12, 18] {
-        if worth(g, wait) > now { return kit.FIRE }
+    let b: Body = g.body
+    let r: Root = g.roots[b.held.to_u64()]
+    if b.vx <= 0 || b.x < (r.x - 14) * ONE { return kit.FIRE }
+    if arrives(g, 0) {
+        // As long as the good moment lasts for half its time, it can wait.
+        if arrives(g, kit.clamp(r.window / 2, 3, 20)) { return kit.FIRE }
+        return 0
     }
-    0
+    // Before it tears, or when nothing good comes for a long time, anything is better than to hang there.
+    let is_late: bool = (is_tired(g, r) && b.worn > g.plan.wear - 24) || b.worn > 700
+    if is_late && b.vy < 0 && b.x > (r.x + 14) * ONE { 0 } else { kit.FIRE }
 }
 
-/// How good it is to let go after `wait` more steps. 0 or less when that ends in the river.
-fn worth(g: Game, wait: i32) -> i32 {
+/// Whether he comes to another root, or to the goal, when he lets go after `wait` more steps.
+fn arrives(g: Game, wait: i32) -> bool {
     let b: Body = g.body
     let from: i32 = b.held
     let time: i32 = g.time
     for _ in 0..wait {
         time += 1
-        let what: i32 = swing_on(g, mut b, true, time)
-        if what >= TORN { return -1 }
+        if swing_on(g, mut b, true, time) >= TORN || b.vx <= 0 { return false }
     }
     time += 1
     swing_on(g, mut b, false, time)
-    let value: i32 = 200
-    let first: i32 = b.last * FIGS
-    for _ in 0..80 {
+    for _ in 0..150 {
         time += 1
         let what: i32 = swing_on(g, mut b, true, time)
-        if what >= TORN { return -1 }
-        if b.x / ONE >= g.goal { return 1000 }
-        if what == CAUGHT {
-            if b.held <= from { return -1 }
-            // High is better than low, and a strong root is better than a thin one.
-            value += (WATER - b.y / ONE) + (b.held - from) * 30
-            return if is_safe(g, mut b, time) { value } else { 1 }
-        }
-        // Figs on the way.
-        for k in 0i32..FIGS {
-            let i: i32 = first + k
-            if i < MOST_FIGS {
-                let f: Fig = g.figs[i.to_u64()]
-                if f.is_there == 1 && kit.abs(f.x - b.x / ONE) < 5 && kit.abs(f.y - b.y / ONE - MIDDLE) < 5 { value += 6 }
-            }
-        }
+        if what >= TORN { return false }
+        if b.x / ONE >= g.goal { return true }
+        if what == CAUGHT { return b.held > from && is_safe(g, mut b, time) }
     }
-    -1
+    false
 }
 
 /// Whether the swing after a catch hits nothing.
 fn is_safe(g: Game, mut b: Body, from: i32) -> bool {
-    for t in 1i32..50 {
+    for t in 1i32..40 {
         if swing_on(g, mut b, true, from + t) >= TORN { return false }
     }
     true
