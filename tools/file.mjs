@@ -95,6 +95,17 @@ export class Play {
     return this.bytes().slice(this.picture, this.picture + WIDE * HIGH);
   }
 
+  get hasScenes() {
+    return typeof this.game.g_scene === "function";
+  }
+
+  /** A moment of the story, from 1 to 5, `time` steps after it began. `dirt` is what lies in the picture before. */
+  scene(number, time, calm = 0, dirt = 0) {
+    this.bytes().fill(dirt, this.picture, this.picture + WIDE * HIGH);
+    this.game.g_scene(number, time, calm, this.picture, WIDE * HIGH);
+    return this.bytes().slice(this.picture, this.picture + WIDE * HIGH);
+  }
+
   /** Whether the game wrote outside of its memory. */
   isClean() {
     const bytes = this.bytes();
