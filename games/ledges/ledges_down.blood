@@ -1,0 +1,207 @@
+// The turn: ordinary grass on the top, then the view turns around, and the way goes down. Here nothing can be lost. She
+// sails in long leaps along the flowers, down into the greenest place that she has ever seen.
+
+namespace ledges
+
+/// So many steps after she has reached the top the view turns around, and then she can go.
+const TURNS: i32 = 130
+const GOES: i32 = 190
+const SAIL_G: i32 = 14
+const SAIL_UP: i32 = 620
+const SAIL_FALLS: i32 = -540
+const SAIL_FAST: i32 = 640
+const LEAPS: i32 = 14
+/// Flowers along one leap.
+const ROW: i32 = 5
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Flower {
+    x: i32
+    y: i32
+    /// 0 for none, 1 for one that waits, 2 for one that she has.
+    state: i32
+    t: i32
+}
+
+fn no_flower() -> Flower { Flower.default() }
+
+fn reach_top(mut g: Game) {
+    g.best_y = PEAK
+    g.climbed += 1
+    g.gy = PEAK * 256
+    g.vy = 0
+    g.leap = 0
+    g.berries = 0
+    g.umbrella = 0
+    g.tufts = 0
+    g.ready = 0
+    g.awake = 0
+    g.head.tempo = 100
+    for f in mut g.foes { f = no_foe() }
+    win(mut g, 1000, g.gx >> 8, PEAK + 26, 'z')
+    g.say(kit.GOOD, 60)
+    start(mut g, ON_TOP)
+}
+
+/// She stands, and chews. Then she can walk to the edge.
+fn on_top(mut g: Game) {
+    g.cam_y = kit.toward(g.cam_y, (PEAK - 34) * 256, 40)
+    g.cloud_y = kit.max(g.cloud_y - 200, g.cam_y - 60 * 256)
+    if g.t == TURNS {
+        g.say(kit.FANFARE, 60)
+        // This is the other side of the mountain.
+        for l in mut g.ledges { if l.kind != TOP { l = no_ledge() } }
+    }
+    let side: i32 = if g.t < GOES { 0 } else { if g.t > 1500 { 1 } else { steer(g) } }
+    g.vx = kit.toward(g.vx, side * 300, 30)
+    if side != 0 { g.face = side }
+    g.gx += g.vx
+    let x: i32 = g.gx >> 8
+    if x < 26 || x > 166 { set_off(mut g) }
+}
+
+fn set_off(mut g: Game) {
+    // Behind her everything stays as it is, and before her the way is planted.
+    // From the second mountain on the way home is a bit shorter.
+    g.leaps = if g.peak == 0 { LEAPS } else { LEAPS - 5 }
+    g.way_x = g.gx >> 8
+    g.way_y = PEAK
+    g.chain = 0
+    g.landed = 0
+    g.vy = SAIL_UP
+    g.say(kit.SWISH, 72)
+    for i in 0i32..3 { plant(mut g, if i == 0 { g.face } else { 0 }) }
+    start(mut g, DOWN)
+}
+
+/// One step of a leap down.
+fn sail_step(mut x: i32, mut y: i32, mut vx: i32, mut vy: i32, side: i32) {
+    vx = if side != 0 { kit.clamp(vx + side * ACCEL, -SAIL_FAST, SAIL_FAST) } else { kit.toward(vx, 0, FRICTION) }
+    x = kit.around(x + vx, WORLD)
+    vy = kit.max(vy - SAIL_G, SAIL_FALLS)
+    y += vy
+}
+
+/// Plants the next leap: whoever holds one side for `hold` steps goes through all its flowers onto the next cushion.
+fn plant(mut g: Game, wish: i32) {
+    if g.leaps < 1 { return }
+    g.leaps -= 1
+    let side: i32 = if wish != 0 { wish } else { if g.chance(50) { 1 } else { -1 } }
+    let drop: i32 = if g.leaps == 0 { 100 } else { g.between(74, 100) }
+    let hold: i32 = g.between(24, 58)
+    let steps: i32 = 0
+    let x: i32 = 0
+    for _ in 0..24 {
+        x = g.way_x * 256
+        let y: i32 = g.way_y * 256
+        let vx: i32 = 0
+        let vy: i32 = SAIL_UP
+        steps = 0
+        while y > (g.way_y - drop) * 256 {
+            sail_step(mut x, mut y, mut vx, mut vy, if steps < hold { side } else { 0 })
+            steps += 1
+        }
+        let is_well: bool = x > 34 * 256 && x < 158 * 256
+        if is_well { break }
+        hold += 3
+    }
+    let fx: i32 = g.way_x * 256
+    let fy: i32 = g.way_y * 256
+    let vx: i32 = 0
+    let vy: i32 = SAIL_UP
+    for i in 0..steps {
+        sail_step(mut fx, mut fy, mut vx, mut vy, if i < hold { side } else { 0 })
+        let k: i32 = i * (ROW + 1) / steps
+        if k > 0 && (i - 1) * (ROW + 1) / steps < k {
+            g.flowers[(g.planted & 31).to_u64()] = Flower { x: fx >> 8, y: (fy >> 8) + 6, state: 1, t: 0 }
+            g.planted += 1
+        }
+    }
+    g.way_y -= drop
+    g.way_x = x >> 8
+    let is_last: bool = g.leaps == 0
+    let one: Ledge = Ledge { x: if is_last { 0 } else { (g.way_x - 27) * 256 }, y: g.way_y, w: if is_last { 192 } else { 54 }, kind: if is_last { GROUND } else { SOFT }, is_main: 1, ..Ledge.default() }
+    let _: i32 = add_ledge(mut g, one)
+}
+
+fn sail(mut g: Game) {
+    g.head.tempo = 100
+    move_across(mut g, SAIL_FAST, 0)
+    let before: i32 = g.gy
+    g.vy = kit.max(g.vy - SAIL_G, SAIL_FALLS)
+    g.gy += g.vy
+    let goal: i32 = g.gy - 64 * 256
+    g.cam_y += kit.clamp((goal - g.cam_y) / 14, -900, 300)
+    pick_flowers(mut g)
+    if (g.gy >> 8) < g.way_y + 190 { plant(mut g, 0) }
+    if g.vy > 0 || g.t < 20 { return }
+    let x: i32 = g.gx >> 8
+    for l in mut g.ledges {
+        let y: i32 = l.y * 256
+        let left: i32 = l.x >> 8
+        if l.w == 0 || l.kind == TOP || before < y - 256 || g.gy > y || x + 8 < left || x - 8 > left + l.w { continue }
+        g.gy = y
+        g.landed = 0
+        if l.kind == GROUND {
+            arrive(mut g)
+            return
+        }
+        g.vy = SAIL_UP
+        let seed: i32 = l.seed
+        let high: i32 = l.y
+        // A cushion carries her once.
+        l.w = 0
+        l.t = 40
+        ring(mut g, seed)
+        g.sparkle(x, high, 10, 240, 'A')
+        return
+    }
+}
+
+fn pick_flowers(mut g: Game) {
+    let x: i32 = g.gx >> 8
+    let y: i32 = (g.gy >> 8) + 7
+    for i in 0..g.flowers.len() {
+        let f: Flower = g.flowers[i]
+        if f.state == 2 { g.flowers[i].t += 1 }
+        if f.state != 1 { continue }
+        if kit.abs(wrap_dx(x, f.x)) < 13 && kit.abs(y - f.y) < 13 {
+            g.flowers[i].state = 2
+            g.chain = kit.min(g.chain + 1, 999)
+            win(mut g, 10 + kit.min(g.chain, 8) * 5, f.x, f.y, 'Y')
+            let n: i32 = g.chain - 1
+            g.say(kit.PICK, 60 + [0i32, 2, 4, 7, 9][(n % 5).to_u64()] + n / 5 % 3 * 12)
+            g.sparkle(f.x, f.y, 4, 200, 'A')
+        } else {
+            // She is past it. A leap goes 53 steps up before it goes down.
+            if f.y > y + 66 {
+                g.flowers[i].state = 0
+                g.chain = 0
+            }
+        }
+    }
+}
+
+/// The greenest place, and it is her own valley.
+fn arrive(mut g: Game) {
+    g.vx = 0
+    g.vy = 0
+    g.hearts = START_HEARTS + g.head.help.to_i32()
+    g.say(kit.FANFARE, 67)
+    win(mut g, 500, g.gx >> 8, (g.gy >> 8) + 22, 'j')
+    start(mut g, VALLEY)
+}
+
+/// She eats, and everybody talks about the next mountain.
+fn in_valley(mut g: Game) {
+    g.cam_y = kit.toward(g.cam_y, g.gy, 150)
+    let is_asked: bool = g.t > 110 && g.head.pressed & (kit.LEFT | kit.RIGHT | kit.TOUCH | kit.FIRE) != 0
+    if g.t < 250 && !is_asked { return }
+    let x: i32 = g.gx
+    g.peak += 1
+    g.head.level = kit.min(g.peak * PARTS + 1, 9999).to_u32()
+    for f in mut g.flowers { f = no_flower() }
+    begin_climb(mut g, 0)
+    g.gx = x
+}

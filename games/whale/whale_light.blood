@@ -1,0 +1,105 @@
+// How much light there is at each place of the picture, and dots that take it on.
+
+namespace whale
+
+/// The rows of the picture above this one are air.
+const SEA_TOP: i32 = 68
+/// The light is worked out for squares of 8 by 8 dots: 49 across, and 28 rows from SEA_TOP on.
+const LIGHTS: u64 = 1421
+
+fn ink(hue: i32, shade: i32) -> u8 { kit.tone(hue, shade) }
+
+/// How early each dot of a square of 4 by 4 goes over to the next shade.
+const EARLY: [i32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// A dot in sixteenths of a shade. Below the darkest shade of its hue it is night.
+@inline
+@overflow(wrap)
+fn dot_of(mut pic: [u8], x: i32, y: i32, hue: i32, sixteenths: i32) {
+    let shade: i32 = (sixteenths + EARLY[((y & 3) * 4 + (x & 3)).to_u64()]) >> 4
+    pic[(y * 384 + x).to_u64()] = if shade < 1 { if shade < 0 { 208 } else { (128 + hue * 8).to_u8() } } else { (128 + hue * 8 + (if shade > 7 { 7 } else { shade })).to_u8() }
+}
+
+/// The light at a dot, with an edge that is not a staircase.
+@inline
+@overflow(wrap)
+fn light_at(lights: [i32], x: i32, y: i32) -> i32 {
+    let soft: i32 = EARLY[((y & 3) * 4 + (x & 3)).to_u64()] >> 1
+    let col: i32 = (x + soft) >> 3
+    let row: i32 = (y - SEA_TOP + soft) >> 3
+    if row < 0 || row > 28 || col < 0 || col > 48 { return 0 }
+    lights[(row * 49 + col).to_u64()]
+}
+
+/// The light in the whole sea: 0 is the dark, 112 is all of it.
+@inline(never)
+@overflow(wrap)
+fn light_of(g: Game) -> [i32; 1421] {
+    let lights: [i32; 1421] = [0; 1421]
+    let now: i32 = g.now()
+    let storm: i32 = if g.head.calm == 1 { kit.min(g.flash, 30) } else if g.flash > 60 { 112 } else { g.flash * 3 / 2 }
+    for row in 0i32..29 {
+        // A little of the moon comes down from the surface.
+        let sky: i32 = kit.max(22 - row * 3, 0) + storm
+        for col in 0i32..49 { lights[(row * 49 + col).to_u64()] = sky }
+    }
+    for r in g.rings {
+        if r.kind != 0 && r.kind != OTHER { shine_ring(mut lights, g, r, now) }
+    }
+    // The lamp on the ear.
+    if g.dying == 0 { shine_at(mut lights, (g.x >> 8) - g.cam, (g.y >> 8) + 2, g.plan.lamp, 176) }
+    // When she is heard, she can be seen.
+    if g.hears == 1 || g.done > 0 {
+        let much: i32 = if g.done > 0 { kit.min(g.done * 2, 120) } else { kit.min(30 + g.heard / 2, 110) }
+        shine_at(mut lights, (g.whale_x >> 8) - g.cam + 10, (g.whale_y >> 8) - 6, 70, much)
+    }
+    // Ink swallows it.
+    for one in g.things {
+        if one.kind == CLOUD {
+            let at: (i32, i32) = one.at(now)
+            shine_at(mut lights, at.0 - g.cam, at.1, one.r + 8, -160)
+        }
+    }
+    lights
+}
+
+/// What a ring has touched glows, and the glow goes out in the order in which it came.
+@inline(never)
+@overflow(wrap)
+priv fn shine_ring(mut lights: [i32], g: Game, r: Ring, now: i32) {
+    let old: i32 = now - r.at
+    let x: i32 = r.x - g.cam
+    let most: i32 = if r.kind == SONG || r.kind == COPY { 60 } else { 112 }
+    let slow: i32 = if r.kind < SONG { 85 } else { 171 }
+    if old > GLOWS + r.most * slow / 256 { return }
+    for row in 0i32..29 {
+        let dy: i32 = row * 4 + 34 - r.y
+        for col in 0i32..49 {
+            let far: i32 = far_of(col * 4 - x, dy)
+            if far < r.most {
+                let age: i32 = old - ((far * slow) >> 8)
+                if age >= 0 && age < GLOWS {
+                    let much: i32 = kit.min((GLOWS - age) * most / 84, most) * kit.min((r.most - far) * 5, 128) / 128
+                    let at: u64 = (row * 49 + col).to_u64()
+                    if much > lights[at] { lights[at] = much }
+                }
+            }
+        }
+    }
+}
+
+/// Light around a place, in steps of the grid. A strength below 0 takes light away.
+@inline(never)
+@overflow(wrap)
+priv fn shine_at(mut lights: [i32], x: i32, y: i32, r: i32, strong: i32) {
+    for row in kit.max((y - r - 34) / 4, 0)..kit.min((y + r - 34) / 4 + 2, 29) {
+        for col in kit.max((x - r) / 4, 0)..kit.min((x + r) / 4 + 2, 49) {
+            let far: i32 = far_of(col * 4 - x, row * 4 + 34 - y)
+            if far < r {
+                let at: u64 = (row * 49 + col).to_u64()
+                let much: i32 = (r - far) * strong / r
+                if strong > 0 { lights[at] = kit.min(kit.max(lights[at], much) + kit.min(lights[at], much) / 3, 112) } else { lights[at] = kit.max(lights[at] + much, 0) }
+            }
+        }
+    }
+}

@@ -1,0 +1,163 @@
+// What is in her way: bees, crabs of the hills, stones that come loose in the rain, and an eagle.
+
+namespace ledges
+
+const BEE: i32 = 1
+const CRAB: i32 = 2
+const STONE: i32 = 3
+const EAGLE: i32 = 4
+
+/// So many steps the dust falls before a stone does, and an eagle calls before it comes.
+const DUST: i32 = 55
+const CALLS: i32 = 65
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Foe {
+    kind: i32
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    t: i32
+    /// The ledge of a crab.
+    on: i32
+}
+
+fn no_foe() -> Foe { Foe.default() }
+
+fn Foe.is_waiting(f: Foe) -> bool { (f.kind == STONE && f.t < DUST) || (f.kind == EAGLE && f.t < CALLS) }
+
+fn has_crab(g: Game, i: i32) -> bool {
+    for f in g.foes { if f.kind == CRAB && f.on == i { return true } }
+    false
+}
+
+@inline(never)
+fn add_foe(mut g: Game, one: Foe) {
+    for f in mut g.foes {
+        if f.kind == 0 {
+            f = one
+            return
+        }
+    }
+}
+
+/// A bee over this ledge, or a crab on it.
+fn place_foe(mut g: Game, p: Plan, i: i32, l: Ledge) {
+    let has_bees: bool = p.has(BEES)
+    let has_crabs: bool = p.has(CRABS)
+    if !has_bees && !has_crabs {
+        g.foe_y = l.y + 60
+        return
+    }
+    let side: i32 = if g.chance(50) { 1 } else { -1 }
+    let is_crab: bool = has_crabs && l.kind == FIRM && l.w >= 24 && (!has_bees || g.chance(50))
+    if !is_crab && !has_bees { return }
+    if is_crab {
+        g.ledges[i.to_u64()].item = 0
+        let mid: i32 = l.x + l.w * 128
+        add_foe(mut g, Foe { kind: CRAB, x: mid, y: l.y * 256, vx: side * p.speed / 3, vy: 0, t: 0, on: i })
+    } else {
+        let x: i32 = g.between(20, 172)
+        add_foe(mut g, Foe { kind: BEE, x: x * 256, y: (l.y + 18) * 256, vx: side * p.speed * 3 / 4, vy: 0, t: g.between(0, 200), on: 0 })
+    }
+    g.foe_y = l.y + p.every
+}
+
+/// Those that come from outside of the picture. Never two at once.
+fn send_foes(mut g: Game) {
+    if g.plan.has(STONES) {
+        g.stone_in -= 1
+        if g.stone_in <= 0 {
+            let x: i32 = kit.around((g.gx >> 8) + g.between(-40, 40), 192)
+            add_foe(mut g, Foe { kind: STONE, x: kit.clamp(x, 10, 182) * 256, y: 0, vx: 0, vy: 0, t: 0, on: 0 })
+            g.stone_in = g.plan.pause + g.between(0, 80)
+            g.say(kit.KNOCK, 50)
+        }
+    }
+    if g.plan.has(EAGLES) {
+        g.eagle_in -= 1
+        if g.eagle_in <= 0 {
+            let side: i32 = if g.chance(50) { 1 } else { -1 }
+            let y: i32 = (g.cam_y >> 8) + g.between(60, 92)
+            add_foe(mut g, Foe { kind: EAGLE, x: if side > 0 { -14 * 256 } else { 206 * 256 }, y: y * 256, vx: side * (g.plan.speed + 160), vy: 0, t: 0, on: 0 })
+            g.eagle_in = g.plan.pause + g.between(60, 160)
+            g.say(kit.NOTE, 91)
+        }
+    }
+}
+
+fn step_foes(mut g: Game) {
+    if g.mode == CLIMB && g.awake == 1 { send_foes(mut g) }
+    for i in 0..g.foes.len() {
+        let f: Foe = g.foes[i]
+        if f.kind == 0 { continue }
+        move_foe(g, mut f)
+        g.foes[i] = f
+        if f.kind != 0 && !f.is_waiting() { touch_foe(mut g, i, f) }
+    }
+}
+
+fn move_foe(g: Game, mut f: Foe) {
+    f.t += 1
+    match f.kind {
+        BEE => {
+            f.x += f.vx
+            if f.x < 12 * 256 { f.vx = kit.abs(f.vx) }
+            if f.x > 180 * 256 { f.vx = -kit.abs(f.vx) }
+        }
+        CRAB => {
+            let l: Ledge = g.ledges[f.on.to_u64()]
+            f.x += f.vx
+            if f.x < l.x + 6 * 256 { f.vx = kit.abs(f.vx) }
+            if f.x > l.x + (l.w - 6) * 256 { f.vx = -kit.abs(f.vx) }
+        }
+        STONE => {
+            if f.t < DUST { f.y = g.cam_y + 122 * 256 } else {
+                f.vy = kit.max(f.vy - 14, -440)
+                f.y += f.vy
+            }
+        }
+        _ => {
+            if f.t < CALLS { f.y = kit.toward(f.y, g.cam_y + 64 * 256, 90) } else { f.x += f.vx }
+            if f.x < -30 * 256 || f.x > 222 * 256 { f.kind = 0 }
+        }
+    }
+    if f.y < g.cam_y - 30 * 256 { f.kind = 0 }
+}
+
+/// Where a foe is, with the bobbing of a bee.
+fn Foe.high(f: Foe) -> i32 { if f.kind == BEE { (f.y >> 8) + kit.sin(f.t * 4) / 60 } else { if f.kind == CRAB { (f.y >> 8) + 4 } else { f.y >> 8 } } }
+
+fn touch_foe(mut g: Game, i: u64, f: Foe) {
+    let far_x: i32 = kit.abs(wrap_dx(g.gx >> 8, kit.around(f.x >> 8, 192)))
+    let high: i32 = f.high()
+    let far_y: i32 = kit.abs((g.gy >> 8) + 7 - high)
+    let wide: i32 = if f.kind == EAGLE { 15 } else { if f.kind == CRAB { 9 } else { 11 } }
+    if far_x > wide || far_y > 11 || g.mode != CLIMB { return }
+    if g.leap > 0 {
+        chase(mut g, i, f)
+        return
+    }
+    // Bees and the eagle are soft from above.
+    if (f.kind == BEE || f.kind == EAGLE) && g.vy <= 0 && (g.gy >> 8) >= high - 2 {
+        g.vy = JUMP * 11 / 10
+        g.landed = 0
+        chase(mut g, i, f)
+        return
+    }
+    if g.safe > 0 { return }
+    g.vx = if wrap_dx(f.x >> 8, g.gx >> 8) < 0 { -400 } else { 400 }
+    g.vy = kit.max(g.vy, 420)
+    hurt(mut g)
+}
+
+fn chase(mut g: Game, i: u64, f: Foe) {
+    let x: i32 = kit.around(f.x >> 8, 192)
+    let y: i32 = f.high()
+    g.foes[i].kind = 0
+    win(mut g, 50, x, y + 8, 'Y')
+    g.say(kit.BOUNCE, 79)
+    g.sparkle(x, y, 9, 260, if f.kind == STONE { 'g' } else { 'Y' })
+}

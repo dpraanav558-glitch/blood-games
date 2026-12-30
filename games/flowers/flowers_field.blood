@@ -1,0 +1,258 @@
+// The flowers on the pole: twelve in a row, every second row half a flower to the right. Where a tossed flower flies, where
+// it stays, what belongs together, and what falls when something in the middle is taken out.
+//
+// Places are in 1/256 of a step of the grid. A cell is a number: row times COLS plus column.
+
+namespace flowers
+
+const COLS: i32 = 12
+const ROWS: i32 = 10
+const CELLS: i32 = 120
+/// From one row to the next.
+const ROW_HIGH: i32 = 11 * 256
+/// The middle of the first row when the pole is all the way up.
+const FIRST_Y: i32 = 24 * 256
+/// A flower whose middle is below this hangs into the market.
+const LINE_Y: i32 = 92 * 256
+const WALL_L: i32 = 6272
+const WALL_R: i32 = 42880
+/// Where Kavita holds the flower.
+const HAND_X: i32 = 96 * 256
+const HAND_Y: i32 = 108 * 256
+/// So far a tossed flower flies in a step, and so near it has to come to another one to stay there.
+const FAST: i32 = 1120
+const TOUCHES: i32 = 2720
+
+// What hangs in a cell. 0 is nothing.
+const MARIGOLD: i32 = 1
+const ROSE: i32 = 2
+const JASMINE: i32 = 3
+const LOTUS: i32 = 4
+const ASTER: i32 = 5
+const PEA: i32 = 6
+/// Mango leaves match nothing. They fall when nothing holds them.
+const LEAVES: i32 = 7
+/// A brass bell. Whatever lands next to it rings it.
+const BELL: i32 = 8
+/// Added to a flower: a bee sits on it, and it does not count before the bee is gone.
+const BEE: i32 = 16
+
+const NOWHERE: i32 = -1
+const FLIES: i32 = -2
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Shot {
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+}
+
+fn cell_at(g: Game, at: i32) -> i32 { g.cells[at.to_u64()].to_i32() }
+
+/// 1 for a row that is half a flower further to the right, which has one flower less.
+fn odd(g: Game, row: i32) -> i32 { (row + g.parity) & 1 }
+
+fn in_row(g: Game, row: i32) -> i32 { COLS - odd(g, row) }
+
+fn cell_x(g: Game, at: i32) -> i32 { (49 + at % COLS * 26 + odd(g, at / COLS) * 13) * 128 }
+
+fn row_y(g: Game, row: i32) -> i32 { FIRST_Y + (g.drop >> 4) - g.slide + row * ROW_HIGH }
+
+fn cell_y(g: Game, at: i32) -> i32 { row_y(g, at / COLS) }
+
+/// The six cells around one, or NOWHERE: `side` is 0 to 5.
+@overflow(wrap)
+fn beside(g: Game, at: i32, side: i32) -> i32 {
+    let row: i32 = at / COLS
+    let col: i32 = at % COLS
+    let to_row: i32 = row + (if side < 2 { 0 } else { if side < 4 { -1 } else { 1 } })
+    if to_row < 0 || to_row >= ROWS { return NOWHERE }
+    let to: i32 = if side < 2 { col - 1 + side * 2 } else { col - 1 + (side & 1) + odd(g, row) }
+    if to < 0 || to >= in_row(g, to_row) { return NOWHERE }
+    to_row * COLS + to
+}
+
+/// The lowest row with something in it, or -1.
+fn lowest_row(g: Game) -> i32 {
+    let at: i32 = CELLS - 1
+    while at >= 0 {
+        if g.cells[at.to_u64()] != 0 { return at / COLS }
+        at -= 1
+    }
+    -1
+}
+
+fn how_many(g: Game) -> i32 {
+    let n: i32 = 0
+    for one in g.cells { if one != 0 { n += 1 } }
+    n
+}
+
+/// Which way a throw goes. `aim` is in 1/16 of an angle of the kit, and 3072 is straight up.
+fn throw_at(aim: i32) -> Shot {
+    let a: i32 = aim >> 4
+    let part: i32 = aim & 15
+    Shot {
+        x: HAND_X
+        y: HAND_Y
+        vx: (kit.cos(a) * (16 - part) + kit.cos(a + 1) * part) * FAST / 4096
+        vy: (kit.sin(a) * (16 - part) + kit.sin(a + 1) * part) * FAST / 4096
+    }
+}
+
+/// One step of the flight. The cell where it stays now, or FLIES, or NOWHERE when there is no room for it.
+@overflow(wrap)
+fn fly(g: Game, mut s: Shot) -> i32 {
+    s.x += s.vx
+    s.y += s.vy
+    if s.x < WALL_L {
+        s.x = WALL_L * 2 - s.x
+        s.vx = -s.vx
+    }
+    if s.x > WALL_R {
+        s.x = WALL_R * 2 - s.x
+        s.vx = -s.vx
+    }
+    let top: i32 = row_y(g, 0)
+    if s.y <= top { return free_near(g, s.x, s.y) }
+    let row: i32 = (s.y - top) / ROW_HIGH
+    if row >= ROWS { return FLIES }
+    for r in row..row + 2 {
+        if r < ROWS {
+            let dy: i32 = (top + r * ROW_HIGH - s.y) >> 4
+            let from: i32 = (s.x - WALL_L - odd(g, r) * 1664 + 3328) / 3328 - 1
+            for c in from..from + 3 {
+                if c >= 0 && c < COLS && g.cells[(r * COLS + c).to_u64()] != 0 {
+                    let dx: i32 = (cell_x(g, r * COLS + c) - s.x) >> 4
+                    if dx * dx + dy * dy < (TOUCHES >> 4) * (TOUCHES >> 4) { return free_near(g, s.x, s.y) }
+                }
+            }
+        }
+    }
+    FLIES
+}
+
+/// The nearest empty cell that touches the pole or another flower.
+@overflow(wrap)
+fn free_near(g: Game, x: i32, y: i32) -> i32 {
+    let row: i32 = kit.max(y - row_y(g, 0) + ROW_HIGH / 2, 0) / ROW_HIGH
+    let best: i32 = NOWHERE
+    let least: i32 = 1 << 30
+    for r in kit.max(row - 1, 0)..kit.min(row + 2, ROWS) {
+        let from: i32 = (x - WALL_L - odd(g, r) * 1664 + 1664) / 3328 - 1
+        for c in from..from + 3 {
+            if c >= 0 && c < in_row(g, r) {
+                let at: i32 = r * COLS + c
+                let dx: i32 = (cell_x(g, at) - x) >> 4
+                let dy: i32 = (cell_y(g, at) - y) >> 4
+                let far: i32 = dx * dx + dy * dy
+                if far < least && g.cells[at.to_u64()] == 0 && is_held_there(g, at) {
+                    least = far
+                    best = at
+                }
+            }
+        }
+    }
+    best
+}
+
+priv fn is_held_there(g: Game, at: i32) -> bool {
+    if at < COLS { return true }
+    for side in 0i32..6 {
+        let to: i32 = beside(g, at, side)
+        if to >= 0 && g.cells[to.to_u64()] != 0 { return true }
+    }
+    false
+}
+
+/// Where a flower comes to rest when it is thrown now.
+fn trace(g: Game, aim: i32) -> i32 {
+    let s: Shot = throw_at(aim)
+    for _ in 0..200 {
+        let at: i32 = fly(g, mut s)
+        if at != FLIES { return at }
+    }
+    NOWHERE
+}
+
+/// Marks all flowers of a kind that hang together with this cell, and says how many they are. The cell itself always counts.
+@overflow(wrap)
+fn together(g: Game, at: i32, kind: i32, mut seen: [u8]) -> i32 {
+    let list: [u8; 120] = [0; 120]
+    list[0] = at.to_u8()
+    seen[at.to_u64()] = 1
+    let n: i32 = 1
+    let done: i32 = 0
+    while done < n {
+        let one: i32 = list[done.to_u64()].to_i32()
+        done += 1
+        for side in 0i32..6 {
+            let to: i32 = beside(g, one, side)
+            if to >= 0 && seen[to.to_u64()] == 0 && cell_at(g, to) == kind {
+                seen[to.to_u64()] = 1
+                list[n.to_u64()] = to.to_u8()
+                n += 1
+            }
+        }
+    }
+    n
+}
+
+/// Marks everything that the pole still holds when the cells in `gone` are empty.
+@overflow(wrap)
+fn held(g: Game, gone: [u8], mut seen: [u8]) {
+    let list: [u8; 120] = [0; 120]
+    let n: i32 = 0
+    for at in 0i32..COLS {
+        if g.cells[at.to_u64()] != 0 && gone[at.to_u64()] == 0 {
+            seen[at.to_u64()] = 1
+            list[n.to_u64()] = at.to_u8()
+            n += 1
+        }
+    }
+    let done: i32 = 0
+    while done < n {
+        let one: i32 = list[done.to_u64()].to_i32()
+        done += 1
+        for side in 0i32..6 {
+            let to: i32 = beside(g, one, side)
+            if to >= 0 && seen[to.to_u64()] == 0 && g.cells[to.to_u64()] != 0 && gone[to.to_u64()] == 0 {
+                seen[to.to_u64()] = 1
+                list[n.to_u64()] = to.to_u8()
+                n += 1
+            }
+        }
+    }
+}
+
+/// One more row is tied to the pole, and pushes the others down.
+fn hang_row(mut g: Game) {
+    let at: i32 = CELLS - 1
+    while at >= COLS {
+        g.cells[at.to_u64()] = g.cells[(at - COLS).to_u64()]
+        at -= 1
+    }
+    g.parity = 1 - g.parity
+    g.slide = ROW_HIGH
+    let last: i32 = 0
+    for c in 0i32..COLS {
+        let kind: i32 = g.head.between(1, g.plan.kinds)
+        // Often two or three of a kind side by side, or one above its own kind.
+        if last > 0 && g.head.chance(g.plan.runs, 100) {
+            kind = last
+        } else {
+            let below: i32 = cell_at(g, COLS + kit.min(c, COLS - 1)) & 15
+            if below >= 1 && below <= PEA && g.head.chance(30, 100) { kind = below }
+        }
+        last = kind
+        if g.head.chance(g.plan.leaves, 100) { kind = LEAVES } else { if g.head.chance(g.plan.bees, 100) { kind += BEE } }
+        if c >= in_row(g, 0) { kind = 0 }
+        g.cells[c.to_u64()] = kind.to_u8()
+    }
+    if g.bell_in <= 0 {
+        g.bell_in = BELL_EVERY
+        g.cells[g.head.between(2, COLS - 4).to_u64()] = BELL.to_u8()
+    }
+}

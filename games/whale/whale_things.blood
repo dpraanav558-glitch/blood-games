@@ -1,0 +1,235 @@
+// What drifts, swims and goes over the water. Where a thing is depends on nothing but the time, so a player can learn how
+// it moves, and the robot can look ahead.
+
+namespace whale
+
+const DRIFT: i32 = 1
+const JELLY: i32 = 2
+const TRAWL: i32 = 3
+const TURTLE_NET: i32 = 4
+const DOLPHIN: i32 = 5
+const STREAM: i32 = 6
+const CLOUD: i32 = 7
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Thing {
+    /// 0 when there is none.
+    kind: i32
+    x: i32
+    y: i32
+    /// How far it goes to the side and up and down, how fast, and where on its way it begins.
+    wide: i32
+    high: i32
+    speed: i32
+    phase: i32
+    r: i32
+    /// For a turtle: how much of its net is open. For a dolphin: when it answered.
+    state: i32
+}
+
+fn no_thing() -> Thing { Thing.default() }
+
+/// Where a thing is at a time.
+@overflow(wrap)
+fn Thing.at(one: Thing, time: i32) -> (i32, i32) {
+    let turn: i32 = one.phase + time * one.speed / 64
+    if one.kind == TRAWL { return (one.x - kit.around(time * one.speed / 128 + one.phase * 4, one.wide), one.y + kit.sin(time / 2) * one.high / 256) }
+    (one.x + kit.cos(turn / 2) * one.wide / 256, one.y + kit.sin(turn) * one.high / 256)
+}
+
+fn hurts(kind: i32) -> bool { kind == DRIFT || kind == JELLY || kind == TRAWL }
+
+fn is_in_wreck(g: Game, column: i32) -> bool { g.blocks[0].w > 0 && column > g.blocks[0].x / 8 - 5 && column < g.blocks[0].x / 8 + 15 }
+
+@inline(never)
+@overflow(wrap)
+fn place_things(mut g: Game, seed: i32) {
+    for one in mut g.things { one = Thing.default() }
+    let p: Plan = g.plan
+    let n: i32 = p.columns
+    let next: u64 = 0
+    let has_drifts: bool = p.is_with(DRIFT_NETS)
+    let has_jellies: bool = p.is_with(JELLYFISH)
+    // Before the lost nets come, a few single jellyfish teach that things move.
+    let many: i32 = if has_drifts || has_jellies { p.drifts + 1 } else { p.drifts }
+    for i in 0..many {
+        let at: i32 = 11 + (n - 20) * (i * 2 + 1) / (many * 2) + (kit.hash(seed + i * 17 + 50) % 3).to_i32()
+        // Not where one stays to listen, and not in the wreck.
+        let is_net: bool = has_drifts && (!has_jellies || i & 1 == 0)
+        let r: i32 = if is_net { 8 } else { 6 }
+        // It goes up and down in all the room there is, and at both ends one can get past.
+        let above: i32 = HIGHEST
+        let below: i32 = 141
+        for k in at - 2..at + 3 {
+            above = kit.max(above, g.drop[k.to_u64()])
+            below = kit.min(below, g.floor[k.to_u64()])
+        }
+        let space: i32 = below - above
+        let is_taken: bool = near_spot(g, at) < 5 || is_in_wreck(g, at) || space < r * 2 + 18
+        if !is_taken {
+            g.things[next] = Thing {
+                kind: if is_net { DRIFT } else { JELLY }
+                x: at * 8
+                y: (above + below) / 2
+                wide: if is_net { 8 } else { 4 }
+                high: kit.min(space / 2 - r, 30)
+                speed: p.speed
+                phase: g.head.below(256)
+                r: r
+                state: 0
+            }
+            next += 1
+        }
+    }
+    if p.is_with(TRAWLER) {
+        g.things[next] = Thing { kind: TRAWL, x: n * 8 + 40, y: 78, wide: n * 8 + 260, high: 10, speed: p.speed + 20, phase: g.head.below(80), r: 11, state: 0 }
+        next += 1
+    }
+    if p.is_with(TURTLE) {
+        let at: i32 = (g.spot_x[0] + g.spot_x[1]) / 16 + 6
+        g.things[next] = Thing { kind: TURTLE_NET, x: at * 8, y: g.mid[at.to_u64()], wide: 0, high: 3, speed: 60, phase: 0, r: 10, state: 0 }
+        next += 1
+    }
+    if p.is_with(DOLPHINS) {
+        for i in 0i32..2 {
+            let at: i32 = n * (i * 2 + 1) / 4 + 4
+            g.things[next] = Thing { kind: DOLPHIN, x: at * 8, y: kit.max(g.mid[at.to_u64()] - 8, 58), wide: 44, high: 9, speed: 58, phase: i * 90, r: 9, state: -999 }
+            next += 1
+        }
+    }
+    if p.is_with(CURRENTS) {
+        for i in 0i32..2 {
+            let at: i32 = g.spot_x[0] + (g.spot_x[1] - g.spot_x[0]) * (i * 2 + 1) / 4
+            let is_up: bool = kit.hash(seed + i * 3) & 1 == 0
+            g.things[next] = Thing { kind: STREAM, x: at, y: 90, wide: 0, high: 0, speed: if is_up { -1 } else { 1 }, phase: 0, r: 26, state: kit.ramp(g.level(), 60, 90) }
+            next += 1
+        }
+    }
+    if p.is_with(INK) {
+        let at: i32 = (g.spot_x[0] + g.spot_x[1]) / 16
+        g.things[next] = Thing { kind: CLOUD, x: at * 8, y: g.mid[at.to_u64()], wide: 12, high: 6, speed: 20, phase: 0, r: 34, state: 0 }
+    }
+}
+
+/// The first thing that hurts within `more` steps of a place, `later` steps from now. -1 when there is none.
+@inline(never)
+@overflow(wrap)
+fn thing_near(g: Game, x: i32, y: i32, later: i32, more: i32) -> i32 {
+    let time: i32 = g.now() + later
+    for i in 0i32..18 {
+        let one: Thing = g.things[i.to_u64()]
+        if hurts(one.kind) {
+            let at: (i32, i32) = one.at(time)
+            let dx: i32 = at.0 - x
+            let dy: i32 = at.1 - y
+            let r: i32 = one.r + more
+            if dx * dx + dy * dy < r * r { return i }
+        }
+    }
+    if g.ship != 0 && y < 60 + more {
+        let screw: i32 = g.ship_x + later * SHIP_FAST - g.ship * SCREW
+        if kit.abs(screw - x) < 9 + more { return 99 }
+    }
+    -1
+}
+
+/// How the water pushes at a place, in 1/256 of a step.
+@overflow(wrap)
+fn current_at(g: Game, x: i32, y: i32) -> (i32, i32) {
+    let push_x: i32 = 0
+    let push_y: i32 = 0
+    for one in g.things {
+        if one.kind == STREAM && kit.abs(one.x - x) < one.r { push_y += one.speed * one.state }
+    }
+    // In a storm the boat goes up and down, and the ear with it.
+    if g.plan.is_with(STORM) && y < 136 { push_y += kit.sin(g.now() * 2) * 70 / 256 }
+    (push_x, push_y)
+}
+
+@inline(never)
+@overflow(wrap)
+fn things_step(mut g: Game) {
+    let now: i32 = g.now()
+    let x: i32 = g.x >> 8
+    let y: i32 = g.y >> 8
+    if g.flash > 0 { g.flash -= 1 }
+    if g.plan.is_with(STORM) && now % 330 == 300 {
+        g.flash = 70
+        g.head.say(kit.THUD, 36)
+    }
+    for i in 0u64..18 {
+        let one: Thing = g.things[i]
+        if one.kind == DOLPHIN {
+            // It answers when a ping has reached it.
+            let at: (i32, i32) = one.at(now)
+            for k in 0u64..12 {
+                let r: Ring = g.rings[k]
+                if r.kind == PING && now - one.state > 150 {
+                    let far: i32 = far_of(r.x - at.0, r.y - at.1)
+                    let age: i32 = now - r.at
+                    if far < g.plan.sight && age * 3 >= far && age < 60 {
+                        g.things[i].state = now
+                        add_ring(mut g, ECHO, at.0, at.1, 110)
+                        g.head.say(kit.NOTE, 91)
+                    }
+                }
+            }
+        }
+        if one.kind == TURTLE_NET && one.state < FREED && g.lowered == 0 && g.done == 0 {
+            let dx: i32 = one.x - x
+            let dy: i32 = one.y - y
+            if dx * dx + dy * dy < 18 * 18 {
+                g.things[i].state += 1
+                if one.state % 12 == 0 { g.head.say(kit.TICK, 64) }
+                if one.state + 1 == FREED {
+                    g.freed += 1
+                    win(mut g, 300)
+                    g.cables = kit.min(g.cables + 1, most_cables(g))
+                    g.head.say(kit.GOOD, 72)
+                    g.sparks.burst(mut g.head, one.x - g.cam, one.y, 16, 260, 'j')
+                    tell(mut g, TURTLE_FREE, 90)
+                }
+            }
+        }
+    }
+}
+
+/// Steps until the net around a turtle is open.
+const FREED: i32 = 70
+
+/// How far a ship goes in a step, and how far behind its middle the screw turns.
+const SHIP_FAST: i32 = -1
+const SCREW: i32 = 44
+
+/// Every now and then a big ship goes over everything, from right to left.
+@inline(never)
+@overflow(wrap)
+fn ship_step(mut g: Game) {
+    if g.ship == 0 && (g.plan.ships == 0 || g.done > 0) { return }
+    if g.ship == 0 {
+        g.ship_wait -= 1
+        if g.ship_wait > 0 { return }
+        g.ship = -1
+        g.ship_hit = 0
+        g.ship_x = kit.max(g.x >> 8, g.whale_x >> 8) + 250
+        if g.words_left == 0 { tell(mut g, SHIP_COMES, 120) }
+        g.head.say(kit.NOTE, 33)
+        return
+    }
+    g.ship_x += SHIP_FAST
+    if g.head.time % 30 == 0 && kit.abs(g.ship_x - (g.x >> 8)) < 130 { g.head.say(kit.KNOCK, 36) }
+    if g.ship_x < kit.min(g.x >> 8, g.whale_x >> 8) - 250 {
+        g.ship = 0
+        g.ship_wait = g.plan.ships
+        return
+    }
+    // She has come up to the pings, and a ship does not turn away.
+    let is_near: bool = kit.abs(g.ship_x - 20 - (g.whale_x >> 8)) < 24
+    if is_near && g.ship_hit == 0 && g.rise >= TOO_HIGH && g.done == 0 && g.lowered == 0 {
+        g.ship_hit = 1
+        g.rise = 10
+        g.whale_vy = 160
+        lose_cable(mut g, TOO_NEAR)
+    }
+}

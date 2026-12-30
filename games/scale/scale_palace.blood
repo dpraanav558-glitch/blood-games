@@ -1,0 +1,351 @@
+// The palace of Gwalior: walls with a row of blue tiles and golden geese, eaves, balconies, brackets, and somebody who
+// listens below every window. A window that was sung through lights up.
+
+namespace scale
+
+/// How a wall looks: its page, its left side, and its width in dots.
+fn palace_wall(mut pic: [u8], x: i32, one: Wall, g: Game, time: i32) {
+    let w: i32 = one.w * 2
+    let is_lit: bool = one.state == SUNG_CLEAN || (one.state == SUNG && is_night(one.song))
+    if one.kind == STAIRS {
+        // Step after step.
+        let step: i32 = 0
+        while step * 8 < w {
+            let (above, below) = opening(one, step * 4 + 2, g.clock)
+            slab(mut pic, x + step * 8, 8, above * 2, below * 2, one, is_lit)
+            let (high, low) = if one.pair == 1 { (kit.min(above, BOTH - below) * 2, kit.max(below, BOTH - above) * 2) } else { (above * 2, below * 2) }
+            // A rail with a band of tiles goes up with the steps.
+            for side in 0i32..2 {
+                let y: i32 = if side == 0 { low + 2 } else { high - 18 }
+                box(mut pic, x + step * 8, y, 8, 3, of_page(one.song, 10, 1))
+                box(mut pic, x + step * 8, y + 4, 8, 9, of_page(one.song, 12, 0))
+                box(mut pic, x + step * 8 + 2, y + 7, 4, 3, kit.tone(kit.GOLD, 5))
+                box(mut pic, x + step * 8, y + 14, 8, 2, of_page(one.song, 10, -2))
+            }
+            step += 1
+        }
+        box(mut pic, x - 1, UPPER, 1, 250 - UPPER, 'k')
+        box(mut pic, x + w, UPPER, 1, 250 - UPPER, 'k')
+        box(mut pic, x - 3, 244, w + 6, 6, of_page(one.song, 10, 1))
+    } else {
+        let (above, below) = opening(one, 0, g.clock)
+        let hangs: i32 = blind_of(one, g.clock) * 2
+        slab(mut pic, x, w, above * 2 - hangs, below * 2, one, is_lit)
+        if one.kind == BLIND { blind(mut pic, x, w, above * 2 - hangs, hangs, one.pair == 1) }
+        if one.kind == SWING { chains(mut pic, x, w, above * 2) }
+        front(mut pic, x, w, above * 2 - hangs, below * 2, one, time)
+        if one.kind == GALLERY { lamps_of(mut pic, x, w, above * 2, below * 2, one, time) }
+    }
+    if one.state == BROKEN { cracks(mut pic, x, w, one, g.clock) }
+    // Where the clean note is: beads on a thread, until it is sung.
+    if one.state == AHEAD {
+        let u: i32 = 3
+        while u < w {
+            let y: i32 = middle_of(one, u / 2, g.clock) * 2
+            bead(mut pic, x + u, y, kit.GOLD)
+            if one.pair == 1 && one.kind != UNISON { bead(mut pic, x + u, BOTH * 2 - y, kit.BLUE) }
+            u += 6
+        }
+    }
+    if one.ring > 0 { rings(mut pic, x + w / 2, end_of(one) * 2, 40 - one.ring, one.pair == 1 && one.kind != UNISON) }
+}
+
+fn bead(mut pic: [u8], x: i32, y: i32, hue: i32) {
+    box(mut pic, x - 1, y - 1, 3, 3, kit.tone(hue, 6))
+    box(mut pic, x, y + 1, 2, 1, kit.tone(hue, 3))
+}
+
+fn rings(mut pic: [u8], x: i32, y: i32, old: i32, is_pair: bool) {
+    kit.ring(mut pic, x, y, 6 + old, kit.tone(kit.GOLD, 7))
+    if old < 24 { kit.ring(mut pic, x, y, 3 + old / 2, kit.tone(kit.GOLD, 6)) }
+    if is_pair { kit.ring(mut pic, x, BOTH * 2 - y, 6 + old, kit.tone(kit.BLUE, 7)) }
+}
+
+/// The wall itself from top to bottom, with one or two holes in it, and the room behind them.
+@overflow(wrap)
+@inline(never) fn slab(mut pic: [u8], x: i32, w: i32, above: i32, below: i32, one: Wall, is_lit: bool) {
+    let body: u8 = of_page(one.song, 10, 0)
+    box(mut pic, x, UPPER, w, 250 - UPPER, body)
+    if one.kind != STAIRS {
+        box(mut pic, x, UPPER, 2, 250 - UPPER, of_page(one.song, 10, 1))
+        box(mut pic, x + w - 5, UPPER, 5, 250 - UPPER, of_page(one.song, 10, -1))
+        box(mut pic, x - 1, UPPER, 1, 250 - UPPER, 'k')
+        box(mut pic, x + w, UPPER, 1, 250 - UPPER, 'k')
+    } else {
+        // Every step of the stairs has its own light side.
+        box(mut pic, x, UPPER, 1, 250 - UPPER, of_page(one.song, 10, -1))
+    }
+    // Its broken picture in the water.
+    for i in 0i32..5 { box(mut pic, x + (i & 1) * 2, 251 + i * 4, w - 3, 2, of_page(one.song, 10, -2)) }
+    hole(mut pic, x, w, above, below, one, is_lit)
+    if one.pair == 1 && one.kind != UNISON { hole(mut pic, x, w, BOTH * 2 - below, BOTH * 2 - above, one, is_lit) }
+}
+
+@overflow(wrap)
+@inline(never) fn hole(mut pic: [u8], x: i32, w: i32, above: i32, below: i32, one: Wall, is_lit: bool) {
+    let top: i32 = kit.max(above, UPPER)
+    let end: i32 = kit.min(below, 250)
+    let high: i32 = end - top
+    if is_lit {
+        kit.blend(mut pic, x, top, w, high, kit.tone(kit.GOLD, 6), kit.tone(kit.GOLD, 4))
+    } else {
+        if is_night(one.song) {
+            kit.blend(mut pic, x, top, w, high, kit.tone(kit.NIGHT, 0), kit.tone(kit.VIOLET, 1))
+        } else {
+            kit.blend(mut pic, x, top, w, high, of_page(one.song, 12, -1), of_page(one.song, 12, 1))
+        }
+    }
+    // The side of the wall that one sees through the window, and the sill.
+    if one.kind != STAIRS { box(mut pic, x, top, 3, high, of_page(one.song, 10, -2)) }
+    box(mut pic, x, top, w, 1, 'k')
+    box(mut pic, x, top + 1, w, 3, of_page(one.song, 10, -3))
+    box(mut pic, x, end - 1, w, 1, 'k')
+}
+
+/// What the builders put on the wall: seen from the windows, upwards and downwards.
+@overflow(wrap)
+fn front(mut pic: [u8], x: i32, w: i32, above: i32, below: i32, one: Wall, time: i32) {
+    let light: u8 = of_page(one.song, 10, 1)
+    let dark: u8 = of_page(one.song, 10, -2)
+    let is_pair: bool = one.pair == 1 && one.kind != UNISON
+    let (high, low) = if is_pair { (kit.min(above, BOTH * 2 - below), kit.max(below, BOTH * 2 - above)) } else { (above, below) }
+    if one.kind == THIN {
+        // A pillar: only rings around it.
+        for y in 0i32..3 {
+            box(mut pic, x - 2, high - 8 - y * 30, w + 4, 5, light)
+            box(mut pic, x - 2, low + 3 + y * 30, w + 4, 5, light)
+            box(mut pic, x - 2, low + 8 + y * 30, w + 4, 1, dark)
+        }
+        return
+    }
+    eaves(mut pic, x, w, high, light, dark)
+    tiles(mut pic, x, w, high - 24, one)
+    lattice(mut pic, x + 5, w - 12, high - 58, 26, one)
+    tiles(mut pic, x, w, high - 76, one)
+    lattice(mut pic, x + 5, w - 12, high - 110, 26, one)
+    tiles(mut pic, x, w, high - 128, one)
+    balcony(mut pic, x, w, low, light, dark, one)
+    if low + 58 < 250 { listener(mut pic, x + w / 2 - 1, low + 48, one, time) }
+    tiles(mut pic, x, w, low + 64, one)
+    lattice(mut pic, x + 5, w - 12, low + 82, 26, one)
+    tiles(mut pic, x, w, low + 114, one)
+    if is_pair {
+        // Between the two windows, if there is room.
+        let from: i32 = kit.min(below, BOTH * 2 - above)
+        let to: i32 = kit.max(above, BOTH * 2 - below)
+        if to - from > 26 {
+            balcony(mut pic, x, w, from, light, dark, one)
+            eaves(mut pic, x, w, to, light, dark)
+        }
+        if to - from > 70 { listener(mut pic, x + w / 2 - 1, (from + to) / 2 + 14, one, time) }
+    }
+    // The foot of the wall in the water.
+    box(mut pic, x - 3, 244, w + 6, 6, light)
+    box(mut pic, x - 3, 249, w + 6, 2, dark)
+}
+
+/// Sloping eaves over a window, with a row of teeth.
+@overflow(wrap)
+@inline(never) fn eaves(mut pic: [u8], x: i32, w: i32, y: i32, light: u8, dark: u8) {
+    if y < UPPER + 4 { return }
+    for i in 0i32..6 { box(mut pic, x - 1 - i, y - 7 + i, w + 2 + i * 2, 1, if i < 4 { light } else { dark }) }
+    let u: i32 = x - 5
+    while u < x + w + 5 {
+        box(mut pic, u, y - 1, 3, 2, light)
+        u += 5
+    }
+    box(mut pic, x - 6, y - 8 + 6, w + 12, 1, 'k')
+}
+
+/// The balcony below a window: a rail with holes, and brackets like elephant trunks.
+@overflow(wrap)
+@inline(never) fn balcony(mut pic: [u8], x: i32, w: i32, y: i32, light: u8, dark: u8, one: Wall) {
+    if y > 246 { return }
+    box(mut pic, x - 5, y, w + 10, 3, light)
+    box(mut pic, x - 5, y + 3, w + 10, 9, of_page(one.song, 10, 0))
+    box(mut pic, x - 5, y + 12, w + 10, 1, 'k')
+    kit.frame(mut pic, x - 6, y - 1, w + 12, 14, 'k')
+    let u: i32 = x - 2
+    while u < x + w {
+        box(mut pic, u, y + 5, 3, 5, dark)
+        u += 6
+    }
+    for side in 0i32..2 {
+        let at: i32 = if side == 0 { x } else { x + w - 5 }
+        for i in 0i32..8 { box(mut pic, at + (if side == 0 { 0 - 4 + i / 2 } else { i / 4 }), y + 13 + i, 8 - i / 2, 1, if i < 6 { light } else { dark }) }
+    }
+}
+
+/// Turquoise tiles with golden geese, as on the palace of Man Singh.
+@overflow(wrap)
+@inline(never) fn tiles(mut pic: [u8], x: i32, w: i32, y: i32, one: Wall) {
+    if y < UPPER - 12 || y > 236 { return }
+    box(mut pic, x, y, w, 12, of_page(one.song, 12, 0))
+    box(mut pic, x, y, w, 1, of_page(one.song, 12, 2))
+    box(mut pic, x, y + 11, w, 1, of_page(one.song, 12, -2))
+    let gold: u8 = kit.tone(kit.GOLD, if is_night(one.song) { 4 } else { 5 })
+    let u: i32 = x + 3
+    while u + 9 < x + w {
+        box(mut pic, u, y + 5, 7, 3, gold)
+        box(mut pic, u + 6, y + 2, 2, 4, gold)
+        box(mut pic, u + 8, y + 2, 1, 1, kit.tone(kit.RED, 4))
+        box(mut pic, u + 2, y + 8, 1, 2, gold)
+        box(mut pic, u + 5, y + 8, 1, 2, gold)
+        u += 12
+    }
+}
+
+/// A carved screen of stone.
+@overflow(wrap)
+@inline(never) fn lattice(mut pic: [u8], x: i32, w: i32, y: i32, h: i32, one: Wall) {
+    if y < UPPER - h || y + h > 246 { return }
+    let dark: u8 = of_page(one.song, 10, -3)
+    box(mut pic, x - 1, y - 1, w + 2, h + 2, of_page(one.song, 10, 1))
+    box(mut pic, x, y, w, h, dark)
+    let stone: u8 = of_page(one.song, 10, -1)
+    for row in 0..h {
+        let u: i32 = (row & 7)
+        while u < w + 8 {
+            if u < w { kit.dot(mut pic, x + u, y + row, stone) }
+            let v: i32 = u - (row & 7) * 2 + 7
+            if v >= 0 && v < w { kit.dot(mut pic, x + v, y + row, stone) }
+            u += 8
+        }
+    }
+}
+
+/// Somebody who listens in an arch below the window: a cook, a guard, a child, an old aunt.
+@overflow(wrap)
+@inline(never) fn listener(mut pic: [u8], x: i32, y: i32, one: Wall, time: i32) {
+    if y - 28 < UPPER { return }
+    let n: i32 = one.seed
+    let is_glad: bool = one.state == SUNG_CLEAN
+    let back: u8 = if is_glad || is_night(one.song) { kit.tone(kit.GOLD, if is_glad { 5 } else { 2 }) } else { of_page(one.song, 12, -2) }
+    kit.disc(mut pic, x, y - 15, 10, 'k')
+    box(mut pic, x - 10, y - 15, 21, 16, 'k')
+    kit.disc(mut pic, x, y - 15, 9, back)
+    box(mut pic, x - 9, y - 15, 19, 15, back)
+    let hue: i32 = [kit.RED, kit.LEAF, kit.SAND, kit.PINK, kit.BLUE, kit.VIOLET][(n % 6).to_u64()]
+    let sway: i32 = if is_glad { kit.sin(time * 6) * 2 / 256 } else { 0 }
+    let head_y: i32 = y - 11
+    kit.egg(mut pic, x, y + 1, 9, 6, hue, 4)
+    box(mut pic, x - 9, y, 19, 8, of_page(one.song, 10, 0))
+    box(mut pic, x - 9, y, 19, 1, of_page(one.song, 10, 1))
+    kit.disc(mut pic, x + sway, head_y, 6, 'k')
+    kit.egg(mut pic, x + sway, head_y, 5, 6, kit.SKIN, 3 + (n >> 4) % 3)
+    match (n >> 6) % 3 {
+        0 => {
+            // A turban.
+            kit.egg(mut pic, x + sway, head_y - 5, 7, 4, (hue + 1) % 8, 5)
+        }
+        1 => {
+            kit.disc(mut pic, x + sway, head_y - 4, 5, kit.tone(kit.NIGHT, 1))
+            box(mut pic, x + sway - 4, head_y - 2, 9, 2, kit.tone(kit.SKIN, 3 + (n >> 4) % 3))
+        }
+        _ => {
+            // The end of a sari over the head.
+            kit.disc(mut pic, x + sway, head_y - 3, 6, kit.tone(hue, 4))
+            kit.egg(mut pic, x + sway + 1, head_y + 1, 4, 5, kit.SKIN, 3 + (n >> 4) % 3)
+        }
+    }
+    if is_glad {
+        // Eyes shut, and a smile.
+        box(mut pic, x + sway - 3, head_y, 2, 1, 'k')
+        box(mut pic, x + sway + 2, head_y, 2, 1, 'k')
+        box(mut pic, x + sway - 1, head_y + 3, 3, 1, kit.tone(kit.RED, 2))
+    } else {
+        box(mut pic, x + sway - 2, head_y - 1, 1, 2, 'k')
+        box(mut pic, x + sway + 2, head_y - 1, 1, 2, 'k')
+    }
+}
+
+/// A rolled blind of split bamboo with a red edge.
+@overflow(wrap)
+fn blind(mut pic: [u8], x: i32, w: i32, y: i32, long: i32, is_pair: bool) {
+    for row in 0..long {
+        let c: u8 = kit.tone(kit.LEAF, if row & 3 == 0 { 2 } else { 5 - (row & 1) })
+        if y + row >= UPPER { box(mut pic, x + 1, y + row, w - 2, 1, c) }
+        if is_pair { box(mut pic, x + 1, BOTH * 2 - y - row, w - 2, 1, c) }
+    }
+    for side in 0i32..2 {
+        if side == 0 || is_pair {
+            let end: i32 = if side == 0 { y + long } else { BOTH * 2 - y - long - 4 }
+            box(mut pic, x - 1, end, w + 2, 5, 'k')
+            box(mut pic, x, end + 1, w, 3, kit.tone(kit.RED, 4))
+            box(mut pic, x, end + 1, w, 1, kit.tone(kit.RED, 6))
+        }
+    }
+}
+
+/// The chains of a window that swings.
+fn chains(mut pic: [u8], x: i32, w: i32, y: i32) {
+    for side in 0i32..2 {
+        let at: i32 = x + 4 + side * (w - 10)
+        let row: i32 = UPPER
+        while row < y - 8 {
+            box(mut pic, at, row, 3, 4, kit.tone(kit.GOLD, 5))
+            box(mut pic, at + 1, row + 1, 1, 2, 'k')
+            row += 5
+        }
+    }
+}
+
+/// Small lamps that hang in a long gallery.
+fn lamps_of(mut pic: [u8], x: i32, w: i32, above: i32, below: i32, one: Wall, time: i32) {
+    for i in 0i32..4 {
+        let at: i32 = x + 11 + i * (w - 22) / 3
+        let top: i32 = kit.max(above, UPPER) + 3
+        box(mut pic, at, top, 1, 5, kit.tone(kit.GOLD, 3))
+        box(mut pic, at - 2, top + 5, 5, 3, kit.tone(kit.GOLD, 4))
+        kit.flame(mut pic, at, top + 5, 5, time + i * 9)
+        box(mut pic, at - 1, below - 12, 3, 11, of_page(one.song, 10, 0))
+        box(mut pic, at - 2, below - 13, 5, 2, of_page(one.song, 10, 1))
+    }
+}
+
+/// A wall that was hit. The cracks are in the stone only, and the windows stay clear.
+@overflow(wrap)
+fn cracks(mut pic: [u8], x: i32, w: i32, one: Wall, clock: i32) {
+    for i in 0i32..4 {
+        let n: i32 = noise(one.seed + i)
+        let y: i32 = 46 + i * 46 + n % 30
+        let px: i32 = 1
+        while px < w - 1 {
+            let jag: i32 = noise(one.seed + i * 31 + px / 5) & 7
+            let next: i32 = noise(one.seed + i * 31 + px / 5 + 1) & 7
+            let py: i32 = y + jag + (next - jag) * (px % 5) / 5 + (px * ((n >> 7 & 7) - 3)) / 12
+            if !in_window(one, px / 2, py, clock) {
+                box(mut pic, x + px, py, 1, 2, 'k')
+                box(mut pic, x + px, py + 2, 1, 1, of_page(one.song, 10, 2))
+            }
+            px += 1
+        }
+    }
+}
+
+fn in_window(one: Wall, u: i32, y: i32, clock: i32) -> bool {
+    let (above, below) = opening(one, kit.min(u, one.w - 1), clock)
+    let top: i32 = above * 2 - blind_of(one, clock) * 2
+    if y > top - 6 && y < below * 2 + 4 { return true }
+    one.pair == 1 && one.kind != UNISON && y > BOTH * 2 - below * 2 - 4 && y < BOTH * 2 - above * 2 + 6
+}
+
+/// The tower with the window that nobody reaches.
+@overflow(wrap)
+fn high_tower(mut pic: [u8], x: i32, one: Wall, time: i32) {
+    let w: i32 = one.w * 2
+    let is_lit: bool = one.state == SUNG_CLEAN
+    let light: u8 = of_page(one.song, 10, 2)
+    slab(mut pic, x, w, 30, 58, one, is_lit)
+    if !is_lit { kit.shine(mut pic, x + w / 2, 44, 12 + kit.sin(time * 2) / 100, 2) }
+    balcony(mut pic, x, w, 58, light, of_page(one.song, 10, -2), one)
+    tiles(mut pic, x, w, 84, one)
+    for i in 0i32..4 { lattice(mut pic, x + 7, w - 16, 102 + i * 34, 28, one) }
+    box(mut pic, x - 3, 244, w + 6, 6, light)
+    let u: i32 = 6
+    while u < w {
+        bead(mut pic, x + u, 44, if is_lit { kit.BLUE } else { kit.GOLD })
+        u += 7
+    }
+    if one.ring > 0 { for i in 0i32..3 { kit.ring(mut pic, x + w / 2, 44, (120 - one.ring + i * 14) * 3 / 2, kit.tone(kit.BLUE, 7)) } }
+}

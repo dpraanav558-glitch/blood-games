@@ -1,0 +1,490 @@
+// The Quiet Whale: a small boat follows one call through the Arabian Sea at night, and nothing answers it.
+//
+// Ira records whales, and Pandu steers. On a long cable below the boat hangs an ear, with a small lamp on it, and that is
+// what one moves. The sea is black. A ping of the sonar draws it for about two seconds, and then it is gone again. The
+// whale sings, and her song runs through the water as rings, so that one can see where it comes from. Hold the ear near her
+// until the recording is full, and she swims on to the next place. After the last one the water is done. There are a
+// hundred waters, and every eighth one has something new. Rocks, nets and the screws of ships take one of three cables, and
+// so does an empty battery; every ping makes it a little emptier.
+//
+// The turn: from water 9 on the song has a new part. It is the last pings of the boat, with the same number and the same
+// gaps. From 17 on both recordings can be seen side by side. From 29 on every ping calls her up to where the ships are, so
+// one has to be quiet. Water 40 is the one before it again, without the sonar, and this time she follows. After that nobody
+// pings any more: one asks with her own song, and it is her answer that lights the water, from where she is.
+//
+// Places are in steps of the grid, and those of things that move in 1/256 of a step. The sea begins at the row SURFACE and
+// is as deep as the picture; it is up to four pictures wide, and the picture goes along.
+//
+// The rules are here. whale_plan.blood says how hard a water is, whale_sea.blood makes it, whale_things.blood moves what
+// drifts in it, and whale_song.blood is about pings, songs and light.
+
+namespace whale
+
+const SURFACE: i32 = 34
+/// The highest and the lowest place for the ear.
+const HIGHEST: i32 = 42
+const LOWEST: i32 = 139
+const CABLES: i32 = 3
+/// Columns of 8 steps: the widest water, and how many numbers it needs for the edges between them.
+const COLUMNS: i32 = 92
+const EDGES: u64 = 94
+const ROWS: i32 = 13
+const CELLS: u64 = 1222
+/// How many steps of the battery a ping takes, and in the last ones the lamp flickers.
+const PING_TAKES: i32 = 30
+const WEAK: i32 = 360
+/// How near the ear has to be to her.
+const HEARS: i32 = 36
+/// Steps that a new cable takes to come down, and steps after it in which nothing can hurt.
+const LOWERED: i32 = 44
+const SAFE: i32 = 130
+/// Steps between the last cable and the end of the game, and between the last recording and the next water.
+const DARK: i32 = 80
+const FAREWELL: i32 = 170
+const LAST_FAREWELL: i32 = 330
+/// The turn. SHAPED: her song takes the shape of the pings. TAPES: one sees both side by side. LANE: pings call her up to the
+/// ships. SILENT: without the sonar.
+const SHAPED: i32 = 9
+const TAPES: i32 = 17
+const LANE: i32 = 29
+const SILENT: i32 = 40
+/// From here on the pictures are lit by the morning.
+const LATE: i32 = 80
+/// So far up, in percent, and a ship can reach her.
+const TOO_HIGH: i32 = 60
+/// The row that is about as high, for the picture.
+const TOO_HIGH_ROW: i32 = 70
+/// How much one ping calls her up.
+const CALLED: i32 = 36
+
+// What the words in the picture say.
+const NOTHING: i32 = 0
+const FOLLOW: i32 = 1
+const PING_NOW: i32 = 2
+const STAY: i32 = 3
+const NEXT_PLACE: i32 = 4
+const CABLE_GONE: i32 = 5
+const NEW_THING: i32 = 6
+const COME_BACK: i32 = 7
+const SHIP_COMES: i32 = 8
+const SHE_RISES: i32 = 9
+const TOO_NEAR: i32 = 10
+const NO_SONAR: i32 = 11
+const ASK_HER: i32 = 12
+const TURTLE_FREE: i32 = 13
+const SECOND_VOICE: i32 = 14
+const ALL_HEARD: i32 = 15
+const SAME_GAPS: i32 = 16
+const EMPTY: i32 = 17
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+    /// The ear, in 1/256 of a step, and how fast it goes.
+    x: i32
+    y: i32
+    vx: i32
+    vy: i32
+    /// The left edge of the picture.
+    cam: i32
+    cables: i32
+    /// Steps that the battery of the ear still lasts. A ping takes some of it.
+    power: i32
+    safe: i32
+    /// Counts down while a new cable comes, and where the lost ear sinks.
+    lowered: i32
+    lost_x: i32
+    lost_y: i32
+    /// Where it was a moment ago and all was well, and the moment before that.
+    good_x: i32
+    good_y: i32
+    old_x: i32
+    old_y: i32
+    /// Counts up after the last cable, and after the last recording of a water.
+    dying: i32
+    done: i32
+    shaking: i32
+
+    /// The bottom of the sea and the lower edge of hanging nets at every eighth step, and the way through the middle.
+    floor: [i32; 94] = [0; 94]
+    drop: [i32; 94] = [0; 94]
+    mid: [i32; 94] = [0; 94]
+    /// How far each square of 8 by 8 steps is from where one has to go.
+    far: [i32; 1222] = [0; 1222]
+    blocks: [Block; 10] = [no_block(); 10]
+    things: [Thing; 18] = [no_thing(); 18]
+
+    /// The places where she sings, and which one is next.
+    spot_x: [i32; 5] = [0; 5]
+    spot_y: [i32; 5] = [0; 5]
+    spot: i32
+    /// How much of the recording is there, and whether the ear hears her now.
+    heard: i32
+    hears: i32
+    whale_x: i32
+    whale_y: i32
+    whale_vx: i32
+    whale_vy: i32
+    /// How far the pings have called her up, in percent.
+    rise: i32
+
+    rings: [Ring; 12] = [no_ring(); 12]
+    next_ring: i32
+    /// When each column was lit the last time.
+    seen: [i32; 94] = [0; 94]
+    /// Steps until the sonar is ready, pings in this water, and the times of the last four since she began to sing.
+    ready: i32
+    pings: i32
+    ping_at: [i32; 4] = [0; 4]
+    ping_count: i32
+    /// Her song: when it began, when each of its notes comes, how many there are, and how many of them are her own.
+    song_at: i32
+    notes: [i32; 8] = [0; 8]
+    note_count: i32
+    own: i32
+    /// Steps that the two recordings still lie side by side, and their gaps.
+    tapes: i32
+    tape: [i32; 4] = [0; 4]
+    tape_count: i32
+
+    /// The ship: 0 for none, or how it goes. Its middle, and steps until the next one.
+    ship: i32
+    ship_x: i32
+    ship_wait: i32
+    ship_hit: i32
+    /// Steps that a flash of lightning still shows the sea.
+    flash: i32
+    freed: i32
+    words: i32
+    words_left: i32
+    words_high: i32
+}
+
+fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
+
+fn Game.now(g: Game) -> i32 { g.head.time.to_i32() }
+
+/// Whether she comes behind the boat, and nobody listens but only leads.
+fn Game.leads(g: Game) -> bool { g.level() == SILENT }
+
+@inline(never)
+@overflow(wrap)
+fn tell(mut g: Game, words: i32, steps: i32) {
+    g.words = words
+    g.words_left = steps
+    if (g.y >> 8) > 108 { g.words_high = 1 }
+    if (g.y >> 8) < 84 { g.words_high = 0 }
+}
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) { begin(mut g, seed, wish) }
+
+fn begin(mut g: Game, seed: u32, wish: u32) {
+    // Whatever lay in the memory before is gone after this.
+    g = Game.default()
+    g.head.start(seed, wish)
+    g.sparks.start(-6)
+    g.points.start()
+    g.cables = most_cables(g)
+    enter(mut g)
+}
+
+/// One more for somebody who gets a hand.
+fn most_cables(g: Game) -> i32 { CABLES + g.head.help.to_i32() }
+
+/// The boat comes into a new water, and the ear goes down.
+@inline(never)
+@overflow(wrap)
+fn enter(mut g: Game) {
+    let level: i32 = g.level()
+    g.head.mark = g.head.level
+    g.plan = plan(level)
+    // Somebody who gets a hand has a fifth more time.
+    if g.head.help == 1 { g.plan.battery = g.plan.battery * 6 / 5 }
+    g.power = g.plan.battery
+    make_sea(mut g)
+    g.x = 22 * 256
+    g.y = g.mid[2] * 256
+    g.vx = 0
+    g.vy = 0
+    g.good_x = g.x
+    g.good_y = g.y
+    g.old_x = g.x
+    g.old_y = g.y
+    g.safe = 90
+    g.lowered = 0
+    g.done = 0
+    g.spot = 0
+    g.heard = 0
+    g.hears = 0
+    g.rise = 0
+    g.pings = 0
+    g.ping_count = 0
+    g.note_count = 0
+    g.own = 0
+    g.song_at = g.now() - 1000
+    g.tapes = 0
+    g.ready = 0
+    g.ship = 0
+    g.ship_hit = 0
+    g.ship_wait = g.plan.ships * 2 / 3
+    g.flash = 0
+    for one in mut g.rings { one = Ring.default() }
+    for one in mut g.seen { one = -9999 }
+    if g.leads() {
+        g.whale_x = -30 * 256
+        g.whale_y = g.y
+    } else {
+        g.whale_x = (g.spot_x[0] - (if level == 1 { 0 } else { 60 })) * 256
+        g.whale_y = g.spot_y[0] * 256
+    }
+    g.whale_vx = 0
+    g.whale_vy = 0
+    find_way(mut g)
+    g.cam = cam_for(g)
+    g.words_high = 0
+    if level == 1 {
+        tell(mut g, FOLLOW, 200)
+    } else if level == SILENT {
+        tell(mut g, NO_SONAR, 260)
+    } else if level == SILENT + 1 {
+        tell(mut g, ASK_HER, 260)
+    } else if level == LANE {
+        tell(mut g, SHE_RISES, 260)
+    } else {
+        tell(mut g, if kit.is_new(level) { NEW_THING } else { NOTHING }, 170)
+    }
+}
+
+/// The picture stays a little ahead of the ear.
+@overflow(wrap)
+fn cam_for(g: Game) -> i32 { kit.clamp((g.x >> 8) - 78, 0, kit.max(g.plan.columns * 8 - kit.WIDE, 0)) }
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { step(mut g, buttons, x, y) }
+
+fn step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    g.sparks.step()
+    g.points.step()
+    g.shaking = kit.max(g.shaking - 1, 0)
+    g.words_left = kit.max(g.words_left - 1, 0)
+    g.tapes = kit.max(g.tapes - 1, 0)
+    if g.dying > 0 {
+        g.dying = kit.min(g.dying + 1, DARK)
+        rings_step(mut g)
+        if g.dying == DARK { g.head.over = 1 }
+        return
+    }
+    ship_step(mut g)
+    whale_step(mut g)
+    rings_step(mut g)
+    song_step(mut g)
+    things_step(mut g)
+    if g.done > 0 {
+        farewell(mut g)
+        return
+    }
+    if g.lowered > 0 {
+        g.lowered -= 1
+    } else {
+        steer(mut g)
+        drain(mut g)
+        if !g.leads() { listen(mut g) }
+    }
+    // The picture follows softly.
+    let goal: i32 = cam_for(g)
+    g.head.tempo = if g.power < WEAK && g.done == 0 { 116 } else { 100 }
+    g.cam = kit.toward(g.cam, goal, kit.max(kit.abs(goal - g.cam) / 8, 1))
+    remind(mut g)
+}
+
+/// Words for somebody who does not know what to do.
+fn remind(mut g: Game) {
+    if g.level() > 2 || g.words_left > 0 { return }
+    if g.hears == 1 {
+        tell(mut g, STAY, 60)
+    } else if g.now() > 200 && g.pings == 0 {
+        tell(mut g, PING_NOW, 90)
+    } else {
+        if g.now() % 600 == 599 { tell(mut g, FOLLOW, 150) }
+    }
+}
+
+/// The winch and the boat move the ear, and the water carries it a little further.
+@inline(never)
+@overflow(wrap)
+fn steer(mut g: Game) {
+    g.safe = kit.max(g.safe - 1, 0)
+    g.ready = kit.max(g.ready - 1, 0)
+    let dx: i32 = g.head.across()
+    let dy: i32 = g.head.along()
+    if g.head.is_held(kit.TOUCH) {
+        // To the finger, or to the mouse.
+        let to_x: i32 = g.head.x + g.cam - (g.x >> 8)
+        let to_y: i32 = g.head.y - (g.y >> 8)
+        if kit.abs(to_x) > 4 { dx = kit.sign(to_x) }
+        if kit.abs(to_y) > 4 { dy = kit.sign(to_y) }
+    }
+    if g.head.is_pressed(kit.FIRE) { sound_out(mut g) }
+
+    let push: (i32, i32) = current_at(g, g.x >> 8, g.y >> 8)
+    g.vx = kit.toward(g.vx, dx * FAST, 15)
+    g.vy = kit.toward(g.vy, dy * WINCH, 17)
+    let to_x: i32 = kit.clamp(g.x + g.vx + push.0, 8 * 256, (g.plan.columns * 8 - 8) * 256)
+    let to_y: i32 = kit.clamp(g.y + g.vy + push.1, HIGHEST * 256, LOWEST * 256)
+    let is_caught: bool = !is_free(g, to_x >> 8, to_y >> 8, 1) || thing_near(g, to_x >> 8, to_y >> 8, 0, 1) >= 0
+    if !is_caught {
+        g.x = to_x
+        g.y = to_y
+        if g.head.time % 40 == 0 && is_free(g, g.x >> 8, g.y >> 8, 6) && thing_near(g, g.x >> 8, g.y >> 8, 0, 16) < 0 {
+            g.old_x = g.good_x
+            g.old_y = g.good_y
+            g.good_x = g.x
+            g.good_y = g.y
+        }
+    } else if g.safe > 0 {
+        // Just lowered: it only stops there, or slides along.
+        if is_free(g, to_x >> 8, g.y >> 8, 1) { g.x = to_x } else { g.vx = 0 }
+        if is_free(g, g.x >> 8, to_y >> 8, 1) { g.y = to_y } else { g.vy = 0 }
+    } else {
+        lose_cable(mut g, CABLE_GONE)
+    }
+    // In the silent water it is enough to reach the open sea.
+    if g.leads() && (g.x >> 8) > g.plan.columns * 8 - 40 { all_done(mut g) }
+}
+
+/// The battery gets weaker. An empty one means a new ear on a new cable.
+@overflow(wrap)
+fn drain(mut g: Game) {
+    if g.done > 0 || g.lowered > 0 || g.dying > 0 { return }
+    g.power -= 1
+    if g.power < WEAK && g.power % 60 == 0 { g.head.say(kit.TICK, 55) }
+    if g.power <= 0 { lose_cable(mut g, EMPTY) }
+}
+
+/// The ear hangs in a net, on a rock or in a screw, and the cable breaks.
+@inline(never)
+@overflow(wrap)
+fn lose_cable(mut g: Game, words: i32) {
+    g.cables -= 1
+    g.shaking = 12
+    g.lost_x = g.x
+    g.lost_y = g.y
+    g.head.say(kit.BAD, 50)
+    g.head.say(kit.THUD, 40)
+    g.sparks.burst(mut g.head, (g.x >> 8) - g.cam, g.y >> 8, 14, 260, 's')
+    if g.cables < 1 {
+        g.cables = 0
+        g.dying = 1
+        return
+    }
+    tell(mut g, words, 110)
+    g.power = kit.max(g.power, g.plan.battery * 6 / 10)
+    g.lowered = LOWERED
+    // In the first waters there is more time to find out what happened.
+    g.safe = if g.level() < 4 { SAFE * 2 } else { SAFE }
+    g.x = g.old_x
+    g.y = g.old_y
+    g.good_x = g.x
+    g.good_y = g.y
+    g.vx = 0
+    g.vy = 0
+}
+
+/// The recording grows while the ear is near her and she is at her place.
+@inline(never)
+@overflow(wrap)
+fn listen(mut g: Game) {
+    let dx: i32 = (g.whale_x - g.x) >> 8
+    let dy: i32 = (g.whale_y - g.y) >> 8
+    let is_there: bool = kit.abs((g.whale_x >> 8) - g.spot_x[g.spot.to_u64()]) < 30
+    g.hears = if is_there && dx * dx + dy * dy < HEARS * HEARS { 1 } else { 0 }
+    if g.hears == 0 { return }
+    g.heard += 1
+    if g.heard % 24 == 0 { g.head.say(kit.TICK, 60) }
+    if g.heard < g.plan.listen { return }
+    // This recording is full.
+    g.heard = 0
+    g.hears = 0
+    win(mut g, 50 + 10 * g.level())
+    g.sparks.burst(mut g.head, (g.x >> 8) - g.cam, g.y >> 8, 12, 220, 'y')
+    if g.level() >= TAPES && g.level() < LANE && g.tape_count > 0 {
+        g.tapes = 230
+        tell(mut g, SAME_GAPS, 230)
+    }
+    if g.spot + 1 >= g.plan.spots {
+        all_done(mut g)
+        return
+    }
+    g.head.say(kit.GOOD, 67)
+    g.spot += 1
+    find_way(mut g)
+    if g.tapes == 0 { tell(mut g, NEXT_PLACE, 100) }
+}
+
+@inline(never)
+@overflow(wrap)
+fn win(mut g: Game, points: i32) {
+    g.head.score += points.to_u32()
+    g.points.show((g.x >> 8) - g.cam, kit.max((g.y >> 8) - 16, SURFACE + 34), points, 'y')
+}
+
+/// This water is done: what is left counts, and she swims on.
+@overflow(wrap)
+fn all_done(mut g: Game) {
+    g.done = 1
+    g.head.tempo = 100
+    g.hears = 0
+    g.vx = 0
+    g.vy = 0
+    // Fewer pings are worth more, and from the lane on much more.
+    // What is left in the battery counts.
+    g.head.score += (g.power / 30).to_u32()
+    let quiet: i32 = kit.max(10 - g.pings, 0) * (if g.level() >= LANE { 30 } else { 10 })
+    win(mut g, 40 * g.cables + quiet + 10 * g.level())
+    g.head.say(kit.FANFARE, 57)
+    if g.leads() {
+        tell(mut g, SECOND_VOICE, LAST_FAREWELL)
+    } else {
+        if g.tapes == 0 { tell(mut g, ALL_HEARD, 120) }
+    }
+}
+
+/// She passes close to the ear and swims away, and everything is quiet. Then the next water begins.
+@inline(never)
+@overflow(wrap)
+fn farewell(mut g: Game) {
+    g.done += 1
+    if g.done < (if g.leads() { LAST_FAREWELL } else { FAREWELL }) { return }
+    g.cables = kit.min(g.cables + 1, most_cables(g))
+    g.head.level = kit.min(g.level() + 1, 9999).to_u32()
+    enter(mut g)
+}
+
+/// She swims to her next place, slowly at first, and breathes up and down. In the silent water she follows the ear.
+@inline(never)
+@overflow(wrap)
+fn whale_step(mut g: Game) {
+    let now: i32 = g.now()
+    if g.rise > 0 && now % 7 == 0 { g.rise -= 1 }
+    let to_x: i32 = g.spot_x[g.spot.to_u64()] * 256
+    let to_y: i32 = g.spot_y[g.spot.to_u64()]
+    if g.leads() {
+        to_x = g.x - 62 * 256
+        to_y = kit.clamp(g.y >> 8, 66, 108)
+    }
+    if g.done > 0 { to_x = g.whale_x + 400 * 256 }
+    // The ships' lane is right below the surface.
+    let up: i32 = to_y * 256 + (54 - to_y) * g.rise * 256 / 100
+    let most: i32 = if g.done > 0 { 190 } else { 400 }
+    let fast: i32 = kit.clamp((to_x - g.whale_x) / 60, -most, most)
+    g.whale_vx = kit.toward(g.whale_vx, fast, 5)
+    g.whale_x += g.whale_vx
+    g.whale_vy = kit.toward(g.whale_vy, kit.clamp((up + kit.sin(now * 2 / 3) * 3 - g.whale_y) / 40, -110, 110), 4)
+    g.whale_y += g.whale_vy
+}
