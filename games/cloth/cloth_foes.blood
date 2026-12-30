@@ -4,6 +4,8 @@
 namespace cloth
 
 /// Late in the day the drops get restless: a little quicker every five seconds.
+@inline(never)
+@overflow(wrap)
 fn stir(mut g: Game) {
     if g.cloth_time < RESTLESS || g.cloth_time > RESTLESS + 3000 || g.cloth_time % 300 != 0 { return }
     for i in 0..8 {
@@ -14,6 +16,8 @@ fn stir(mut g: Game) {
 
 /// From cloth 9 on the indigo drop turns towards its corner at every third bounce, if the way there leads away from what it
 /// bounced off.
+@inline(never)
+@overflow(wrap)
 fn long_for_home(mut d: Drop) {
     let dx: i32 = cell_mid_x(HOME_X) - (d.x >> 8)
     let dy: i32 = cell_mid_y(HOME_Y) - (d.y >> 8)
@@ -25,6 +29,8 @@ fn long_for_home(mut d: Drop) {
 }
 
 /// Moves all active drops, bounces them off printed cloth and pegs, and checks smudges against wet lines and the block.
+@inline(never)
+@overflow(wrap)
 fn step_drops(mut g: Game) {
     stir(mut g)
     if g.frozen > 0 {
@@ -47,6 +53,8 @@ fn step_drops(mut g: Game) {
     }
 }
 
+@inline(never)
+@overflow(wrap)
 fn step_one_drop(mut g: Game, slot: u64) {
     let d: Drop = g.drops[slot]
     if d.leap > 0 {
@@ -56,23 +64,21 @@ fn step_one_drop(mut g: Game, slot: u64) {
     }
     if d.wait > 0 { d.wait -= 1 }
 
-    // Temperamental second drop leans subtly toward the player's wet line when nearby.
-    if d.kind == DROP_TEMPER && g.trail_len > 0 && d.wait == 0 {
+    // Dye is drawn to what is wet: near a wet line every drop leans towards the middle of it, the red one more.
+    if g.trail_len > 0 && d.wait == 0 && d.kind != DROP_BLEACH && g.plan.temper > 0 {
         let mid: u64 = (g.trail_len / 2).to_u64()
-        let tx: i32 = cell_mid_x(g.trail_x[mid].to_i32()) * 256
-        let ty: i32 = cell_mid_y(g.trail_y[mid].to_i32()) * 256
-        let dx: i32 = (tx - d.x) >> 8
-        let dy: i32 = (ty - d.y) >> 8
-        if kit.length(dx, dy) < 56 {
-            let pull: i32 = kit.clamp(g.plan.temper / 18, 1, 4)
+        let dx: i32 = cell_mid_x(g.trail_x[mid].to_i32()) - (d.x >> 8)
+        let dy: i32 = cell_mid_y(g.trail_y[mid].to_i32()) - (d.y >> 8)
+        if kit.length(dx, dy) < 64 {
+            let pull: i32 = g.plan.temper / 4 + (if d.kind == DROP_TEMPER { 4 } else { 0 })
             d.vx += kit.sign(dx) * pull
             d.vy += kit.sign(dy) * pull
-            // Keep drop speed clamped so it never shoots out of control.
-            let cap: i32 = g.plan.speed + 42
-            let cur: i32 = kit.length(d.vx, d.vy)
-            if cur > cap && cur > 0 {
-                d.vx = d.vx * cap / cur
-                d.vy = d.vy * cap / cur
+            // It turns, but it does not get quicker.
+            let cap: i32 = g.plan.speed + 12
+            let now: i32 = kit.length(d.vx, d.vy)
+            if now > cap {
+                d.vx = d.vx * cap / now
+                d.vy = d.vy * cap / now
             }
             d.wait = 16
         }
@@ -148,6 +154,8 @@ fn step_one_drop(mut g: Game, slot: u64) {
 }
 
 /// Whether a drop touches the wet line, the block on white cotton, or the line of the mirror block.
+@inline(never)
+@overflow(wrap)
 fn check_smudge(mut g: Game, slot: u64) {
     // Check smudge against player wet line, player block on white, or mirror wet line!
     let px: i32 = g.drops[slot].x >> 8
@@ -191,6 +199,7 @@ fn check_smudge(mut g: Game, slot: u64) {
     }
 }
 
+@inline(never)
 fn drop_blocked(g: Game, cx: i32, cy: i32) -> bool {
     if !in_bounds(cx, cy) { return true }
     let v: u8 = g.cell[idx(cx, cy)]
@@ -199,6 +208,8 @@ fn drop_blocked(g: Game, cx: i32, cy: i32) -> bool {
     false
 }
 
+@inline(never)
+@overflow(wrap)
 fn nearest_white(g: Game, cx: i32, cy: i32) -> i32 {
     let best: i32 = -1
     let least: i32 = 999
@@ -217,6 +228,8 @@ fn nearest_white(g: Game, cx: i32, cy: i32) -> i32 {
 }
 
 /// Bleach nibbles a printed interior square back to white cloth (never touching outer border, player, or won knots).
+@inline(never)
+@overflow(wrap)
 fn nibble_print(mut g: Game, cx: i32, cy: i32) {
     if is_border(cx, cy) { return }
     if !is_printed(g.cell[idx(cx, cy)]) { return }
@@ -232,6 +245,8 @@ fn nibble_print(mut g: Game, cx: i32, cy: i32) {
 }
 
 /// Raycasts forward from a drop to find its next bounce point for the faint preview dot.
+@inline(never)
+@overflow(wrap)
 fn update_drop_aim(mut g: Game, slot: u64) {
     let d: Drop = g.drops[slot]
     let sx: i32 = d.x
@@ -258,6 +273,8 @@ fn update_drop_aim(mut g: Game, slot: u64) {
 
 // ---- Tailor Shears (run along the edge of the print in one direction) ----
 
+@inline(never)
+@overflow(wrap)
 fn step_shears(mut g: Game) {
     if g.shears.active == 0 { return }
     let sh: Shears = g.shears
@@ -316,6 +333,8 @@ fn step_shears(mut g: Game) {
     }
 }
 
+@inline(never)
+@overflow(wrap)
 fn touches_white(g: Game, cx: i32, cy: i32) -> bool {
     for dy in -1i32..2 {
         for dx in -1i32..2 {
@@ -344,6 +363,8 @@ fn shears_y(g: Game) -> i32 {
 
 // ---- Workshop Cat (sleeps on white cloth, wakes when print touches it, hops elsewhere) ----
 
+@inline(never)
+@overflow(wrap)
 fn check_cat_wake(mut g: Game) {
     if g.cat_active == 0 || g.cat_state != 0 { return }
     let cx: i32 = g.cat_cx
@@ -371,6 +392,8 @@ fn check_cat_wake(mut g: Game) {
     g.head.say(kit.NOTE, 74)
 }
 
+@inline(never)
+@overflow(wrap)
 fn step_cat(mut g: Game) {
     if g.cat_active == 0 || g.cat_state == 0 { return }
     g.cat_timer -= 1
@@ -380,6 +403,8 @@ fn step_cat(mut g: Game) {
     }
 }
 
+@inline(never)
+@overflow(wrap)
 fn find_cat_spot(mut g: Game, old_x: i32, old_y: i32) -> i32 {
     for turn in 0i32..60 {
         let cx: i32 = g.head.between(2, COLS - 3)
@@ -403,6 +428,8 @@ fn find_cat_spot(mut g: Game, old_x: i32, old_y: i32) -> i32 {
 
 // ---- Wind Gusts (leaves warn first, then all drops change direction together) ----
 
+@inline(never)
+@overflow(wrap)
 fn step_wind(mut g: Game) {
     if g.wind_active == 0 { return }
     if g.wind_gust > 0 { g.wind_gust -= 1 }
@@ -423,7 +450,7 @@ fn step_wind(mut g: Game) {
                     update_drop_aim(mut g, i)
                 }
             }
-            g.wind_timer = kit.clamp(380 - g.plan.wind_rate * 2, 180, 340)
+            g.wind_timer = 420 - g.plan.wind_rate
         }
         return
     }
@@ -437,6 +464,8 @@ fn step_wind(mut g: Game) {
 
 // ---- Dye Rain (shadow grows, then a spot splashes down and unmakes interior print) ----
 
+@inline(never)
+@overflow(wrap)
 fn step_rain(mut g: Game) {
     if g.rain_active == 0 { return }
     if g.rain_stage == 0 {
@@ -498,6 +527,8 @@ fn step_rain(mut g: Game) {
 
 // ---- Golden Thread Spool (once-per-cloth surprise worth 300 points) ----
 
+@inline(never)
+@overflow(wrap)
 fn step_spool(mut g: Game) {
     if g.spool_caught == 1 { return }
     if g.spool_active == 0 {
@@ -528,6 +559,8 @@ fn step_spool(mut g: Game) {
     }
 }
 
+@inline(never)
+@overflow(wrap)
 fn catch_spool(mut g: Game) {
     if g.spool_active == 0 { return }
     let sx: i32 = g.spool_x >> 8

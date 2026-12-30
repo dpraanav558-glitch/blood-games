@@ -29,8 +29,9 @@ fn paint_corner(g: Game, mut pic: [u8], time: i32) {
     }
     kit.mist(mut pic, x - 6, y - 5, 13, 11, kit.tone(kit.BLUE, 7))
     if g.cloth_level >= TURN {
-        // A seam of gold, whose stitches walk when the way is open.
-        let shift: i32 = if g.head.calm == 1 { 0 } else { time / 8 }
+        // A seam around it. When half of the work is done it is a door: it turns to gold, and its stitches walk.
+        let is_door: bool = is_door_open(g)
+        let shift: i32 = if g.head.calm == 1 || !is_door { 0 } else { time / 6 }
         for k in 0i32..24 {
             if (k + shift) % 3 != 0 {
                 let along: i32 = k % 6 * 8
@@ -41,7 +42,7 @@ fn paint_corner(g: Game, mut pic: [u8], time: i32) {
                     _ => (x - 24, y + 18 - along)
                 }
                 let is_flat: bool = k / 6 & 1 == 0
-                kit.fill(mut pic, sx, sy, if is_flat { 6 } else { 2 }, if is_flat { 2 } else { 6 }, kit.tone(kit.GOLD, 4))
+                kit.fill(mut pic, sx, sy, if is_flat { 6 } else { 2 }, if is_flat { 2 } else { 6 }, if is_door { kit.tone(kit.GOLD, 4) } else { kit.tone(kit.SAND, 4) })
             }
         }
     }
@@ -146,7 +147,7 @@ fn paint_hand(g: Game, mut pic: [u8]) {
     // After a smudge she takes the hand away for a moment.
     if g.safe > 60 && g.head.calm == 0 && g.safe & 4 == 0 { return }
     let lift: i32 = if g.step_pos > 0 { kit.sin(g.step_pos * 128 / kit.max(g.step_dur, 1)) * 3 / 256 } else { 0 }
-    block(mut pic, x, y - lift, dyes_of(g.cloth_level, g.cur_ink).wet, kit.WOOD)
+    block(mut pic, x, y - lift, dyes_of(g.cloth_level, g.cur_ink).wet, if has_feat(g.plan, OLD_BLOCK) { kit.NIGHT } else { kit.WOOD })
     kit.limb(mut pic, x + 13, y + 12 - lift, x + 7, y + 5 - lift, 5, 4, kit.SKIN, 4)
     kit.limb(mut pic, x + 25, y + 26 - lift, x + 13, y + 12 - lift, 7, 5, kit.PINK, 4)
     kit.rod(mut pic, x + 14, y + 11 - lift, x + 9, y + 16 - lift, 1, 1, kit.tone(kit.GOLD, 6))
@@ -167,6 +168,12 @@ fn paint_hand(g: Game, mut pic: [u8]) {
 @overflow(wrap)
 priv fn paint_drop(g: Game, mut pic: [u8], d: Drop, slot: i32, time: i32) {
     let (x, y) = (d.x >> 7, d.y >> 7)
+    if d.leap > 0 {
+        // On its way over the line, high in the air.
+        kit.shadow(mut pic, d.from_x * 2 + (x - d.from_x * 2) * (LEAP - d.leap) / LEAP, d.from_y * 2 + (y - d.from_y * 2) * (LEAP - d.leap) / LEAP + 6, 7, 3)
+        x = d.from_x * 2 + (x - d.from_x * 2) * (LEAP - d.leap) / LEAP
+        y = d.from_y * 2 + (y - d.from_y * 2) * (LEAP - d.leap) / LEAP - d.leap * (LEAP - d.leap) / 5
+    }
     let hue: i32 = match d.kind {
         DROP_TEMPER => kit.RED
         DROP_BLEACH => kit.LEAF
@@ -223,16 +230,15 @@ priv fn paint_shears(g: Game, mut pic: [u8], time: i32) {
 priv fn paint_cat(g: Game, mut pic: [u8], time: i32) {
     let (to_x, to_y) = (big(cell_mid_x(g.cat_cx)), big(cell_mid_y(g.cat_cy)))
     if g.cat_state != 0 {
+        // Rolled up as it is, it hops to a quieter place.
         let part: i32 = 28 - g.cat_timer
-        let (from_x, from_y) = (big(g.cat_from_x), big(g.cat_from_y))
-        let x: i32 = from_x + (to_x - from_x) * part / 28
-        let y: i32 = from_y + (to_y - from_y) * part / 28
-        kit.shadow(mut pic, x, y + 8, 12, 4)
-        kit.cat_walking(mut pic, x, y + 8 - part * (28 - part) / 7, 24, if to_x < from_x { -1 } else { 1 }, kit.GOLD, 4, part * 18, kit.BY_DAY)
-        return
+        to_x = big(g.cat_from_x) + (to_x - big(g.cat_from_x)) * part / 28
+        to_y = big(g.cat_from_y) + (to_y - big(g.cat_from_y)) * part / 28
+        kit.shadow(mut pic, to_x, to_y + 8, 12, 4)
+        to_y -= part * (28 - part) / 7
     }
     let breath: i32 = kit.sin(time * 2) / 200
-    kit.shadow(mut pic, to_x + 2, to_y + 8, 15, 5)
+    if g.cat_state == 0 { kit.shadow(mut pic, to_x + 2, to_y + 8, 15, 5) }
     kit.egg(mut pic, to_x, to_y + 1 - breath, 13, 9 + breath, kit.GOLD, 4)
     for i in 0i32..4 { kit.line(mut pic, to_x - 2 + i * 4, to_y - 7 + i, to_x + i * 4, to_y - 2 + i, kit.tone(kit.GOLD, 2)) }
     kit.limb(mut pic, to_x + 11, to_y + 4, to_x - 6, to_y + 9, 3, 2, kit.GOLD, 3)

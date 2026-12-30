@@ -3,9 +3,9 @@
 namespace cloth
 
 // The new things, one every eight levels from level 9 up to level 97.
-/// The old stain in the corner: the drop longs for it.
-const STAIN: i32 = 1
-const TWO_DROPS: i32 = 2
+const RED_DROP: i32 = 1
+/// Her grandmother's first block out of the loft: it holds little dye, and its prints count double.
+const OLD_BLOCK: i32 = 2
 const PEGS: i32 = 3
 const SHEARS: i32 = 4
 const TWO_INKS: i32 = 5
@@ -21,7 +21,7 @@ const DYE_RAIN: i32 = 12
 fn flag_of(what: i32) -> u32 { 1u32 << what.to_u32() }
 
 /// How kind each cloth is, from 0 (hard) to 9, ten cloths to a word. The crowd of tools/crowd.mjs has chosen these digits.
-const KIND: str = "5555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555"
+const KIND: str = "9854433333333332222222224444444444444444444444444466666666666666666666666666666666666666666666666666"
 
 /// Everything that the level number decides.
 @derive(Copy, Default)
@@ -31,7 +31,7 @@ pub struct Plan {
     speed: i32
     /// How many drops at most.
     drops: i32
-    /// How eagerly a lively drop bends toward a wet line (0..75).
+    /// How much the drops lean towards a wet line, from 0 to 99.
     temper: i32
     /// How many of a hundred squares have to be printed.
     share: i32
@@ -56,8 +56,17 @@ fn kindness(level: i32) -> i32 {
 /// How fast the drops are in a cloth of middling kindness: quicker from cloth to cloth up to the twentieth, then slowly.
 fn speed_of(level: i32) -> i32 { if level < 20 { 120 + level * 4 } else { 200 + (kit.min(level, kit.LEVELS) - 20) * 5 / 4 } }
 
+/// The indigo drop, and how many red ones run with it.
+fn drops_of(level: i32) -> i32 {
+    let usual: i32 = if level < 9 { 1 } else { if level < 14 { 2 } else { if level < 45 { 3 } else { 4 } } }
+    let kind: i32 = kindness(level)
+    kit.max(usual + (if kind < 3 { 1 } else { if kind > 7 { -1 } else { 0 } }), 1)
+}
+
 fn share_of(level: i32) -> i32 { kit.ramp(level, 78, 90) }
 
+@inline(never)
+@overflow(wrap)
 fn plan(level: i32) -> Plan {
     let part: i32 = kit.chapter(level)
     let features: u32 = if part > 0 { flag_of(part) } else { 0 }
@@ -69,20 +78,20 @@ fn plan(level: i32) -> Plan {
         let count: i32 = 1
         for k in 1i32..13 {
             let what: i32 = ((k * 5 + level) % 12) + 1
-            if what > STAIN && what < part && count < cap && kit.has(level, what, share) {
+            if what > RED_DROP && what < part && count < cap && kit.has(level, what, share) {
                 features |= flag_of(what)
                 count += 1
             }
         }
     }
-    if level == TURN || level == TURN + 1 { features = flag_of(STAIN) }
-    if level >= kit.LEVELS { features = flag_of(TWO_DROPS) | flag_of(PEGS) | flag_of(SHEARS) | flag_of(TWO_INKS) | flag_of(SILK) | flag_of(DYE_RAIN) }
+    if level == TURN || level == TURN + 1 { features = flag_of(RED_DROP) }
+    if level >= kit.LEVELS { features = flag_of(RED_DROP) | flag_of(PEGS) | flag_of(SHEARS) | flag_of(TWO_INKS) | flag_of(SILK) | flag_of(DYE_RAIN) }
     Plan {
         speed: speed_of(level) * (140 - kindness(level) * 8) / 100
-        drops: if level < 17 { 1 } else { if level < 57 { 2 } else { 3 } }
-        temper: if part >= TWO_DROPS { kit.ramp(level, 14, 74) } else { 0 }
-        share: share_of(level)
-        dye: 8
+        drops: drops_of(level)
+        temper: if level < 3 { 0 } else { (9 - kindness(level)) * 11 }
+        share: kit.min(share_of(level) + (5 - kindness(level)) * 2, 93)
+        dye: if features & flag_of(OLD_BLOCK) != 0 { 6 } else { 8 }
         spread: if level < 3 { 2 } else { if level < 24 { 3 } else { 4 } }
         shear_speed: if part >= SHEARS { kit.ramp(level, 54, 130) } else { 0 }
         bleach_rate: if part >= BLEACH { kit.ramp(level, 28, 92) } else { 0 }
@@ -95,6 +104,8 @@ fn plan(level: i32) -> Plan {
 fn has_feat(p: Plan, what: i32) -> bool { p.features & flag_of(what) != 0 }
 
 /// Builds a fresh cloth for `g.head.level`.
+@inline(never)
+@overflow(wrap)
 fn make_cloth(mut g: Game) {
     let level: i32 = g.head.level.to_i32()
     g.cloth_level = level
@@ -274,17 +285,13 @@ fn make_cloth(mut g: Game) {
         }
     }
 
-    // Spawn dye drops. On a quiet "new thing" cloth, keep just one calm drop unless the new thing IS drops.
+    // The drops begin somewhere in the middle.
     for i in 0..MAX_DROPS { g.drops[i.to_u64()] = Drop.default() }
-    let is_intro: bool = kit.is_new(level)
-    let count: i32 = if is_intro {
-        if kit.chapter(level) == TWO_DROPS { 2 } else { 1 }
-    } else {
-        if has_feat(p, BLEACH) { kit.min(p.drops, 2) } else { p.drops }
-    }
+    // The lime takes the place of a red one, and the wind is trouble enough for another.
+    let count: i32 = if has_feat(p, BLEACH) || has_feat(p, WIND) { kit.max(p.drops - 1, 1) } else { p.drops }
     let slot: i32 = 0
     for d in 0i32..count {
-        let kind: i32 = if d == 1 { DROP_TEMPER } else { DROP_NORMAL }
+        let kind: i32 = if d > 0 { DROP_TEMPER } else { DROP_NORMAL }
         spawn_drop(mut g, slot, kind, p.speed + (if kind == DROP_TEMPER { 12 } else { 0 }))
         slot += 1
     }
@@ -343,6 +350,8 @@ fn make_cloth(mut g: Game) {
 fn is_near_home(cx: i32, cy: i32) -> bool { cx < 6 && cy < 5 }
 
 /// True when a 3x3 patch around `(cx, cy)` is all white cotton so pegs and holes stay cleanly separated.
+@inline(never)
+@overflow(wrap)
 fn is_clear_patch(g: Game, cx: i32, cy: i32) -> bool {
     for dy in -1i32..2 {
         for dx in -1i32..2 {
@@ -353,6 +362,8 @@ fn is_clear_patch(g: Game, cx: i32, cy: i32) -> bool {
 }
 
 /// How many of the 4 orthogonal neighbors are open white cloth.
+@inline(never)
+@overflow(wrap)
 fn open_neighbors(g: Game, cx: i32, cy: i32) -> i32 {
     let n: i32 = 0
     if cx > 1 && g.cell[idx(cx - 1, cy)] == WHITE { n += 1 }
@@ -362,6 +373,8 @@ fn open_neighbors(g: Game, cx: i32, cy: i32) -> i32 {
     n
 }
 
+@inline(never)
+@overflow(wrap)
 fn spawn_drop(mut g: Game, slot: i32, kind: i32, speed: i32) {
     let cx: i32 = COLS / 2
     let cy: i32 = ROWS / 2
