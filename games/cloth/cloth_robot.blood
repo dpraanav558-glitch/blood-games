@@ -199,7 +199,13 @@ priv fn foresee(g: Game, cut: Cut) -> Fate {
         let d: Drop = g.drops[slot]
         if d.kind != DROP_NONE {
             for t in 0i32..long {
-                if t >= g.frozen + d.leap { fly(g, mut d) }
+                if t >= g.frozen + d.leap {
+                    let done: i32 = kit.min(t / STEP_WET, cut.n - 1)
+                    if d.wait > 0 { d.wait -= 1 }
+                    // It leans towards the wet line, as the real one does.
+                    if d.wait == 0 && g.trail_len + done > 0 { lean(g, mut d, middle_of(g, cut, done)) }
+                    fly(g, mut d, slot)
+                }
                 let (px, py) = ((d.x >> 8) - CLOTH_X, (d.y >> 8) - CLOTH_Y)
                 for i in 0i32..4 {
                     let one: i32 = wet[idx((px - 4 + (i & 1) * 8) / CELL, (py - 4 + (i >> 1) * 8) / CELL)].to_i32()
@@ -213,22 +219,38 @@ priv fn foresee(g: Game, cut: Cut) -> Fate {
     fate
 }
 
-/// One step of a drop, without everything that it does on the way.
-@overflow(wrap)
+/// One step of a drop as step_one_drop does it, without what it does to the cloth.
 @inline(never)
-priv fn fly(g: Game, mut d: Drop) {
+@overflow(wrap)
+priv fn fly(g: Game, mut d: Drop, slot: u64) {
+    let has_hit: bool = false
     let nx: i32 = d.x + d.vx
     if drop_blocked(g, ((nx >> 8) + kit.sign(d.vx) * 3 - CLOTH_X) / CELL, ((d.y >> 8) - CLOTH_Y) / CELL) {
         d.vx = -d.vx
+        has_hit = true
     } else {
         d.x = nx
     }
     let ny: i32 = d.y + d.vy
     if drop_blocked(g, ((d.x >> 8) - CLOTH_X) / CELL, ((ny >> 8) + kit.sign(d.vy) * 3 - CLOTH_Y) / CELL) {
         d.vy = -d.vy
+        has_hit = true
     } else {
         d.y = ny
     }
+    if kit.abs(d.vx) < 40 { d.vx = if d.vx < 0 { -60 } else { 60 } }
+    if kit.abs(d.vy) < 40 { d.vy = if d.vy < 0 { -60 } else { 60 } }
+    if has_hit && slot == 0 && g.cloth_level >= 9 {
+        d.bounces += 1
+        if d.bounces % 3 == 0 { long_for_home(mut d) }
+    }
+}
+
+/// The square in the middle of the wet line when so many squares of the cut are printed.
+priv fn middle_of(g: Game, cut: Cut, done: i32) -> i32 {
+    let mid: i32 = (g.trail_len + done) / 2
+    if mid < g.trail_len { return idx(g.trail_x[mid.to_u64()].to_i32(), g.trail_y[mid.to_u64()].to_i32()).to_i32() }
+    cut.at[(mid - g.trail_len).to_u64()].to_i32()
 }
 
 /// How many squares a cut prints when the drops are where `fate` says. Below 0 when it would shut the indigo drop out of a
@@ -456,8 +478,8 @@ priv fn on_print(g: Game) -> u32 {
     0
 }
 
-/// The later it gets, the bolder one has to be: so many steps of a line may be in danger.
-priv fn bold(g: Game) -> i32 { kit.min(g.cloth_time / 1500 * 5 + g.waited / 10, 40) }
+/// The longer one waits, the bolder one has to be: so many steps of a line may be in danger.
+priv fn bold(g: Game) -> i32 { kit.clamp((g.waited - 300) / 10, 0, 40) }
 
 /// On white cotton: whatever fills most for its time and stays dry. If nothing does, home, or back along the own line.
 @inline(never)

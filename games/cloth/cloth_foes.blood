@@ -28,6 +28,27 @@ fn long_for_home(mut d: Drop) {
     d.vy = dy * speed / far
 }
 
+/// Dye is drawn to what is wet: near a wet line every drop leans towards the middle of it, the red one more.
+@inline(never)
+@overflow(wrap)
+fn lean(g: Game, mut d: Drop, to: i32) {
+    if d.kind == DROP_BLEACH || g.plan.temper < 1 { return }
+    let dx: i32 = cell_mid_x(to % COLS) - (d.x >> 8)
+    let dy: i32 = cell_mid_y(to / COLS) - (d.y >> 8)
+    if kit.length(dx, dy) >= 64 { return }
+    let pull: i32 = g.plan.temper / 4 + (if d.kind == DROP_TEMPER { 4 } else { 0 })
+    d.vx += kit.sign(dx) * pull
+    d.vy += kit.sign(dy) * pull
+    // It turns, but it does not get quicker.
+    let cap: i32 = g.plan.speed + 12
+    let now: i32 = kit.length(d.vx, d.vy)
+    if now > cap {
+        d.vx = d.vx * cap / now
+        d.vy = d.vy * cap / now
+    }
+    d.wait = 16
+}
+
 /// Moves all active drops, bounces them off printed cloth and pegs, and checks smudges against wet lines and the block.
 @inline(never)
 @overflow(wrap)
@@ -64,24 +85,9 @@ fn step_one_drop(mut g: Game, slot: u64) {
     }
     if d.wait > 0 { d.wait -= 1 }
 
-    // Dye is drawn to what is wet: near a wet line every drop leans towards the middle of it, the red one more.
-    if g.trail_len > 0 && d.wait == 0 && d.kind != DROP_BLEACH && g.plan.temper > 0 {
+    if g.trail_len > 0 && d.wait == 0 {
         let mid: u64 = (g.trail_len / 2).to_u64()
-        let dx: i32 = cell_mid_x(g.trail_x[mid].to_i32()) - (d.x >> 8)
-        let dy: i32 = cell_mid_y(g.trail_y[mid].to_i32()) - (d.y >> 8)
-        if kit.length(dx, dy) < 64 {
-            let pull: i32 = g.plan.temper / 4 + (if d.kind == DROP_TEMPER { 4 } else { 0 })
-            d.vx += kit.sign(dx) * pull
-            d.vy += kit.sign(dy) * pull
-            // It turns, but it does not get quicker.
-            let cap: i32 = g.plan.speed + 12
-            let now: i32 = kit.length(d.vx, d.vy)
-            if now > cap {
-                d.vx = d.vx * cap / now
-                d.vy = d.vy * cap / now
-            }
-            d.wait = 16
-        }
+        lean(g, mut d, idx(g.trail_x[mid].to_i32(), g.trail_y[mid].to_i32()).to_i32())
     }
 
     // Try moving along X, then Y, bouncing cleanly off printed cloth, pegs, holes, and the sleeping cat.
