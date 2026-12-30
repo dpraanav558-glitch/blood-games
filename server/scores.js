@@ -4,40 +4,88 @@
 // the game again with them. Only when it ends at the same step with the same score does the name get on the list. A game
 // is made of whole numbers and has no luck of its own, so it is the same on every computer.
 //
-//   GET  /api/scores             the best of today and of all time in every game
+// It also counts what people do with the games, as totals only, and puts the games in order once a day, see ranking.js.
+//
+//   GET  /api/scores             the best of today and of all time in every game, the order of the games, and since when
+//                                the new ones are here
 //   GET  /api/scores/taxi        the five best of both, and with ?run=ID how it went with a score that was sent
 //   POST /api/scores/taxi        { name, seed, wish, score, log }, see `unpack`
+//   POST /api/plays/taxi         { what }, one of "open", "stay", "again" and "back"
 
 import { DurableObject } from "cloudflare:workers";
+import { counts, dayOf, EDITION, fit, WHATS } from "../page/common.js";
 import { isFineName, tidyName } from "../page/names.js";
-import { GAMES } from "./games.js";
+import { GAMES, ORDER } from "./games.js";
 import { HIDDEN } from "./hidden.js";
+import { rank } from "./ranking.js";
+
+/** The games of the first edition. All others are new for a while after the server has seen them for the first time. */
+const FIRST = [
+  "birds", "books", "candle", "chai", "cloth", "flowers", "landing", "ledges", "lunch", "mole",
+  "month", "overs", "pins", "primes", "roots", "scale", "source", "taxi", "train", "windows",
+];
 
 /** So many names are on a list. */
 const LONG = 5;
+/** So many names of each game are kept. */
+const MOST_NAMES = 50;
 /** So many steps are played at once, and then the next piece gets its turn. */
 const PIECE = 1_000;
 /** An hour of playing. */
 const MOST_STEPS = 60 * 60 * 60;
-const MOST_LOG = 600_000;
-/** So many scores can wait, and so many can come from one place in a minute. */
+const MOST_LOG = 900_000;
+/** A log takes a third more room on its way, and around it is a little more. */
+const MOST_BODY = Math.ceil((MOST_LOG * 4) / 3) + 1_000;
+/** So many scores can wait. */
 const MOST_WAITING = 60;
-const MOST_A_MINUTE = 8;
-/** The day begins at midnight in India. */
-const INDIA = 5.5 * 60 * 60 * 1000;
+/** So many scores can come from one address in a minute, and so much to count. */
+const MOST_SCORES = 8;
+const MOST_PLAYS = 60;
+/** So many visits are remembered in a day, so that nobody is counted twice. After that nothing is counted. */
+const MOST_MARKS = 300_000;
+/** The order of the games comes from so many days. */
+const DAYS = 28;
+const DAY = 24 * 60 * 60 * 1000;
 
-const dayOf = (time) => new Date(time + INDIA).toISOString().slice(0, 10);
 const answer = (body, status = 200, wait = 0) =>
   Response.json(body, { status, headers: { "Cache-Control": wait ? `public, max-age=${wait}` : "no-store", "X-Content-Type-Options": "nosniff" } });
 
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
-    if (pathname === "/api/scores" || pathname.startsWith("/api/scores/")) return env.SCORES.getByName("hall").fetch(request);
+    if (/^\/api\/(scores|plays)(\/|$)/.test(pathname)) return env.SCORES.getByName("hall").fetch(request);
     if (pathname.startsWith("/api/")) return answer({ fault: "There is nothing here." }, 404);
     return env.ASSETS.fetch(request);
   },
 };
+
+/** The text of a request, or null when it is longer than `most` bytes. Nobody has to say how long it is before. */
+async function read(request, most) {
+  if (Number(request.headers.get("Content-Length") ?? 0) > most) return null;
+  const reader = request.body?.getReader();
+  const decoder = new TextDecoder();
+  let [text, size] = ["", 0];
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > most) {
+      reader.cancel().catch(() => {});
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
+/** Where a request comes from. A home has the first half of a long address for itself, and changes the rest as it likes. */
+export function addressOf(request) {
+  const address = request.headers.get("CF-Connecting-IP") ?? "";
+  if (!address.includes(":")) return address;
+  const [left, right] = address.split("::").map((half) => half.split(":").filter(Boolean));
+  const all = right ? [...left, ...new Array(Math.max(8 - left.length - right.length, 0)).fill("0"), ...right] : left;
+  return all.slice(0, 4).join(":");
+}
 
 /** What was pressed, as entries of so many steps with the same keys: the number of steps, 7 bits in each byte with the
     lowest ones first, and then the buttons, x and y. */
@@ -106,19 +154,46 @@ export class Scores extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS scores (id INTEGER PRIMARY KEY, run TEXT, game TEXT, name TEXT, score INTEGER, level INTEGER, day TEXT)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS notes (name TEXT PRIMARY KEY, value TEXT)`);
+    // The scores of an older edition come from other rules. They go once, and what waits to be checked goes too.
+    if (Number(this.note("edition") ?? 1) < EDITION) {
+      this.sql.exec(`DROP TABLE IF EXISTS scores`);
+      this.sql.exec(`DROP TABLE IF EXISTS runs`);
+      this.setNote("edition", EDITION);
+    }
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS scores (id INTEGER PRIMARY KEY, run TEXT, game TEXT, name TEXT, seed INTEGER, score INTEGER, level INTEGER, day TEXT)`);
     this.sql.exec(`CREATE INDEX IF NOT EXISTS best ON scores (game, day, score)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, came INTEGER, game TEXT, name TEXT, seed INTEGER, wish INTEGER, score INTEGER, log BLOB, done INTEGER, memory BLOB, tries INTEGER)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS plays (day TEXT, game TEXT, what TEXT, count INTEGER, PRIMARY KEY (day, game, what))`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS games (name TEXT PRIMARY KEY, day TEXT)`);
+    const known = new Set(this.sql.exec(`SELECT name FROM games`).toArray().map(({ name }) => name));
+    for (const name of Object.keys(GAMES)) {
+      if (!known.has(name)) this.sql.exec(`INSERT INTO games VALUES (?, ?)`, name, FIRST.includes(name) ? "" : dayOf(Date.now()));
+    }
     this.referees = new Map();
     /** When something came from an address in the last minute. It is only kept here, and never saved. */
     this.visits = new Map();
+    /** Who was counted today, as marks that nobody can read back. They are only kept here too. */
+    this.marks = { day: "", salt: "", all: new Set() };
+  }
+
+  /** A small thing to remember, such as the edition. */
+  note(name) {
+    return this.sql.exec(`SELECT value FROM notes WHERE name = ?`, name).toArray()[0]?.value;
+  }
+
+  setNote(name, value) {
+    this.sql.exec(`INSERT INTO notes VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET value = ?2`, name, String(value));
   }
 
   async fetch(request) {
     const url = new URL(request.url);
-    const name = url.pathname.split("/")[3];
-    if (request.method === "GET" && !name) return answer({ day: dayOf(Date.now()), games: this.all() }, 200, 15);
+    const [, , kind, name] = url.pathname.split("/");
+    if (request.method === "GET" && kind === "scores" && !name) {
+      return answer({ day: dayOf(Date.now()), games: this.all(), order: this.order(), since: this.since() }, 200, 15);
+    }
     if (!Object.hasOwn(GAMES, name ?? "")) return answer({ fault: "There is no such game." }, 404);
+    if (kind === "plays") return request.method === "POST" ? this.count(name, request, url) : answer({ fault: "Only POST." }, 405);
     if (request.method === "GET") return answer({ ...this.lists(name), run: this.fateOf(url.searchParams.get("run")) });
     if (request.method === "POST") return this.take(name, request, url);
     return answer({ fault: "Only GET and POST." }, 405);
@@ -150,7 +225,7 @@ export class Scores extends DurableObject {
   }
 
   /** Whether a score would be on one of the two lists. */
-  counts(game, name, score) {
+  isGood(game, name, score) {
     return [dayOf(Date.now()), ""].some((day) => {
       const list = this.best(game, day);
       const own = list.find((one) => one.name === name);
@@ -158,22 +233,69 @@ export class Scores extends DurableObject {
     });
   }
 
-  isTooFast(address) {
+  /** Why a request does not count: it comes from another page, or too many come from one address. Else null. */
+  refuse(request, url, most) {
+    if (request.headers.get("Origin") !== url.origin) return answer({ fault: "This only comes from the page itself." }, 403);
     const now = Date.now();
     for (const [one, times] of this.visits) if (times.at(-1) < now - 60_000) this.visits.delete(one);
-    const times = (this.visits.get(address) ?? []).filter((time) => time > now - 60_000);
+    const from = `${most} ${addressOf(request)}`;
+    const times = (this.visits.get(from) ?? []).filter((time) => time > now - 60_000);
     times.push(now);
-    this.visits.set(address, times);
-    return times.length > MOST_A_MINUTE;
+    this.visits.set(from, times);
+    return times.length > most ? answer({ fault: "That was too fast. Try again in a minute." }, 429) : null;
+  }
+
+  /** The games, the best liked ones first. The first question after midnight puts them in order for the whole day. */
+  order() {
+    const now = Date.now();
+    const before = fit(JSON.parse(this.note("order") ?? "[]"), ORDER);
+    if (this.note("ranked") === dayOf(now)) return before;
+    const plays = {};
+    for (const { game, what, n } of this.sql.exec(`SELECT game, what, SUM(count) AS n FROM plays WHERE day >= ? AND day < ? GROUP BY game, what`, dayOf(now - DAYS * DAY), dayOf(now)).toArray()) {
+      (plays[game] ??= {})[what] = n;
+    }
+    const after = rank(before, plays);
+    this.setNote("ranked", dayOf(now));
+    // Until there is enough to go by, the order in the code holds.
+    if (after !== before) this.setNote("order", JSON.stringify(after));
+    return after;
+  }
+
+  /** The day on which each newer game came into the hall. */
+  since() {
+    return Object.fromEntries(this.sql.exec(`SELECT name, day FROM games WHERE day <> ''`).toArray()
+      .filter(({ name }) => Object.hasOwn(GAMES, name)).map(({ name, day }) => [name, day]));
+  }
+
+  /** Counts one thing that somebody did with a game, once a day for each visitor. Only the totals are saved. */
+  async count(game, request, url) {
+    const refused = this.refuse(request, url, MOST_PLAYS);
+    if (refused) return refused;
+    let what;
+    try {
+      ({ what } = JSON.parse(await read(request, 200)));
+    } catch {
+      // It is not one of the four then.
+    }
+    if (!WHATS.includes(what)) return answer({ fault: "This is nothing to count." }, 400);
+    const day = dayOf(Date.now());
+    if (this.marks.day !== day) this.marks = { day, salt: crypto.randomUUID(), all: new Set() };
+    const { salt, all } = this.marks;
+    const mark = String(new Uint32Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode([salt, addressOf(request), day, game, what].join(" ")))).slice(0, 3));
+    if (all.has(mark) || all.size >= MOST_MARKS) return answer({ counted: false });
+    all.add(mark);
+    this.sql.exec(`INSERT INTO plays VALUES (?, ?, ?, 1) ON CONFLICT (day, game, what) DO UPDATE SET count = count + 1`, day, game, what);
+    return answer({ counted: true });
   }
 
   async take(game, request, url) {
-    if (request.headers.get("Origin") !== url.origin) return answer({ fault: "Scores only come from the page itself." }, 403);
-    if (this.isTooFast(request.headers.get("CF-Connecting-IP") ?? "")) return answer({ fault: "That was too fast. Try again in a minute." }, 429);
-    if (Number(request.headers.get("Content-Length") ?? 0) > MOST_LOG * 1.4) return answer({ fault: "The game was too long." }, 413);
+    const refused = this.refuse(request, url, MOST_SCORES);
+    if (refused) return refused;
+    const text = await read(request, MOST_BODY);
+    if (text === null) return answer({ fault: "The game was too long." }, 413);
     let sent, log;
     try {
-      sent = await request.json();
+      sent = JSON.parse(text);
       log = Uint8Array.from(atob(sent.log), (sign) => sign.charCodeAt(0));
     } catch {
       return answer({ fault: "This is not a score." }, 400);
@@ -184,7 +306,12 @@ export class Scores extends DurableObject {
     if (!isWhole(sent.seed, 0xffffffff) || !isWhole(sent.wish, 0xfffff) || !isWhole(sent.score, 0xffffffff) || !log.length || log.length > MOST_LOG) {
       return answer({ fault: "This is not a score." }, 400);
     }
-    if (!sent.score || !this.counts(game, name, sent.score)) return answer({ ...this.lists(game), run: "low" });
+    if (!counts(sent.wish)) return answer({ ...this.lists(game), run: "practice" });
+    if (!sent.score || !this.isGood(game, name, sent.score)) return answer({ ...this.lists(game), run: "low" });
+    // One game that was played counts for one name.
+    if (["scores", "runs"].some((table) => this.sql.exec(`SELECT id FROM ${table} WHERE game = ? AND seed = ? AND score = ? AND name <> ? LIMIT 1`, game, sent.seed, sent.score, name).toArray().length)) {
+      return answer({ ...this.lists(game), run: "twice", fault: "This game is on the list already, with another name." }, 409);
+    }
     if (this.sql.exec(`SELECT COUNT(*) AS n FROM runs`).one().n >= MOST_WAITING) return answer({ fault: "Too many scores are waiting. Try again soon." }, 503);
     const id = crypto.randomUUID();
     this.sql.exec(`INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 0)`, id, Date.now(), game, name, sent.seed, sent.wish, sent.score, log);
@@ -221,10 +348,12 @@ export class Scores extends DurableObject {
   }
 
   /** Puts a name on the list, and forgets what is on no list any more. */
-  keep({ id, came, game, name }, { score, level }) {
-    this.sql.exec(`INSERT INTO scores (run, game, name, score, level, day) VALUES (?, ?, ?, ?, ?, ?)`, id, game, name, score, level, dayOf(came));
+  keep({ id, came, game, name, seed }, { score, level }) {
+    this.sql.exec(`INSERT INTO scores (run, game, name, seed, score, level, day) VALUES (?, ?, ?, ?, ?, ?, ?)`, id, game, name, seed, score, level, dayOf(came));
+    // Everything of today stays, and the best row of each of the best names. So nobody pushes others out with many rows.
     this.sql.exec(
-      `DELETE FROM scores WHERE game = ?1 AND day < ?2 AND id NOT IN (SELECT id FROM scores WHERE game = ?1 ORDER BY score DESC LIMIT 50)`,
-      game, dayOf(Date.now()));
+      `DELETE FROM scores WHERE game = ?1 AND day < ?2 AND id NOT IN
+        (SELECT id FROM (SELECT id, MAX(score) AS most FROM scores WHERE game = ?1 GROUP BY name ORDER BY most DESC, id LIMIT ?3))`,
+      game, dayOf(Date.now()), MOST_NAMES);
   }
 }

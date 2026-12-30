@@ -1,53 +1,88 @@
-// The page of blood-games: a hall full of machines, and the table of the game that is open. The address says which one,
-// such as #source, so a game can be sent to somebody.
+// The page of blood-games: a hall full of machines, the table of the game that is open, and the story book. The address says
+// what is open, such as #source, #stories or #stories/source, so everything can be sent to somebody.
 
 import { make, openGame, paintLike, pixelWords, points, showDemo, Sounds, wantsCalm } from "./arcade.js";
+import { dayOf, EDITION, fit, FRONT } from "./common.js";
+import { Plays } from "./plays.js";
 import { Scores } from "./scores.js";
+import { openStories } from "./stories.js";
 
 const SAVED = "blood-games";
-const COVER = { wide: 96, high: 72 };
+const SAVED_ORDER = "blood-games.order";
+const COVER = { wide: 192, high: 144 };
 /** A machine plays for so many milliseconds before the next one takes over. */
 const TURN = 12_000;
+/** The hall waits so many milliseconds for the order of the games. After that it takes the last one that it knows. */
+const PATIENCE = 900;
+/** A game is new for so many days. */
+const NEW = 14;
 
 const hall = document.querySelector("#hall");
 const place = document.querySelector("#table");
-const list = document.querySelector("#games");
+const main = document.querySelector("#games");
 const demos = document.querySelector("#demos");
 const chance = document.querySelector("#chance");
 const title = document.title;
 const sounds = new Sounds();
 const scores = new Scores();
+/** What the server says about all games, asked once at the start. */
+const asked = scores.all();
+const plays = new Plays(asked.then(Boolean));
 
-/** What the visitor has reached in each game stays in this browser: the best score, the furthest level, and whether the
-    music is on. Without a place to save it, it lasts as long as the page. */
-const kept = (() => {
+function read(name) {
   try {
-    const saved = JSON.parse(localStorage.getItem(SAVED));
+    const saved = JSON.parse(localStorage.getItem(name));
     return saved && typeof saved === "object" ? saved : {};
   } catch {
     return {};
   }
-})();
+}
 
-function keep(name, reached) {
-  kept[name] = reached;
+function save(name, what) {
   try {
-    localStorage.setItem(SAVED, JSON.stringify(kept));
+    localStorage.setItem(name, JSON.stringify(what));
   } catch {
-    // Nothing can be saved here.
+    // Nothing can be saved here. It lasts as long as the page then.
   }
 }
 
+/** What the visitor has reached in each game stays in this browser, see `openGame`. In a new edition the games have other
+    rules, so everybody begins again, and only the switch for the music stays. */
+const kept = read(SAVED);
+if (kept.edition !== EDITION) {
+  for (const [name, reached] of Object.entries(kept)) kept[name] = { hasMusic: reached?.hasMusic !== false };
+  kept.edition = EDITION;
+  save(SAVED, kept);
+}
+
 const url = (name) => `built/${name}.wasm`;
-const bestWords = ({ name, level }) => {
+const bestWords = ({ name, level, mode }) => {
   const { best = 0, level: furthest = 1 } = kept[name] ?? {};
-  if (!best) return "";
-  return `Your best: ${points(best)}${furthest > 1 ? `, ${level.toLowerCase()} ${furthest}` : ""}`;
+  const far = mode !== "run" && furthest > 1 ? `${level || "level"} ${furthest}` : "";
+  if (!best) return far && `You reached ${far.toLowerCase()}`;
+  return `Your best: ${points(best)}${far && `, ${far.toLowerCase()}`}`;
 };
+
+/**
+ * The order of the games and since when the new ones are here. It comes from the server, else it is the last one that this
+ * browser has seen, else the one in the list of the games. It is asked for once, before anybody sees the hall: machines
+ * never change their places while somebody looks at them.
+ */
+async function whatOrder(standard) {
+  const now = await Promise.race([asked, new Promise((done) => setTimeout(done, PATIENCE))]);
+  // An answer that comes too late is for the next visit.
+  asked.then((all) => all?.order && save(SAVED_ORDER, { order: all.order, since: all.since }));
+  const { order, since } = now?.order ? now : read(SAVED_ORDER);
+  const today = Date.parse(dayOf(Date.now()));
+  return {
+    order: fit(Array.isArray(order) ? order : [], standard),
+    isNew: (name) => Boolean(since?.[name]) && today - Date.parse(since[name]) < NEW * 24 * 60 * 60 * 1000,
+  };
+}
 
 /** Paints the cover of a game, a piece of the long picture with all covers. */
 function paintCover(canvas, covers, at) {
-  const zoom = Math.min(Math.ceil((canvas.clientWidth * devicePixelRatio) / COVER.wide), 6) || 3;
+  const zoom = Math.min(Math.ceil((canvas.clientWidth * devicePixelRatio) / COVER.wide), 6) || 2;
   canvas.width = COVER.wide * zoom;
   canvas.height = COVER.high * zoom;
   const brush = canvas.getContext("2d", { alpha: false });
@@ -55,27 +90,28 @@ function paintCover(canvas, covers, at) {
   brush.drawImage(covers, 0, at * COVER.high, COVER.wide, COVER.high, 0, 0, canvas.width, canvas.height);
 }
 
-function makeMachine(game, letters, colours) {
+/** `at` is the place of its cover in the long picture. */
+function makeMachine(game, at, isFront, isNew, letters, colours) {
   const cover = make("canvas", { class: "cover", "aria-hidden": "true" });
   const live = make("canvas", { class: "live", "aria-hidden": "true" });
   const best = make("span", { class: "best" }, bestWords(game));
   const tops = make("span", { class: "tops" });
   const screen = make("span", { class: "screen" }, cover, live);
   const link = make("a", { class: "machine", href: `#${game.name}` },
-    make("span", { class: "sign" }, make("span", { class: "arcade-aloud" }, `${game.title}. `), pixelWords(game.title, letters, 13, true)),
+    make("span", { class: "sign" }, make("span", { class: "arcade-aloud" }, `${game.title}. `), pixelWords(game.title, letters, isFront ? 13 : 11, true)),
+    isNew && make("span", { class: "new" }, "New"),
     make("span", { class: "case" }, screen),
     make("span", { class: "deck" }),
     make("span", { class: "front" }, make("span", { class: "kind" }, game.kind), make("span", { class: "line" }, game.line), tops, best));
   paintLike(link, game, colours);
-  return { game, link, screen, cover, live, best, tops };
+  return { game, at, link, screen, cover, live, best, tops };
 }
 
 /** Writes the best of today and of all time on every machine. */
-async function showTops(machines) {
-  const all = await scores.all();
+function showTops(machines, all) {
   if (!all) return;
   for (const { game, tops } of machines) {
-    const { today, ever } = all[game.name] ?? {};
+    const { today, ever } = all.games[game.name] ?? {};
     const row = (words, one) => make("span", {}, `${words} `, make("b", {}, one ? `${one.name} ${points(one.score)}` : "nobody yet"));
     tops.replaceChildren(row("Best today:", today), row("All time:", ever));
   }
@@ -147,6 +183,12 @@ function wakeMachines(machines, colours) {
   return { sleep, wakeMiddle };
 }
 
+/** Any game, but the ones far behind more often than the ones in front: they are seen less. */
+function anyOf(order) {
+  let left = Math.random() * (order.length * (order.length + 1)) / 2;
+  return order.find((_, at) => (left -= at + 1) < 0) ?? order.at(-1);
+}
+
 /** Changes the page, and lets the screen of a machine grow into the screen of its game, or shrink back into it. */
 function grow(from, change) {
   if (!document.startViewTransition || wantsCalm() || document.hidden) return void change();
@@ -166,65 +208,116 @@ function grow(from, change) {
 async function begin() {
   const answer = await fetch("built/games.json");
   if (!answer.ok) throw new Error(`built/games.json answers ${answer.status}`);
-  const { colours, letters, games } = await answer.json();
-  const machines = games.map((game) => makeMachine(game, letters, colours));
-  list.replaceChildren(...machines.map(({ link }) => make("li", {}, link)));
+  const { colours, letters, order: standard, games } = await answer.json();
+  for (const one of document.querySelectorAll(".how-many")) one.textContent = games.length;
+  const { order, isNew } = await whatOrder(standard);
+
+  const front = order.slice(0, FRONT);
+  const behind = order.slice(FRONT).sort((a, b) => isNew(b) - isNew(a));
+  const machines = [...front, ...behind].map((name, i) => {
+    const at = games.findIndex((game) => game.name === name);
+    return makeMachine(games[at], at, i < FRONT, isNew(name), letters, colours);
+  });
+  const section = (words, name, all) => make("section", { class: name },
+    make("h2", {}, make("span", { class: "arcade-aloud" }, words), pixelWords(words, letters)),
+    make("ul", { class: "machines" }, ...all.map(({ link }) => make("li", {}, link))));
+  main.replaceChildren(...[
+    section("Most played now", "front-row", machines.slice(0, FRONT)),
+    behind.length > 0 && section("More games", "back-rows", machines.slice(FRONT)),
+  ].filter(Boolean));
 
   const covers = new Image();
   covers.src = "built/covers.png";
-  covers.decode().then(() => machines.forEach(({ cover }, at) => paintCover(cover, covers, at)), () => {});
+  covers.decode().then(() => machines.forEach(({ cover, at }) => paintCover(cover, covers, at)), () => {});
   const demo = wakeMachines(machines, colours);
 
-  showTops(machines);
-  setInterval(() => !document.hidden && !hall.inert && showTops(machines), 60_000);
+  asked.then((all) => showTops(machines, all));
+  const refresh = () => scores.all().then((all) => showTops(machines, all));
+  setInterval(() => !document.hidden && !hall.inert && refresh(), 60_000);
   chance.hidden = false;
-  chance.addEventListener("click", () => (location.hash = games[Math.floor(Math.random() * games.length)].name));
+  chance.addEventListener("click", () => (location.hash = anyOf(order)));
 
-  let table = null;
+  /** What covers the hall: a game or the story book, with `name`, `close` and whether it wants the key Escape. */
+  let open = null;
   let isFromHall = false;
 
-  /** Goes back to the hall. Returns the screen of the machine. */
+  /** Goes back to the hall. Returns what the picture should shrink into. */
   const close = () => {
-    const { game, link, screen, best } = machines.find((one) => one.game === table.game);
-    table.close();
-    table = null;
+    const back = open.close();
+    open = null;
     place.hidden = true;
     hall.inert = false;
     document.documentElement.classList.remove("has-table");
     document.title = title;
-    best.textContent = bestWords(game);
-    showTops(machines);
-    link.scrollIntoView({ block: "nearest" });
-    link.focus({ preventScroll: true });
     demo.wakeMiddle();
-    return screen;
+    return back;
   };
 
-  /** Opens a game. Returns its screen as soon as there is something to see on it. */
-  const open = async ({ game }) => {
-    table?.close();
+  /** Puts something over the hall. */
+  const cover = (words) => {
+    open?.close();
     demo.sleep();
     place.hidden = false;
     hall.inert = true;
     document.documentElement.classList.add("has-table");
-    document.title = `${game.title} | Blood Games`;
-    table = openGame(place, {
+    document.title = `${words} | Blood Games`;
+  };
+
+  /** Opens a game. Returns its screen as soon as there is something to see on it. */
+  const openTable = async ({ game, link, screen, best }) => {
+    cover(game.title);
+    plays.open(game.name);
+    const table = openGame(place, {
       game, colours, letters, sounds, scores,
       url: url(game.name),
+      storyUrl: `#stories/${game.name}`,
       kept: kept[game.name],
-      onKeep: (reached) => keep(game.name, reached),
+      onKeep: (reached) => {
+        kept[game.name] = reached;
+        save(SAVED, kept);
+      },
+      onBegin: () => plays.begin(game.name),
+      onStay: () => plays.stay(game.name),
       onLeave: leave,
     });
-    const { canvas, ready } = table;
-    await Promise.race([ready, new Promise((done) => setTimeout(done, 300))]);
-    return canvas;
+    open = {
+      get wantsEscape() {
+        return table.wantsEscape;
+      },
+      canvas: table.canvas,
+      close() {
+        table.close();
+        best.textContent = bestWords(game);
+        refresh();
+        link.scrollIntoView({ block: "nearest" });
+        link.focus({ preventScroll: true });
+        return screen;
+      },
+    };
+    await Promise.race([table.ready, new Promise((done) => setTimeout(done, 300))]);
+    return table.canvas;
+  };
+
+  /** Opens the story book, at the story of one game or at the list of all. */
+  const openBook = (game) => {
+    cover(game ? `The story of ${game.title}` : "Story book");
+    const book = openStories(place, { games: order.map((name) => games.find((one) => one.name === name)), game, kept, colours, letters, url, onLeave: leave });
+    open = {
+      wantsEscape: false,
+      close() {
+        book.close();
+        document.querySelector("#stories").focus({ preventScroll: true });
+      },
+    };
   };
 
   /** Shows what the address says. */
   const show = () => {
-    const machine = machines.find(({ game }) => game.name === location.hash.slice(1));
-    if (machine) grow(table ? null : machine.screen, () => open(machine));
-    else if (table) grow(table.canvas, close);
+    const [name, one] = location.hash.slice(1).split("/");
+    const machine = machines.find(({ game }) => game.name === name);
+    if (machine) grow(open ? null : machine.screen, () => openTable(machine));
+    else if (name === "stories") grow(null, () => openBook(games.find((game) => game.name === one)));
+    else if (open) grow(open.canvas, close);
     else demo.wakeMiddle();
   };
 
@@ -240,16 +333,16 @@ async function begin() {
   };
 
   addEventListener("hashchange", () => {
-    isFromHall = table === null;
+    isFromHall = open === null;
     show();
   });
   addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !event.defaultPrevented && table && !table.isPlaying) leave();
+    if (event.key === "Escape" && !event.defaultPrevented && open && !open.wantsEscape) leave();
   });
   show();
 }
 
 begin().catch((fault) => {
   console.error(fault);
-  list.replaceChildren(make("li", { class: "note" }, "The games could not be loaded. Is there a connection to the internet?"));
+  main.replaceChildren(make("p", { class: "note" }, "The games could not be loaded. Is there a connection to the internet?"));
 });
