@@ -1,0 +1,159 @@
+// When a cloth is done: what became of the corner, the way of the drop to it, and what the cloth is worth.
+
+namespace cloth
+
+/// How many squares are printed, without the border.
+@inline(never)
+@overflow(wrap)
+fn printed_of(g: Game) -> i32 {
+    let n: i32 = 0
+    for cy in 1i32..ROWS - 1 {
+        for at in idx(1, cy)..idx(COLS - 1, cy) {
+            if is_printed(g.cell[at]) { n += 1 }
+        }
+    }
+    n
+}
+
+/// Whether enough is printed. Then the drop goes where it always wanted to go.
+@inline(never)
+@overflow(wrap)
+fn check_win(mut g: Game) {
+    let printed: i32 = printed_of(g)
+    if printed < g.goal { return }
+    let knots: i32 = 0
+    for k in 0..5 { knots += g.knots[k].done }
+    let is_open: bool = is_corner_open(g)
+    let is_late: bool = g.cloth_level >= TURN
+    g.corner = if is_open { if is_late { SIGNED } else { SPOILT } } else { if is_late { FLAWLESS } else { CLEAN } }
+    g.is_homing = if is_open { 1 } else { 0 }
+    g.bonus_area = printed * 2 + (if knots == KNOTS { 500 } else { 0 })
+    // A drop that is let in is worth more, the less it could touch before.
+    g.bonus_corner = match g.corner {
+        CLEAN => 300
+        SIGNED => 1000 + printed * 5
+        _ => 0
+    }
+    g.bonus_rags = g.rags * 100
+    g.bonus_paid = 0
+    g.celebrate = 1
+    g.mood = 150
+    g.combo = 0
+    g.combo_timer = 0
+    // The other drops dry up, and nothing else moves any more.
+    for i in 1..8 { g.drops[i] = no_drop() }
+    g.shears.active = 0
+    g.wind_warn = 0
+    g.rain_stage = 0
+    g.spool_active = 0
+    if g.mirror_active == 1 { clear_mirror_trail(mut g) }
+    g.head.say(kit.FANFARE, 67)
+}
+
+/// The cloth is done. The drop runs home first, if it can, and then what the cloth is worth is counted.
+@inline(never)
+@overflow(wrap)
+fn step_end(mut g: Game) {
+    if g.is_homing == 1 {
+        if g.head.time % 3 == 0 { run_home(mut g) }
+        return
+    }
+    g.celebrate += 1
+    if g.celebrate == 40 { pay(mut g, 1) }
+    if g.celebrate == 62 { pay(mut g, 2) }
+    if g.celebrate == 84 { pay(mut g, 3) }
+    let any: bool = g.head.pressed & (kit.LEFT | kit.RIGHT | kit.UP | kit.DOWN | kit.FIRE | kit.TOUCH) != 0
+    if g.celebrate < TALLY_LEN && !(g.celebrate > 95 && any) { return }
+    for i in 0..4 {
+        g.dried[4 - i] = g.dried[3 - i]
+        g.dried_level[4 - i] = g.dried_level[3 - i]
+    }
+    g.dried[0] = g.corner
+    g.dried_level[0] = g.cloth_level
+    g.celebrate = 0
+    // Here it is quiet, and a moment of the story may come.
+    g.head.mark += 1
+    g.head.level = kit.min(g.head.level.to_i32() + 1, 9999).to_u32()
+    make_cloth(mut g)
+}
+
+@inline(never)
+@overflow(wrap)
+fn pay(mut g: Game, what: i32) {
+    if g.bonus_paid >= what { return }
+    g.bonus_paid = what
+    let n: i32 = match what {
+        1 => g.bonus_area
+        2 => g.bonus_corner
+        _ => g.bonus_rags
+    }
+    if n < 1 { return }
+    g.head.score += n.to_u32()
+    if what == 2 && g.corner == SIGNED { g.head.say(kit.FANFARE, 76) } else { g.head.say(kit.PICK, 62 + what * 5) }
+}
+
+/// How far each white square is from the corner, for the drop. 255 is out of reach.
+@inline(never)
+@overflow(wrap)
+fn way_home(g: Game) -> [u8; 288] {
+    let far: [u8; 288] = [255; 288]
+    let line: [u16; 288] = [0; 288]
+    if !is_open(g.cell[idx(HOME_X, HOME_Y)]) { return far }
+    let (first, last) = (0u64, 1u64)
+    line[0] = idx(HOME_X, HOME_Y).to_u16()
+    far[idx(HOME_X, HOME_Y)] = 0
+    while first < last {
+        let at: i32 = line[first].to_i32()
+        first += 1
+        for by in [1i32, -1, COLS, -COLS] {
+            // The printed border lies all around, so nothing leaves the cloth.
+            let next: u64 = (at + by).to_u64()
+            if far[next] == 255 && is_open(g.cell[next]) {
+                far[next] = far[at.to_u64()] + 1
+                line[last] = next.to_u16()
+                last += 1
+            }
+        }
+    }
+    far
+}
+
+/// Where a drop can go.
+fn is_open(v: u8) -> bool { v == WHITE || v == HOLE || v == MIRROR_TRAIL || is_trail(v) }
+
+fn drop_cell(d: Drop) -> u64 {
+    idx(kit.clamp(((d.x >> 8) - CLOTH_X) / CELL, 1, COLS - 2), kit.clamp(((d.y >> 8) - CLOTH_Y) / CELL, 1, ROWS - 2))
+}
+
+/// Whether the indigo drop can still reach its corner.
+fn is_corner_open(g: Game) -> bool { way_home(g)[drop_cell(g.drops[0])] < 255 }
+
+@inline(never)
+@overflow(wrap)
+fn run_home(mut g: Game) {
+    let far: [u8; 288] = way_home(g)
+    let at: u64 = drop_cell(g.drops[0])
+    if far[at] == 0 || far[at] == 255 {
+        g.is_homing = 0
+        g.celebrate = 2
+        g.blot_x = cell_mid_x(HOME_X)
+        g.blot_y = cell_mid_y(HOME_Y)
+        g.sparks.burst(mut g.head, g.blot_x, g.blot_y, 16, 200, 'b')
+        if g.corner == SIGNED {
+            g.head.say(kit.GOOD, 72)
+            g.mood = 200
+        } else {
+            g.head.say(kit.THUD, 48)
+            g.mood = -120
+        }
+        return
+    }
+    let best: i32 = at.to_i32()
+    for by in [-1i32, -COLS, 1, COLS] {
+        let next: i32 = at.to_i32() + by
+        if far[next.to_u64()] < far[best.to_u64()] { best = next }
+    }
+    g.drops[0].x = cell_mid_x(best % COLS) * 256
+    g.drops[0].y = cell_mid_y(best / COLS) * 256
+    if g.head.time % 9 == 0 { g.head.say(kit.TICK, 60) }
+}

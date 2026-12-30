@@ -1,0 +1,350 @@
+// The ledges and what grows, crawls, flies and falls there.
+
+namespace ledges
+
+/// The row of the picture for a height in 1/256 of a step.
+fn Game.dots(g: Game, y: i32) -> i32 { FOOT * 2 - ((y - g.cam_y) >> 7) }
+
+@inline(never)
+fn paint_ledge(mut pic: [u8], x: i32, y: i32, w: i32, l: Ledge, grass: i32, shade: i32, now: i32) {
+    match l.kind {
+        CRUMBLE => laterite(mut pic, x, y, w, l)
+        PLANK => plank(mut pic, x, y, w, l)
+        MUD => mud(mut pic, x, y, w, l, now)
+        BAMBOO => bamboo(mut pic, x, y, w, l)
+        SOFT => cushion(mut pic, x, y, w, l, now)
+        _ => rock(mut pic, x, y, w, l, grass, shade)
+    }
+}
+
+/// Basalt with grass on it.
+@inline(never)
+@overflow(wrap)
+fn rock(mut pic: [u8], x: i32, y: i32, w: i32, l: Ledge, grass: i32, shade: i32) {
+    let deep: i32 = 15 + some(l.seed, 8)
+    let fold: i32 = x + w * (45 + some(l.seed * 3, 20)) / 100
+    let low: i32 = x + w * (38 + some(l.seed * 5, 24)) / 100
+    // A dark edge all around, then the lit side, the side in the shade, and one fold more.
+    kit.shape_of(mut pic, [x - 2, y - 1, x + w + 2, y - 1, x + w - 6, y + deep - 3, low, y + deep + 2, x + 6, y + deep - 5], EDGE)
+    kit.shape_of(mut pic, [x, y + 2, fold, y + 2, low, y + deep, x + 8, y + deep - 7], tone(kit.STONE, 5))
+    kit.shape_of(mut pic, [fold, y + 2, x + w, y + 2, x + w - 8, y + deep - 5, low, y + deep], tone(kit.NIGHT, 3))
+    tri(mut pic, x + w / 6, y + 3, x + w / 3, y + 3, x + w / 4, y + deep - 5, tone(kit.STONE, 4))
+    tri(mut pic, x + w * 3 / 4, y + 3, x + w - 4, y + 3, x + w * 5 / 6, y + deep - 7, tone(kit.NIGHT, 2))
+    // The grass: a light top and folded tips that hang over.
+    kit.fill(mut pic, x - 2, y - 2, w + 4, 1, EDGE)
+    kit.fill(mut pic, x - 1, y - 1, w + 2, 3, tone(grass, shade + 2))
+    kit.fill(mut pic, x - 2, y + 2, w + 4, 2, tone(grass, shade + 1))
+    let at: i32 = x - 2
+    let k: i32 = 0
+    while at < x + w {
+        let wide: i32 = 9 + some(l.seed * 7 + k, 7)
+        let to: i32 = kit.min(at + wide, x + w + 2)
+        tri(mut pic, at, y + 4, to, y + 4, (at + to) / 2 - 1, y + 7 + some(l.seed + k * 3, 5), tone(grass, shade + (if (at + to) / 2 < fold { 0 } else { -1 })))
+        at = to
+        k += 1
+    }
+}
+
+/// Red stone. When it breaks, its pieces sail down like sheets of paper.
+@inline(never)
+@overflow(wrap)
+fn laterite(mut pic: [u8], x: i32, y: i32, w: i32, l: Ledge) {
+    let gone: i32 = if l.t > 0 { 160 - l.t } else { 0 }
+    if gone > 70 {
+        // Its shape comes back before it holds again.
+        if l.t < 40 && l.t & 4 == 0 { kit.frame(mut pic, x, y, w, 10, tone(kit.RED, 4)) }
+        return
+    }
+    let parts: i32 = 4
+    for i in 0..parts {
+        let from: i32 = x + w * i / parts
+        let to: i32 = x + w * (i + 1) / parts
+        let fall: i32 = if gone == 0 { 0 } else { gone * (4 + some(l.seed + i, 5)) / 6 + gone * gone / 40 }
+        let sway: i32 = if gone == 0 { 0 } else { kit.sin(gone * 6 + i * 60) / 26 }
+        let top: i32 = y + fall
+        let deep: i32 = 11 + some(l.seed * 3 + i, 6)
+        quad(mut pic, from + sway - 1, top - 2, to + sway + 1, top - 2, to + sway - 1, top + deep, from + sway + 3, top + deep + 2, EDGE)
+        quad(mut pic, from + sway, top, to + sway - 1, top, to + sway - 4, top + deep - 2, from + sway + 4, top + deep, tone(kit.RED, 4 - i / 2))
+        kit.fill(mut pic, from + sway, top - 1, to - from - 1, 3, tone(kit.RED, 6 - i / 2))
+        tri(mut pic, to + sway - 1, top + 2, to + sway - 4, top + deep - 2, to + sway - 8, top + 2, tone(kit.RED, 2))
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+fn plank(mut pic: [u8], x: i32, y: i32, w: i32, l: Ledge) {
+    let lean: i32 = l.vx / 24
+    for side in 0i32..2 {
+        let rx: i32 = x + 7 + side * (w - 14)
+        kit.rod(mut pic, rx, y, rx - lean, y - 54, 1, 1, tone(kit.WOOD, 1))
+        kit.line(mut pic, rx, y, rx - lean, y - 54, tone(kit.SAND, 5))
+        kit.rod(mut pic, rx, y + 3, rx, y + 8, 3, 3, EDGE)
+        kit.rod(mut pic, rx, y + 2, rx, y + 7, 2, 2, tone(kit.SAND, 5))
+    }
+    kit.fill(mut pic, x - 1, y - 2, w + 2, 11, EDGE)
+    kit.fill(mut pic, x, y - 1, w, 3, tone(kit.GOLD, 6))
+    kit.fill(mut pic, x, y + 2, w, 6, tone(kit.GOLD, 4))
+    for i in 0i32..4 { kit.fill(mut pic, x + 4 + i * w / 4, y + 4 + (i & 1), w / 6, 1, tone(kit.GOLD, 2)) }
+}
+
+@inline(never)
+@overflow(wrap)
+fn mud(mut pic: [u8], x: i32, y: i32, w: i32, l: Ledge, now: i32) {
+    kit.shape_of(mut pic, [x - 2, y - 1, x + w + 2, y - 1, x + w - 7, y + 16, x + w / 2, y + 20, x + 7, y + 15], EDGE)
+    kit.shape_of(mut pic, [x, y + 2, x + w / 2, y + 2, x + w / 2 - 6, y + 18, x + 8, y + 13], tone(kit.WOOD, 3))
+    kit.shape_of(mut pic, [x + w / 2, y + 2, x + w, y + 2, x + w - 8, y + 14, x + w / 2 - 6, y + 18], tone(kit.WOOD, 2))
+    kit.egg(mut pic, x + w / 2, y + 1, w / 2 + 1, 4, kit.SKIN, 3)
+    for i in 0i32..4 {
+        let dx: i32 = x + 6 + i * (w - 12) / 3
+        let long: i32 = 4 + (some(l.seed + i, 7) + now / 12) % 9
+        kit.rod(mut pic, dx, y + 3, dx, y + 3 + long, 2, 1, tone(kit.SKIN, 3))
+    }
+    kit.fill(mut pic, x + w / 4, y - 1, w / 5, 1, tone(kit.SKIN, 6))
+}
+
+/// A bamboo that is bent down, and throws whoever steps on it.
+@inline(never)
+@overflow(wrap)
+fn bamboo(mut pic: [u8], x: i32, y: i32, w: i32, l: Ledge) {
+    let up: i32 = if l.t > 0 { kit.sin(l.t * 24) * l.t / 260 } else { 0 }
+    rock(mut pic, x + 8, y + 16, w - 16, l, kit.LEAF, 4)
+    let mid: i32 = x + w / 2
+    for i in 0i32..3 {
+        let to: i32 = x - 2 + i * (w + 4) / 2
+        let high: i32 = y + 3 - (if i == 1 { 4 } else { 0 }) - up
+        kit.rod(mut pic, mid + i * 4 - 4, y + 16, to, high, 4, 3, EDGE)
+        kit.limb(mut pic, mid + i * 4 - 4, y + 16, to, high, 3, 2, kit.LEAF, 5)
+    }
+    // Leaves folded along their middle make the cushion.
+    for i in 0i32..5 {
+        let lx: i32 = x - 4 + i * (w + 8) / 4
+        let ly: i32 = y - up + (i & 1) * 2
+        quad(mut pic, lx - 11, ly + 3, lx, ly - 4, lx + 11, ly + 3, lx, ly + 5, EDGE)
+        quad(mut pic, lx - 9, ly + 2, lx, ly - 2, lx + 9, ly + 2, lx, ly + 2, tone(kit.LEAF, 7))
+        quad(mut pic, lx - 9, ly + 2, lx + 9, ly + 2, lx, ly + 4, lx, ly + 4, tone(kit.LEAF, 4))
+    }
+}
+
+/// Violet karvi, which flowers only once in seven years.
+@inline(never)
+@overflow(wrap)
+fn cushion(mut pic: [u8], x: i32, y: i32, w: i32, l: Ledge, now: i32) {
+    kit.shape_of(mut pic, [x + 2, y + 4, x + w - 2, y + 4, x + w - 16, y + 24, x + w / 2, y + 30, x + 16, y + 22], EDGE)
+    kit.shape_of(mut pic, [x + 5, y + 5, x + w / 2, y + 5, x + w / 2 - 6, y + 27, x + 18, y + 20], tone(kit.LEAF, 4))
+    kit.shape_of(mut pic, [x + w / 2, y + 5, x + w - 5, y + 5, x + w - 17, y + 22, x + w / 2 - 6, y + 27], tone(kit.LEAF, 2))
+    // A flat bed of flower heads, level on top so that one sees where to land.
+    kit.fill(mut pic, x - 2, y - 3, w + 4, 11, EDGE)
+    kit.fill(mut pic, x - 1, y - 2, w + 2, 9, tone(kit.VIOLET, 4))
+    kit.fill(mut pic, x - 1, y - 2, w + 2, 2, tone(kit.VIOLET, 7))
+    let at: i32 = x
+    let k: i32 = 0
+    while at < x + w {
+        let wide: i32 = 7 + some(l.seed * 3 + k, 6)
+        let to: i32 = kit.min(at + wide, x + w + 1)
+        tri(mut pic, at - 1, y + 6, to + 1, y + 6, (at + to) / 2, y + 10 + some(l.seed + k * 5, 8), tone(kit.VIOLET, 3 + (k & 1)))
+        at = to
+        k += 1
+    }
+    for i in 0..w / 7 {
+        let fx: i32 = x + 3 + i * 7
+        let fy: i32 = y + 2 + (i & 1) * 4 + some(l.seed + i, 3)
+        star(mut pic, fx, fy + kit.sin(now * 2 + i * 50) / 220, 4 + (i % 3) / 2, if i % 4 == 2 { kit.PINK } else { kit.VIOLET })
+    }
+}
+
+/// The petals fly off when she has been there.
+@inline(never)
+@overflow(wrap)
+fn petals(mut pic: [u8], x: i32, y: i32, w: i32, t: i32) {
+    let out: i32 = 40 - t
+    for i in 0i32..14 {
+        let px: i32 = x + some(i * 3, w) + (i - 7) * out / 5
+        let py: i32 = y - some(i * 5, 12) - out / 2 + out * out / 30 + (i & 3) * 3
+        tri(mut pic, px - 4, py, px + 3, py - 3, px + 1, py + 3, tone(kit.VIOLET, 5 + (i & 1) * 2))
+    }
+}
+
+/// A tuft of the good grass, four folded blades.
+@inline(never)
+@overflow(wrap)
+fn tuft(mut pic: [u8], x: i32, y: i32, size: i32, now: i32) {
+    let bend: i32 = kit.sin(now * 2 + x) * size / 1400
+    for pass in 0i32..2 {
+        for i in 0i32..5 {
+            let to_x: i32 = x + (i - 2) * size / 3 + bend
+            let to_y: i32 = y - size * [70i32, 92, 110, 84, 62][i.to_u64()] / 100
+            let foot: i32 = x + (i - 2) * size / 9
+            if pass == 0 { quad(mut pic, foot - size / 9 - 1, y, to_x - 1, to_y - 2, to_x + 1, to_y - 2, foot + size / 9 + 2, y, EDGE) } else {
+                tri(mut pic, foot - size / 9, y, to_x, to_y, foot + 1, y, tone(kit.LEAF, 7))
+                tri(mut pic, foot, y, to_x, to_y, foot + size / 9 + 1, y, tone(kit.LEAF, 5))
+            }
+        }
+    }
+}
+
+/// A flower of the hills: five folded petals.
+@inline(never)
+@overflow(wrap)
+fn bloom(mut pic: [u8], x: i32, y: i32, r: i32, hue: i32, turn: i32) {
+    let half: i32 = r / 2
+    for i in 0i32..5 {
+        let a: i32 = turn + i * 51 + 17
+        kit.disc(mut pic, x + kit.cos(a) * (r - half) / 230, y + kit.sin(a) * (r - half) / 230, half + 2, EDGE)
+    }
+    for i in 0i32..5 {
+        let a: i32 = turn + i * 51 + 17
+        kit.disc(mut pic, x + kit.cos(a) * (r - half) / 230, y + kit.sin(a) * (r - half) / 230, half, tone(hue, 5))
+    }
+    for i in 0i32..5 {
+        let a: i32 = turn + i * 51
+        let ax: i32 = x + kit.cos(a) * r / 256
+        let ay: i32 = y + kit.sin(a) * r / 256
+        let bx: i32 = x + kit.cos(a + 34) * r / 256
+        let by: i32 = y + kit.sin(a + 34) * r / 256
+        tri(mut pic, x, y, ax, ay, bx, by, tone(hue, if ax + ay < x + y { 7 } else { 6 }))
+    }
+    kit.fill(mut pic, x - r / 5, y - r / 5, r * 2 / 5 + 1, r * 2 / 5 + 1, tone(kit.GOLD, 6))
+}
+
+// ---------------------------------------------------------------------------------------------------------- What is in the way
+
+@inline(never)
+@overflow(wrap)
+fn paint_foe(g: Game, mut pic: [u8], f: Foe, now: i32) {
+    let x: i32 = f.x >> 7
+    let y: i32 = g.dots(f.high() * 256)
+    let way: i32 = if f.vx < 0 { -1 } else { 1 }
+    match f.kind {
+        BEE => bee(mut pic, x, y, way, now)
+        CRAB => crab(mut pic, x, y + 8, now)
+        STONE => {
+            if f.t < DUST { dust(mut pic, x, f.t) } else { boulder(mut pic, x, y, f.t) }
+        }
+        _ => {
+            if f.t < CALLS { feather(mut pic, if way > 0 { 4 } else { 380 }, y, way, f.t) } else { eagle(mut pic, x, y, way, now) }
+        }
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+fn bee(mut pic: [u8], x: i32, y: i32, way: i32, now: i32) {
+    let flap: i32 = if now & 4 == 0 { 5 } else { -2 }
+    for side in 0i32..2 {
+        let wx: i32 = x - way * (2 + side * 6)
+        tri(mut pic, wx + way * 5, y - 4, wx - way * 10 - 1, y - 16 - flap - 1, wx - way * 8, y - 4, EDGE)
+        tri(mut pic, wx + way * 4, y - 5, wx - way * 8, y - 14 - flap, wx - way * 6, y - 5, tone(kit.SEA, 7 - side))
+    }
+    kit.shape_of(mut pic, [x + way * 13, y, x + way * 7, y - 8, x - way * 7, y - 9, x - way * 16, y + 1, x - way * 7, y + 9, x + way * 7, y + 8], EDGE)
+    kit.shape_of(mut pic, [x + way * 11, y, x + way * 6, y - 6, x - way * 6, y - 7, x - way * 12, y + 1], tone(kit.GOLD, 6))
+    kit.shape_of(mut pic, [x + way * 11, y, x - way * 12, y + 1, x - way * 6, y + 7, x + way * 6, y + 6], tone(kit.GOLD, 4))
+    for i in 0i32..2 { quad(mut pic, x - way * (i * 6), y - 7, x - way * (i * 6 + 3), y - 7, x - way * (i * 6 + 2), y + 7, x - way * (i * 6 - 1), y + 7, tone(kit.WOOD, 0)) }
+    kit.fill(mut pic, x + way * 7 - 1, y - 3, 3, 3, 'W')
+    kit.dot(mut pic, x + way * 8, y - 2, 'k')
+    kit.fill(mut pic, x - way * 17 - 1, y, 3, 2, EDGE)
+}
+
+/// A crab of the hills holds up its claws: nobody steps on it.
+@inline(never)
+@overflow(wrap)
+fn crab(mut pic: [u8], x: i32, y: i32, now: i32) {
+    let step: i32 = now / 4 & 1
+    for side in [-1i32, 1] {
+        for i in 0i32..3 { kit.rod(mut pic, x + side * 7, y - 6, x + side * (12 + i * 3), y - (if i & 1 == step { 0 } else { 2 }), 1, 1, tone(kit.RED, 1)) }
+        let up: i32 = kit.sin(now * 4 + side * 30) / 120
+        kit.rod(mut pic, x + side * 8, y - 8, x + side * 13, y - 14 - up, 2, 2, EDGE)
+        tri(mut pic, x + side * 7, y - 14 - up, x + side * 17, y - 14 - up, x + side * 16, y - 27 - up, EDGE)
+        tri(mut pic, x + side * 8, y - 14 - up, x + side * 9, y - 26 - up, x + side * 14, y - 14 - up, EDGE)
+        tri(mut pic, x + side * 9, y - 15 - up, x + side * 15, y - 15 - up, x + side * 15, y - 24 - up, tone(kit.RED, 6))
+        tri(mut pic, x + side * 9, y - 15 - up, x + side * 9, y - 23 - up, x + side * 12, y - 15 - up, tone(kit.RED, 4))
+    }
+    kit.shape_of(mut pic, [x - 11, y - 7, x - 6, y - 13, x + 6, y - 13, x + 11, y - 7, x + 5, y, x - 5, y], EDGE)
+    kit.shape_of(mut pic, [x - 9, y - 7, x - 5, y - 11, x + 5, y - 11, x + 9, y - 7], tone(kit.RED, 6))
+    kit.shape_of(mut pic, [x - 9, y - 7, x + 9, y - 7, x + 4, y - 1, x - 4, y - 1], tone(kit.RED, 4))
+    for side in [-1i32, 1] {
+        kit.fill(mut pic, x + side * 4 - 1, y - 17, 3, 5, EDGE)
+        kit.fill(mut pic, x + side * 4 - 1, y - 17, 3, 2, 'W')
+        kit.dot(mut pic, x + side * 4, y - 16, 'k')
+    }
+}
+
+/// Dust and small stones say where the big one will fall.
+@inline(never)
+@overflow(wrap)
+fn dust(mut pic: [u8], x: i32, t: i32) {
+    for i in 0i32..9 {
+        let fall: i32 = (t * 3 + i * 23) % 90
+        kit.fill(mut pic, x - 12 + some(i * 3, 25), 44 + fall, 3, 3, tone(kit.SAND, 5 + (i & 1)))
+    }
+    if t & 8 == 0 {
+        tri(mut pic, x - 11, 43, x + 11, 43, x, 58, EDGE)
+        tri(mut pic, x - 8, 45, x + 8, 45, x, 55, tone(kit.RED, 5))
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+fn boulder(mut pic: [u8], x: i32, y: i32, t: i32) {
+    let a: i32 = t * 5
+    let at: [i32; 12] = [0; 12]
+    for i in 0i32..6 {
+        let r: i32 = 15 + (i & 1) * 3
+        at[(i * 2).to_u64()] = x + kit.cos(a + i * 43) * r / 256
+        at[(i * 2 + 1).to_u64()] = y + kit.sin(a + i * 43) * r / 256
+    }
+    kit.disc(mut pic, x, y, 17, EDGE)
+    kit.shape_of(mut pic, at[0..12], tone(kit.STONE, 4))
+    for i in 0i32..6 {
+        let j: u64 = (i * 2).to_u64()
+        let k: u64 = ((i * 2 + 2) % 12).to_u64()
+        let side: i32 = at[j] + at[k] + at[j + 1] + at[k + 1] - (x + y) * 2
+        tri(mut pic, x, y, at[j], at[j + 1], at[k], at[k + 1], tone(kit.STONE, if side < -20 { 6 } else { if side < 12 { 4 } else { 2 } }))
+    }
+    for i in 0i32..3 { kit.fill(mut pic, x - 12 + i * 11, y - 26 - i % 2 * 8, 2, 9, tone(kit.STONE, 6)) }
+}
+
+/// The eagle calls, and a feather sails in from the side from which it comes.
+@inline(never)
+@overflow(wrap)
+fn feather(mut pic: [u8], x: i32, y: i32, way: i32, t: i32) {
+    let fx: i32 = x + way * (6 + t / 4)
+    let fy: i32 = y + kit.sin(t * 6) / 40
+    quad(mut pic, fx, fy - 8, fx + way * 20, fy - 2, fx + way * 26, fy + 6, fx + way * 4, fy + 4, EDGE)
+    quad(mut pic, fx + way * 2, fy - 5, fx + way * 18, fy - 1, fx + way * 23, fy + 4, fx + way * 5, fy + 2, tone(kit.WOOD, 5))
+    if t & 8 == 0 {
+        tri(mut pic, x + way * 2, y - 24, x + way * 2, y - 8, x + way * 16, y - 16, EDGE)
+        tri(mut pic, x + way * 4, y - 21, x + way * 4, y - 11, x + way * 13, y - 16, tone(kit.RED, 5))
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+fn eagle(mut pic: [u8], x: i32, y: i32, way: i32, now: i32) {
+    let flap: i32 = kit.sin(now * 5) / 18
+    // The far wing with its spread fingers.
+    for i in 0i32..4 { tri(mut pic, x - way * (4 + i * 4), y - 24 - flap, x - way * (10 + i * 5), y - 22 - flap, x - way * (8 + i * 11), y - 44 - flap + i * 5, tone(kit.WOOD, 1 + (i & 1))) }
+    for pass in 0i32..2 {
+        let o: i32 = 2 - pass * 2
+        let e: bool = pass == 0
+        quad(mut pic, x + way * 8 + o, y - 2, x - way * 4, y - 26 - flap - o, x - way * 20, y - 24 - flap - o, x - way * 8 - o, y + o, if e { EDGE } else { tone(kit.WOOD, 2) })
+        // The fan of the tail.
+        for i in 0i32..3 { quad(mut pic, x - way * 12, y - 3 + i * 2 - o, x - way * (36 + o - i), y - 8 + i * 8 - o, x - way * (34 + o - i), y - 1 + i * 8 + o, x - way * 12, y + 2 + i * 2 + o, if e { EDGE } else { tone(kit.WOOD, 4 - i) }) }
+        kit.shape_of(mut pic, [x + way * (21 + o), y - 4 - o, x + way * 14, y - 11 - o, x + way * 6, y - 9 - o, x - way * 16, y - 5 - o, x - way * 12, y + 7 + o, x + way * 10, y + 9 + o, x + way * 18, y + 3 + o], if e { EDGE } else { tone(kit.WOOD, 4) })
+        // The near wing, and its long finger feathers.
+        for i in 0i32..5 { tri(mut pic, x - way * (i * 4 - o), y - 26 - flap / 2, x - way * (9 + i * 4 + o), y - 24 - flap / 2, x - way * (4 + i * 10 + o * 2), y - 50 - flap / 2 + i * 5 - o * 2, if e { EDGE } else { tone(kit.WOOD, 3 + (i & 1)) }) }
+        quad(mut pic, x + way * (8 + o), y - 4, x + way * (2 + o), y - 30 - flap / 2 - o, x - way * (24 + o), y - 26 - flap / 2, x - way * (10 + o), y + 3 + o, if e { EDGE } else { tone(kit.WOOD, 5) })
+    }
+    // Rows of pale feathers on the wing and the breast.
+    for i in 0i32..4 {
+        tri(mut pic, x + way * (4 - i * 6), y - 14 - flap / 4, x - way * (2 + i * 6), y - 14 - flap / 4, x - way * (4 + i * 6), y - 6, tone(kit.WOOD, 7))
+        tri(mut pic, x + way * (10 - i * 6), y + 1, x + way * (6 - i * 6), y + 1, x + way * (7 - i * 6), y + 7, tone(kit.SAND, 5))
+    }
+    // A pale head, a fierce eye under its brow, and the hooked beak.
+    quad(mut pic, x + way * 8, y - 9, x + way * 17, y - 9, x + way * 20, y - 1, x + way * 9, y + 1, tone(kit.SAND, 7))
+    quad(mut pic, x + way * 19, y - 6, x + way * 27, y - 3, x + way * 27, y + 5, x + way * 19, y + 1, EDGE)
+    quad(mut pic, x + way * 19, y - 5, x + way * 26, y - 2, x + way * 26, y + 3, x + way * 20, y, tone(kit.GOLD, 6))
+    kit.disc(mut pic, x + way * 15, y - 4, 2, tone(kit.GOLD, 7))
+    kit.fill(mut pic, x + way * 15, y - 4, 2, 2, 'k')
+    kit.line(mut pic, x + way * 11, y - 8, x + way * 18, y - 5, EDGE)
+    for i in 0i32..2 { kit.fill(mut pic, x + way * (2 - i * 6), y + 8, 3, 5, tone(kit.GOLD, 5)) }
+}

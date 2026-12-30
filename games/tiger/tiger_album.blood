@@ -1,0 +1,123 @@
+// The album: two pictures side by side, and the question whether the stripes are the same. In this forest they always are,
+// also when the light makes them look different. Now and then a card from another forest lies in the pile.
+//
+// And the last watch of the story, in which nothing can be lost.
+
+namespace tiger
+
+/// The stripes of the only one.
+const HER: i32 = 7
+
+@inline(never)
+fn open_album(mut g: Game) {
+    g.goes(ALBUM)
+    g.lock = 1
+    let level: i32 = g.level()
+    g.album = Album {
+        time: 0
+        seed: 20 + g.head.below(200)
+        is_other: if level > 9 && g.head.below(100) < 45 { 1 } else { 0 }
+        choice: 0
+        answered: 0
+        light: if level < 12 { 0 } else { g.head.below(3) }
+    }
+}
+
+/// Left and right choose, the button puts the stamp on it. A finger only has to touch the word.
+@inline(never)
+fn album_step(mut g: Game) {
+    g.album.time += 1
+    if g.album.answered > 0 {
+        g.album.answered += 1
+        if g.album.answered < 110 { return }
+        if g.album.choice == g.album.is_other {
+            next_day(mut g)
+        } else {
+            // Without proof she has to go out again.
+            g.got -= 1
+            g.film += 1
+            g.film_all = kit.max(g.film_all, g.film)
+            g.light = kit.max(g.light, 1500)
+            g.album = Album.default()
+            g.shot.time = 0
+            g.goes(PLAY)
+            tell(mut g, SAY_WRONG, 160)
+        }
+        return
+    }
+    if g.album.time < 40 { return }
+    let is_sure: bool = g.head.is_pressed(kit.FIRE)
+    if g.head.is_pressed(kit.LEFT) || g.head.is_pressed(kit.RIGHT) {
+        g.album.choice = if g.head.is_pressed(kit.LEFT) { 0 } else { 1 }
+        g.head.say(kit.TICK, 60)
+    }
+    if g.head.is_pressed(kit.TOUCH) && g.head.y > 100 {
+        g.album.choice = if g.head.x < kit.WIDE / 2 { 0 } else { 1 }
+        is_sure = true
+    }
+    if !is_sure { return }
+    g.album.answered = 1
+    g.head.say(kit.THUD, 50)
+    if g.album.choice == g.album.is_other {
+        g.head.score += 80
+        g.head.say(kit.GOOD, 64)
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------- The last watch
+
+/// When the bird comes, when she steps out, and when the grass has moved twice.
+const BIRD_COMES: i32 = 200
+const STEPS_OUT: i32 = 420
+const FIRST_CUB: i32 = 820
+const SECOND_CUB: i32 = 1000
+const ALL_THERE: i32 = 1180
+
+/// Only waiting helps. A step gives some of the time back to the forest, and nothing is ever lost.
+@inline(never)
+fn vigil_step(mut g: Game) {
+    if g.shot.time > 0 && g.shot.stripes == 9 {
+        // The picture is taken.
+        if g.shot.time == 90 { g.head.score += 500 }
+        if g.shot.time >= 109 { next_day(mut g) }
+        return
+    }
+    g.cat.phase = (g.cat.phase + (if g.vigil > STEPS_OUT && g.vigil < STEPS_OUT + 200 { 72 } else { 0 })) & 65535
+    let is_moving: bool = g.head.held & 15 != 0
+    if is_moving {
+        if g.still > 60 { g.head.say(kit.SWISH, 84) }
+        g.still = 0
+        if g.vigil < ALL_THERE { g.vigil = kit.max(g.vigil - 3, 0) }
+        if g.words_left == 0 { tell(mut g, SAY_WAIT, 90) }
+        g.aim = 0
+        return
+    }
+    g.still += 1
+    let before: i32 = g.vigil
+    g.vigil = kit.min(g.vigil + 1, ALL_THERE + 600)
+    if before < g.vigil {
+        if g.vigil == BIRD_COMES { g.head.say(kit.BOUNCE, 88) }
+        if g.vigil == STEPS_OUT { g.head.say(kit.NOTE, 57) }
+        if g.vigil == FIRST_CUB || g.vigil == SECOND_CUB { g.head.say(kit.SWISH, 70) }
+        if g.vigil == FIRST_CUB + 90 { g.head.say(kit.NOTE, 72) }
+        if g.vigil == SECOND_CUB + 90 { g.head.say(kit.NOTE, 76) }
+        if g.vigil == ALL_THERE { tell(mut g, SAY_THREE, 400) }
+    }
+    if g.head.held & (kit.FIRE | kit.TOUCH) == 0 {
+        g.lock = 0
+        let was: i32 = g.aim
+        g.aim = 0
+        if was < 8 { return }
+        if g.vigil < ALL_THERE {
+            if g.words_left == 0 { tell(mut g, SAY_WAIT, 90) }
+            return
+        }
+        g.shot = Shot.default()
+        g.shot.time = 1
+        g.shot.stripes = 9
+        g.head.say(kit.TICK, 90)
+        g.head.say(kit.FANFARE, 60)
+        return
+    }
+    if g.lock == 0 { g.aim += 1 }
+}

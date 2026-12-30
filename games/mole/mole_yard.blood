@@ -1,0 +1,227 @@
+// What is above the ground: the sky with the sun that shows how much of the day is left, and the village.
+
+namespace mole
+
+/// What stands on the lawn, one letter for each square. See `stand`.
+const LAWNS: [str; 6] = [
+    "p.dh..r..t..c.w."
+    "t.c..m.m.m.d.h.p"
+    "r.s.c.d.v..h..t."
+    "p.w..d.h..j..c.p"
+    "m.m.m.t.r.s.dp.."
+    ".h..j.p.c.d..h.t"
+]
+
+/// The colours of the sky for the parts of a day: above, below, and the hills far away.
+fn sky_of(left: i32) -> [u8; 3] {
+    if left > 150 { return [kit.tone(kit.GOLD, 3), kit.tone(kit.GOLD, 4), kit.tone(kit.GOLD, 2)] }
+    if left > 100 { return [kit.tone(kit.RED, 3), kit.tone(kit.GOLD, 4), kit.tone(kit.RED, 2)] }
+    if left > 50 { return [kit.tone(kit.VIOLET, 2), kit.tone(kit.RED, 4), kit.tone(kit.VIOLET, 1)] }
+    if left > 0 { return [kit.tone(kit.VIOLET, 1), kit.tone(kit.RED, 3), kit.tone(kit.VIOLET, 0)] }
+    [kit.tone(kit.BLUE, 0), kit.tone(kit.BLUE, 2), kit.tone(kit.NIGHT, 0)]
+}
+
+@inline(never)
+@overflow(wrap)
+fn paint_yard(g: Game, mut pic: [u8], w: Wall, time: i32) {
+    let foot: i32 = 72 - g.view * 2
+    if foot < 18 { return }
+    // How much of a whole first day is left, of 256.
+    let left: i32 = if g.phase == SUNSET { 0 } else { g.time_left * 256 / kit.max(g.time_whole, 1) }
+    if g.plan.has(NIGHT) { left = 0 }
+    let c: [u8; 3] = if is_raining(g) || g.phase == DIG && g.water > 0 {
+        [kit.tone(kit.NIGHT, 2), kit.tone(kit.NIGHT, 4), kit.tone(kit.NIGHT, 1)]
+    } else { sky_of(left) }
+    let top: i32 = SKY_TOP - g.view * 2
+    kit.melt(mut pic, 0, top, kit.DOTS_WIDE, 54, c[0], c[1])
+    if left == 0 {
+        for i in 0i32..26 { if (time / 30 + i) % 9 != 0 { kit.dot(mut pic, (kit.hash(i * 3) % 384).to_i32(), top + 2 + (kit.hash(i + 50) % 30).to_i32(), 'W') } }
+        kit.disc(mut pic, 200, foot - 34, 9, 'l')
+        kit.disc(mut pic, 204, foot - 37, 8, c[0])
+    } else {
+        // The sun goes from the left to the right and down, with triangles all around it.
+        let sx: i32 = 352 - left * 320 / 256
+        let sy: i32 = foot - 4 - kit.sin(kit.clamp(left / 2, 0, 128)) * 34 / 256
+        for i in 0i32..12 {
+            let a: i32 = i * 21 + time / 6
+            kit.rod(mut pic, sx + kit.cos(a) * 10 / 256, sy + kit.sin(a) * 10 / 256, sx + kit.cos(a) * 16 / 256, sy + kit.sin(a) * 16 / 256, 2, 0, 'Y')
+        }
+        kit.disc(mut pic, sx, sy, 10, 'O')
+        kit.disc(mut pic, sx, sy, 8, if left < 60 { 'O' } else { 'Y' })
+        kit.disc(mut pic, sx - 2, sy - 2, 3, 'z')
+    }
+    // Birds as they are painted: two small triangles that beat.
+    if left > 0 && !is_raining(g) {
+        for i in 0i32..5 {
+            let x: i32 = kit.around(time / 3 + i * 29 + g.garden * 71 + (i % 2) * 7, 440) - 28
+            let y: i32 = top + 12 + i * 5 % 13
+            let flap: i32 = kit.sin(time * 9 + i * 60) * 4 / 256
+            kit.shape_of(mut pic, [x, y, x - 7, y - flap, x - 3, y + 2], CHALK)
+            kit.shape_of(mut pic, [x, y, x + 7, y - flap, x + 3, y + 2], CHALK)
+            kit.fill(mut pic, x - 1, y, 3, 2, CHALK)
+        }
+    }
+    // Hills like a row of triangles.
+    for x in 0i32..kit.DOTS_WIDE {
+        let a: i32 = kit.abs((x + g.garden * 37) % 90 - 45)
+        let b: i32 = kit.abs((x + g.garden * 61) % 62 - 31)
+        let high: i32 = kit.max(22 - a / 2, 17 - b / 2)
+        if high > 0 {
+            kit.fill(mut pic, x, foot - high, 1, high, c[2])
+            // Rows of rice dots follow the slopes.
+            if x % 4 == 0 { kit.dot(mut pic, x, foot - high + 2, kit.tone(w.hue, 5)) }
+            if x % 6 == 0 && high > 9 { kit.dot(mut pic, x, foot - high + 7, kit.tone(w.hue, 4)) }
+        }
+    }
+    let lawn: [u8] = LAWNS[(g.garden * 5 % 6).to_u64()]
+    for col in 0i32..COLS {
+        let near: i32 = kit.abs(col - g.mole.home)
+        if near > 1 { stand(mut pic, lawn[col.to_u64()], col * CELL + 12, foot, time + col * 31) }
+    }
+    // The edge of the lawn: a light seam, and grass in small bunches.
+    kit.fill(mut pic, 0, foot, kit.DOTS_WIDE, 2, kit.tone(w.hue, 5))
+    kit.fill(mut pic, 0, foot + 2, kit.DOTS_WIDE, 2, kit.tone(w.hue, 1))
+    for i in 0i32..48 { for k in 0i32..3 { kit.fill(mut pic, i * 8 + 1 + k, foot + 1 + k, 5 - k * 2, 1, CHALK) } }
+    let wind: i32 = kit.sin(time) / 128
+    for i in 0i32..40 {
+        let x: i32 = i * 10 + (kit.hash(i) % 7).to_i32()
+        let long: i32 = 3 + (kit.hash(i + 9) % 4).to_i32()
+        for k in -1i32..2 { kit.line(mut pic, x, foot - 1, x + k * 2 + wind, foot - long, CHALK) }
+    }
+}
+
+/// One thing of the village in chalk, standing on the row `foot`.
+@inline(never)
+@overflow(wrap)
+fn stand(mut pic: [u8], what: u8, x: i32, foot: i32, time: i32) {
+    let c: u8 = CHALK
+    let sway: i32 = kit.sin(time) / 90
+    match what {
+        'p' => {
+            // A toddy palm.
+            for i in 0i32..11 { kit.fill(mut pic, x - 1 + (i & 1), foot - i * 3 - 2, 3, 2, c) }
+            for i in 0i32..9 {
+                let a: i32 = 130 + i * 16
+                let ex: i32 = x + kit.cos(a) * 17 / 256 + sway
+                let ey: i32 = foot - 34 + kit.sin(a) * 13 / 256 + kit.abs(i - 4)
+                kit.line(mut pic, x, foot - 34, ex, ey, c)
+                kit.line(mut pic, x, foot - 33, ex, ey + 2, c)
+            }
+            for i in 0i32..3 { kit.disc(mut pic, x - 4 + i * 4, foot - 31, 2, 'o') }
+        }
+        't' => {
+            kit.rod(mut pic, x, foot, x, foot - 26, 2, 1, c)
+            for i in 0i32..7 {
+                let a: i32 = 134 + i * 20
+                let ex: i32 = x + kit.cos(a) * 19 / 256 + sway / 2
+                let ey: i32 = foot - 20 + kit.sin(a) * 22 / 256
+                kit.line(mut pic, x, foot - 14 - i % 3 * 4, ex, ey, c)
+                for k in 0i32..4 {
+                    let part: i32 = 100 + k * 50
+                    let lx: i32 = x + (ex - x) * part / 256
+                    let ly: i32 = foot - 14 - i % 3 * 4 + (ey - foot + 14 + i % 3 * 4) * part / 256
+                    kit.fill(mut pic, lx - 2, ly - 2, 2, 3, c)
+                    kit.fill(mut pic, lx + 2, ly - 1, 2, 3, c)
+                }
+            }
+        }
+        'h' => {
+            // A hut with a roof of straw, and a wall full of triangles.
+            kit.fill(mut pic, x - 22, foot - 22, 44, 22, kit.tone(kit.SKIN, 2))
+            kit.frame(mut pic, x - 22, foot - 22, 44, 22, c)
+            for i in 0i32..18 { kit.fill(mut pic, x - 28 + i * 28 / 18, foot - 21 - i, 57 - i * 56 / 18, 1, if i % 3 == 2 { kit.tone(kit.SAND, 3) } else { c }) }
+            zigzag(mut pic, x - 20, foot - 18, 22, 5, c)
+            kit.line(mut pic, x - 20, foot - 11, x + 2, foot - 11, c)
+            zigzag(mut pic, x - 20, foot - 8, 22, 5, c)
+            kit.fill(mut pic, x + 6, foot - 16, 10, 16, kit.tone(kit.GOLD, 5))
+            kit.frame(mut pic, x + 6, foot - 16, 10, 16, c)
+        }
+        'c' => hen(mut pic, x, foot, time)
+        'w' => {
+            // A well with a wheel and a bucket.
+            kit.fill(mut pic, x - 14, foot - 10, 28, 10, kit.tone(kit.STONE, 2))
+            kit.frame(mut pic, x - 14, foot - 10, 28, 10, c)
+            for i in 0i32..5 { kit.fill(mut pic, x - 12 + i * 5, foot - 7 + (i & 1) * 3, 4, 1, c) }
+            kit.line(mut pic, x - 12, foot - 10, x - 12, foot - 30, c)
+            kit.line(mut pic, x + 12, foot - 10, x + 12, foot - 30, c)
+            kit.line(mut pic, x - 14, foot - 30, x + 14, foot - 30, c)
+            kit.ring(mut pic, x, foot - 26, 4, c)
+            kit.line(mut pic, x + 4, foot - 26, x + 4, foot - 16, c)
+            kit.fill(mut pic, x + 1, foot - 16, 7, 5, 'o')
+        }
+        's' => {
+            for i in 0i32..24 {
+                let half: i32 = kit.min(i * 3 / 2, 17)
+                kit.fill(mut pic, x - half, foot - 28 + i, half * 2 + 1, 1, if i % 4 == 3 { kit.tone(kit.SAND, 3) } else { c })
+            }
+            for i in 0i32..5 { kit.fill(mut pic, x - 14 + i * 7, foot - 4, 1, 4, c) }
+            kit.line(mut pic, x, foot - 34, x, foot - 28, c)
+        }
+        'v' => {
+            // Holy basil in its small house.
+            kit.fill(mut pic, x - 8, foot - 4, 16, 4, c)
+            kit.fill(mut pic, x - 6, foot - 14, 12, 10, kit.tone(kit.SKIN, 3))
+            kit.frame(mut pic, x - 6, foot - 14, 12, 10, c)
+            kit.fill(mut pic, x - 9, foot - 17, 18, 3, c)
+            for i in 0i32..5 { kit.line(mut pic, x, foot - 17, x - 6 + i * 3 + sway / 2, foot - 27 - (i & 1) * 3, c) }
+            kit.fill(mut pic, x - 1, foot - 10, 3, 3, 'Y')
+        }
+        'j' => {
+            for i in 0i32..3 { gem(mut pic, x, foot - 6 - i * 9, 6 - i, 'E', 'o', 'a') }
+            kit.fill(mut pic, x - 4, foot - 30, 9, 2, 'o')
+        }
+        'm' => for i in 0i32..3 {
+            let mx: i32 = x - 8 + i * 8
+            kit.line(mut pic, mx, foot, mx + sway, foot - 24 - (i & 1) * 4, c)
+            egg_flat(mut pic, mx + sway, foot - 26 - (i & 1) * 4, 2, 5, c)
+            kit.line(mut pic, mx, foot - 8, mx + 5, foot - 15, c)
+            kit.line(mut pic, mx, foot - 12, mx - 5, foot - 18, c)
+        }
+        'd' => {
+            // The tarpa player and those who hold each other by the waist and go round him.
+            let beat: i32 = time / 16
+            person(mut pic, x - 11, foot, 27, 1, 64, PIPE, false, c)
+            for i in 0i32..3 {
+                let up: i32 = (beat + i) & 1
+                let px: i32 = x + 5 + i * 9
+                person(mut pic, px, foot - up, 25 - i, -1, time * 7 + i * 70, PLAIN_ARMS, i != 1, c)
+                if i < 2 { kit.line(mut pic, px + 2, foot - 16 - up, px + 7, foot - 16, c) }
+            }
+        }
+        'r' => {
+            // The harvest: sheaves that stand together, and somebody with a sickle.
+            for n in 0i32..2 {
+                let sx: i32 = x - 8 + n * 11
+                for k in -3i32..4 {
+                    kit.line(mut pic, sx + k * 2, foot - 1, sx - k / 2, foot - 9, c)
+                    kit.line(mut pic, sx - k / 2, foot - 9, sx + k * 2 + sway / 3, foot - 18 + kit.abs(k), c)
+                    kit.fill(mut pic, sx + k * 2 + sway / 3 - 1, foot - 19 + kit.abs(k), 2, 3, c)
+                }
+                kit.fill(mut pic, sx - 3, foot - 10, 7, 2, 'o')
+            }
+            let low: i32 = if time / 24 & 1 == 0 { 0 } else { 3 }
+            let hx: i32 = x + 16
+            kit.shape_of(mut pic, [hx - 3, foot - 9, hx + 5, foot - 10, hx - 6, foot - 19 + low], c)
+            kit.line(mut pic, hx, foot - 9, hx - 2, foot, c)
+            kit.line(mut pic, hx + 3, foot - 9, hx + 5, foot, c)
+            kit.disc(mut pic, hx - 9, foot - 21 + low * 2, 3, c)
+            kit.line(mut pic, hx - 6, foot - 17 + low, hx - 12, foot - 11 + low, c)
+            kit.ring(mut pic, hx - 14, foot - 10 + low, 3, c)
+        }
+        _ => {}
+    }
+}
+
+/// A hen that pecks.
+fn hen(mut pic: [u8], x: i32, foot: i32, time: i32) {
+    let is_down: bool = time / 14 % 7 < 2
+    let hx: i32 = x + 7
+    let hy: i32 = if is_down { foot - 3 } else { foot - 14 }
+    for i in 0i32..8 { kit.fill(mut pic, x - 7 + i / 2, foot - 11 + i, 14 - i, 1, 'W') }
+    kit.rod(mut pic, x - 6, foot - 10, x - 9, foot - 16, 1, 1, 'W')
+    kit.rod(mut pic, x + 4, foot - 9, hx, hy, 2, 1, 'W')
+    kit.fill(mut pic, hx - 1, hy - 3, 3, 2, 'R')
+    kit.fill(mut pic, hx + 2, hy, 3, 1, 'Y')
+    kit.line(mut pic, x - 1, foot - 4, x - 2, foot - 1, 'Y')
+    kit.line(mut pic, x + 2, foot - 4, x + 2, foot - 1, 'Y')
+}

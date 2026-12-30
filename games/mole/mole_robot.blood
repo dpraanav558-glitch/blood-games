@@ -5,7 +5,10 @@ namespace mole
 /// Nothing comes down here.
 const NEVER: i32 = 999
 
-@export("g_robot") pub fn g_robot(g: Game) -> u32 {
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { careful(g) }
+
+@inline(never)
+fn careful(g: Game) -> u32 {
     if g.phase == DANCE || g.phase == RADIO || g.phase == CARD { return 0 }
     if g.phase != DIG || g.mole.dizzy > 0 { return 0 }
     // It thinks ahead: from the square that it is about to reach.
@@ -16,8 +19,12 @@ const NEVER: i32 = 999
     costs(g, SCRATCHES, mut cost)
     aim(g, mut far)
     spread(g, cost, mut far)
+    // When nothing has changed for some seconds, it takes heart and tries another way.
+    let is_brave: bool = g.quiet > 200
+    let care: i32 = if is_brave { 3 } else { 16 }
+    let fear: i32 = if is_brave { 150 } else { 2000 }
     let best: u32 = 0
-    let least: i32 = if comes_down(g, at) - left < 34 { LOST * 2 } else { WALL + 300 }
+    let least: i32 = if comes_down(g, at) - left < 34 && !is_brave { LOST * 2 } else { WALL + 300 }
     for bit in 0u32..4 {
         let way: u32 = 1 << bit
         let to: i32 = beside(g, at, way)
@@ -25,8 +32,15 @@ const NEVER: i32 = 999
             let price: i32 = cost[to.to_u64()] + far[to.to_u64()]
             // Always the same one of two ways that are equally good.
             price += bit.to_i32()
-            // It must be able to get away from there again.
-            if comes_down(g, to) < left + cost[to.to_u64()] + 16 { price += 2000 }
+            if is_brave { price += (kit.hash(g.quiet / 90 * 7 + bit.to_i32()) % 60).to_i32() }
+            // It must be able to get away from there again. A stone above it stays there until it goes.
+            let is_hard: bool = g.ground[to.to_u64()] == HARD
+            let moves: i32 = if is_hard { DIGS } else { if kind_at(g, to) == PEBBLE { PUSHES } else { cost[to.to_u64()] } }
+            let comes: i32 = comes_down(g, to)
+            if comes < left + moves + care { price += fear + (left + moves + care - comes) * 20 }
+            // And while it scratches at something hard, nothing may come down where it stands.
+            let waits: i32 = if kind_at(g, to) == PEBBLE { SCRATCHES - g.lean } else { if is_hard { CRACKS } else { 0 } }
+            if waits > 0 && comes_down(g, at) < left + waits + care { price += fear }
             if price < least {
                 least = price
                 best = way
@@ -47,38 +61,49 @@ fn aim(g: Game, mut far: [i32]) {
         let t: Thing = g.things[i.to_u64()]
         if is_metal(t.kind) { far[t.at.to_u64()] = 0 }
     }
-    if g.rival.carries != NOTHING { far[g.rival.at.to_u64()] = 0 }
-    for n in g.stolen { if n > 0 { far[g.rival.home.to_u64()] = 0 } }
+    if g.rival.carries != NOTHING && g.rival.dizzy == 0 { far[g.rival.at.to_u64()] = 0 }
+    for n in g.stolen { if n > 0 { far[g.den.to_u64()] = 0 } }
+    // She helps for the rest of the garden, so it pays to fetch her first when she is not too far away.
+    if g.friend == STUCK { far[g.rival.at.to_u64()] = 100 }
 }
 
 /// How many steps from now something falls into a square.
 fn comes_down(g: Game, at: i32) -> i32 {
     for c in g.crumbs { if c.left > 0 && c.at == at { return kit.max(c.left - DROPS, 0) } }
     if kind_at(g, at) == TIN { return NEVER }
-    // The roller on the lawn.
+    // The cart on the lawn.
     if at < COLS {
-        let away: i32 = at * SQUARE + 6 - g.roller / 2
-        return if g.roller > -30 && at != g.mole.home && away > -14 && away < 40 { kit.max(away - 12, 0) * 2 } else { NEVER }
+        let away: i32 = at * SQUARE + 6 - g.cart / 2
+        return if g.cart > -30 && at != g.mole.home && away > -14 && away < 40 { kit.max(away - 12, 0) * 2 } else { NEVER }
     }
-    let steps: i32 = kit.max((g.plan.fall + 4) / 8, 3)
+    let steps: i32 = g.plan.fall
     let above: i32 = at - COLS
     let falls: i32 = steps
+    let soon: i32 = NEVER
     while above >= COLS {
         let i: i32 = thing_at(g, above)
         if i >= 0 {
             let t: Thing = g.things[i.to_u64()]
-            if t.kind != PEBBLE { return NEVER }
-            if t.fell > 0 { return kit.max(t.whole - t.done, 0) + falls }
-            if t.up > 0 { return falls + 12 }
+            if t.kind != PEBBLE { return soon }
+            if t.fell > 0 { return kit.min(soon, kit.max(t.whole - t.done, 0) + falls) }
+            if t.up > 0 { return kit.min(soon, falls + 12) }
             // It still lies on the head of the mole, or on the earth.
             let below: i32 = above + COLS
-            if below == at && g.ground[at.to_u64()] != FREE { return NEVER }
-            return kit.max(g.plan.wobble / 2 - t.wait, 0) + falls
+            if below == at && (g.ground[at.to_u64()] != FREE || at == g.mole.at) { return soon }
+            return kit.min(soon, kit.max(g.plan.wobble - t.wait, 0) + falls)
         }
         let ground: u8 = g.ground[above.to_u64()]
-        if ground != FREE && ground != PARTED && above != g.mole.at { return NEVER }
+        if ground != FREE && ground != PARTED && above != g.mole.at { return soon }
+        // A stone beside this column that is about to roll into it.
+        for side in 0i32..2 {
+            let next: i32 = above + side * 2 - 1
+            if next / COLS == above / COLS && kind_at(g, next) == PEBBLE {
+                let t: Thing = g.things[thing_at(g, next).to_u64()]
+                if t.wait > 0 && g.on[(next + COLS).to_u64()] != 0 { soon = kit.min(soon, kit.max(g.plan.wobble - t.wait, 0) + ROLLS + falls) }
+            }
+        }
         above -= COLS
         falls += steps
     }
-    NEVER
+    soon
 }
