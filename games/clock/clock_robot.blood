@@ -1,0 +1,137 @@
+// What a careful player would do. It knows where every wheel belongs, but it takes its time, as somebody does who thinks.
+
+namespace clock
+
+/// The robot looks at the clock again and again, and does one thing at a time.
+const ROUND: u32 = 24
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { robot(g) }
+
+@overflow(wrap) fn robot(g: Game) -> u32 {
+    if g.view != BENCH || g.right > 0 { return 0 }
+    // A button goes down for a moment, and then it is time to see what came of it.
+    let beat: u32 = g.head.time % ROUND
+    if beat > 5 { return 0 }
+    if g.rest < 20 { return 0 }
+    let lying: i32 = 0
+    for one in g.works.tray { if one != 0 { lying += 1 } }
+    // With a single wheel in the tray there is nothing to compare, and it only waits as long.
+    let looks: i32 = kit.max(g.looks, if lying < 2 { g.still / LOOK } else { 0 })
+    if looks < looks_wanted(g) {
+        if lying < 2 || g.rest < LOOK - 4 { return 0 }
+        return if g.spot >= PIN { kit.DOWN } else { kit.RIGHT }
+    }
+    let aim: i32 = target(g)
+    if aim == NOWHERE { return 0 }
+    if aim == g.spot { return kit.FIRE }
+    way_to(g, aim)
+}
+
+/// How many wheels it looks at before it takes one. That is how it thinks: it compares. All its looks together take a
+/// part of the time that the lamp gives, a small one in the first levels and more and more later, as with people. On some
+/// days one sees it at once, and on others one does not, so every game has a pace of its own.
+@overflow(wrap) fn looks_wanted(g: Game) -> i32 {
+    if g.carry != 0 { return 0 }
+    for i in 0..g.works.many {
+        // What went wrong is put right without much thinking.
+        let p: Pin = g.works.pins[i.to_u64()]
+        if p.fixed == 0 && p.wheel != 0 && p.wheel != g.works.answer[i.to_u64()] { return 0 }
+    }
+    let level: i32 = g.level()
+    let day: i32 = (g.whim * 31 + level * 17) % 101 - 50
+    // In thousandths, from one of four levels to the next.
+    let share: i32 = if level < 20 {
+        20 + (THINKS_AT_20 - 20) * (level - 1) / 19
+    } else {
+        if level < 60 { THINKS_AT_20 + (THINKS_AT_60 - THINKS_AT_20) * (level - 20) / 40 } else { THINKS_AT_60 + (THINKS_AT_100 - THINKS_AT_60) * (kit.min(level, 100) - 60) / 40 }
+    }
+    share += share * day / 500
+    // What there is to do: every missing wheel, and every notch of the pendulum.
+    let things: i32 = (g.works.right_beat + 2) % 3
+    for i in 0..g.works.many {
+        if g.works.pins[i.to_u64()].fixed == 0 && g.works.answer[i.to_u64()] != 0 && is_wanted(g, i) { things += 1 }
+    }
+    // Sudha's clock has to be given back as well, and that needs a thought of its own.
+    if level == CHOICE { things = if wishes(g) == STILL { 1 } else { things + 1 } }
+    kit.max((g.full * 7 / 50 * share / 100 / kit.max(things, 1) - 90) / LOOK, 0)
+}
+
+/// Steps for a look at one wheel.
+const LOOK: i32 = 72
+/// The part of the time that all looks take, in thousandths.
+const THINKS_AT_20: i32 = 705
+const THINKS_AT_60: i32 = 765
+const THINKS_AT_100: i32 = 796
+
+/// Where the hand should do something now.
+@overflow(wrap) fn target(g: Game) -> i32 {
+    if g.level() == CHOICE && wishes(g) == STILL {
+        // Nothing is broken. It goes back as it is.
+        for i in 0..g.works.many { if g.works.pins[i.to_u64()].wheel != 0 && g.works.pins[i.to_u64()].fixed == 0 { return PIN + i } }
+        return if g.carry != 0 { g.spot } else { DIAL }
+    }
+    if g.carry != 0 {
+        for i in 0..g.works.many {
+            if g.works.pins[i.to_u64()].wheel == 0 && g.works.answer[i.to_u64()] == g.carry && is_wanted(g, i) { return PIN + i }
+        }
+        return 0
+    }
+    // What is wrong comes off first.
+    for i in 0..g.works.many {
+        let p: Pin = g.works.pins[i.to_u64()]
+        if p.fixed == 0 && p.wheel != 0 && (p.wheel != g.works.answer[i.to_u64()] || !is_wanted(g, i)) { return PIN + i }
+    }
+    if g.works.has_beat == 1 && g.works.beat != g.works.right_beat { return BEAT }
+    // Then one wheel after the other, from the spring on.
+    for i in 0..g.works.many {
+        if g.works.pins[i.to_u64()].wheel == 0 && g.works.answer[i.to_u64()] != 0 && is_wanted(g, i) {
+            for s in 0..g.works.in_tray { if g.works.tray[s.to_u64()] == g.works.answer[i.to_u64()] { return s } }
+        }
+    }
+    if g.level() == CHOICE { DIAL } else { NOWHERE }
+}
+
+/// What the robot thinks is best for Sudha. It is another thing in every game.
+@overflow(wrap) fn wishes(g: Game) -> i32 { 1 + g.whim % 3 }
+
+/// Whether a wheel is needed for that. Without a chime, its train stays empty.
+fn is_wanted(g: Game, pin: i32) -> bool {
+    if g.level() != CHOICE || wishes(g) != NO_CHIME { return true }
+    pin <= g.plan.long
+}
+
+/// The arrow that brings the hand nearer to a place.
+@overflow(wrap) fn way_to(g: Game, aim: i32) -> u32 {
+    if g.spot < PIN && aim < PIN {
+        if g.carry != 0 { return kit.FIRE }
+        return if aim > g.spot { kit.RIGHT } else { kit.LEFT }
+    }
+    // Into the tray with a wheel that nobody needs.
+    if aim < PIN && g.carry != 0 { return kit.DOWN }
+    // Step by step from the aim back to the hand: the first arrow of the shortest way.
+    let first: [u32; 27] = [0; 27]
+    let list: [i32; 27] = [0; 27]
+    let many: u64 = 1
+    let at: u64 = 0
+    list[0] = g.spot
+    while at < many {
+        let here: i32 = list[at]
+        at += 1
+        for i in 0u32..4 {
+            let bit: u32 = 1 << i
+            let next: i32 = beside(g, here, arrow_x(bit), arrow_y(bit))
+            if next != here && next != g.spot && first[next.to_u64()] == 0 {
+                first[next.to_u64()] = if here == g.spot { bit } else { first[here.to_u64()] }
+                if next == aim { return first[next.to_u64()] }
+                list[many] = next
+                many += 1
+            }
+        }
+    }
+    // No arrow leads there from here. Anywhere else is better.
+    1 << (kit.hash(g.head.time.to_i32()) % 4)
+}
+
+fn arrow_x(bit: u32) -> i32 { if bit == kit.LEFT { -1 } else { if bit == kit.RIGHT { 1 } else { 0 } } }
+
+fn arrow_y(bit: u32) -> i32 { if bit == kit.UP { -1 } else { if bit == kit.DOWN { 1 } else { 0 } } }

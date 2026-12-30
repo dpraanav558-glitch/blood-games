@@ -1,0 +1,287 @@
+// How wheels turn each other: which ones touch, how fast each of them goes, and when they lock.
+//
+// A place is a step of the grid. The size of a wheel is the radius at which its teeth meet those of its neighbour, and it
+// has four teeth for every three steps of that. So two wheels work together when their pins are as far apart as both
+// sizes together. A speed is a fraction: `up` turns of a wheel while a spring turns `down` times, above 0 with the clock
+// and below 0 against it.
+
+namespace clock
+
+/// Room for the pins on a plate, and for the wheels in the tray.
+pub const PINS: u64 = 16
+pub const SLOTS: u64 = 8
+
+/// The five sizes of wheels, with 8, 12, 16, 24 and 32 teeth.
+const SIZES: [i32; 5] = [6, 9, 12, 18, 24]
+/// Added to a wheel that has lost some of its teeth.
+const BROKEN: i32 = 65536
+
+// What a pin is for.
+const FREE: i32 = 0
+/// The barrel with the spring. Everything begins here.
+const SPRING: i32 = 1
+const HANDS: i32 = 2
+/// The small hand for the seconds.
+const SECONDS: i32 = 3
+/// Lifts the hammer of the chime.
+const CHIME: i32 = 4
+const BIRD: i32 = 5
+/// A chime that has to stay still.
+const HUSH: i32 = 6
+
+// What leads from one pin to another without any teeth.
+const BELT: i32 = 1
+/// A belt with a twist: the other side turns the other way.
+const CROSSED: i32 = 2
+/// A long screw. Four turns of its near end make one at its far end, and it cannot be driven from there.
+const SCREW: i32 = 3
+const SCREW_END: i32 = 4
+
+@derive(Copy, Default)
+@repr(C)
+struct Pin {
+    x: i32
+    y: i32
+    kind: i32
+    /// The size of the wheel on it. A double wheel has its small ring in the second byte. 0 is a bare pin.
+    wheel: i32
+    /// 1 when the wheel is riveted to the plate.
+    fixed: i32
+    /// The number of the pin at the other end of a belt, plus 1.
+    other: i32
+    belt: i32
+    /// The speed now. `up` is 0 for everything that stands still.
+    up: i32
+    down: i32
+    /// 1 when a broken wheel lies between this one and the spring, so that it stumbles.
+    rough: i32
+    /// The speed that the pin should have, when `kind` is HANDS or one of those after it.
+    want_up: i32
+    want_down: i32
+    /// The angle when the wheels were changed last, in 1/65536 of a turn.
+    base: i32
+    /// The middle of its small sign, in dots of the picture.
+    sign_x: i32
+    sign_y: i32
+}
+
+fn no_pin() -> Pin { Pin.default() }
+
+/// Whether a pin does what it should.
+fn Pin.is_right(p: Pin) -> bool {
+    if p.kind == HUSH { return p.up == 0 }
+    p.kind < HANDS || (p.up == p.want_up && p.down == p.want_down && p.rough == 0)
+}
+
+/// A clock: its plate, the wheels in the tray, and where they belong.
+@derive(Default)
+@repr(C)
+struct Works {
+    pins: [Pin; 16] = [no_pin(); 16]
+    many: i32
+    /// The wheels that lie in the tray, 0 where one was taken. `slots` remembers what belongs in each place.
+    tray: [i32; 8] = [0; 8]
+    slots: [i32; 8] = [0; 8]
+    in_tray: i32
+    /// For each pin the wheel that belongs there. The robot and the grandfather know it.
+    answer: [i32; 16] = [0; 16]
+    /// How long the pendulum is: 0 is long and slow, 1 is normal, 2 is short and fast. And how long it should be.
+    beat: i32
+    right_beat: i32
+    has_beat: i32
+    /// How many wheels are missing.
+    par: i32
+    locked: i32
+}
+
+fn big_ring(wheel: i32) -> i32 { wheel & 255 }
+
+@overflow(wrap) fn small_ring(wheel: i32) -> i32 { (wheel >> 8) & 255 }
+
+fn is_double(wheel: i32) -> bool { small_ring(wheel) != 0 }
+
+fn is_broken(wheel: i32) -> bool { wheel >= BROKEN }
+
+@overflow(wrap) fn double(big: i32, little: i32) -> i32 { big | (little << 8) }
+
+@overflow(wrap) fn teeth(ring: i32) -> i32 { ring * 4 / 3 }
+
+@overflow(wrap) fn square_far(a: Pin, b: Pin) -> i32 { (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) }
+
+// How two wheels stand to each other.
+const APART: i32 = 0
+const MESH: i32 = 1
+const CLASH: i32 = 2
+
+@derive(Copy, Default)
+struct Meet {
+    how: i32
+    /// The rings that touch.
+    a: i32
+    b: i32
+}
+
+/// Two wheels whose pins are `far` apart, given as a square. They may be one step too near or too far.
+@overflow(wrap) fn meet(a: i32, b: i32, far: i32) -> Meet {
+    let big_a: i32 = big_ring(a)
+    let big_b: i32 = big_ring(b)
+    if a == 0 || b == 0 { return Meet { how: APART, a: 0, b: 0 } }
+    if touch(big_a, big_b, far) { return Meet { how: MESH, a: big_a, b: big_b } }
+    let little_a: i32 = small_ring(a)
+    let little_b: i32 = small_ring(b)
+    // The small ring of a double wheel lies in front, so a plain wheel can reach it over the big one.
+    if little_a != 0 && little_b == 0 && touch(little_a, big_b, far) { return Meet { how: MESH, a: little_a, b: big_b } }
+    if little_b != 0 && little_a == 0 && touch(big_a, little_b, far) { return Meet { how: MESH, a: big_a, b: little_b } }
+    let least: i32 = if little_a != 0 && little_b != 0 {
+        big_a + big_b
+    } else {
+        (if little_a != 0 { little_a } else { big_a }) + (if little_b != 0 { little_b } else { big_b })
+    }
+    Meet { how: if far < (least - 1) * (least - 1) { CLASH } else { APART }, a: 0, b: 0 }
+}
+
+@overflow(wrap) fn touch(a: i32, b: i32, far: i32) -> bool { far >= (a + b - 1) * (a + b - 1) && far <= (a + b + 1) * (a + b + 1) }
+
+/// Whether a wheel fits on a pin, next to all the others.
+@overflow(wrap) fn Works.fits(z: Works, pin: i32, wheel: i32) -> bool {
+    let here: Pin = z.pins[pin.to_u64()]
+    for i in 0..z.many {
+        let p: Pin = z.pins[i.to_u64()]
+        if i != pin && p.wheel != 0 && meet(wheel, p.wheel, square_far(here, p)).how == CLASH { return false }
+    }
+    true
+}
+
+/// The biggest number that goes into both.
+fn common(a: i32, b: i32) -> i32 {
+    let one: i32 = kit.abs(a)
+    let two: i32 = kit.abs(b)
+    while two != 0 {
+        let rest: i32 = one % two
+        one = two
+        two = rest
+    }
+    kit.max(one, 1)
+}
+
+/// Gives pin `to` the speed `up` / `down`. False when it has another one already: then the wheels lock.
+priv fn give(mut z: Works, to: i32, up: i32, down: i32, rough: i32) -> bool {
+    let by: i32 = common(up, down)
+    let p: Pin = z.pins[to.to_u64()]
+    if p.up != 0 { return p.up == up / by && p.down == down / by }
+    p.up = up / by
+    p.down = down / by
+    p.rough = if rough == 1 || is_broken(p.wheel) { 1 } else { 0 }
+    z.pins[to.to_u64()] = p
+    true
+}
+
+/// Lets the motion go from the springs through everything that touches, and finds out who turns how fast.
+@overflow(wrap) fn Works.couple(mut z: Works) {
+    z.locked = 0
+    for i in 0..z.many {
+        z.pins[i.to_u64()].up = 0
+        z.pins[i.to_u64()].down = 1
+        z.pins[i.to_u64()].rough = 0
+    }
+    for i in 0..z.many {
+        let p: Pin = z.pins[i.to_u64()]
+        if p.kind == SPRING {
+            // The spring of a clock turns the way that its answer needs, which `want_up` says.
+            z.pins[i.to_u64()].up = p.want_up * (if z.beat == 2 { 2 } else { 1 })
+            z.pins[i.to_u64()].down = if z.beat == 0 { 2 } else { 1 }
+        }
+    }
+    let is_open: bool = true
+    let done: u32 = 0
+    while is_open {
+        is_open = false
+        for i in 0..z.many {
+            let p: Pin = z.pins[i.to_u64()]
+            if p.up != 0 && done & (1 << i.to_u32()) == 0 {
+                done = done | (1 << i.to_u32())
+                is_open = true
+                for j in 0..z.many {
+                    if j != i {
+                        let q: Pin = z.pins[j.to_u64()]
+                        let m: Meet = meet(p.wheel, q.wheel, square_far(p, q))
+                        if m.how == MESH && !give(mut z, j, -p.up * m.a, p.down * m.b, p.rough) { z.locked = 1 }
+                    }
+                }
+                if p.other != 0 {
+                    let to: i32 = p.other - 1
+                    let is_fine: bool = match p.belt {
+                        1 => give(mut z, to, p.up, p.down, p.rough)
+                        2 => give(mut z, to, -p.up, p.down, p.rough)
+                        3 => give(mut z, to, p.up, p.down * 4, p.rough)
+                        // A screw cannot be turned from its far end.
+                        _ => z.pins[to.to_u64()].up != 0
+                    }
+                    if !is_fine { z.locked = 1 }
+                }
+            }
+        }
+    }
+    if z.locked == 1 {
+        for i in 0..z.many { z.pins[i.to_u64()].up = 0 }
+    }
+}
+
+/// Whether everything turns, or rests, as it should.
+@overflow(wrap) fn Works.is_right(z: Works) -> bool {
+    if z.locked == 1 { return false }
+    for i in 0..z.many {
+        if !z.pins[i.to_u64()].is_right() { return false }
+    }
+    true
+}
+
+/// The angle of a wheel in 1/65536 of a turn, `gone` after the wheels were changed last. `gone` is the way of a spring
+/// with a normal pendulum, in the same measure.
+@overflow(wrap) fn angle(p: Pin, gone: i32) -> i32 {
+    if p.up == 0 { return p.base & 65535 }
+    ((p.base.to_i64() + gone.to_i64() * p.up.to_i64() / p.down.to_i64()) & 65535).to_i32()
+}
+
+/// Lets the teeth of every wheel that turns lie between those of the one that drives it. They are turned by less than one
+/// tooth for that. Every wheel keeps the angle that it has now as its new beginning.
+@overflow(wrap) fn Works.settle(mut z: Works) {
+    let done: u32 = 0
+    for i in 0..z.many { if z.pins[i.to_u64()].kind == SPRING { done = done | (1 << i.to_u32()) } }
+    let is_open: bool = true
+    while is_open {
+        is_open = false
+        for i in 0..z.many {
+            let p: Pin = z.pins[i.to_u64()]
+            if done & (1 << i.to_u32()) != 0 && p.up != 0 {
+                for j in 0..z.many {
+                    let q: Pin = z.pins[j.to_u64()]
+                    let m: Meet = meet(p.wheel, q.wheel, square_far(p, q))
+                    if j != i && done & (1 << j.to_u32()) == 0 && m.how == MESH {
+                        z.pins[j.to_u64()].base = between_teeth(p, q, m)
+                        done = done | (1 << j.to_u32())
+                        is_open = true
+                    }
+                }
+                if p.other != 0 && done & (1 << (p.other - 1).to_u32()) == 0 {
+                    done = done | (1 << (p.other - 1).to_u32())
+                    is_open = true
+                }
+            }
+        }
+    }
+}
+
+/// The angle nearest to that of `q` at which its teeth fit between those of `p`.
+@overflow(wrap) priv fn between_teeth(p: Pin, q: Pin, m: Meet) -> i32 {
+    let toward: i32 = kit.direction((q.x - p.x) * 16, (q.y - p.y) * 16) * 256
+    let ta: i32 = teeth(m.a)
+    let tb: i32 = teeth(m.b)
+    // How far the place where they touch is behind a tooth of `p`, in 1/65536 of the way to the next tooth.
+    let behind: i32 = ((toward - p.base) * ta) & 65535
+    // The teeth of `q` go the other way around, and a gap has to be where `p` has a tooth.
+    let wanted: i32 = toward + 32768 - (32768 - behind) / tb
+    let pitch: i32 = 65536 / tb
+    let off: i32 = kit.around(wanted - q.base + pitch / 2, pitch) - pitch / 2
+    (q.base + off) & 65535
+}

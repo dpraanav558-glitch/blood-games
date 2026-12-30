@@ -1,0 +1,414 @@
+// Second Hand: a repair shop in Chor Bazaar, Mumbai. Noor puts wheels on pins until a clock goes as it should.
+//
+// A clock shows its spring, its hands and some bare pins. The wheels that are missing lie in the tray, among others that
+// nobody needs. Wheels turn each other at once when their teeth meet. The dial in Noor's hands shows how the hands should
+// go, and how they do. The oil of the lamp burns down on the way, slowly, and her grandfather knows everything, but it
+// takes oil to wake him.
+//
+// The rules are here. clock_hand.blood moves the hand, clock_train.blood lets the wheels turn, clock_level.blood builds the
+// clocks, and clock_robot.blood plays. No number in this game comes near the biggest one there is, so its functions add
+// without asking for that: this is what `@overflow(wrap)` says, and it keeps the file small and quick.
+
+namespace clock
+
+// What the picture shows.
+/// A customer brings a clock.
+const SHOP: i32 = 0
+const BENCH: i32 = 1
+/// The clock goes, and is closed.
+const DONE: i32 = 2
+/// Sudha has her clock again. Only after the level with the choice.
+const ENDING: i32 = 3
+/// The lamp is out.
+const NIGHT: i32 = 4
+
+const SHOP_LONG: i32 = 170
+const DONE_LONG: i32 = 130
+const ENDING_LONG: i32 = 480
+const NIGHT_LONG: i32 = 100
+/// Steps that everything has to be right before the clock is closed.
+const HOLD: i32 = 75
+
+/// How far a spring turns in a step, in 1/65536 of a turn: once in three seconds.
+const PACE: i32 = 364
+/// Steps of oil that it costs when a wheel does not fit.
+const JAM: i32 = 150
+/// The part of a full lamp that a question costs.
+const ASKS: i32 = 10
+
+// Where the hand can be: a place in the tray from 0, a pin from PIN on, or one of these.
+const PIN: i32 = 8
+const BEAT: i32 = 24
+const DIAL: i32 = 25
+const OLD_MAN: i32 = 26
+const NOWHERE: i32 = 27
+
+/// The middle of the dial that Noor holds, and of her grandfather.
+const DIAL_X: i32 = 163
+const DIAL_Y: i32 = 88
+const OLD_X: i32 = 168
+const OLD_Y: i32 = 130
+
+// How Sudha gets her clock back.
+const RUNNING: i32 = 1
+const STILL: i32 = 2
+const NO_CHIME: i32 = 3
+
+@derive(Default)
+@repr(C)
+pub struct Game {
+    head: kit.Head
+    sparks: kit.Sparks
+    points: kit.Floating
+    plan: Plan
+    works: Works
+    view: i32
+    /// Steps since the view began.
+    since: i32
+    /// Where the hand wants to be, and where it is, in 1/256 of a step of the grid.
+    spot: i32
+    hand_x: i32
+    hand_y: i32
+    /// The wheel in the hand, and the place in the tray where it belongs.
+    carry: i32
+    /// 1 while a finger or the mouse leads the hand.
+    is_led: i32
+    /// 1 while it drags a wheel, and where that began.
+    drags: i32
+    from_x: i32
+    from_y: i32
+    last_x: i32
+    last_y: i32
+    /// The pin that was used last.
+    last_pin: i32
+    /// Steps that an arrow has been down.
+    held: i32
+    /// How far a normal spring has turned since the wheels were changed last, in 1/65536 of a turn.
+    gone: i32
+    /// Steps since then, up to a few: every train starts softly.
+    pull: i32
+    /// Counts down while the wheel that was put last still falls onto its pin.
+    falls: i32
+    /// Counts down while a wheel does not fit or everything is locked, and where.
+    jam: i32
+    jam_x: i32
+    jam_y: i32
+    /// Steps that everything has been right.
+    right: i32
+    oil: i32
+    full: i32
+    cans: i32
+    moves: i32
+    asked: i32
+    /// Steps since something was done.
+    still: i32
+    /// How many places the hand has looked at since then, and how long it has been at this one.
+    looks: i32
+    rest: i32
+    /// Counts down while the grandfather shows something: the pin, and the wheel that belongs there. 0 for "take it off".
+    hint: i32
+    hint_pin: i32
+    hint_wheel: i32
+    /// Counts down while he is awake.
+    awake: i32
+    /// Counts down after the lamp was filled again.
+    filled: i32
+    choice: i32
+    /// For things that differ from game to game, such as who comes with a clock.
+    whim: i32
+    /// Points of the last clock, for its card.
+    won: i32
+    is_neat: i32
+    /// What the faces of the people show, as `faces` says it.
+    faces: i32
+    /// The part of the picture that does not move. It is painted once when a view begins.
+    back: [u8; 110592] = [0; 110592]
+}
+
+fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
+
+/// The angle of the long hand at twenty minutes past, in 1/65536 of a turn. 0 is to the right.
+const TWENTY_PAST: i32 = 5461
+
+/// Whether the clock on the bench is Sudha's.
+fn is_hers(level: i32) -> bool {
+    level == 17 || level == 19 || level == 21 || level == 23 || (level >= FOUND && level <= 32) || level == CHOICE
+}
+
+/// Which seeds make good clocks. The numbers were found by building many for each level, and keeping one with a single
+/// good way through it, wrong ways that lead somewhere, and no two wheels that nearly touch.
+const SEEDS: [u16; 100] = [
+    1144, 4668, 1895, 1380, 4755, 5705, 1764, 4216, 3539, 3909, 4262, 3077, 1562, 186, 1748, 106, 1748, 3077, 4068, 1744,
+    4744, 2312, 2687, 3219, 3130, 107, 4020, 4967, 3717, 789, 136, 5015, 5666, 4215, 1307, 4102, 4871, 256, 1118, 2765,
+    21, 4277, 2631, 164, 2424, 2904, 5435, 3895, 5039, 2356, 2245, 4448, 5466, 3265, 1027, 1338, 5716, 1560, 1509, 387,
+    1944, 2032, 1659, 3616, 3368, 124, 5826, 2579, 1864, 853, 5407, 1615, 2514, 3680, 130, 5435, 1386, 5616, 4667, 1872,
+    383, 5549, 1329, 3139, 4674, 5165, 1404, 2077, 1067, 1761, 1434, 828, 4518, 1032, 3115, 3901, 1158, 2036, 1841, 2073,
+]
+
+@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+    g.head.start(seed, wish)
+    g.sparks.start(14)
+    g.points.start()
+    g.whim = g.head.below(10000)
+    g.cans = 1 + g.head.help.to_i32()
+    g.choice = 0
+    g.won = 0
+    g.is_neat = 0
+    begin(mut g)
+}
+
+/// The next clock.
+@overflow(wrap) fn begin(mut g: Game) {
+    let level: i32 = g.level()
+    g.head.mark = g.head.level
+    g.plan = plan(level)
+    let seed: i32 = if level <= kit.LEVELS { SEEDS[(level - 1).to_u64()].to_i32() } else { 1 + g.whim }
+    let is_made: bool = make(mut g.works, level, seed)
+    for i in 1i32..400 { if !is_made { is_made = make(mut g.works, level, seed + i) } }
+    // Half of the games see each clock from its other side.
+    if (g.whim + level) & 1 == 0 && g.works.has_beat == 0 {
+        for i in 0..g.works.many { g.works.pins[i.to_u64()].x = PLATE_X * 2 + PLATE_WIDE - g.works.pins[i.to_u64()].x }
+    }
+    for i in 0..g.works.many {
+        // All hands stand somewhere, and those of Sudha at twenty past four.
+        let p: Pin = g.works.pins[i.to_u64()]
+        g.works.pins[i.to_u64()].base = if p.kind == HANDS && is_hers(level) { TWENTY_PAST } else { kit.hash(level * 3 + i).to_i32() }
+    }
+    g.works.couple()
+    g.works.settle()
+    put_signs(mut g.works)
+    g.gone = 0
+    g.full = g.plan.oil * (if g.head.help == 1 { 6 } else { 5 }) / 5
+    g.oil = g.full
+    g.carry = 0
+    g.drags = 0
+    g.is_led = 0
+    g.from_x = 0
+    g.from_y = 0
+    g.last_x = g.head.x
+    g.last_y = g.head.y
+    g.last_pin = 0
+    g.held = 0
+    g.pull = 0
+    g.falls = 0
+    g.jam = 0
+    g.jam_x = 0
+    g.jam_y = 0
+    g.right = 0
+    g.moves = 0
+    g.asked = 0
+    g.still = 0
+    g.looks = 0
+    g.rest = 0
+    g.hint = 0
+    g.hint_pin = 0
+    g.hint_wheel = 0
+    g.awake = 0
+    g.filled = 0
+    g.spot = first_slot(g.works, 0)
+    let at: (i32, i32) = place_of(g, g.spot)
+    g.hand_x = at.0 * 256
+    g.hand_y = at.1 * 256
+    g.head.tempo = 100
+    show(mut g, SHOP)
+}
+
+/// Changes what the picture shows.
+fn show(mut g: Game, view: i32) {
+    g.view = view
+    g.since = 0
+    paint_back(mut g)
+}
+
+@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) { step(mut g, buttons, x, y) }
+
+@overflow(wrap) fn step(mut g: Game, buttons: u32, x: i32, y: i32) {
+    g.head.step(buttons, x, y)
+    g.sparks.step()
+    g.points.step()
+    g.since += 1
+    let is_skipped: bool = g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH)
+    match g.view {
+        0 => {
+            if g.since == 24 { g.head.say(kit.KNOCK, 55) }
+            if g.since > SHOP_LONG || (is_skipped && g.since > 20) { show(mut g, BENCH) }
+        }
+        1 => bench(mut g)
+        2 => {
+            turn(mut g)
+            finish(mut g)
+            if g.since > DONE_LONG || (is_skipped && g.since > 60) { go_on(mut g) }
+        }
+        3 => {
+            if g.since == 30 { g.head.say(if g.choice == STILL { kit.NOTE } else { kit.GOOD }, 64) }
+            if g.since > ENDING_LONG || (is_skipped && g.since > 120) { go_on(mut g) }
+        }
+        _ => if g.since > NIGHT_LONG { g.head.over = 1 }
+    }
+    repaint(mut g)
+}
+
+/// The wheels turn.
+@overflow(wrap) fn turn(mut g: Game) {
+    // A normal spring needs weeks for this to become too big a number: long before that a level ends.
+    g.pull = kit.min(g.pull + 1, 20)
+    g.falls = kit.max(g.falls - 1, 0)
+    if g.works.locked == 0 { g.gone += PACE * g.pull / 20 }
+    g.jam = kit.max(g.jam - 1, 0)
+    g.hint = kit.max(g.hint - 1, 0)
+    g.awake = kit.max(g.awake - 1, 0)
+    g.filled = kit.max(g.filled - 1, 0)
+}
+
+@overflow(wrap) fn bench(mut g: Game) {
+    if g.head.over == 1 { return }
+    turn(mut g)
+    g.still += 1
+    g.rest += 1
+    strike(mut g)
+    let before: i32 = g.spot
+    lead(mut g)
+    keys(mut g)
+    if g.spot != before {
+        g.looks += 1
+        g.rest = 0
+    }
+    if g.still == 0 { g.looks = 0 }
+    if g.view != BENCH { return }
+    if g.head.is_pressed(kit.ALT) { ask(mut g) }
+    move_hand(mut g)
+    // In the first levels help comes by itself.
+    if g.level() <= 12 && g.still > 1500 && g.still % 1500 == 1 { show_hint(mut g) }
+
+    let is_right: bool = g.level() != CHOICE && g.works.is_right() && g.carry == 0
+    g.right = if is_right { g.right + 1 } else { 0 }
+    if g.right == 1 {
+        g.head.say(kit.PICK, 76)
+        g.awake = 200
+    }
+    if g.right > 1 {
+        if g.right % 15 == 0 { g.head.say(kit.TICK, 60) }
+        if g.right >= HOLD { close(mut g) }
+        return
+    }
+    burn(mut g)
+}
+
+@overflow(wrap) fn burn(mut g: Game) {
+    g.oil -= 1
+    g.head.tempo = if g.oil < g.full / 6 { 114 } else { 100 }
+    if g.oil < g.full / 6 && g.oil > 0 && g.oil % 60 == 0 { g.head.say(kit.TICK, 60) }
+    if g.oil > 0 { return }
+    if g.cans > 0 {
+        // The grandfather gets up and fills the lamp.
+        g.cans -= 1
+        g.oil = g.full * 2 / 5
+        g.filled = 150
+        g.awake = 200
+        g.head.say(kit.GOOD, 60)
+        return
+    }
+    g.oil = 0
+    g.head.say(kit.BAD, 48)
+    show(mut g, NIGHT)
+}
+
+/// The bells of the chimes that turn.
+@overflow(wrap) fn strike(mut g: Game) {
+    if g.gone < PACE { return }
+    for i in 0..g.works.many {
+        let p: Pin = g.works.pins[i.to_u64()]
+        if (p.kind == CHIME || p.kind == HUSH) && p.up != 0 {
+            // Once in every turn.
+            if (angle(p, g.gone) < 32768) != (angle(p, g.gone - PACE * g.pull / 20) < 32768) && angle(p, g.gone) < 32768 {
+                g.head.say(kit.NOTE, if p.kind == CHIME { 79 } else { 70 })
+            }
+        }
+    }
+}
+
+// --------------------------------------------------------------------------------------------------------------- Help
+
+/// Wakes the grandfather. He knows what to do next, and it takes some oil.
+@overflow(wrap) fn ask(mut g: Game) {
+    if g.hint > 60 || g.right > 0 { return }
+    g.asked += 1
+    g.oil = kit.max(g.oil - g.full / ASKS, 60)
+    show_hint(mut g)
+}
+
+/// Shows the first thing that is not as it should be: a wheel to take off, or a pin and the wheel for it.
+@overflow(wrap) fn show_hint(mut g: Game) {
+    g.awake = 260
+    g.head.say(kit.NOTE, 67)
+    g.hint = 260
+    g.hint_wheel = 0
+    g.hint_pin = -1
+    for i in 0..g.works.many {
+        let p: Pin = g.works.pins[i.to_u64()]
+        if g.hint_pin < 0 && p.wheel != 0 && p.wheel != g.works.answer[i.to_u64()] { g.hint_pin = i }
+    }
+    for i in 0..g.works.many {
+        if g.hint_pin < 0 && g.works.pins[i.to_u64()].wheel == 0 && g.works.answer[i.to_u64()] != 0 {
+            g.hint_pin = i
+            g.hint_wheel = g.works.answer[i.to_u64()]
+        }
+    }
+    if g.hint_pin < 0 { g.hint = 0 }
+}
+
+// ------------------------------------------------------------------------------------------------------- After the work
+
+/// Everything goes as it should.
+@overflow(wrap) fn close(mut g: Game) {
+    g.is_neat = if g.moves <= g.works.par + (if g.works.beat != 1 { 2 } else { 0 }) && g.asked == 0 { 1 } else { 0 }
+    g.won = 100 + g.level() * 20 + g.oil / 60 * 2 + (if g.is_neat == 1 { 50 + g.level() * 5 } else { 0 })
+    g.head.score += g.won.to_u32()
+    g.head.say(kit.FANFARE, 67)
+    g.awake = 400
+    show(mut g, DONE)
+}
+
+/// The seconds after a clock is repaired.
+@overflow(wrap) fn finish(mut g: Game) {
+    if g.since == 26 { g.points.show(68, 92, g.won, 'z') }
+    if g.since % 24 == 1 && g.since < 100 {
+        let x: i32 = PLATE_X + g.head.below(PLATE_WIDE)
+        let y: i32 = PLATE_Y + g.head.below(PLATE_HIGH / 2)
+        g.sparks.burst(mut g.head, x, y, 7, 300, kit.tone(kit.GOLD, 7))
+    }
+}
+
+/// Sudha gets her clock as it is now, when it either stands or goes well.
+@overflow(wrap) fn give_back(mut g: Game) {
+    let is_right: bool = g.works.locked == 0
+    let goes: bool = false
+    let strikes: bool = false
+    for i in 0..g.works.many {
+        let p: Pin = g.works.pins[i.to_u64()]
+        if p.kind == HANDS {
+            goes = p.up != 0
+            if goes && !p.is_right() { is_right = false }
+        }
+        if p.kind == CHIME { strikes = p.up != 0 }
+    }
+    if strikes && !goes { is_right = false }
+    if !is_right {
+        jam(mut g, DIAL_X, DIAL_Y)
+        return
+    }
+    g.choice = if !goes { STILL } else { if strikes { RUNNING } else { NO_CHIME } }
+    g.won = 1000
+    g.head.score += 1000
+    show(mut g, ENDING)
+}
+
+/// The next level. It begins in the shop, so this is a quiet place for a moment of the story.
+@overflow(wrap) fn go_on(mut g: Game) {
+    g.head.level = kit.min(g.level() + 1, 9999).to_u32()
+    // Every eighth clock pays for a new can of oil.
+    if g.level() % 8 == 1 { g.cans = kit.min(g.cans + 1, 2 + g.head.help.to_i32()) }
+    begin(mut g)
+}

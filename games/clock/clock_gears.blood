@@ -1,0 +1,349 @@
+// How the parts of a clock look: brass wheels with real teeth, springs, belts, screws, bells and small enamel signs.
+//
+// Everything here is measured in dots of the picture. The light comes from the left and from above, and it stays there
+// while a wheel turns under it: that is what makes it look like metal.
+
+namespace clock
+
+/// How early each dot of a square of 4 by 4 goes over to the next shade, in sixteenths.
+const SOON: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// A place on a round way: `far` from `x` in the direction `angle`, where a whole turn is 256. `round_y` is the other half.
+@inline(never) @overflow(wrap) fn round_x(x: i32, angle: i32, far: i32) -> i32 { x + kit.cos(angle) * far / 256 }
+@inline(never) @overflow(wrap) fn round_y(y: i32, angle: i32, far: i32) -> i32 { y + kit.sin(angle) * far / 256 }
+
+/// A number from 0 up to, but not including, `count`, that looks like chance and is always the same for the same `n`.
+@inline(never) fn pick(n: i32, count: u32) -> i32 { (kit.hash(n) % count).to_i32() }
+
+/// `kit.fill`, but always the same one: a copy of it at each of two hundred places would make the file too big.
+@inline(never) fn box(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, c: u8) { kit.fill(mut pic, x, y, w, h, c) }
+
+/// A small ball with a dark edge: screws, knobs, bells, bulbs.
+@inline(never) @overflow(wrap) fn bead(mut pic: [u8], x: i32, y: i32, r: i32, hue: i32, mid: i32) {
+    kit.disc(mut pic, x, y, r + 1, 'k')
+    kit.ball(mut pic, x, y, r, hue, mid)
+}
+
+/// The direction of a way in 1/65536 of a turn: 0 is to the right, 16384 is down. Good to about a thousandth of a turn.
+@overflow(wrap) fn turn_of(x: i32, y: i32) -> i32 {
+    let ax: i32 = kit.abs(x)
+    let ay: i32 = kit.abs(y)
+    if ax == 0 && ay == 0 { return 0 }
+    let is_steep: bool = ay > ax
+    let z: i32 = if is_steep { ax * 4096 / ay } else { ay * 4096 / ax }
+    let one: i32 = (z * (8192 + ((2848 * (4096 - z)) >> 12))) >> 12
+    let first: i32 = if is_steep { 16384 - one } else { one }
+    let half: i32 = if x < 0 { 32768 - first } else { first }
+    (if y < 0 { 65536 - half } else { half }) & 65535
+}
+
+/// What a wheel is made of.
+@derive(Copy, Default)
+struct Metal {
+    hue: i32
+    /// The shade in its middle, in sixteenths.
+    mid: i32
+    edge: u8
+}
+
+fn brass() -> Metal { Metal { hue: kit.GOLD, mid: 78, edge: kit.tone(kit.GOLD, 0) } }
+fn copper() -> Metal { Metal { hue: kit.SKIN, mid: 78, edge: kit.tone(kit.SKIN, 0) } }
+fn steel() -> Metal { Metal { hue: kit.NIGHT, mid: 82, edge: kit.tone(kit.NIGHT, 0) } }
+fn tarnish() -> Metal { Metal { hue: kit.LEAF, mid: 62, edge: kit.tone(kit.LEAF, 0) } }
+
+/// One ring of teeth with its spokes. `r` is the radius where the teeth meet those of others, `tall` how far they stick
+/// out. A `broken` wheel has lost three of its teeth.
+@overflow(wrap) fn ring_of_teeth(mut pic: [u8], x: i32, y: i32, r: i32, tall: i32, count: i32, turned: i32, m: Metal, broken: bool) {
+    let tip: i32 = r + tall
+    let root: i32 = r - tall
+    let rim: i32 = root - kit.max(r / 7, 2)
+    let hub: i32 = kit.max(r / 5, 2) + 2
+    let spokes: i32 = if r >= 40 { 6 } else { if r >= 30 { 5 } else { if r >= 20 { 4 } else { if r >= 15 { 3 } else { 0 } } } }
+    // 1 divided by the radius, to be quick.
+    let part: [i32; 56] = [0; 56]
+    for i in 1i32..56 { part[i.to_u64()] = 65536 / (i * i) }
+    // How wide a tooth is, half of it, in 1/65536 of the way to the next one: at its root and at its tip.
+    let foot: i32 = 24500
+    let head: i32 = 15800
+    // One dot along the edge of the wheel in the same measure. The small wheels in the tray have no room for a dark edge.
+    let one: i32 = if tall < 3 { 0 } else { 65536 / kit.max(44 * r / (7 * count), 1) }
+    for dy in kit.max(-tip, -y)..kit.min(tip + 1, kit.DOTS_HIGH - y) {
+        let long: i32 = kit.root((tip * tip + tip / 2 - dy * dy))
+        let d: i32 = tip
+        for dx in kit.max(-long, -x)..kit.min(long + 1, kit.DOTS_WIDE - x) {
+            let far: i32 = dx * dx + dy * dy
+            while d * d > far { d -= 1 }
+            while (d + 1) * (d + 1) <= far { d += 1 }
+            let at: u64 = ((y + dy) * kit.DOTS_WIDE + x + dx).to_u64()
+            if d >= root {
+                // Between the teeth or on one.
+                let angle: i32 = turn_of(dx, dy) - turned
+                let phase: i32 = (angle * count) & 65535
+                if broken && (angle & 65535) * count < 65536 * 5 / 2 && (angle & 65535) * count > 32768 {
+                    if d == root { pic[at] = m.edge }
+                } else {
+                    let off: i32 = if phase > 32768 { 65536 - phase } else { phase }
+                    let wide: i32 = foot + (head - foot) * (d - root) / (tip - root)
+                    if off < wide {
+                        pic[at] = if (d >= tip && tall > 2) || off > wide - one { m.edge } else { lit(m, dx, dy, d, r, part[d.to_u64()], 6) }
+                    } else {
+                        if d == root { pic[at] = m.edge }
+                    }
+                }
+            } else {
+                if d >= rim {
+                    // A bevel: light on the side of the lamp, dark on the other one.
+                    let up: i32 = if d == rim { if dx + dy < 0 { -26 } else { 22 } } else { if d == root - 1 { if dx + dy < 0 { 26 } else { -20 } } else { 0 } }
+                    pic[at] = lit(m, dx, dy, d, r, part[d.to_u64()], up)
+                } else {
+                    if d <= hub || spokes == 0 {
+                        let up: i32 = if d == hub { if dx + dy < 0 { 24 } else { -26 } } else { if spokes == 0 && d == rim - 1 { -16 } else { -4 } }
+                        pic[at] = lit(m, dx, dy, d, r, part[d.to_u64()], up)
+                    } else {
+                        let angle: i32 = turn_of(dx, dy)
+                        let phase: i32 = ((angle - turned) * spokes) & 65535
+                        let is_after: bool = phase < 32768
+                        let off: i32 = if is_after { phase } else { 65536 - phase }
+                        // How far beside the middle of its spoke the dot lies, in 1/8 of a dot.
+                        let beside: i32 = ((off * d) >> 9) * 201 / (spokes * 512)
+                        // Spokes get wider towards both ends.
+                        let near: i32 = kit.min(d - hub, rim - d)
+                        let wide: i32 = r * 4 / 9 + 10 + kit.max(20 - near * 8, 0)
+                        if beside < wide {
+                            // Which way the side of the spoke looks.
+                            let side: i32 = (angle + (if is_after { 16384 } else { 49152 }) - 40960) & 65535
+                            let is_lit: bool = side < 16384 || side > 49152
+                            let up: i32 = if beside > wide - 9 { if is_lit { 24 } else { -34 } } else { 0 }
+                            pic[at] = lit(m, dx, dy, d, r, part[d.to_u64()], up)
+                        } else {
+                            // The edge of the window throws a shadow into it.
+                            if beside < wide + 8 || d == rim - 1 { pic[at] = kit.darker(kit.darker(pic[at])) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The colour of brushed metal at a place: two bright wedges, towards the lamp and away from it, as on the lid of a watch.
+@overflow(wrap) fn lit(m: Metal, dx: i32, dy: i32, d: i32, r: i32, part: i32, up: i32) -> u8 {
+    let along: i32 = dx + dy
+    // 0 across the light, 32 along it.
+    let wedge: i32 = ((along * along) * part) >> 12
+    let now: i32 = m.mid + up + wedge * 5 / 4 - 20 - along * 13 / (r + 6) + SOON[((dy & 3) * 4 + (dx & 3)).to_u64()].to_i32()
+    kit.tone(m.hue, kit.clamp(now >> 4, 1, 7))
+}
+
+/// The end of an axle in the middle of a wheel, with a slot that turns with it.
+@overflow(wrap) fn axle(mut pic: [u8], x: i32, y: i32, r: i32, turned: i32) {
+    kit.disc(mut pic, x, y, r + 1, kit.tone(kit.NIGHT, 0))
+    kit.ball(mut pic, x, y, r, kit.NIGHT, 5)
+    let dx: i32 = kit.cos(turned >> 8) * (r - 1) / 256
+    let dy: i32 = kit.sin(turned >> 8) * (r - 1) / 256
+    kit.line(mut pic, x - dx, y - dy, x + dx, y + dy, kit.tone(kit.NIGHT, 1))
+}
+
+/// Which metal a wheel is of. Riveted ones are of steel, and those that one can take are of brass and copper.
+fn metal_of(wheel: i32, is_fixed: bool) -> Metal {
+    if is_broken(wheel) { return tarnish() }
+    if is_fixed { return steel() }
+    match big_ring(wheel) {
+        6 => copper()
+        12 => Metal { hue: kit.GOLD, mid: 86, edge: kit.tone(kit.GOLD, 0) }
+        24 => Metal { hue: kit.SKIN, mid: 84, edge: kit.tone(kit.SKIN, 0) }
+        _ => brass()
+    }
+}
+
+/// The part of a wheel that lies behind: its big ring. `scale` is 2 on the plate and 1 in the tray.
+@overflow(wrap) fn wheel_back(mut pic: [u8], x: i32, y: i32, wheel: i32, turned: i32, scale: i32, is_fixed: bool) {
+    let r: i32 = big_ring(wheel) * scale
+    ring_of_teeth(mut pic, x, y, r, if scale == 2 { 3 } else { 2 }, teeth(big_ring(wheel)), turned, metal_of(wheel, is_fixed), is_broken(wheel))
+    if is_fixed && r > 14 {
+        // Rivets.
+        for i in 0i32..3 {
+            let at: i32 = (turned >> 8) + i * 85 + 42
+            let far: i32 = r - r / 7 - 1
+            box(mut pic, round_x(x, at, far) - 1, round_y(y, at, far) - 1, 2, 2, kit.tone(kit.NIGHT, 2))
+        }
+    }
+}
+
+/// And what lies in front: the small ring of a double wheel, and the end of the axle.
+@overflow(wrap) fn wheel_front(mut pic: [u8], x: i32, y: i32, wheel: i32, turned: i32, scale: i32, is_fixed: bool) {
+    if is_double(wheel) {
+        let r: i32 = small_ring(wheel) * scale
+        shade_disc(mut pic, x + scale, y + scale, r + scale + 1, 1)
+        let m: Metal = if is_fixed { Metal { hue: kit.NIGHT, mid: 96, edge: kit.tone(kit.NIGHT, 0) } } else { copper() }
+        ring_of_teeth(mut pic, x, y, r, if scale == 2 { 3 } else { 2 }, teeth(small_ring(wheel)), turned, m, false)
+    }
+    axle(mut pic, x, y, if scale == 2 { 4 } else { 2 }, turned)
+}
+
+/// Makes a round piece of the picture darker, for the shadow of something that lies above it.
+@overflow(wrap) fn shade_disc(mut pic: [u8], x: i32, y: i32, r: i32, times: i32) {
+    for dy in kit.max(-r, -y)..kit.min(r + 1, kit.DOTS_HIGH - y) {
+        let half: i32 = kit.root(r * r + r / 2 - dy * dy)
+        for dx in kit.max(-half, -x)..kit.min(half + 1, kit.DOTS_WIDE - x) {
+            let at: u64 = ((y + dy) * kit.DOTS_WIDE + x + dx).to_u64()
+            // The edge of a shadow is soft.
+            if dx > 2 - half && dx < half - 2 || (dx + dy) & 1 == 0 {
+                for _ in 0..times { pic[at] = kit.darker(pic[at]) }
+            }
+        }
+    }
+}
+
+/// The barrel with the spring: a drum with teeth, and the coil that one can see through its window.
+@overflow(wrap) fn barrel(mut pic: [u8], x: i32, y: i32, r: i32, turned: i32) {
+    let m: Metal = Metal { hue: kit.RED, mid: 74, edge: kit.tone(kit.RED, 0) }
+    ring_of_teeth(mut pic, x, y, r, 3, r * 2 / 3, turned, m, false)
+    let inner: i32 = r - 5
+    kit.disc(mut pic, x, y, inner, kit.tone(kit.NIGHT, 1))
+    // The spring, wound around the axle.
+    let last_x: i32 = x
+    let last_y: i32 = y
+    let steps: i32 = r * 3
+    for i in 0..steps {
+        let at: i32 = (turned >> 8) + i * 14
+        let far: i32 = 3 + (inner - 3) * i / steps
+        let nx: i32 = round_x(x, at, far)
+        let ny: i32 = round_y(y, at, far)
+        if i > 0 { kit.line(mut pic, last_x, last_y, nx, ny, kit.tone(kit.NIGHT, if nx + ny < x + y { 7 } else { 5 })) }
+        last_x = nx
+        last_y = ny
+    }
+    axle(mut pic, x, y, 3, turned)
+}
+
+/// A bare pin with its collar. `is_wanted` makes it shine, while somebody holds a wheel.
+@overflow(wrap) fn bare_pin(mut pic: [u8], x: i32, y: i32, is_wanted: bool, time: i32) {
+    if is_wanted {
+        let r: i32 = 10 + kit.sin(time * 4) / 100
+        kit.ring(mut pic, x, y, r, kit.tone(kit.GOLD, 6))
+    }
+    shade_disc(mut pic, x + 2, y + 3, 7, 1)
+    kit.disc(mut pic, x, y, 7, kit.tone(kit.GOLD, 0))
+    kit.ball(mut pic, x, y, 6, kit.GOLD, 4)
+    kit.disc(mut pic, x, y, 3, kit.tone(kit.NIGHT, 0))
+    kit.ball(mut pic, x - 1, y - 1, 3, kit.NIGHT, 6)
+}
+
+/// A long bar all in one colour. It is painted in short pieces, because those stay exact.
+@overflow(wrap) fn strap(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r: i32, c: u8) {
+    let parts: i32 = kit.length(x1 - x0, y1 - y0) / 40 + 1
+    for i in 0..parts {
+        kit.rod(mut pic, x0 + (x1 - x0) * i / parts, y0 + (y1 - y0) * i / parts, x0 + (x1 - x0) * (i + 1) / parts, y0 + (y1 - y0) * (i + 1) / parts, r, r, c)
+    }
+}
+
+/// A belt of leather between two axles, both with a small pulley. Its stitches go along with it.
+@overflow(wrap) fn belt(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, is_crossed: bool, moved: i32) {
+    let long: i32 = kit.max(kit.length(x1 - x0, y1 - y0), 1)
+    let nx: i32 = -(y1 - y0) * 8
+    let ny: i32 = (x1 - x0) * 8
+    for side in 0i32..2 {
+        let s: i32 = if side == 0 { 1 } else { -1 }
+        let e: i32 = if is_crossed { -s } else { s }
+        let ax: i32 = x0 + nx * s / long
+        let ay: i32 = y0 + ny * s / long
+        let bx: i32 = x1 + nx * e / long
+        let by: i32 = y1 + ny * e / long
+        strap(mut pic, ax + 3, ay + 4, bx + 3, by + 4, 1, kit.tone(kit.NIGHT, 0))
+        strap(mut pic, ax, ay, bx, by, 3, 'k')
+        strap(mut pic, ax, ay, bx, by, 2, kit.tone(kit.SKIN, 3))
+        strap(mut pic, ax, ay - 1, bx, by - 1, 1, kit.tone(kit.SKIN, 5))
+        // Stitches.
+        let gap: i32 = 12
+        let from: i32 = kit.around(moved * s, gap)
+        for k in 0..long / gap + 1 {
+            let at: i32 = k * gap + from
+            if at < long { box(mut pic, ax + (bx - ax) * at / long, ay + (by - ay) * at / long, 2, 2, kit.tone(kit.SAND, 6)) }
+        }
+    }
+    for side in 0i32..2 {
+        let x: i32 = if side == 0 { x0 } else { x1 }
+        let y: i32 = if side == 0 { y0 } else { y1 }
+        kit.disc(mut pic, x, y, 9, kit.tone(kit.WOOD, 0))
+        kit.ball(mut pic, x, y, 8, kit.WOOD, 4)
+        kit.ring(mut pic, x, y, 5, kit.tone(kit.WOOD, 2))
+    }
+}
+
+/// A long screw from one axle to another one. Its thread wanders along while it turns.
+@overflow(wrap) fn screw(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, moved: i32) {
+    let long: i32 = kit.max(kit.length(x1 - x0, y1 - y0), 1)
+    let nx: i32 = -(y1 - y0) * 5
+    let ny: i32 = (x1 - x0) * 5
+    strap(mut pic, x0 + 3, y0 + 4, x1 + 3, y1 + 4, 5, kit.tone(kit.NIGHT, 0))
+    strap(mut pic, x0, y0, x1, y1, 6, 'k')
+    strap(mut pic, x0, y0, x1, y1, 5, kit.tone(kit.NIGHT, 4))
+    strap(mut pic, x0 - 1, y0 - 1, x1 - 1, y1 - 1, 3, kit.tone(kit.NIGHT, 6))
+    let gap: i32 = 7
+    for k in 0..long / gap {
+        let at: i32 = k * gap + kit.around(moved, gap)
+        if at > 6 && at < long - 8 {
+            let x: i32 = x0 + (x1 - x0) * at / long
+            let y: i32 = y0 + (y1 - y0) * at / long
+            let bx: i32 = x + (x1 - x0) * 5 / long
+            let by: i32 = y + (y1 - y0) * 5 / long
+            kit.line(mut pic, x + nx / long, y + ny / long, bx - nx / long, by - ny / long, kit.tone(kit.NIGHT, 1))
+            kit.line(mut pic, x + nx / long + 1, y + ny / long, bx - nx / long + 1, by - ny / long, kit.tone(kit.NIGHT, 7))
+        }
+    }
+    kit.disc(mut pic, x0, y0, 8, kit.tone(kit.NIGHT, 0))
+    kit.ball(mut pic, x0, y0, 7, kit.NIGHT, 4)
+    kit.disc(mut pic, x1, y1, 8, kit.tone(kit.NIGHT, 0))
+    kit.ball(mut pic, x1, y1, 7, kit.NIGHT, 4)
+}
+
+/// The hand of a clock from its axle outwards: a spade of blue steel, or a pale one of paper that shows how it should go.
+@overflow(wrap) fn clock_hand(mut pic: [u8], x: i32, y: i32, angle: i32, long: i32, wide: i32, dark: u8, light: u8) {
+    let dx: i32 = kit.cos(angle >> 8)
+    let dy: i32 = kit.sin(angle >> 8)
+    let at: i32 = long * 11 / 16
+    let mx: i32 = x + dx * at / 256
+    let my: i32 = y + dy * at / 256
+    let ex: i32 = x + dx * long / 256
+    let ey: i32 = y + dy * long / 256
+    kit.rod(mut pic, x - dx * long / 1024, y - dy * long / 1024, mx, my, wide, wide, dark)
+    kit.rod(mut pic, mx, my, ex, ey, wide + 2, 0, dark)
+    kit.line(mut pic, x, y, mx, my, light)
+}
+
+/// A small round bell on an axle, and a hammer that goes around it. `hit` counts down after a stroke. `cloth` is the hue
+/// of the piece of cloth that is tied around it, or -1.
+@overflow(wrap) fn bell(mut pic: [u8], x: i32, y: i32, hit: i32, turned: i32, cloth: i32) {
+    let shake: i32 = if hit > 0 { if hit & 2 == 0 { 1 } else { -1 } } else { 0 }
+    shade_disc(mut pic, x + 2, y + 3, 11, 1)
+    // The hammer.
+    let hx: i32 = round_x(x, turned >> 8, 15)
+    let hy: i32 = round_y(y, turned >> 8, 15)
+    kit.rod(mut pic, x, y, hx, hy, 2, 2, 'k')
+    kit.rod(mut pic, x, y, hx, hy, 1, 1, kit.tone(kit.WOOD, 5))
+    bead(mut pic, hx, hy, 4, kit.WOOD, 5)
+    kit.disc(mut pic, x + shake, y, 11, kit.tone(kit.GOLD, 0))
+    kit.ball(mut pic, x + shake, y, 10, kit.GOLD, 5)
+    kit.ring(mut pic, x + shake, y, 6, kit.tone(kit.GOLD, 3))
+    kit.disc(mut pic, x + shake, y, 2, kit.tone(kit.NIGHT, 1))
+    if cloth >= 0 {
+        let c: i32 = cloth
+        kit.rod(mut pic, x - 9, y + 4, x + 9, y - 4, 4, 4, 'k')
+        kit.rod(mut pic, x - 9, y + 4, x + 9, y - 4, 3, 3, kit.tone(c, 5))
+        kit.line(mut pic, x - 8, y + 2, x + 8, y - 6, kit.tone(c, 6))
+        kit.rod(mut pic, x, y, x + 6, y + 9, 3, 2, 'k')
+        kit.rod(mut pic, x, y, x + 6, y + 9, 2, 1, kit.tone(c, 4))
+        kit.ball(mut pic, x, y, 3, c, 5)
+    }
+    if hit > 0 {
+        // The sound that nobody should hear at night.
+        for i in 1i32..3 {
+            let r: i32 = 12 + (10 - hit) + i * 4
+            for k in -4i32..5 {
+                kit.dot(mut pic, round_x(x, 160 + k * 3, r), round_y(y, 160 + k * 3, r), 'W')
+                kit.dot(mut pic, round_x(x, 224 + k * 3, r), round_y(y, 224 + k * 3, r), 'W')
+            }
+        }
+    }
+}

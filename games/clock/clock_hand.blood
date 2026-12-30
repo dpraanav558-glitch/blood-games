@@ -1,0 +1,307 @@
+// The hand: how the keys, the mouse and a finger lead it, and how it takes wheels and puts them on their pins.
+//
+// With the keys it goes from place to place: a wheel in the tray, a pin, the pendulum. A finger or the mouse can drag a
+// wheel, or tap it and then tap a pin.
+
+namespace clock
+
+/// Where a place of the hand is, in steps of the grid.
+@overflow(wrap) fn place_of(g: Game, spot: i32) -> (i32, i32) {
+    if spot < PIN { return (g.works.slot_x(spot), TRAY_Y) }
+    if spot < BEAT {
+        let p: Pin = g.works.pins[(spot - PIN).to_u64()]
+        return (p.x, p.y)
+    }
+    if spot == BEAT { return (BEAT_X, BEAT_Y + 22) }
+    if spot == DIAL { return (DIAL_X, DIAL_Y) }
+    (OLD_X, OLD_Y)
+}
+
+/// Whether the hand has something to do at a place. With a wheel in it, it looks for pins, and without one for wheels.
+@overflow(wrap) fn is_useful(g: Game, spot: i32) -> bool {
+    if spot < PIN {
+        return spot < g.works.in_tray && (if g.carry == 0 { g.works.tray[spot.to_u64()] != 0 } else { false })
+    }
+    if spot < BEAT {
+        if spot - PIN >= g.works.many { return false }
+        let p: Pin = g.works.pins[(spot - PIN).to_u64()]
+        return p.fixed == 0 && (g.carry != 0 || p.wheel != 0)
+    }
+    (spot == BEAT && g.works.has_beat == 1) || (spot == DIAL && g.level() == CHOICE && g.carry == 0)
+}
+
+/// The place in the tray nearest to `near` with a wheel in it. When all are empty, `near` itself.
+@overflow(wrap) fn first_slot(z: Works, near: i32) -> i32 {
+    let best: i32 = near
+    let least: i32 = 99
+    for i in 0..z.in_tray {
+        if z.tray[i.to_u64()] != 0 && kit.abs(i - near) < least {
+            least = kit.abs(i - near)
+            best = i
+        }
+    }
+    best
+}
+
+/// The nearest bare pin around another one.
+@overflow(wrap) fn next_pin(g: Game, near: i32) -> i32 {
+    let best: i32 = near
+    let least: i32 = 999999
+    for i in 0..g.works.many {
+        let p: Pin = g.works.pins[i.to_u64()]
+        let far: i32 = square_far(p, g.works.pins[near.to_u64()])
+        if p.wheel == 0 && far < least {
+            least = far
+            best = i
+        }
+    }
+    best
+}
+
+/// The next place from `here` in the direction of an arrow, or the same one when there is none.
+@overflow(wrap) fn beside(g: Game, here: i32, dx: i32, dy: i32) -> i32 {
+    // In the tray one goes from wheel to wheel, around the end too.
+    if here < PIN && dy == 0 {
+        for k in 1..g.works.in_tray + 1 {
+            let slot: i32 = kit.around(here + dx * k, g.works.in_tray)
+            if is_useful(g, slot) { return slot }
+        }
+        return here
+    }
+    let at: (i32, i32) = place_of(g, here)
+    let best: i32 = here
+    let least: i32 = 999999
+    for spot in 0..OLD_MAN {
+        if spot != here && is_useful(g, spot) {
+            let there: (i32, i32) = place_of(g, spot)
+            let along: i32 = (there.0 - at.0) * dx + (there.1 - at.1) * dy
+            let aside: i32 = kit.abs((there.0 - at.0) * dy) + kit.abs((there.1 - at.1) * dx)
+            // What lies more to the side than ahead is only taken when there is nothing else.
+            let cost: i32 = along + aside * 2 + (if aside > along { 500 } else { 0 })
+            if along > 1 && cost < least {
+                least = cost
+                best = spot
+            }
+        }
+    }
+    best
+}
+
+/// The arrows and the main button.
+@overflow(wrap) fn keys(mut g: Game) {
+    let dx: i32 = g.head.across()
+    let dy: i32 = if dx == 0 { g.head.along() } else { 0 }
+    if dx == 0 && dy == 0 {
+        g.held = 0
+    } else {
+        g.held += 1
+        if g.is_led == 1 && g.drags == 0 {
+            g.is_led = 0
+            if g.spot >= OLD_MAN { g.spot = if g.carry != 0 { PIN + next_pin(g, g.last_pin) } else { first_slot(g.works, 0) } }
+        }
+        if g.held == 1 || (g.held > 18 && g.held % 7 == 0) {
+            let to: i32 = beside(g, g.spot, dx, dy)
+            if to != g.spot {
+                g.spot = to
+                g.head.say(kit.TICK, 60)
+            } else {
+                // Down from the plate with a wheel: back into the tray with it.
+                if dy == 1 && g.carry != 0 && g.held == 1 { put_back(mut g) }
+            }
+        }
+    }
+    if g.head.is_pressed(kit.FIRE) && g.drags == 0 { act(mut g) }
+}
+
+/// What the hand does where it is.
+@overflow(wrap) fn act(mut g: Game) {
+    if g.spot < PIN {
+        if g.carry == 0 { take(mut g, g.spot) } else { put_back(mut g) }
+        return
+    }
+    if g.spot < BEAT {
+        if g.carry == 0 { take(mut g, g.spot) } else { put(mut g, g.spot - PIN) }
+        return
+    }
+    if g.spot == BEAT && g.works.has_beat == 1 { swing(mut g) }
+    if g.spot == DIAL && g.level() == CHOICE { give_back(mut g) }
+    if g.spot == OLD_MAN { ask(mut g) }
+}
+
+/// Takes a wheel out of the tray or from a pin.
+@overflow(wrap) fn take(mut g: Game, spot: i32) {
+    if !is_useful(g, spot) || spot >= BEAT { return }
+    g.still = 0
+    if spot < PIN {
+        g.carry = g.works.tray[spot.to_u64()]
+        g.works.tray[spot.to_u64()] = 0
+        if g.is_led == 0 { g.spot = PIN + next_pin(g, g.last_pin) }
+        g.head.say(kit.BOUNCE, 72)
+    } else {
+        let pin: u64 = (spot - PIN).to_u64()
+        g.carry = g.works.pins[pin].wheel
+        change(mut g, pin, 0)
+        g.head.say(kit.BOUNCE, 65)
+    }
+}
+
+/// Puts the wheel in the hand back to where it belongs in the tray.
+@overflow(wrap) fn put_back(mut g: Game) {
+    if g.carry == 0 { return }
+    for i in 0..g.works.in_tray {
+        if g.works.slots[i.to_u64()] == g.carry && g.works.tray[i.to_u64()] == 0 && g.carry != 0 {
+            g.works.tray[i.to_u64()] = g.carry
+            g.carry = 0
+            if g.is_led == 0 { g.spot = i }
+        }
+    }
+    g.still = 0
+    g.head.say(kit.KNOCK, 60)
+}
+
+/// Another wheel on a pin, or none: everything finds its new speed.
+@overflow(wrap) fn change(mut g: Game, pin: u64, wheel: i32) {
+    for i in 0..g.works.many { g.works.pins[i.to_u64()].base = angle(g.works.pins[i.to_u64()], g.gone) }
+    g.gone = 0
+    g.pull = 4
+    g.works.pins[pin].wheel = wheel
+    g.works.couple()
+    g.works.settle()
+}
+
+@overflow(wrap) fn put(mut g: Game, pin: i32) {
+    let at: u64 = pin.to_u64()
+    let p: Pin = g.works.pins[at]
+    if p.fixed == 1 || g.carry == 0 { return }
+    g.still = 0
+    if !g.works.fits(pin, g.carry) {
+        jam(mut g, p.x, p.y)
+        return
+    }
+    let before: i32 = p.wheel
+    let wheel: i32 = g.carry
+    g.moves += 1
+    g.carry = before
+    g.last_pin = pin
+    g.falls = 8
+    change(mut g, at, wheel)
+    if g.hint_pin == pin { g.hint = 0 }
+    if g.works.locked == 1 {
+        jam(mut g, p.x, p.y)
+    } else {
+        let going: i32 = 0
+        for i in 0..g.works.many { if g.works.pins[i.to_u64()].up != 0 && g.works.pins[i.to_u64()].wheel != 0 { going += 1 } }
+        if g.works.pins[at].up != 0 {
+            // The longer the train, the higher the note.
+            g.head.say(kit.PICK, 60 + going * 2)
+            g.sparks.burst(mut g.head, p.x, p.y, 8, 260, kit.tone(kit.GOLD, 6))
+        } else {
+            g.head.say(kit.KNOCK, 52)
+        }
+    }
+    if g.is_led == 0 && g.carry == 0 && first_slot(g.works, 0) < g.works.in_tray && has_wheels(g.works) { g.spot = first_slot(g.works, 0) }
+}
+
+@overflow(wrap) fn has_wheels(z: Works) -> bool {
+    for i in 0..z.in_tray { if z.tray[i.to_u64()] != 0 { return true } }
+    false
+}
+
+/// Something does not fit. It shudders, and a little oil is spilt.
+@overflow(wrap) fn jam(mut g: Game, x: i32, y: i32) {
+    g.jam = 40
+    g.jam_x = x
+    g.jam_y = y
+    g.oil = kit.max(g.oil - JAM, 1)
+    g.head.say(kit.BAD, 50)
+    g.sparks.burst(mut g.head, x, y, 6, 200, kit.tone(kit.STONE, 5))
+}
+
+/// The bob of the pendulum goes to its next notch.
+@overflow(wrap) fn swing(mut g: Game) {
+    for i in 0..g.works.many { g.works.pins[i.to_u64()].base = angle(g.works.pins[i.to_u64()], g.gone) }
+    g.gone = 0
+    g.works.beat = (g.works.beat + 1) % 3
+    g.works.couple()
+    g.still = 0
+    g.moves += 1
+    g.head.say(kit.BOUNCE, 60 + g.works.beat * 5)
+}
+
+/// The hand glides to its place.
+@overflow(wrap) fn move_hand(mut g: Game) {
+    if g.is_led == 1 { return }
+    let to: (i32, i32) = place_of(g, g.spot)
+    let dx: i32 = to.0 * 256 - g.hand_x
+    let dy: i32 = to.1 * 256 - g.hand_y
+    g.hand_x += if kit.abs(dx) < 8 { dx } else { dx * 5 / 16 + kit.sign(dx) * 4 }
+    g.hand_y += if kit.abs(dy) < 8 { dy } else { dy * 5 / 16 + kit.sign(dy) * 4 }
+}
+
+/// A finger or the mouse. One can drag a wheel, or tap it and then tap a pin.
+@overflow(wrap) fn lead(mut g: Game) {
+    let is_down: bool = g.head.is_held(kit.TOUCH)
+    let has_moved: bool = g.head.is_held(kit.NEAR) && (g.head.x != g.last_x || g.head.y != g.last_y)
+    g.last_x = g.head.x
+    g.last_y = g.head.y
+    if has_moved || is_down { g.is_led = 1 }
+    if g.is_led == 0 { return }
+    let x: i32 = g.head.x
+    let y: i32 = g.head.y
+    g.hand_x = x * 256
+    g.hand_y = y * 256
+    g.spot = spot_at(g, x, y)
+    if g.head.is_pressed(kit.TOUCH) {
+        if g.carry == 0 {
+            if g.spot < BEAT {
+                take(mut g, g.spot)
+                if g.carry != 0 {
+                    g.drags = 1
+                    g.from_x = x
+                    g.from_y = y
+                }
+            } else {
+                act(mut g)
+            }
+        } else {
+            drop(mut g)
+        }
+        return
+    }
+    if g.drags == 1 && !is_down {
+        g.drags = 0
+        // Without a way it was only a tap: the wheel stays in the hand.
+        if kit.abs(x - g.from_x) + kit.abs(y - g.from_y) > 5 { drop(mut g) }
+    }
+}
+
+/// Lets go of the wheel.
+@overflow(wrap) fn drop(mut g: Game) {
+    if g.spot >= PIN && g.spot < BEAT {
+        let wheel: i32 = g.carry
+        put(mut g, g.spot - PIN)
+        // Whoever drags does not hold the wheel any longer.
+        if g.carry == wheel && g.jam > 0 { put_back(mut g) }
+    } else {
+        put_back(mut g)
+    }
+}
+
+/// What lies under the finger.
+@overflow(wrap) fn spot_at(g: Game, x: i32, y: i32) -> i32 {
+    let best: i32 = NOWHERE
+    let least: i32 = if g.carry != 0 { 13 * 13 } else { 12 * 12 }
+    for spot in 0..OLD_MAN {
+        if is_useful(g, spot) {
+            let at: (i32, i32) = place_of(g, spot)
+            let far: i32 = (at.0 - x) * (at.0 - x) + (at.1 - y) * (at.1 - y)
+            if far < least {
+                least = far
+                best = spot
+            }
+        }
+    }
+    if best == NOWHERE && g.carry == 0 && kit.abs(x - OLD_X) < 22 && y > OLD_Y - 14 { return OLD_MAN }
+    if best == NOWHERE && g.level() == CHOICE && g.carry == 0 && kit.length(x - DIAL_X, y - DIAL_Y) < 22 { return DIAL }
+    best
+}

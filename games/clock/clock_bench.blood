@@ -1,0 +1,634 @@
+// The bench under the lamp: the open clock, the tray with its wheels, Noor with the dial, and her grandfather asleep.
+//
+// What does not move is painted once into `Game.back`, and every picture begins with a copy of it.
+
+namespace clock
+
+/// The plate in dots.
+const LEFT: i32 = 18
+const TOP: i32 = 18
+const WIDE: i32 = 236
+const HIGH: i32 = 188
+
+/// Planed wood with its grain. `is_across` lets the grain run from left to right.
+@overflow(wrap) fn wood(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, mid: i32, is_across: bool) {
+    let left: i32 = kit.max(x, 0)
+    let right: i32 = kit.min(x + w, kit.DOTS_WIDE)
+    let base: i32 = 128 + hue * 8
+    for row in kit.max(y, 0)..kit.min(y + h, kit.DOTS_HIGH) {
+        let now: i32 = 0
+        for col in left..right {
+            // The lines of the grain bend slowly, so eight dots along them have the same shade.
+            if !is_across || (col & 7) == 0 || col == left {
+                let along: i32 = if is_across { col >> 3 } else { row >> 3 }
+                let aside: i32 = if is_across { row } else { col }
+                let bent: i32 = aside + ((kit.hash((along + aside / 5) >> 2) & 255) >> 7).to_i32()
+                let line: i32 = (kit.hash(bent * 31 + (along * 8 + bent * 29) / 70) & 31).to_i32() - 16
+                now = mid + line * 5 / 8
+            }
+            let shade: i32 = (now + SOON[((row & 3) * 4 + (col & 3)).to_u64()].to_i32()) >> 4
+            pic[(row * kit.DOTS_WIDE + col).to_u64()] = (base + kit.clamp(shade, 0, 7)).to_u8()
+        }
+    }
+}
+
+/// Metal that was polished in small overlapping rounds, as clockmakers do it where nobody looks.
+@overflow(wrap) fn polished(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, mid: i32) {
+    for row in 0..h / 9 + 2 {
+        for col in 0..w / 10 + 2 {
+            let cx: i32 = x + col * 10 + (row & 1) * 5
+            let cy: i32 = y + row * 9
+            for dy in -7i32..8 {
+                for dx in -7i32..8 {
+                    let far: i32 = dx * dx + dy * dy
+                    if far <= 52 && cx + dx >= x && cx + dx < x + w && cy + dy >= y && cy + dy < y + h {
+                        let along: i32 = (dx + dy) * (dx + dy) * 16 / kit.max(far, 1)
+                        let now: i32 = mid + along * 5 / 8 - 9 - (if far > 42 { 7 } else { 0 })
+                        pic[((cy + dy) * kit.DOTS_WIDE + cx + dx).to_u64()] = kit.mixed(hue, now, cx + dx, cy + dy)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Light on the upper and the left edge of a box, and dark on the others: something that stands out, or lies deeper when
+/// `is_deep`.
+@overflow(wrap) fn bevel(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, mid: i32, is_deep: bool) {
+    let light: u8 = kit.tone(hue, if is_deep { mid - 2 } else { mid + 2 })
+    let dark: u8 = kit.tone(hue, if is_deep { mid + 2 } else { mid - 2 })
+    box(mut pic, x, y, w, 1, light)
+    box(mut pic, x, y, 1, h, light)
+    box(mut pic, x, y + h - 1, w, 1, dark)
+    box(mut pic, x + w - 1, y, 1, h, dark)
+}
+
+/// The hue and the shade of the case and of its plate: every customer has another clock.
+@overflow(wrap) fn case_of(level: i32) -> (i32, i32, i32, i32) {
+    if is_hers(level) { return (kit.RED, 26, kit.NIGHT, 26) }
+    match kit.hash(level + 5) % 6 {
+        0 => (kit.WOOD, 50, kit.NIGHT, 30)
+        1 => (kit.GOLD, 34, kit.SEA, 26)
+        2 => (kit.WOOD, 34, kit.LEAF, 24)
+        3 => (kit.SKIN, 40, kit.BLUE, 24)
+        4 => (kit.SEA, 40, kit.WOOD, 24)
+        _ => (kit.WOOD, 60, kit.VIOLET, 24)
+    }
+}
+
+@overflow(wrap) fn bench_back(level: i32, mut pic: [u8]) {
+    let c: (i32, i32, i32, i32) = case_of(level)
+    // The case.
+    wood(mut pic, 0, 0, 268, 18, c.0, c.1 + 8, true)
+    wood(mut pic, 0, 206, 268, 20, c.0, c.1, true)
+    wood(mut pic, 0, 0, 18, 226, c.0, c.1 + 4, false)
+    wood(mut pic, 254, 0, 16, 226, c.0, c.1 - 6, false)
+    for i in 0i32..14 {
+        // Where the pieces meet, slanting.
+        kit.dot(mut pic, 2 + i, 2 + i, kit.tone(c.0, 0))
+        kit.dot(mut pic, 268 - i, 2 + i, kit.tone(c.0, 0))
+    }
+    bevel(mut pic, 0, 0, 270, 226, c.0, c.1 / 16, false)
+    bevel(mut pic, 1, 1, 268, 224, c.0, c.1 / 16, false)
+    bevel(mut pic, 5, 5, 260, 214, c.0, c.1 / 16, true)
+    bevel(mut pic, 6, 6, 258, 212, c.0, c.1 / 16, false)
+    kit.frame(mut pic, 270, 0, 1, 226, 'k')
+    glow_on(mut pic, 150, 0, 270, 130, 288, 34, 120)
+
+    // The plate, a little deeper than the case.
+    polished(mut pic, LEFT, TOP, WIDE, HIGH, c.2, c.3)
+    for i in 0i32..5 { kit.dim(mut pic, LEFT, TOP + i, WIDE, 1, if i < 3 { 2 } else { 1 }) }
+    for i in 0i32..5 { kit.dim(mut pic, LEFT + i, TOP + 5, 1, HIGH - 5, if i < 3 { 2 } else { 1 }) }
+    kit.frame(mut pic, LEFT - 1, TOP - 1, WIDE + 2, HIGH + 2, 'k')
+    box(mut pic, LEFT + 5, TOP + HIGH - 2, WIDE - 5, 1, kit.tone(c.2, c.3 / 16 + 2))
+    for i in 0i32..4 {
+        // The screws that hold it.
+        let x: i32 = if i & 1 == 0 { 11 } else { 259 }
+        let y: i32 = if i < 2 { 60 } else { 166 }
+        bead(mut pic, x, y, 3, kit.GOLD, 4)
+        kit.line(mut pic, x - 2, y - 2 + i, x + 2, y + 2 - i, kit.tone(kit.GOLD, 0))
+    }
+    if is_hers(level) { dates(mut pic, level) }
+
+    // The plaque with the name of the clock.
+    let name: str = owner_of(level)
+    let long: i32 = name.len().to_i32() * kit.TINY + 14
+    kit.panel(mut pic, 136 - long / 2, 208, long, 15, kit.tone(kit.GOLD, 5), kit.tone(kit.GOLD, 1))
+    box(mut pic, 137 - long / 2, 209, long - 2, 1, kit.tone(kit.GOLD, 7))
+    box(mut pic, 137 - long / 2, 221, long - 2, 1, kit.tone(kit.GOLD, 3))
+    kit.tiny_mid(mut pic, 136, 211, name, kit.tone(kit.GOLD, 0))
+
+    // The bench, and the tray with its velvet.
+    bench_top(mut pic, 0, 271)
+    for i in 0i32..4 { kit.dim(mut pic, 0, 229 + i, 272, 1, 1) }
+    kit.panel(mut pic, 6, 230, 262, 56, kit.tone(kit.WOOD, 2), 'k')
+    bevel(mut pic, 7, 231, 260, 54, kit.WOOD, 4, false)
+    kit.sky(mut pic, 11, 235, 252, 46, kit.RED, 14, 26)
+    kit.grain(mut pic, 11, 235, 252, 46, 1, 3)
+    for i in 0i32..4 { kit.dim(mut pic, 11, 235 + i, 252, 1, 1) }
+    kit.frame(mut pic, 10, 234, 254, 48, 'k')
+}
+
+/// Lamplight on a part of the picture, from column `x0` to `x1` and row `y0` to `y1`: one shade lighter, and more so near
+/// the lamp at (`x`, `y`).
+@overflow(wrap) fn glow_on(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, x: i32, y: i32, r: i32) {
+    for row in kit.max(y0, y - r)..kit.min(y1, y + r + 1) {
+        for col in kit.max(x0, x - r)..kit.min(x1, x + r + 1) {
+            let far: i32 = (col - x) * (col - x) + (row - y) * (row - y)
+            let much: i32 = (r * r - far) * 26 / (r * r) + SOON[((row & 3) * 4 + (col & 3)).to_u64()].to_i32()
+            if far < r * r && much >= 16 {
+                let at: u64 = (row * kit.DOTS_WIDE + col).to_u64()
+                pic[at] = kit.lighter(pic[at])
+                if much >= 32 { pic[at] = kit.lighter(pic[at]) }
+            }
+        }
+    }
+}
+
+/// The front of the bench from column `from` on.
+fn bench_top(mut pic: [u8], from: i32, wide: i32) {
+    wood(mut pic, from, 226, wide, 62, kit.WOOD, 44, true)
+    box(mut pic, from, 226, wide, 1, kit.tone(kit.WOOD, 6))
+    box(mut pic, from, 227, wide, 2, kit.tone(kit.WOOD, 4))
+}
+
+/// The dates that Sudha's husband scratched into the brass when he had repaired it, badly and often.
+@overflow(wrap) fn dates(mut pic: [u8], level: i32) {
+    for i in 0i32..4 {
+        let x: i32 = LEFT + 16 + pick(level * 5 + i, 150)
+        let y: i32 = TOP + 14 + i * 44 + pick(level * 3 + i, 20)
+        let word: str = match (kit.hash(level * 7 + i * 3) % 8) {
+            0 => "3.8.71"
+            1 => "19.2.78"
+            2 => "7.7.84"
+            3 => "AGAIN 90"
+            4 => "11.4.93"
+            5 => "2.6.02"
+            6 => "OIL! 98"
+            _ => "30.9.66"
+        }
+        // Scratched by hand: a bright line, and its shadow.
+        kit.tiny(mut pic, x + 1, y + 1, word, kit.tone(kit.NIGHT, 0))
+        kit.tiny(mut pic, x, y, word, kit.tone(kit.NIGHT, 4))
+    }
+}
+
+/// What hangs on the wall behind Noor. Sudha's clock is there from the ninth level on, and it stands.
+@overflow(wrap) fn wall_clocks(level: i32, mut pic: [u8]) {
+    // Wallpaper that was fine once: small flowers in rows.
+    for i in 0i32..40 {
+        let x: i32 = 280 + (i % 5) * 24 + (i / 5 & 1) * 12
+        let y: i32 = 6 + i / 5 * 28
+        if x > 380 { continue }
+        let c: u8 = kit.shaded(kit.look(pic, x, y), 1)
+        box(mut pic, x - 1, y - 3, 2, 6, c)
+        box(mut pic, x - 3, y - 1, 6, 2, c)
+    }
+    // A round one, and one with a pendulum.
+    kit.shadow(mut pic, 325, 17, 14, 13)
+    small_dial(mut pic, 322, 14, 11, kit.WOOD)
+    if is_waiting(level) { her_clock(mut pic, 363, 26, 1) } else {
+        if level < SHE_COMES {
+            kit.shadow(mut pic, 366, 22, 13, 12)
+            small_dial(mut pic, 363, 20, 10, kit.RED)
+        } else {
+            // It lies on the bench, or she has it back. Only the nail is left, and a light place on the wall.
+            kit.shine(mut pic, 363, 28, 20, 1)
+            kit.ball(mut pic, 363, 8, 2, kit.GOLD, 5)
+        }
+    }
+}
+
+/// The level from which on Sudha's clock hangs in the shop.
+const SHE_COMES: i32 = 9
+
+/// Whether it hangs there now: not while it lies on the bench, and not any more when Sudha has taken it home.
+fn is_waiting(level: i32) -> bool { level >= SHE_COMES && level < CHOICE && !is_hers(level) }
+
+fn bench_paint(g: Game, mut pic: [u8]) {
+    let time: i32 = g.head.time.to_i32()
+    parts(g, mut pic, time)
+    signs(g, mut pic)
+    if g.view == BENCH { complaint(g, mut pic) }
+    show_hint_on(g, mut pic)
+    if g.works.has_beat == 1 { pendulum(g, mut pic, time) }
+    tray(g, mut pic)
+    lamp(g, mut pic, time)
+    column_paint(g, mut pic, time)
+    if g.level() == 1 && g.moves == 0 && g.carry == 0 { teach(g, mut pic, time) }
+    if g.view == BENCH { hand_paint(g, mut pic, time) }
+    if g.view == DONE { goes(g, mut pic) }
+    if g.view == NIGHT { lights_out(g, mut pic) }
+    if g.level() == CHOICE && g.view == BENCH { give_back_sign(g, mut pic, time) }
+}
+
+/// A ribbon over the clock that goes, while light runs over its new glass.
+@overflow(wrap) fn goes(g: Game, mut pic: [u8]) {
+    if g.head.calm == 0 && g.since < 44 {
+        for i in 0i32..3 {
+            let x: i32 = g.since * 9 - 60 + i * 22
+            for row in TOP..TOP + HIGH {
+                for k in 0i32..(if i == 1 { 14 } else { 5 }) {
+                    let col: i32 = x + k - (row - TOP) / 2 + 60
+                    if col >= LEFT && col < LEFT + WIDE { pic[(row * kit.DOTS_WIDE + col).to_u64()] = kit.lighter(pic[(row * kit.DOTS_WIDE + col).to_u64()]) }
+                }
+            }
+        }
+    }
+    if g.since < 12 { return }
+    let y: i32 = 84 + kit.max(18 - g.since, 0) * 3
+    kit.dim(mut pic, 24, y + 5, 232, 52, 1)
+    kit.shape_of(mut pic, [10, y + 8, 30, y + 8, 30, y + 56, 10, y + 56, 18, y + 32], kit.tone(kit.RED, 1))
+    kit.shape_of(mut pic, [262, y + 8, 242, y + 8, 242, y + 56, 262, y + 56, 254, y + 32], kit.tone(kit.RED, 1))
+    kit.panel(mut pic, 22, y, 228, 52, kit.tone(kit.RED, 3), 'k')
+    box(mut pic, 24, y + 3, 224, 1, kit.tone(kit.GOLD, 6))
+    box(mut pic, 24, y + 48, 224, 1, kit.tone(kit.GOLD, 6))
+    kit.title_mid(mut pic, 136, y + 7, "IT GOES", kit.tone(kit.GOLD, 7), kit.tone(kit.RED, 0))
+    let level: i32 = g.level()
+    let words: str = if level == 28 { "AND IT STRIKES AGAIN" } else { if g.plan.hush > 0 { "AND NOBODY WAKES UP" } else { if g.is_neat == 1 { "NOT ONE MOVE TOO MANY" } else { "TICK AND TOCK" } } }
+    kit.tiny_mid(mut pic, 136, y + 37, words, kit.tone(kit.SAND, 7))
+}
+
+/// The lamp is out. Only the moon is left, and the clocks that go on.
+@overflow(wrap) fn lights_out(g: Game, mut pic: [u8]) {
+    let times: i32 = if g.since < 10 { 1 } else { if g.since < 20 { 2 } else { 3 } }
+    for i in 0..times { kit.dim(mut pic, 0, 0, kit.DOTS_WIDE, kit.DOTS_HIGH, 1) }
+    if g.since < 24 { return }
+    kit.panel(mut pic, 40, 108, 304, 54, kit.tone(kit.NIGHT, 1), kit.tone(kit.NIGHT, 5))
+    kit.text_mid(mut pic, 192, 118, "THE LAMP IS OUT", kit.tone(kit.GOLD, 6))
+    kit.tiny_mid(mut pic, 192, 142, "THERE IS ANOTHER EVENING TOMORROW", kit.tone(kit.SAND, 6))
+}
+
+/// At the clock with the choice, a small flag at the dial: here one gives it back, as it is.
+@overflow(wrap) fn give_back_sign(g: Game, mut pic: [u8], time: i32) {
+    let up: i32 = if g.head.calm == 0 && time % 60 < 30 { 1 } else { 0 }
+    let c: i32 = if g.spot == DIAL { kit.LEAF } else { kit.BLUE }
+    kit.panel(mut pic, 273, 116 - up, 108, 16, kit.tone(c, 3), 'k')
+    kit.shape_of(mut pic, [320, 131 - up, 332, 131 - up, 326, 137 - up], kit.tone(c, 3))
+    kit.tiny_mid(mut pic, 327, 119 - up, "GIVE IT BACK", 'W')
+}
+
+/// Everything on the plate.
+@overflow(wrap) fn parts(g: Game, mut pic: [u8], time: i32) {
+    // Belts and screws lie at the bottom.
+    for i in 0..g.works.many {
+        let p: Pin = g.works.pins[i.to_u64()]
+        if p.other != 0 && p.belt != SCREW_END && (p.belt == SCREW || p.other - 1 > i) {
+            let q: Pin = g.works.pins[(p.other - 1).to_u64()]
+            if p.belt == SCREW {
+                screw(mut pic, p.x * 2, p.y * 2, q.x * 2, q.y * 2, angle(p, g.gone) * 7 / 65536)
+            } else {
+                belt(mut pic, p.x * 2, p.y * 2, q.x * 2, q.y * 2, p.belt == CROSSED, angle(p, g.gone) * 48 / 65536)
+            }
+        }
+    }
+    // A small arm of brass leads from every sign to its axle.
+    for i in 0..g.works.many {
+        let p: Pin = g.works.pins[i.to_u64()]
+        if p.kind >= HANDS {
+            strap(mut pic, p.x * 2 + 2, p.y * 2 + 3, p.sign_x + 2, p.sign_y + 3, 1, kit.tone(kit.NIGHT, 0))
+            strap(mut pic, p.x * 2, p.y * 2, p.sign_x, p.sign_y, 2, 'k')
+            strap(mut pic, p.x * 2, p.y * 2, p.sign_x, p.sign_y, 1, kit.tone(kit.GOLD, 4))
+        }
+    }
+    // Shadows, then the big rings of double wheels, the plain wheels, and what lies in front.
+    for i in 0..g.works.many {
+        let p: Pin = g.works.pins[i.to_u64()]
+        if p.wheel != 0 { shade_disc(mut pic, p.x * 2 + 4, p.y * 2 + 5, big_ring(p.wheel) * 2 + 1, 1) } else {
+            bare_pin(mut pic, p.x * 2, p.y * 2, g.carry != 0 && g.view == BENCH, time)
+        }
+    }
+    for layer in 0i32..2 {
+        for i in 0..g.works.many {
+            let p: Pin = g.works.pins[i.to_u64()]
+            if p.wheel != 0 && is_double(p.wheel) == (layer == 0) {
+                let at: (i32, i32) = shaken(g, p)
+                let turned: i32 = seen_angle(g, p)
+                if p.kind == SPRING { barrel(mut pic, at.0, at.1, big_ring(p.wheel) * 2, turned) } else {
+                    wheel_back(mut pic, at.0, at.1, p.wheel, turned, 2, p.fixed == 1)
+                }
+            }
+        }
+    }
+    for i in 0..g.works.many {
+        let p: Pin = g.works.pins[i.to_u64()]
+        let at: (i32, i32) = shaken(g, p)
+        if p.wheel != 0 && p.kind != SPRING { wheel_front(mut pic, at.0, at.1, p.wheel, seen_angle(g, p), 2, p.fixed == 1) }
+    }
+    for i in 0..g.works.many {
+        let p: Pin = g.works.pins[i.to_u64()]
+        let at: (i32, i32) = shaken(g, p)
+        let turned: i32 = seen_angle(g, p)
+        match p.kind {
+            2 => {
+                clock_hand(mut pic, at.0 + 1, at.1 + 2, turned, 27, 2, kit.tone(kit.NIGHT, 0), kit.tone(kit.NIGHT, 0))
+                clock_hand(mut pic, at.0, at.1, turned, 27, 2, kit.tone(kit.SAND, 7), kit.tone(kit.SAND, 7))
+                clock_hand(mut pic, at.0, at.1, turned, 25, 1, kit.tone(kit.BLUE, 2), kit.tone(kit.BLUE, 6))
+                bead(mut pic, at.0, at.1, 4, kit.BLUE, 4)
+            }
+            3 => {
+                kit.rod(mut pic, at.0, at.1, round_x(at.0, turned >> 8, 22), round_y(at.1, turned >> 8, 22), 1, 1, kit.tone(kit.SAND, 7))
+                kit.line(mut pic, at.0, at.1, round_x(at.0, turned >> 8, 22), round_y(at.1, turned >> 8, 22), kit.tone(kit.RED, 4))
+                bead(mut pic, at.0, at.1, 3, kit.RED, 4)
+            }
+            4 | 6 => {
+                // It rings when the hammer passes the top.
+                let since: i32 = if p.up == 0 { 99 } else { (turned & 65535) / 1400 }
+                bell(mut pic, at.0, at.1, if since < 10 { 10 - since } else { 0 }, turned, if p.kind != HUSH { -1 } else { if p.up != 0 { kit.RED } else { kit.PINK } })
+            }
+            5 => {
+                // A small bird of tin sits on the axle and turns with it.
+                let dx: i32 = kit.cos(turned >> 8)
+                let dy: i32 = kit.sin(turned >> 8)
+                for pass in 0i32..2 {
+                    let e: bool = pass == 0
+                    bone(mut pic, at.0 - dx * 12 / 256, at.1 - dy * 12 / 256, at.0, at.1, 2, 6, kit.BLUE, 5, e)
+                    bone(mut pic, at.0 + dx * 8 / 256, at.1 + dy * 8 / 256, at.0 + dx * 8 / 256, at.1 + dy * 8 / 256, 4, 4, kit.BLUE, 6, e)
+                    bone(mut pic, at.0 + dx * 12 / 256, at.1 + dy * 12 / 256, at.0 + dx * 16 / 256, at.1 + dy * 16 / 256, 1, 0, kit.GOLD, 5, e)
+                }
+                box(mut pic, at.0 + dx * 9 / 256, at.1 + dy * 9 / 256 - 1, 2, 2, 'k')
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Where a wheel is seen: everything shudders for a moment when something does not fit.
+@overflow(wrap) fn shaken(g: Game, p: Pin) -> (i32, i32) {
+    let x: i32 = p.x * 2
+    let y: i32 = p.y * 2
+    if g.jam > 20 && g.head.calm == 0 && (g.works.locked == 1 || (p.x == g.jam_x && p.y == g.jam_y)) { return (x + (g.jam >> 1 & 1) * 2 - 1, y) }
+    let last: Pin = g.works.pins[g.last_pin.to_u64()]
+    if g.falls > 0 && p.x == last.x && p.y == last.y { return (x - g.falls / 2, y - g.falls * 3 / 4) }
+    (x, y)
+}
+
+/// The angle that is seen. A wheel behind a broken one stumbles.
+@overflow(wrap) fn seen_angle(g: Game, p: Pin) -> i32 {
+    let turned: i32 = angle(p, g.gone)
+    if p.rough == 1 && p.up != 0 { turned - (turned & 4095) + (if turned & 4095 > 2600 { 2600 } else { 0 }) } else { turned }
+}
+
+/// The small enamel signs: which way something should turn, how fast, and whether it does.
+@overflow(wrap) fn signs(g: Game, mut pic: [u8]) {
+    for i in 0..g.works.many {
+        let p: Pin = g.works.pins[i.to_u64()]
+        if p.kind < HANDS { continue }
+        let x: i32 = p.sign_x - SIGN_WIDE / 2
+        let y: i32 = p.sign_y - SIGN_HIGH / 2
+        let is_right: bool = p.is_right() && g.works.locked == 0
+        kit.dim(mut pic, x + 3, y + 4, SIGN_WIDE, SIGN_HIGH, 1)
+        if p.kind == BIRD { bird_house(mut pic, p.sign_x, y, is_right, g.head.time.to_i32()) }
+        kit.panel(mut pic, x, y, SIGN_WIDE, SIGN_HIGH, kit.tone(kit.SAND, 7), 'k')
+        box(mut pic, x + 1, y + SIGN_HIGH - 2, SIGN_WIDE - 2, 1, kit.tone(kit.SAND, 4))
+        if p.kind == HUSH {
+            kit.tiny(mut pic, x + 6, y + 3, "HUSH", kit.tone(kit.PINK, 2))
+        } else {
+            // A round arrow.
+            let ink: u8 = kit.tone(kit.BLUE, 2)
+            let ax: i32 = x + 9
+            let ay: i32 = y + 8
+            kit.ring(mut pic, ax, ay, 4, ink)
+            box(mut pic, ax, ay - 5, 5, 4, kit.tone(kit.SAND, 7))
+            let way: i32 = kit.sign(p.want_up)
+            if way > 0 { kit.shape_of(mut pic, [ax, ay - 6, ax + 5, ay - 4, ax, ay - 1], ink) } else {
+                box(mut pic, ax - 4, ay - 5, 4, 4, kit.tone(kit.SAND, 7))
+                box(mut pic, ax + 1, ay - 4, 3, 1, ink)
+                box(mut pic, ax + 4, ay - 3, 1, 3, ink)
+                kit.shape_of(mut pic, [ax + 1, ay - 7, ax - 4, ay - 4, ax + 1, ay - 1], ink)
+            }
+            if g.level() < 5 { kit.tiny(mut pic, x + 19, y + 3, "GO", ink) } else {
+                kit.tiny_count(mut pic, x + 18, y + 3, kit.abs(p.want_up), -1, ink)
+                kit.tiny(mut pic, x + 25, y + 3, " IN", ink)
+                kit.tiny(mut pic, x + 25, y + 3, " IN", ink)
+                kit.tiny_count(mut pic, x + 57 + (if p.want_down > 9 { 4 } else { 0 }), y + 3, p.want_down, 1, ink)
+            }
+        }
+        // A tick or a cross.
+        let lx: i32 = x + SIGN_WIDE - 1
+        kit.disc(mut pic, lx, y + 1, 7, 'k')
+        kit.disc(mut pic, lx, y + 1, 6, kit.tone(if is_right { kit.LEAF } else { kit.RED }, if is_right { 4 } else { 3 }))
+        if is_right {
+            kit.rod(mut pic, lx - 3, y + 1, lx - 1, y + 3, 0, 0, 'W')
+            kit.line(mut pic, lx - 3, y, lx - 1, y + 2, 'W')
+            kit.line(mut pic, lx - 1, y + 3, lx + 3, y - 2, 'W')
+            kit.line(mut pic, lx - 1, y + 2, lx + 3, y - 3, 'W')
+        } else {
+            kit.line(mut pic, lx - 2, y - 1, lx + 2, y + 3, 'W')
+            kit.line(mut pic, lx + 2, y - 1, lx - 2, y + 3, 'W')
+        }
+    }
+}
+
+/// What is wrong with the clock as it goes now, over its name.
+@overflow(wrap) fn complaint(g: Game, mut pic: [u8]) {
+    let words: str = ""
+    let now: Pin = no_pin()
+    for i in 0..g.works.many {
+        let p: Pin = g.works.pins[i.to_u64()]
+        if p.kind == HUSH && p.up != 0 { words = "SHH! THE BELL RINGS" }
+        if p.kind == HANDS && p.up != 0 && !p.is_right() && words.len() == 0 {
+            if p.rough == 1 { words = "IT STUMBLES" } else {
+                if (p.up < 0) != (p.want_up < 0) { words = "IT GOES THE WRONG WAY" } else {
+                    words = "NOW IT GOES    IN   "
+                    now = p
+                }
+            }
+        }
+    }
+    if g.works.locked == 1 { words = "LOCKED. NOTHING CAN TURN" } else { if g.jam > 0 { words = "THAT DOES NOT FIT" } }
+    if words.len() == 0 { return }
+    let long: i32 = words.len().to_i32() * kit.TINY + 14
+    kit.panel(mut pic, 136 - long / 2, 208, long, 15, kit.tone(kit.SAND, 7), 'k')
+    kit.tiny_mid(mut pic, 136, 211, words, kit.tone(kit.RED, 3))
+    if now.up != 0 {
+        kit.tiny_count(mut pic, 164, 211, kit.abs(now.up), 0, kit.tone(kit.RED, 3))
+        kit.tiny_count(mut pic, 196, 211, now.down, -1, kit.tone(kit.RED, 3))
+    }
+}
+
+/// A roof with a door over a sign. The bird looks out when its wheel goes well.
+@overflow(wrap) fn bird_house(mut pic: [u8], x: i32, y: i32, is_out: bool, time: i32) {
+    kit.shape_of(mut pic, [x - 16, y + 1, x - 16, y - 6, x, y - 18, x + 16, y - 6, x + 16, y + 1], 'k')
+    kit.shape_of(mut pic, [x - 13, y, x - 13, y - 5, x, y - 14, x + 13, y - 5, x + 13, y], kit.tone(kit.WOOD, 4))
+    kit.rod(mut pic, x - 17, y - 5, x, y - 17, 1, 1, kit.tone(kit.LEAF, 3))
+    kit.rod(mut pic, x, y - 17, x + 17, y - 5, 1, 1, kit.tone(kit.LEAF, 2))
+    box(mut pic, x - 5, y - 9, 11, 9, kit.tone(kit.WOOD, 0))
+    if is_out {
+        let up: i32 = if time % 40 < 20 { 1 } else { 0 }
+        kit.egg(mut pic, x, y - 4 - up, 6, 5, kit.BLUE, 5)
+        kit.ball(mut pic, x + 4, y - 9 - up, 4, kit.BLUE, 6)
+        kit.shape_of(mut pic, [x + 7, y - 11 - up, x + 13, y - 9 - up, x + 7, y - 7 - up], kit.tone(kit.GOLD, 5))
+        box(mut pic, x + 5, y - 11 - up, 2, 2, 'k')
+    } else {
+        box(mut pic, x - 5, y - 9, 5, 9, kit.tone(kit.GOLD, 3))
+        box(mut pic, x + 1, y - 9, 5, 9, kit.tone(kit.GOLD, 2))
+    }
+}
+
+/// The pendulum with its three notches.
+@overflow(wrap) fn pendulum(g: Game, mut pic: [u8], time: i32) {
+    let x: i32 = BEAT_X * 2
+    let y: i32 = BEAT_Y * 2 - 14
+    let long: i32 = if g.works.beat == 0 { 52 } else { if g.works.beat == 1 { 38 } else { 24 } }
+    // The shorter it is, the faster it swings.
+    let fast: i32 = if g.works.beat == 0 { 3 } else { if g.works.beat == 1 { 6 } else { 12 } }
+    let at: i32 = 64 + kit.sin(time * fast / 2) * 13 / 256
+    let bx: i32 = round_x(x, at, long)
+    let by: i32 = round_y(y, at, long)
+    for i in 0i32..3 {
+        // The notches on a scale of ivory.
+        let ny: i32 = y + 24 + i * 14
+        box(mut pic, x + 17, ny, 6, 3, if 2 - i == g.works.beat { kit.tone(kit.GOLD, 6) } else { kit.tone(kit.SAND, 3) })
+    }
+    shade_disc(mut pic, bx + 4, by + 5, 9, 1)
+    kit.rod(mut pic, x, y, bx, by, 2, 2, 'k')
+    kit.rod(mut pic, x, y, bx, by, 1, 1, kit.tone(kit.GOLD, 4))
+    bead(mut pic, bx, by, 9, kit.GOLD, 5)
+    kit.ring(mut pic, bx, by, 6, kit.tone(kit.GOLD, 3))
+    bead(mut pic, x, y, 3, kit.NIGHT, 5)
+}
+
+/// What the grandfather shows: a pale wheel where one belongs, or a cross on one that has to go.
+@overflow(wrap) fn show_hint_on(g: Game, mut pic: [u8]) {
+    if g.hint == 0 || g.hint_pin < 0 || g.view != BENCH { return }
+    let p: Pin = g.works.pins[g.hint_pin.to_u64()]
+    let is_on: bool = g.hint % 40 > 12 || g.head.calm == 1
+    if !is_on { return }
+    let x: i32 = p.x * 2
+    let y: i32 = p.y * 2
+    if g.hint_wheel != 0 {
+        for ring in 0i32..2 {
+            let r: i32 = (if ring == 0 { big_ring(g.hint_wheel) } else { small_ring(g.hint_wheel) }) * 2
+            if r > 0 {
+                kit.ring(mut pic, x, y, r, kit.tone(kit.LEAF, 7))
+                kit.ring(mut pic, x, y, r + 1, kit.tone(kit.LEAF, 5))
+            }
+        }
+        kit.count_edged(mut pic, x + 1, y - 7, teeth(big_ring(g.hint_wheel)), 0, 'W', 'k')
+    } else {
+        kit.rod(mut pic, x - 9, y - 9, x + 9, y + 9, 3, 3, 'k')
+        kit.rod(mut pic, x + 9, y - 9, x - 9, y + 9, 3, 3, 'k')
+        kit.rod(mut pic, x - 9, y - 9, x + 9, y + 9, 2, 2, kit.tone(kit.RED, 5))
+        kit.rod(mut pic, x + 9, y - 9, x - 9, y + 9, 2, 2, kit.tone(kit.RED, 5))
+    }
+}
+
+/// The first clock shows by itself what to do: a pale wheel goes from the tray to the pin, again and again.
+@overflow(wrap) fn teach(g: Game, mut pic: [u8], time: i32) {
+    let pin: i32 = next_pin(g, 0)
+    let p: Pin = g.works.pins[pin.to_u64()]
+    let from_x: i32 = g.works.slot_x(0) * 2
+    let from_y: i32 = TRAY_Y * 2 - 6
+    let now: i32 = kit.min(time * 3 % 380, 256)
+    for i in 0..now / 16 {
+        let at: i32 = i * 16
+        let x: i32 = from_x + (p.x * 2 - from_x) * at / 256
+        let y: i32 = from_y + (p.y * 2 - from_y) * at / 256 - kit.sin(at / 2) * 22 / 256
+        box(mut pic, x - 1, y - 1, 4, 4, 'k')
+        box(mut pic, x, y, 2, 2, 'W')
+    }
+    let x: i32 = from_x + (p.x * 2 - from_x) * now / 256
+    let y: i32 = from_y + (p.y * 2 - from_y) * now / 256 - kit.sin(now / 2) * 22 / 256
+    kit.ring(mut pic, x, y, big_ring(g.works.slots[0]) * (256 + now) / 256, 'W')
+    kit.ring(mut pic, x, y, big_ring(g.works.slots[0]) * (256 + now) / 256 - 1, kit.tone(kit.GOLD, 6))
+}
+
+/// The wheels in the tray, half as big, each with the number of its teeth.
+@overflow(wrap) fn tray(g: Game, mut pic: [u8]) {
+    for i in 0..g.works.in_tray {
+        let x: i32 = g.works.slot_x(i) * 2
+        let y: i32 = TRAY_Y * 2 - 5
+        let wheel: i32 = g.works.tray[i.to_u64()]
+        let was: i32 = g.works.slots[i.to_u64()]
+        let r: i32 = big_ring(was)
+        if wheel != 0 {
+            // The one below the hand is lifted a little.
+            let up: i32 = if g.spot == i && g.view == BENCH { 2 } else { 0 }
+            shade_disc(mut pic, x + 2, y + 3, r + 2, 1)
+            wheel_back(mut pic, x - up, y - up, wheel, kit.hash(i).to_i32(), 1, false)
+            wheel_front(mut pic, x - up, y - up, wheel, kit.hash(i).to_i32(), 1, false)
+        } else {
+            // Only the dent in the velvet is left.
+            shade_disc(mut pic, x, y, r - 1, 1)
+        }
+        // Its teeth, on a small tag of paper.
+        let long: i32 = if is_double(was) { 38 } else { if teeth(r) > 9 { 19 } else { 11 } }
+        let tag: i32 = 271
+        let c: u8 = if wheel != 0 { kit.tone(kit.SAND, 7) } else { kit.tone(kit.SAND, 2) }
+        box(mut pic, x - long / 2 + 1, tag + 1, long, 12, kit.tone(kit.RED, 0))
+        box(mut pic, x - long / 2, tag, long, 12, c)
+        if is_double(was) {
+            kit.tiny_count(mut pic, x - 2, tag + 1, teeth(r), 1, 'k')
+            box(mut pic, x - 1, tag + 6, 3, 2, 'k')
+            kit.tiny_count(mut pic, x + 4, tag + 1, teeth(small_ring(was)), -1, 'k')
+        } else {
+            kit.tiny_count(mut pic, x + 1, tag + 1, teeth(r), 0, 'k')
+        }
+        if is_broken(was) { kit.line(mut pic, x - long / 2, tag + 9, x + long / 2, tag + 3, kit.tone(kit.RED, 4)) }
+    }
+}
+
+/// The oil lamp. One sees in its glass how much is left.
+@overflow(wrap) fn lamp(g: Game, mut pic: [u8], time: i32) {
+    let x: i32 = 287
+    let y: i32 = 40
+    box(mut pic, x - 1, 0, 2, 14, kit.tone(kit.GOLD, 2))
+    // The cap, the glass and the flame.
+    kit.shape_of(mut pic, [x - 4, 10, x + 4, 10, x + 10, 19, x - 10, 19], 'k')
+    kit.shape_of(mut pic, [x - 3, 11, x + 3, 11, x + 8, 18, x - 8, 18], kit.tone(kit.GOLD, 4))
+    kit.line(mut pic, x - 3, 12, x - 7, 17, kit.tone(kit.GOLD, 7))
+    kit.egg(mut pic, x, y - 7, 10, 14, kit.GOLD, 6)
+    kit.egg(mut pic, x, y - 7, 8, 12, kit.GOLD, 7)
+    let is_low: bool = g.oil < g.full / 6
+    let tall: i32 = (if is_low { 6 } else { 11 }) + kit.sin(time * 5) / 200 + kit.sin(time * 13) / 250
+    if g.oil > 0 {
+        kit.shape_of(mut pic, [x - 4, y + 2, x + 4, y + 2, x + 3, y - 4, x + kit.sin(time * 3) / 200, y - 4 - tall, x - 3, y - 4], kit.tone(kit.GOLD, 4))
+        kit.shape_of(mut pic, [x - 2, y + 2, x + 2, y + 2, x + 1, y - 3, x, y - 2 - tall / 2, x - 1, y - 3], 'W')
+    }
+    box(mut pic, x - 7, y + 4, 15, 4, 'k')
+    box(mut pic, x - 6, y + 5, 13, 2, kit.tone(kit.GOLD, 5))
+    // The bowl with the oil.
+    kit.disc(mut pic, x, y + 21, 15, 'k')
+    kit.disc(mut pic, x, y + 21, 14, kit.tone(kit.SEA, 6))
+    kit.disc(mut pic, x, y + 21, 12, kit.tone(kit.SEA, 2))
+    let level: i32 = y + 33 - 24 * g.oil / kit.max(g.full, 1)
+    for row in level..y + 34 {
+        let half: i32 = kit.root(kit.max(12 * 12 - (row - y - 21) * (row - y - 21), 0))
+        let c: u8 = if is_low { kit.tone(kit.RED, if row == level { 6 } else { 4 }) } else { kit.tone(kit.GOLD, if row == level { 7 } else { 5 }) }
+        box(mut pic, x - half, row, half * 2 + 1, 1, c)
+    }
+    kit.rod(mut pic, x - 7, y + 15, x - 4, y + 12, 1, 1, 'W')
+    // The cans that are left.
+    for i in 0..g.cans {
+        let cx: i32 = 274 + i * 14
+        kit.panel(mut pic, cx, 82, 12, 14, kit.tone(kit.LEAF, 4), 'k')
+        box(mut pic, cx + 1, 83, 2, 12, kit.tone(kit.LEAF, 6))
+        box(mut pic, cx + 3, 87, 7, 4, kit.tone(kit.GOLD, 6))
+        kit.rod(mut pic, cx + 8, 81, cx + 12, 77, 1, 0, 'k')
+    }
+}
+
+@overflow(wrap) fn hand_paint(g: Game, mut pic: [u8], time: i32) {
+    let x: i32 = g.hand_x >> 7
+    let y: i32 = g.hand_y >> 7
+    if g.carry != 0 && g.is_led == 1 && g.spot >= PIN && g.spot < BEAT {
+        // Near a pin the wheel jumps to it, so that one sees whether it fits.
+        x = place_of(g, g.spot).0 * 2
+        y = place_of(g, g.spot).1 * 2
+    }
+    if g.carry != 0 {
+        let shift: i32 = if g.jam > 20 && g.head.calm == 0 { (g.jam >> 1 & 1) * 2 - 1 } else { 0 }
+        let r: i32 = big_ring(g.carry) * 2
+        // It hovers over the plate.
+        shade_disc(mut pic, x + 6, y + 8, r + 2, 1)
+        wheel_back(mut pic, x - 2 + shift, y - 3, g.carry, 0, 2, false)
+        wheel_front(mut pic, x - 2 + shift, y - 3, g.carry, 0, 2, false)
+        // Where its teeth will be.
+        if g.spot >= PIN && g.spot < BEAT { for i in 0i32..32 { if i & 1 == time / 8 & 1 { box(mut pic, round_x(x, i * 8, r), round_y(y, i * 8, r), 2, 2, 'W') } } }
+        hand(mut pic, x - 2 + r * 5 / 8 + shift, y - 3 + r * 5 / 8, true)
+    } else {
+        let tap: i32 = if g.still < 8 { 2 } else { 0 }
+        hand(mut pic, x + 3 - tap, y + 3 - tap, false)
+    }
+}
