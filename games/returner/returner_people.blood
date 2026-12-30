@@ -5,8 +5,13 @@ namespace returner
 const HIGH: i32 = 56
 
 /// Somebody of the household. It is painted before the night falls, so who carries no light is blue like the room.
+const SHADOW: str = """
+    m -10 -46 20 45 n2
+    m -8 -62 15 16 n2
+    """
+
 @overflow(wrap)
-@inline(never)
+@cold
 fn somebody(g: Game, mut pic: [u8], f: Folk, time: i32) {
     let x: i32 = f.x >> 7
     let low: i32 = floor_y(f.floor) * 2 - 1
@@ -38,7 +43,7 @@ fn dog_mood(f: Folk) -> i32 {
 }
 
 @overflow(wrap)
-@inline(never)
+@cold
 priv fn with_candle(g: Game, mut pic: [u8], f: Folk, d: Dress, x: i32, low: i32, time: i32) {
     let is_going: bool = f.state == WALK || f.state == SEEK
     let pose: kit.Pose = if is_going { kit.walking(f.x / 14, 20) } else { kit.standing(time) }
@@ -51,16 +56,18 @@ priv fn with_candle(g: Game, mut pic: [u8], f: Folk, d: Dress, x: i32, low: i32,
         pose.far_arm = 110
         pose.far_hand = 140
     }
+    // The shadow that the candle throws on the wall goes before and after with the flame.
+    recipe(mut pic, x - f.face * (15 + time / 5 % 3), low, 1, SHADOW, 0)
     let b: kit.Bones = figure(mut pic, x, low, if f.kind == NANA { 50 } else { 56 }, d, pose, f.face, mood)
     candle(mut pic, b.near_hand_x + f.face * 2, b.near_hand_y, time)
 }
 
 @overflow(wrap)
-@inline(never)
+@cold
 fn candle(mut pic: [u8], x: i32, y: i32, time: i32) {
-    kit.fill(mut pic, x - 5, y, 11, 2, t(kit.GOLD, 4))
-    kit.fill(mut pic, x - 5, y, 11, 1, t(kit.GOLD, 6))
-    kit.fill(mut pic, x - 1, y - 7, 3, 7, t(kit.SAND, 7))
+    bar(mut pic, x - 5, y, 11, 2, kit.GOLD, 4)
+    bar(mut pic, x - 5, y, 11, 1, kit.GOLD, 6)
+    bar(mut pic, x - 1, y - 7, 3, 7, kit.SAND, 7)
     let up: i32 = time / 5 % 3
     kit.egg(mut pic, x, y - 11 - up / 2, 2, 3 + up / 2, kit.GOLD, 6)
     kit.fill(mut pic, x, y - 11, 1, 3, 'W')
@@ -72,7 +79,9 @@ priv fn in_bed(mut pic: [u8], f: Folk, d: Dress, x: i32, low: i32, time: i32) {
     let y: i32 = low - 24
     if f.state == ASLEEP {
         let breath: i32 = kit.sin(time * 2) / 200
-        head(mut pic, x, y - 1 + breath, 7, d, f.face, SLEEPING)
+        // Before the sleep is over the blanket stirs, and then an eye opens.
+        if f.ear > 80 { kit.egg(mut pic, x + f.face * 10, y + 7 + kit.sin(time * 9) / 120, 9, 4, d.top_hue, d.top_shade) }
+        head(mut pic, x, y - 1 + breath, 7, d, f.face, if f.ear > 170 && time % 40 < 18 { AWAKE } else { SLEEPING })
         return
     }
     // Sitting up in the light of the lamp.
@@ -102,16 +111,16 @@ priv fn with_paper(mut pic: [u8], f: Folk, d: Dress, x: i32, low: i32, time: i32
     let high: i32 = if is_up { 24 } else { 9 }
     let turn: i32 = if is_up && time % 260 < 18 { 5 } else { 0 }
     kit.fill(mut pic, px - 9, py - 1, 19, high + 2, 'k')
-    kit.fill(mut pic, px - 8, py, 17, high, t(kit.SAND, 7))
-    kit.fill(mut pic, px, py, 1, high, t(kit.SAND, 4))
+    bar(mut pic, px - 8, py, 17, high, kit.SAND, 7)
+    bar(mut pic, px, py, 1, high, kit.SAND, 4)
     if is_up {
-        kit.fill(mut pic, px - 6, py + 2, 12, 2, t(kit.NIGHT, 2))
+        bar(mut pic, px - 6, py + 2, 12, 2, kit.NIGHT, 2)
         for i in 0i32..6 {
-            kit.fill(mut pic, px - 7, py + 6 + i * 3, 6, 1, t(kit.STONE, 4))
-            kit.fill(mut pic, px + 2, py + 6 + i * 3, 6, 1, t(kit.STONE, 4))
+            bar(mut pic, px - 7, py + 6 + i * 3, 6, 1, kit.STONE, 4)
+            bar(mut pic, px + 2, py + 6 + i * 3, 6, 1, kit.STONE, 4)
         }
-        kit.fill(mut pic, px + 2, py + 6, 6, 7, t(kit.STONE, 5))
-        if turn > 0 { kit.fill(mut pic, px - 8, py, 8, high, t(kit.SAND, 6)) }
+        bar(mut pic, px + 2, py + 6, 6, 7, kit.STONE, 5)
+        if turn > 0 { bar(mut pic, px - 8, py, 8, high, kit.SAND, 6) }
         kit.ball(mut pic, px - way * 7, py + 17, 2, kit.SKIN, d.skin)
     }
 }
@@ -150,7 +159,7 @@ priv fn with_torch(mut pic: [u8], f: Folk, d: Dress, x: i32, low: i32, time: i32
         let tent: [i32; 10] = [x - 15, y + 6, x - 9, y - 9 - up, x + 1, y - 15 - up, x + 10, y - 7, x + 16, y + 6]
         kit.shape_of(mut pic, [x - 17, y + 6, x - 10, y - 11 - up, x + 1, y - 17 - up, x + 12, y - 8, x + 18, y + 6], 'k')
         kit.shape_of(mut pic, tent, t(kit.VIOLET, 4))
-        for i in 0i32..4 { kit.line(mut pic, x + 1, y - 14 - up, x - 12 + i * 8, y + 5, t(kit.VIOLET, 5)) }
+        for i in 0i32..4 { stroke(mut pic, x + 1, y - 14 - up, x - 12 + i * 8, y + 5, kit.VIOLET, 5) }
         return
     }
     kit.rod(mut pic, x, y - 6, x, y + 6, 6, 7, 'k')
@@ -158,7 +167,7 @@ priv fn with_torch(mut pic: [u8], f: Folk, d: Dress, x: i32, low: i32, time: i32
     kit.egg(mut pic, x, y + 7, 15, 4, kit.VIOLET, 4)
     head(mut pic, x, y - 16, 7, d, f.face, if f.state == NOTICE { SHOCKED } else { AWAKE })
     kit.limb(mut pic, x, y - 6, x + f.face * 7, y - 9, 2, 2, d.top_hue, d.top_shade)
-    kit.fill(mut pic, if f.face > 0 { x + 7 } else { x - 13 }, y - 12, 7, 4, t(kit.STONE, 4))
+    bar(mut pic, if f.face > 0 { x + 7 } else { x - 13 }, y - 12, 7, 4, kit.STONE, 4)
     kit.fill(mut pic, if f.face > 0 { x + 13 } else { x - 14 }, y - 13, 2, 6, 'W')
 }
 
@@ -170,7 +179,7 @@ priv fn on_mat(mut pic: [u8], f: Folk, d: Dress, x: i32, low: i32, time: i32) {
         let breath: i32 = kit.abs(kit.sin(time * 2 + f.home * 9)) / 140
         kit.egg(mut pic, x + 4, low - 9 - breath, 11, 5, kit.NIGHT, 0)
         kit.egg(mut pic, x + 4, low - 9 - breath, 10, 4, d.top_hue, 5)
-        kit.fill(mut pic, x - 14, low - 9, 7, 4, t(kit.SAND, 7))
+        bar(mut pic, x - 14, low - 9, 7, 4, kit.SAND, 7)
         head(mut pic, x - 8, low - 11, 5, d, 1, SLEEPING)
         return
     }
@@ -183,7 +192,7 @@ priv fn on_mat(mut pic: [u8], f: Folk, d: Dress, x: i32, low: i32, time: i32) {
 }
 
 @overflow(wrap)
-@inline(never)
+@cold
 priv fn young(mut pic: [u8], f: Folk, d: Dress, x: i32, low: i32, time: i32) {
     let pose: kit.Pose = if f.state == BACK { kit.running(time * 12) } else { if f.state == WALK { creeping(f.x / 12) } else { kit.standing(time) } }
     let b: kit.Bones = figure(mut pic, x, low, 52, d, pose, f.face, if f.state == BACK { SHOCKED } else { AWAKE })
@@ -206,7 +215,7 @@ priv fn at_table(g: Game, mut pic: [u8], x: i32, low: i32, time: i32) {
     if part > 200 {
         // She pours.
         kit.facing(mut pic, b.near_hand_x - 13, b.near_hand_y - 9, ART_TEAPOT, -1)
-        if g.me.act_time < 170 { kit.line(mut pic, b.near_hand_x - 13, b.near_hand_y - 3, b.near_hand_x - 14, low - 28, t(kit.WOOD, 4)) }
+        if g.me.act_time < 170 { stroke(mut pic, b.near_hand_x - 13, b.near_hand_y - 3, b.near_hand_x - 14, low - 28, kit.WOOD, 4) }
     }
 }
 
@@ -233,7 +242,7 @@ fn guard(g: Game, mut pic: [u8], f: Folk, time: i32) {
     pose.near_arm = 40
     pose.near_hand = 72
     let b: kit.Bones = figure(mut pic, x, low, 58, dress_of(GUARD, 1), pose, f.face, if g.stage == CAUGHT { SHOCKED } else { AWAKE })
-    kit.fill(mut pic, if f.face > 0 { b.near_hand_x } else { b.near_hand_x - 8 }, b.near_hand_y - 2, 9, 4, t(kit.STONE, 4))
+    bar(mut pic, if f.face > 0 { b.near_hand_x } else { b.near_hand_x - 8 }, b.near_hand_y - 2, 9, 4, kit.STONE, 4)
     kit.fill(mut pic, b.near_hand_x + f.face * 9 - 1, b.near_hand_y - 3, 2, 6, 'W')
     kit.rod(mut pic, b.far_hand_x, b.far_hand_y - 12, b.far_hand_x - f.face * 4, b.far_hand_y + 18, 1, 1, t(kit.WOOD, 4))
 }
@@ -242,7 +251,7 @@ fn guard(g: Game, mut pic: [u8], f: Folk, time: i32) {
 
 /// On tiptoe: bent, with high knees and careful hands.
 @overflow(wrap)
-@inline(never)
+@cold
 fn creeping(phase: i32) -> kit.Pose {
     let p: kit.Pose = kit.walking(phase, 26)
     p.lean = 17
@@ -261,7 +270,7 @@ fn creeping(phase: i32) -> kit.Pose {
 }
 
 @overflow(wrap)
-@inline(never)
+@cold
 priv fn climbing(along: i32) -> kit.Pose {
     let s: i32 = kit.sin(along / 14)
     let p: kit.Pose = kit.Pose.default()
@@ -279,7 +288,7 @@ priv fn climbing(along: i32) -> kit.Pose {
 
 /// Francis himself, with his sack. `sack` is how many things are in it.
 @overflow(wrap)
-@inline(never)
+@cold
 fn francis(mut pic: [u8], x: i32, y: i32, way: i32, pose: kit.Pose, mood: i32, sack: i32, time: i32) -> kit.Bones {
     let b: kit.Bones = kit.bones(x, y, HIGH, pose, way)
     if sack >= 0 {
@@ -292,7 +301,7 @@ fn francis(mut pic: [u8], x: i32, y: i32, way: i32, pose: kit.Pose, mood: i32, s
         kit.rod(mut pic, sx + way * 2, sy - r - 1, b.neck_x, b.neck_y + 2, 2, 1, 'k')
         kit.limb(mut pic, sx + way * 2, sy - r - 1, b.neck_x, b.neck_y + 2, 1, 1, kit.SAND, 4)
         // A patch.
-        kit.fill(mut pic, sx - 3, sy, 5, 5, t(kit.RED, 3))
+        bar(mut pic, sx - 3, sy, 5, 5, kit.RED, 3)
         kit.dot(mut pic, sx - 4, sy, t(kit.SAND, 6))
         kit.dot(mut pic, sx + 2, sy + 5, t(kit.SAND, 6))
     }
@@ -352,7 +361,7 @@ fn hero(g: Game, mut pic: [u8], time: i32) {
         // He sits down.
         recipe(mut pic, x, y, 1, SEAT, 0)
         let part: i32 = kit.min(g.me.act_time * 6, 256)
-        let _ = francis(mut pic, x, y - part * 4 / 256, 1, kit.between(kit.standing(time), kit.sitting(), part), if part > 200 { SMILE } else { AWAKE }, -1, time)
+        let _ = francis(mut pic, x, y - part * 4 / 256, 1, if part < 128 { kit.crouching() } else { kit.sitting() }, if part > 200 { SMILE } else { AWAKE }, -1, time)
         return
     }
     if g.me.act > 0 {

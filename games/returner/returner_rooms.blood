@@ -7,6 +7,13 @@ namespace returner
 
 fn t(hue: i32, shade: i32) -> u8 { kit.tone(hue, shade) }
 
+// The two brushes of the whole house, each in one piece of the file.
+@inline(never)
+fn bar(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, hue: i32, shade: i32) { kit.fill(mut pic, x, y, w, h, t(hue, shade)) }
+
+@inline(never)
+fn stroke(mut pic: [u8], x0: i32, y0: i32, x1: i32, y1: i32, hue: i32, shade: i32) { kit.line(mut pic, x0, y0, x1, y1, t(hue, shade)) }
+
 /// The box of a room in dots, without its floor slab: left, top, right, bottom.
 @overflow(wrap)
 @inline(never)
@@ -110,8 +117,8 @@ fn colours_of(level: i32, at: i32, kind: i32) -> (i32, i32, i32, i32) {
 
 /// The walls and the floor of a room.
 @overflow(wrap)
-@inline(never)
-fn bare_room(mut pic: [u8], h: House, level: i32, at: i32) {
+@cold
+fn bare_room(mut pic: [u8], h: House, level: i32, at: i32, is_lit: bool) {
     let room: Room = h.rooms[at.to_u64()]
     let box: (i32, i32, i32, i32) = box_of(h, at)
     let w: i32 = box.2 - box.0
@@ -124,25 +131,31 @@ fn bare_room(mut pic: [u8], h: House, level: i32, at: i32) {
             _ => PLASTER
         }
     }
+    // Where no lamp burns the wall is bare, so that what stands before it reads.
+    if !is_lit {
+        bar(mut pic, box.0, box.1, w, 64, c.0, 4)
+        ground_of(mut pic, room, box)
+        return
+    }
     paper(mut pic, box.0, box.1, w, 46, art, c.0, c.1)
     // The shadow under the ceiling.
-    kit.fill(mut pic, box.0, box.1, w, 1, t(kit.SAND, 6))
-    kit.fill(mut pic, box.0, box.1 + 1, w, 1, t(kit.SAND, 4))
-    kit.fill(mut pic, box.0, box.1 + 2, w, 2, t(c.0, c.1 - 2))
+    bar(mut pic, box.0, box.1, w, 1, kit.SAND, 6)
+    bar(mut pic, box.0, box.1 + 1, w, 1, kit.SAND, 4)
+    bar(mut pic, box.0, box.1 + 2, w, 2, c.0, c.1 - 2)
     kit.mist(mut pic, box.0, box.1 + 4, w, 3, t(c.0, c.1 - 2))
     // Wood, or tiles, along the lower wall.
     let low: i32 = box.1 + 46
-    kit.fill(mut pic, box.0, low, w, 18, t(c.2, c.3))
-    kit.fill(mut pic, box.0, low, w, 1, t(c.2, c.3 + 1))
-    kit.fill(mut pic, box.0, low + 1, w, 1, t(c.2, c.3 - 2))
+    bar(mut pic, box.0, low, w, 18, c.2, c.3)
+    bar(mut pic, box.0, low, w, 1, c.2, c.3 + 1)
+    bar(mut pic, box.0, low + 1, w, 1, c.2, c.3 - 2)
     let gap: i32 = if room.kind == KITCHEN { 6 } else { 14 }
     for i in 0..w / gap + 1 {
         let x: i32 = box.0 + i * gap
-        kit.fill(mut pic, x, low + 2, 1, 14, t(c.2, c.3 - 1))
-        if gap == 14 { kit.fill(mut pic, x + 1, low + 2, 1, 14, t(c.2, c.3 + 1)) }
+        bar(mut pic, x, low + 2, 1, 14, c.2, c.3 - 1)
+        if gap == 14 { bar(mut pic, x + 1, low + 2, 1, 14, c.2, c.3 + 1) }
     }
-    if room.kind == KITCHEN { for i in 1i32..3 { kit.fill(mut pic, box.0, low + i * 6, w, 1, t(c.2, c.3 - 1)) } }
-    kit.fill(mut pic, box.0, low + 16, w, 2, t(kit.WOOD, 1))
+    if room.kind == KITCHEN { for i in 1i32..3 { bar(mut pic, box.0, low + i * 6, w, 1, c.2, c.3 - 1) } }
+    bar(mut pic, box.0, low + 16, w, 2, kit.WOOD, 1)
     // Soft shadows in the corners.
     kit.mist(mut pic, box.0, box.1, 5, 64, t(c.0, c.1 - 2))
     kit.mist(mut pic, box.2 - 5, box.1, 5, 64, t(c.0, c.1 - 2))
@@ -150,67 +163,67 @@ fn bare_room(mut pic: [u8], h: House, level: i32, at: i32) {
 }
 
 @overflow(wrap)
-@inline(never)
+@cold
 priv fn ground_of(mut pic: [u8], room: Room, box: (i32, i32, i32, i32)) {
     let y: i32 = box.3 - 8
     let w: i32 = box.2 - box.0
     if room.ground == TILES {
         // Red floors, polished once a week for a hundred years.
-        kit.fill(mut pic, box.0, y, w, 8, t(kit.RED, 3))
-        kit.fill(mut pic, box.0, y, w, 1, t(kit.RED, 1))
-        kit.fill(mut pic, box.0, y + 3, w, 1, t(kit.RED, 2))
+        bar(mut pic, box.0, y, w, 8, kit.RED, 3)
+        bar(mut pic, box.0, y, w, 1, kit.RED, 1)
+        bar(mut pic, box.0, y + 3, w, 1, kit.RED, 2)
         for i in 0..w / 16 {
             let x: i32 = box.0 + i * 16
-            kit.line(mut pic, x + 3, y + 1, x + 2, y + 2, t(kit.RED, 2))
-            kit.line(mut pic, x + 10, y + 4, x + 7, y + 7, t(kit.RED, 2))
-            kit.fill(mut pic, x + 12, y + 5, 4, 1, t(kit.RED, 5))
+            stroke(mut pic, x + 3, y + 1, x + 2, y + 2, kit.RED, 2)
+            stroke(mut pic, x + 10, y + 4, x + 7, y + 7, kit.RED, 2)
+            bar(mut pic, x + 12, y + 5, 4, 1, kit.RED, 5)
         }
     } else {
-        kit.fill(mut pic, box.0, y, w, 8, t(kit.WOOD, 4))
-        kit.fill(mut pic, box.0, y, w, 1, t(kit.WOOD, 2))
-        kit.fill(mut pic, box.0, y + 3, w, 1, t(kit.WOOD, 3))
+        bar(mut pic, box.0, y, w, 8, kit.WOOD, 4)
+        bar(mut pic, box.0, y, w, 1, kit.WOOD, 2)
+        bar(mut pic, box.0, y + 3, w, 1, kit.WOOD, 3)
         for i in 0..w / 22 {
             let x: i32 = box.0 + i * 22
-            kit.fill(mut pic, x + 5, y + 1, 1, 2, t(kit.WOOD, 2))
-            kit.fill(mut pic, x + 16, y + 4, 1, 4, t(kit.WOOD, 2))
-            kit.fill(mut pic, x + 17, y + 5, 5, 1, t(kit.WOOD, 5))
+            bar(mut pic, x + 5, y + 1, 1, 2, kit.WOOD, 2)
+            bar(mut pic, x + 16, y + 4, 1, 4, kit.WOOD, 2)
+            bar(mut pic, x + 17, y + 5, 5, 1, kit.WOOD, 5)
         }
     }
     if room.rug_to > 0 {
         let x: i32 = room.rug_from * 2
         let long: i32 = (room.rug_to - room.rug_from) * 2
         let hue: i32 = [kit.RED, kit.BLUE, kit.LEAF, kit.VIOLET][(room.rug_from % 4).to_u64()]
-        kit.fill(mut pic, x + 1, y + 2, long - 2, 5, t(hue, 3))
-        kit.fill(mut pic, x + 2, y + 2, long - 4, 1, t(hue, 5))
+        bar(mut pic, x + 1, y + 2, long - 2, 5, hue, 3)
+        bar(mut pic, x + 2, y + 2, long - 4, 1, hue, 5)
         for i in 0..(long - 8) / 8 {
-            kit.fill(mut pic, x + 6 + i * 8, y + 4, 3, 1, t(kit.GOLD, 5))
+            bar(mut pic, x + 6 + i * 8, y + 4, 3, 1, kit.GOLD, 5)
             kit.dot(mut pic, x + 7 + i * 8, y + 3, t(kit.GOLD, 6))
             kit.dot(mut pic, x + 7 + i * 8, y + 5, t(kit.GOLD, 6))
         }
         // Fringes.
         for i in 0i32..3 {
-            kit.fill(mut pic, x - 1, y + 2 + i * 2, 2, 1, t(kit.SAND, 6))
-            kit.fill(mut pic, x + long - 1, y + 2 + i * 2, 2, 1, t(kit.SAND, 6))
+            bar(mut pic, x - 1, y + 2 + i * 2, 2, 1, kit.SAND, 6)
+            bar(mut pic, x + long - 1, y + 2 + i * 2, 2, 1, kit.SAND, 6)
         }
     }
 }
 
 /// The slab between two floors, or the plinth below the lowest one.
 @overflow(wrap)
-@inline(never)
+@cold
 fn slab(mut pic: [u8], h: House, floor: i32) {
     let x: i32 = h.left * 2 - 3
     let w: i32 = (h.right - h.left) * 2 + 6
     let y: i32 = floor_y(floor) * 2
-    kit.fill(mut pic, x, y, w, 8, t(kit.SAND, 3))
-    kit.fill(mut pic, x, y, w, 1, t(kit.SAND, 6))
-    kit.fill(mut pic, x, y + 1, w, 1, t(kit.SAND, 4))
-    kit.fill(mut pic, x, y + 6, w, 2, t(kit.WOOD, 1))
+    bar(mut pic, x, y, w, 8, kit.SAND, 3)
+    bar(mut pic, x, y, w, 1, kit.SAND, 6)
+    bar(mut pic, x, y + 1, w, 1, kit.SAND, 4)
+    bar(mut pic, x, y + 6, w, 2, kit.WOOD, 1)
     // The ends of the beams.
     if floor > 0 {
         for i in 0..w / 18 {
-            kit.fill(mut pic, x + 6 + i * 18, y + 3, 5, 4, t(kit.WOOD, 3))
-            kit.fill(mut pic, x + 6 + i * 18, y + 3, 5, 1, t(kit.WOOD, 5))
+            bar(mut pic, x + 6 + i * 18, y + 3, 5, 4, kit.WOOD, 3)
+            bar(mut pic, x + 6 + i * 18, y + 3, 5, 1, kit.WOOD, 5)
         }
     }
 }
@@ -232,7 +245,7 @@ const DOOR_SHUT: str = """
 
 /// A wall between two rooms, seen from its end, with a door in it. `open` is how far the door stands open, 0 to 8.
 @overflow(wrap)
-@inline(never)
+@cold
 fn door(mut pic: [u8], x: i32, low: i32, open: i32) {
     recipe(mut pic, x, low, 1, DOOR_TOP, 0)
     if open == 0 {
@@ -243,13 +256,13 @@ fn door(mut pic: [u8], x: i32, low: i32, open: i32) {
     let w: i32 = open * 2 + 2
     let leaf: [i32; 8] = [x, low - 57, x + w, low - 55, x + w, low - 6, x, low - 2]
     kit.shape_of(mut pic, leaf, t(kit.WOOD, 3))
-    kit.fill(mut pic, x + w, low - 55, 1, 49, t(kit.WOOD, 1))
+    bar(mut pic, x + w, low - 55, 1, 49, kit.WOOD, 1)
     if w > 10 {
         kit.frame(mut pic, x + 4, low - 50, w - 7, 17, t(kit.WOOD, 1))
         kit.frame(mut pic, x + 4, low - 28, w - 7, 18, t(kit.WOOD, 1))
-        kit.fill(mut pic, x + w - 3, low - 31, 2, 3, t(kit.GOLD, 5))
+        bar(mut pic, x + w - 3, low - 31, 2, 3, kit.GOLD, 5)
     }
-    kit.fill(mut pic, x - 1, low - 57, 2, 55, t(kit.WOOD, 4))
+    bar(mut pic, x - 1, low - 57, 2, 55, kit.WOOD, 4)
 }
 
 const WALL: str = """
@@ -275,7 +288,7 @@ const WALL_OPEN: str = """
 /// The outer wall of one floor. When `is_way` there is an opening to a balcony or a window that one can climb through, and
 /// on the lowest floor the front door.
 @overflow(wrap)
-@inline(never)
+@cold
 fn outer_wall(mut pic: [u8], x: i32, low: i32, way: i32, is_way: bool) {
     let from: i32 = if way < 0 { x - 1 } else { x }
     recipe(mut pic, from, low, way, WALL, 0)
@@ -318,7 +331,7 @@ const LANDING: str = """
     """
 
 @overflow(wrap)
-@inline(never)
+@cold
 fn stairs(mut pic: [u8], foot: i32, head: i32, low: i32) {
     let way: i32 = if head > foot { 1 } else { -1 }
     recipe(mut pic, foot, low, way, STAIRS_ART, 0)
@@ -371,7 +384,7 @@ const TIES: str = """
 
 /// Long curtains before a window, good to stand behind. `deep` is 0 when nobody is there, and up to 10 when Francis is.
 @overflow(wrap)
-@inline(never)
+@cold
 fn curtain(mut pic: [u8], x: i32, low: i32, hue: i32, deep: i32) {
     recipe(mut pic, x, low, 1, TALL_WINDOW, 0)
     // Open curtains hang at the sides; somebody behind them pulls them together.
@@ -379,11 +392,11 @@ fn curtain(mut pic: [u8], x: i32, low: i32, hue: i32, deep: i32) {
     for fold in 0..w {
         let shade: i32 = [5i32, 6, 5, 4, 3, 4][(fold % 6).to_u64()]
         let long: i32 = 53 + (fold % 3)
-        kit.fill(mut pic, x - 15 + fold, low - 60, 1, long, t(hue, shade))
-        kit.fill(mut pic, x + 14 - fold, low - 60, 1, long, t(hue, shade - 1))
+        bar(mut pic, x - 15 + fold, low - 60, 1, long, hue, shade)
+        bar(mut pic, x + 14 - fold, low - 60, 1, long, hue, shade - 1)
     }
-    kit.fill(mut pic, x - 15, low - 10, w, 1, t(kit.GOLD, 5))
-    kit.fill(mut pic, x + 15 - w, low - 10, w, 1, t(kit.GOLD, 4))
+    bar(mut pic, x - 15, low - 10, w, 1, kit.GOLD, 5)
+    bar(mut pic, x + 15 - w, low - 10, w, 1, kit.GOLD, 4)
     // Shoes that were not there before, and a belly.
     if deep > 4 { recipe(mut pic, x, low, 1, SHOES, hue) }
     if deep == 0 { recipe(mut pic, x, low, 1, TIES, 0) }
