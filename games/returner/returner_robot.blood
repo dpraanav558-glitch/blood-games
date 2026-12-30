@@ -12,11 +12,9 @@ const TICKS: i32 = 54
 const RUNGS: i32 = 14
 
 /// On tiptoe he comes as far in three ticks as in two.
-@overflow(wrap)
 fn is_soft_tick(t: i32) -> bool { t % 3 != 0 }
 
 /// How far it is from both ends of every way up to a goal, in steps.
-@derive(Copy)
 @repr(C)
 pub struct Ways {
     floor: i32
@@ -25,7 +23,6 @@ pub struct Ways {
     head: [i32; 8]
 }
 
-@overflow(wrap)
 fn price_of(l: Link) -> i32 { if l.kind == STAIRS { 54 } else { if l.kind == PIPE { 58 } else { 66 } } }
 
 /// How far it is from one place of a floor to another one.
@@ -146,7 +143,6 @@ priv fn wish_of(g: Game, h: House, mood: i32) -> (i32, i32, i32) {
 }
 
 /// After a while without luck another way is worth a try.
-@overflow(wrap)
 priv fn mood_of(g: Game) -> i32 { if g.clock < 1500 { 0 } else { g.clock / 900 % 3 } }
 
 /// The pieces of a floor from one place to another, as bits.
@@ -159,7 +155,6 @@ priv fn span(from: i32, to: i32) -> u64 {
     ((1u64 << (b - a + 1).to_u64()) - 1) << a.to_u64()
 }
 
-@overflow(wrap)
 @export("g_robot") pub fn g_robot(g: Game) -> u32 { think(g) }
 
 @overflow(wrap)
@@ -175,6 +170,8 @@ fn think(g: Game) -> u32 {
     let danger: [u64; 165] = [0; 165]
     let soft: [u64; 165] = [0; 165]
     let is_quiet: bool = foresee(g, mut danger, mut soft)
+    // Out of the dark only when the eyes are really gone, and not just before.
+    if g.me.hide > 0 || danger[g.me.floor.to_u64()] & span(g.me.x >> 8, g.me.x >> 8) == 0 { for k in 0u64..3 { danger[3 + k] = danger[3 + k] | danger[k] } }
     if g.niche.is_open == 1 {
         let here: u64 = span(g.me.x >> 8, g.me.x >> 8)
         let is_near: bool = (danger[(3 + g.me.floor).to_u64()] | danger[(9 + g.me.floor).to_u64()] | danger[(15 + g.me.floor).to_u64()]) & here != 0
@@ -188,7 +185,6 @@ fn think(g: Game) -> u32 {
     act
 }
 
-@overflow(wrap)
 fn side_button(way: i32) -> u32 { if way > 0 { kit.RIGHT } else { if way < 0 { kit.LEFT } else { 0 } } }
 
 /// Nobody is awake who could see anything: the shortest way, and the hands on the thing.
@@ -227,11 +223,12 @@ fn foresee(g: Game, mut danger: [u64], mut soft: [u64]) -> bool {
         for k in 0i32..3 { soft[(t * 3 + k).to_u64()] = sleep[k.to_u64()] }
         for f in mut folk {
             if f.kind == 0 || f.state == ASLEEP || f.kind == CAT || f.kind == PARROT || f.kind == YOUNG { continue }
+            let was_up: bool = f.state != BACK
             if t > 0 { drift(mut f, g.plan, TICK) }
             let at: u64 = (t * 3 + f.floor).to_u64()
             is_quiet = false
             if f.kind == DOG {
-                if f.state != ASLEEP && f.state != BACK { danger[at] = danger[at] | span((f.x >> 8) - 48, (f.x >> 8) + 48) }
+                if was_up { danger[at] = danger[at] | span((f.x >> 8) - 48, (f.x >> 8) + 48) }
                 continue
             }
             // A board that cries is as bad as a light when somebody is awake.
@@ -282,7 +279,6 @@ priv fn is_slow(l: Link, soft: [u64], t: i32) -> bool {
 }
 
 /// A house as bits: where one can stand, where one can hide, and where every way up begins and ends.
-@derive(Copy)
 @repr(C)
 pub struct Chart {
     ground: [u64; 3]

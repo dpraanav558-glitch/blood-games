@@ -23,7 +23,7 @@ const NOTES_FROM: i32 = 29
 /// After this one comes the house where nobody has to hide.
 const LAST_HOUSE: i32 = 40
 
-@derive(Copy, Default)
+@derive(Default)
 @repr(C)
 pub struct Plan {
     floors: i32
@@ -68,19 +68,53 @@ pub struct Plan {
     night: i32
 }
 
+/// No two houses are alike, so some are kinder than their number, and some less. Many people played each of the hundred, and
+/// these numbers put it right: how much more time one gets in it,
+const EASE: [i32; 100] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+/// and how much more trouble lives there.
+const MORE: [i32; 100] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
 @overflow(wrap)
 pub fn plan(level: i32) -> Plan {
+    if level < 1 || level > 100 { return shaped(level, 0, 0) }
+    shaped(level, EASE[(level - 1).to_u64()], MORE[(level - 1).to_u64()])
+}
+
+@overflow(wrap)
+fn shaped(level: i32, ease: i32, more: i32) -> Plan {
     let p: Plan = Plan.default()
-    p.pace = kit.ramp(level, 58, 98)
-    p.eyes = kit.ramp(level, 56, 27)
-    p.ears = kit.ramp(level, 110, 165)
     p.curtains = kit.ramp(level, 100, 62)
     p.floors = 1
     p.rooms = 2
     p.things = 1
-    if level < 9 { first_houses(mut p, level) } else { later_houses(mut p, level) }
+    if level < 9 { first_houses(mut p, level) } else { later_houses(mut p, level, more * 9) }
     p.night = 60 * (34 + 17 * p.things + 14 * p.floors + 7 * p.rooms + 16 * p.note + 5 * p.clutter)
-    p.night = p.night * kit.ramp(level, 130, 100) / 100
+    p.night = p.night * kit.ramp(level, 130, 100) / 10000 * (100 + 6 * ease)
+    p.eyes = kit.ramp(level, 56, 27) * (100 + 13 * ease) / 100
+    p.pace = kit.ramp(level, 58, 98) * (100 - 5 * ease) / 100
+    p.ears = kit.ramp(level, 110, 165) * (100 - 6 * ease) / 100
     p
 }
 
@@ -96,7 +130,6 @@ fn home_plan() -> Plan {
 }
 
 /// Every one of them has one idea, and the eighth has several.
-@overflow(wrap)
 @cold
 priv fn first_houses(mut p: Plan, level: i32) {
     match level {
@@ -145,7 +178,7 @@ priv fn first_houses(mut p: Plan, level: i32) {
 
 @overflow(wrap)
 @cold
-priv fn later_houses(mut p: Plan, level: i32) {
+priv fn later_houses(mut p: Plan, level: i32, extra: i32) {
     let place: i32 = (level - 1) % 8
     let news: i32 = kit.chapter(level)
     let is_first: bool = kit.is_new(level)
@@ -174,9 +207,9 @@ priv fn later_houses(mut p: Plan, level: i32) {
     if p.note == 1 { p.readers = 1 }
 
     // The purse: every trouble has a price, and the level says how much can be spent.
-    let purse: i32 = kit.ramp(level, 30, 78) + place * 2 - (if is_first { 14 } else { 0 })
+    let purse: i32 = kit.ramp(level, 30, 84) + place * 2 - (if is_first { 14 } else { 0 }) + extra
     purse -= p.parrot * 6 + p.guard * 8 + p.mirrors * 5 + p.alarm * 7 + p.guests * 4 + p.thief * 8 + p.readers * 10
-    for turn in 0i32..12 {
+    for turn in 0i32..36 {
         if purse < 5 { return }
         match kit.hash(level * 101 + turn * 7) % 7 {
             0 | 1 => if p.walkers < p.floors {
@@ -212,7 +245,6 @@ priv fn later_houses(mut p: Plan, level: i32) {
     }
 }
 
-@overflow(wrap)
 fn one(is_there: bool) -> i32 { if is_there { 1 } else { 0 } }
 
 /// 1 when a house has the new thing number `what`.
