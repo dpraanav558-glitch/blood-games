@@ -1,0 +1,144 @@
+// Ashwin on his pile: at ease on the floor, careful over the roof, and with both arms out between the stars. In the second
+// pile it is he himself as a child.
+
+namespace books
+
+/// The middle of the upper end of the pile, in dots.
+fn Game.top_middle(g: Game) -> i32 { g.top_x * 2 + g.top_w + g.sway() * 2 / 256 }
+
+/// How he stands on so narrow or so high a place.
+@overflow(wrap)
+fn balance(g: Game) -> kit.Pose {
+    let time: i32 = g.time()
+    let rest: kit.Pose = kit.standing(time)
+    // He looks up to the line.
+    rest.nod = 14
+    let out: kit.Pose = kit.standing(time)
+    let sway: i32 = kit.sin(time * 4) * 16 / 256
+    out.near_arm = 72 + sway
+    out.near_hand = 84 - sway
+    out.far_arm = -72 + sway
+    out.far_hand = -84 - sway
+    out.near_leg = 16
+    out.near_foot = -14
+    out.far_leg = -14
+    out.far_foot = -20
+    out.lean = sway / 3
+    out.up = -4
+    out.nod = 10
+    let fear: i32 = kit.clamp(g.units() * 2 + (40 - g.top_w) * 7, 0, 256)
+    kit.between(rest, out, fear)
+}
+
+@inline(never)
+@overflow(wrap)
+fn paint_him(g: Game, mut pic: [u8], cam: i32) {
+    let time: i32 = g.time()
+    let is_child: bool = g.round & 1 == 1
+    let look: kit.Look = if is_child { ashwin_as_child() } else { ashwin() }
+    // So small, glasses would hide his eyes.
+    look.signs = look.signs & ~kit.GLASSES
+    let high: i32 = if is_child { 48 } else { 58 }
+    let x: i32 = g.top_middle()
+    let y: i32 = row_of(cam, g.top)
+    match g.act {
+        LINE => {
+            // His eyes go after the book.
+            let way: i32 = if g.x / 128 + g.w > x { 1 } else { -1 }
+            let _ = kit.person(mut pic, x, y - 1, high, look, balance(g), way)
+        }
+        FALLS | GLIDES | LIES => {
+            // He hops, and the book goes under his feet.
+            let steps: i32 = g.fall_steps()
+            let t: i32 = if g.act == FALLS { g.clock - steps + 7 } else { if g.act == LIES { 7 + g.clock } else { 7 } }
+            let up: i32 = if t <= 0 { 0 } else { kit.max(kit.sin(kit.min(t, 16) * 8) * 26 / 256, 0) }
+            let base: i32 = if g.act == LIES { y - up / 2 } else { y - up * 5 / 4 }
+            let p: kit.Pose = kit.between(balance(g), kit.cheering(8), kit.clamp(up * 12, 0, 256))
+            let _ = kit.person(mut pic, x, base - 1, high, look, p, g.way)
+        }
+        LOST => {
+            let p: kit.Pose = kit.between(balance(g), kit.pleading(time), kit.min(g.clock * 14, 256))
+            let _ = kit.person(mut pic, x, y - 1, high, look, p, if g.x / 128 + g.w > x { 1 } else { -1 })
+        }
+        TRIES | FITS => at_the_shelf(g, mut pic, y, high, look)
+        DOWN | UP => {
+            // He sails beside the pile, down on nothing at all, and up on the book of a child.
+            let sx: i32 = 78 + kit.sin(time * 3) * 8 / 256
+            let sy: i32 = 158 + kit.sin(time * 2) * 6 / 256
+            if g.act == UP {
+                volume(mut pic, sx - 44, sy, 88, 16, PICTURE_BOOK, 0)
+                let _ = kit.person(mut pic, sx, sy, high * 5 / 4, look, kit.sitting_on_floor(), 1)
+            } else { let _ = kit.person(mut pic, sx, sy + 30, high * 5 / 4, look, kit.falling(120 + kit.sin(time * 3) / 6), 1) }
+        }
+        PULL => pulls(g, mut pic, cam, look)
+        _ => {
+            // An open book is as good as a parachute.
+            let sx: i32 = x + kit.sin(g.clock * 3) * 22 / 256
+            let sy: i32 = y - 26 + g.clock * g.clock / 160
+            let p: kit.Pose = kit.standing(time)
+            p.near_arm = 118
+            p.near_hand = 124
+            p.far_arm = -118
+            p.far_hand = -124
+            p.nod = 10
+            p.near_leg = kit.sin(g.clock * 5) * 12 / 256
+            let b: kit.Bones = kit.person(mut pic, sx, sy, high, look, p, 1)
+            open_book(mut pic, sx, b.near_hand_y - 12, 40, 9, kit.RED, 3)
+        }
+    }
+}
+
+/// On the moon: the book in his hand is too thick, and the other one goes in as if it had only been away.
+@overflow(wrap)
+fn at_the_shelf(g: Game, mut pic: [u8], y: i32, high: i32, look: kit.Look) {
+    let t: i32 = g.clock
+    let from: i32 = g.top_x * 2 + g.top_w
+    let to: i32 = 248
+    let at: i32 = from + (to - from) * kit.min(t, 44) / 44
+    let is_walking: bool = t < 44
+    let is_right: bool = g.act == FITS
+    let reach: kit.Pose = kit.holding(g.time())
+    reach.near_arm = 92
+    reach.near_hand = 104
+    reach.far_arm = 88
+    reach.far_hand = 100
+    reach.nod = 8
+    let push: i32 = if is_walking || t > 120 { 0 } else { kit.max(kit.sin((t - 44) * 6), 0) * 10 / 256 }
+    let p: kit.Pose = if is_walking { kit.carrying(t * 9) } else { if !is_right && t > 128 { kit.between(reach, kit.holding(g.time()), kit.min((t - 128) * 12, 256)) } else { reach } }
+    let b: kit.Bones = kit.person(mut pic, at + push / 2, y + 3, high + 6, look, p, 1)
+    if is_right {
+        if t < 60 {
+            let bx: i32 = b.near_hand_x + 2 + kit.max(t - 46, 0) * 2
+            box(mut pic, bx - 1, b.near_hand_y - 20, 17, 36, 'k')
+            box(mut pic, bx, b.near_hand_y - 19, 15, 34, 'Y')
+            box(mut pic, bx + 2, b.near_hand_y - 13, 11, 22, ink(kit.BLUE, 3))
+            kit.disc(mut pic, bx + 7, b.near_hand_y - 3, 4, 'W')
+        }
+    } else {
+        // Twice as thick as the free place.
+        let bx: i32 = b.near_hand_x - 2 + push
+        box(mut pic, bx - 1, b.near_hand_y - 21, 32, 38, 'k')
+        box(mut pic, bx, b.near_hand_y - 20, 30, 36, ink(kit.LEAF, 3))
+        box(mut pic, bx, b.near_hand_y - 20, 4, 36, ink(kit.LEAF, 5))
+        box(mut pic, bx + 4, b.near_hand_y - 13, 26, 3, ink(kit.GOLD, 5))
+        box(mut pic, bx + 4, b.near_hand_y + 7, 26, 3, ink(kit.GOLD, 5))
+    }
+}
+
+/// Down in the flat, with both hands at the lowest book.
+@overflow(wrap)
+fn pulls(g: Game, mut pic: [u8], cam: i32, look: kit.Look) {
+    let foot: Book = g.foot[0]
+    let shake: i32 = if g.pulls > 0 && g.clock - g.pull_at < 20 { kit.sin(g.clock * 40) * 4 / 256 } else { 0 }
+    let x: i32 = foot.x * 2 - 26 + shake
+    let p: kit.Pose = kit.crouching()
+    p.near_arm = 40
+    p.near_hand = 56
+    p.far_arm = 36
+    p.far_hand = 60
+    p.lean = -10
+    let b: kit.Bones = kit.person(mut pic, x + 4, 236 + cam + 3, 96, look, p, 1)
+    volume(mut pic, foot.x * 2 + shake, row_of(cam, THICK), foot.w * 2, 16, PICTURE_BOOK, 0)
+    // His hands lie on it.
+    kit.limb(mut pic, b.near_elbow_x, b.near_elbow_y, foot.x * 2 + 5 + shake, 226 + cam, 4, 3, kit.SKIN, look.skin)
+}
