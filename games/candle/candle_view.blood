@@ -233,6 +233,7 @@ fn paint_view(g: Night, sheets: [u8], mut pic: [u8]) {
     }
     columns(g, sheets, mut pic, mut see, eye)
     ground(g, sheets, mut pic, see, eye)
+    if g.plan.mirrors > 0 { paint_rims(mut pic, see) }
     paint_things(g, sheets, mut pic, see, eye)
 }
 
@@ -276,12 +277,18 @@ fn columns(g: Night, sheets: [u8], mut pic: [u8], mut see: View, eye: [i32; 3]) 
         }
         if hit.what == 's' && knows && (hit.u < 16 || hit.u > 111) { light = kit.max(light, 150 + kit.sin(time * 4) / 9) }
         let base: i32 = side_at(what) + hit.u
+        // The bars of a gate are iron, and the frame of a mirror is brass.
+        let metal: i32 = match hit.what {
+            'G' => 212 - hit.u % 22 / 3
+            'M' => 150 - kit.abs(kit.min(hit.u, 127 - hit.u) - 4) / 2
+            _ => 0
+        }
         let fine: i32 = RISE * 65536 / high
         let v: i32 = (from - top) * fine
         let at: i32 = from * 384 + col * 2
         let slant: i32 = col * 2 & 7
         for row in from..to {
-            let texel: i32 = if hit.what == 'G' { 212 } else { sheets[(base + (v >> 16) * 384).to_u64()].to_i32() }
+            let texel: i32 = if metal > 0 { metal } else { sheets[(base + (v >> 16) * 384).to_u64()].to_i32() }
             let own: i32 = light - see.above[row.to_u64()]
             let line: i32 = (row & 7) * 8 + slant
             let one: i32 = kit.clamp(own - STROKES[line.to_u64()].to_i32(), 0, 255) >> 4
@@ -292,14 +299,39 @@ fn columns(g: Night, sheets: [u8], mut pic: [u8], mut see: View, eye: [i32; 3]) 
             at += 384
         }
         // Rain falls behind the arch and in the windows.
-        if what == ARCH || what == OPEN_WINDOW || what == WINDOW {
+        let is_window: bool = (what == OPEN_WINDOW || what == WINDOW) && hit.u > 38 && hit.u < 89
+        if what == ARCH || is_window {
+            let first: i32 = if is_window { kit.max(top + high * 35 / RISE, 0) } else { from }
+            let end: i32 = if is_window { kit.min(top + high * 78 / RISE, 288) } else { to }
             for i in 0i32..3 {
                 let n: i32 = kit.hash(hit.u * 9 + i).to_i32()
-                let row: i32 = from + (n + time * (7 + (n & 3))) % kit.max(to - from, 1)
+                let row: i32 = first + (n + time * (7 + (n & 3))) % kit.max(end - first, 1)
                 for k in 0i32..kit.min(high / 24, 288 - row) {
                     let seen: u8 = kit.look(pic, col * 2, row + k)
                     if seen >= 168 && seen < 176 { kit.dot(mut pic, col * 2, row + k, ink(kit.BLUE, 6)) }
                 }
+            }
+        }
+    }
+}
+
+/// The upper and the lower rim of the mirrors, and a slanting shine on their glass.
+@overflow(wrap)
+@inline(never)
+fn paint_rims(mut pic: [u8], see: View) {
+    for col in 0i32..192 {
+        let far: i32 = see.mirror[col.to_u64()]
+        if far > 0 {
+            let half: i32 = TALL * 2048 / kit.max(far, 200)
+            let thick: i32 = half / 9 + 1
+            for i in 0i32..thick {
+                let shade: i32 = 6 - i * 4 / thick - far / 5000
+                box(mut pic, col * 2, see.level - half + i, 2, 1, ink(kit.GOLD, shade))
+                box(mut pic, col * 2, see.level + half - i, 2, 1, ink(kit.GOLD, shade))
+            }
+            for k in 0i32..2 {
+                let row: i32 = see.level + half / 3 - (col * 2 + k * half / 4) % kit.max(half, 8)
+                if row > see.level - half + thick { box(mut pic, col * 2, row, 2, 2, ink(kit.BLUE, 5)) }
             }
         }
     }
@@ -354,7 +386,7 @@ struct Sprite {
     high: i32
     /// How far above the floor it hangs, in the same measure.
     up: i32
-    /// 1 when it shines by itself.
+    /// 1 when it shines by itself, and 2 when it can be seen in the dark.
     is_bright: i32
     way: i32
 }
@@ -403,6 +435,7 @@ fn paint_things(g: Night, sheets: [u8], mut pic: [u8], see: View, eye: [i32; 3])
                         y += (row_of(g.cat_from) - row_of(t.at)) * g.cat_left * 256 / PAWS
                         s = piece(SHEET_C + 148 * 384 + 212 + (g.cat_left / 3 & 1) * 88, 80, 50, 62)
                     }
+                    s.is_bright = 2
                 }
                 _ => {}
             }
@@ -495,7 +528,7 @@ fn stand(sheets: [u8], mut pic: [u8], see: View, s: Sprite) {
     let top: i32 = foot - high
     let left: i32 = s.middle - wide / 2
     let light: i32 = see.light + 8 - s.far / 4 * see.night / 64
-    if s.is_bright == 1 { light = kit.max(light, 128) }
+    if s.is_bright > 0 { light = kit.max(light, if s.is_bright == 1 { 128 } else { 96 }) }
     // Something dark under it, so that it stands on the floor.
     let shadow: i32 = see.level + TALL * 128 / s.far
     for col in kit.max(left, 0)..kit.min(left + wide, 384) {
