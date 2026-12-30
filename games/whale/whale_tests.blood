@@ -1,0 +1,92 @@
+// Tests of The Quiet Whale: whether there is a way through every water, whether her song has the shape of the pings, and
+// whether the quiet waters are quiet.
+
+namespace whale
+
+priv fn new_game(seed: u64, level: i32) -> Game {
+    let g: Game = Game.default()
+    begin(mut g, seed.to_u32(), level.to_u32() * 256)
+    g
+}
+
+/// So many steps with the same buttons.
+priv fn hold(mut g: Game, buttons: u32, steps: i32) { for _ in 0..steps { step(mut g, buttons, 0, 0) } }
+
+test "there is a way through every water" {
+    for level in 1i32..101 {
+        let g: Game = new_game(3, level)
+        assert g.plan.columns <= COLUMNS
+        for spot in 0..g.plan.spots {
+            g.spot = spot
+            find_way(mut g)
+            let from: i32 = if spot == 0 { cell_of(g.x >> 8, g.y >> 8) } else { cell_of(g.spot_x[(spot - 1).to_u64()] - 8, g.spot_y[(spot - 1).to_u64()]) }
+            assert g.far[from.to_u64()] < 9000
+        }
+        // Nothing lies over the place where one begins.
+        assert is_free(g, g.x >> 8, g.y >> 8, 6)
+    }
+}
+
+test "every water is at least as hard as its plan says" {
+    for level in 1i32..101 {
+        let p: Plan = plan(level)
+        assert p.room >= 7 && p.room < 26 && p.spots >= 2 && p.spots < 6 && p.drifts < 10 && p.speed > 10
+        assert kindness(level) >= 0 && kindness(level) < 10
+    }
+    // What is new comes alone.
+    for what in 1i32..13 { assert plan(what * 8 + 1).has == 1 << what.to_u32() }
+}
+
+test "from water nine on the song has the pings in it" (seed: u64) {
+    for level in 7i32..12 {
+        let g: Game = new_game(seed, level)
+        // Two pings with a gap, and then the next verse.
+        hold(mut g, 0, 5)
+        for _ in 0i32..2 {
+            hold(mut g, kit.FIRE, 1)
+            hold(mut g, 0, 119)
+        }
+        let count: i32 = 0
+        for _ in 0i32..700 {
+            step(mut g, 0, 0, 0)
+            count = kit.max(count, g.note_count)
+        }
+        assert count == (if level >= SHAPED { 5 } else { 3 })
+        if level >= SHAPED { assert g.tape_count == 2 && g.tape[1] == gap(120) }
+    }
+}
+
+test "pings call her up in the lane, and silence lets her go down" (seed: u64) {
+    let g: Game = new_game(seed, LANE + 1)
+    hold(mut g, 0, 5)
+    hold(mut g, kit.FIRE, 1)
+    assert g.rise > 30 && g.rise < TOO_HIGH
+    hold(mut g, 0, g.plan.reload + 5)
+    hold(mut g, kit.FIRE, 1)
+    assert g.rise >= TOO_HIGH - 10
+    let high: i32 = g.rise
+    hold(mut g, 0, 200)
+    assert g.rise < high - 20
+}
+
+test "the silent water has the bottom of the one before it, and no sonar" {
+    let a: Game = new_game(1, SILENT - 1)
+    let b: Game = new_game(1, SILENT)
+    for i in 0u64..94 { assert a.floor[i] == b.floor[i] && a.drop[i] == b.drop[i] }
+    hold(mut b, kit.FIRE, 1)
+    assert b.pings == 0
+    for r in b.rings { assert r.kind != PING }
+}
+
+test "a careful player gets through" (seed: u64) {
+    for level in [1i32, 9, 17, 25, 33, 40, 41, 57, 73, 100] {
+        let g: Game = new_game(seed, level)
+        for _ in 0i32..14000 {
+            if g.level() == level && g.head.over == 0 {
+                let wish: u32 = careful(g)
+                step(mut g, wish & 255, 0, 0)
+            }
+        }
+        assert g.level() == level + 1
+    }
+}

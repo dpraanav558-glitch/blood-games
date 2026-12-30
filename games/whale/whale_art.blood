@@ -1,0 +1,252 @@
+// The picture: a night above, a cut through the sea below. What is black stays black until sound touches it. Then lines and
+// soft fills in teal glow for two seconds. Nets are red, the sonar is gold, and only she is blue.
+
+namespace whale
+
+@export("g_paint") pub fn g_paint(g: Game, mut pic: [u8]) {
+    let lights: [i32; 1421] = light_of(g)
+    let now: i32 = g.now()
+    paint_water(mut pic, lights)
+    paint_ridge(mut pic, g, lights)
+    paint_snow(mut pic, g, lights)
+    paint_shoal(mut pic, g, lights)
+    swim(mut pic, g, lights)
+    if g.blocks[0].w > 0 { paint_wreck(mut pic, g, lights) }
+    paint_things(mut pic, g, lights)
+    paint_floor(mut pic, g, lights)
+    paint_nets(mut pic, g, lights)
+    if g.ship != 0 { paint_ship(mut pic, g) }
+    paint_rings(mut pic, g)
+    paint_above(mut pic, g)
+    paint_ear(mut pic, g)
+    g.sparks.paint_fine(mut pic)
+    if g.ship != 0 { paint_noise(mut pic, g) }
+    paint_signs(mut pic, g)
+    g.points.paint_fine(mut pic)
+    if g.words_left > 0 && g.words != NOTHING { paint_words(mut pic, g) }
+    if g.dying > 0 { go_dark(mut pic, g.dying) }
+    if g.shaking > 0 && g.head.calm == 0 { kit.shake(mut pic, (now & 2) * 2 - 2, (now >> 1 & 1) * 2 - 1) }
+}
+
+/// The whale at her place, with the calf beside her when there is one.
+@inline(never)
+@overflow(wrap)
+priv fn swim(mut pic: [u8], g: Game, lights: [i32]) {
+    let now: i32 = g.now()
+    let x: i32 = (g.whale_x >> 7) - g.cam * 2
+    let y: i32 = g.whale_y >> 7
+    if x < -190 || x > 574 { return }
+    let row: i32 = kit.clamp((y - SEA_TOP) >> 3, 1, 26)
+    let along: [i32; 49] = [0; 49]
+    // Even in the dark one feels that something big is there.
+    for col in 0i32..49 { along[col.to_u64()] = kit.max(kit.max(lights[(row * 49 + col).to_u64()], lights[((row - 2 + 1) * 49 + col).to_u64()]), 9) }
+    let ex: i32 = (g.x >> 7) - g.cam * 2 - (x + 50)
+    let ey: i32 = (g.y >> 7) - y
+    let blink: i32 = now % 260
+    if g.plan.is_with(CALF) {
+        paint_whale(mut pic, Swimmer { x: x - 40 + kit.sin(now / 3) * 10 / 256, y: y - 34 + kit.cos(now / 2) * 5 / 256, long: 84, way: 1, time: now * 2 + 90, tilt: 0, look_x: 0, look_y: 0, lid: 0 }, along)
+    }
+    let big: Swimmer = Swimmer {
+        x, y, long: 200, way: 1, time: now, tilt: kit.clamp(-g.whale_vy / 3, -40, 40)
+        look_x: kit.clamp(ex / 16, -4, 4), look_y: kit.clamp(ey / 16, -4, 4)
+        lid: if blink < 24 { 256 - kit.abs(blink - 12) * 21 } else { 40 }
+    }
+    paint_whale(mut pic, big, along)
+}
+
+/// The rings of the sonar and of the songs. They grow, get thinner, and are only dots in the end.
+@inline(never)
+@overflow(wrap)
+priv fn paint_rings(mut pic: [u8], g: Game) {
+    let now: i32 = g.now()
+    for r in g.rings {
+        if r.kind == 0 { continue }
+        let far: i32 = r.far(now) * 2
+        let most: i32 = if r.kind < SONG { r.most * 2 } else { 420 }
+        if far >= most || far < 2 { continue }
+        let weak: i32 = far * 4 / most
+        let hue: i32 = match r.kind {
+            PING => kit.GOLD
+            COPY => kit.GOLD
+            ECHO => kit.SEA
+            OTHER => kit.PINK
+            _ => kit.BLUE
+        }
+        let x: i32 = (r.x - g.cam) * 2
+        arc(mut pic, x, r.y * 2, far, ink(hue, 7 - weak), weak, SEA_TOP)
+        arc(mut pic, x, r.y * 2, far - 3, ink(hue, 5 - weak), weak + 1, SEA_TOP)
+        if r.kind < SONG { arc(mut pic, x, r.y * 2, far - 8, ink(hue, 3), weak + 2, SEA_TOP) }
+    }
+}
+
+/// A circle below the row `top`. `weak` leaves out dots: 0 none, 2 every second one, 3 and more most of them.
+@inline(never)
+@overflow(wrap)
+fn arc(mut pic: [u8], x: i32, y: i32, r: i32, c: u8, weak: i32, top: i32) {
+    if r < 1 { return }
+    let half: i32 = r
+    let mask: i32 = if weak < 2 { 0 } else if weak < 3 { 1 } else { 3 }
+    for dy in 0..r + 1 {
+        let was: i32 = half
+        while half > 0 && half * half + dy * dy > r * r + r { half -= 1 }
+        // The last row closes the circle.
+        let long: i32 = if dy == r { was + 1 } else { kit.max(was - half, 1) }
+        if dy == r { half = 0 }
+        for side in 0i32..4 {
+            let py: i32 = if side & 1 == 0 { y + dy } else { y - dy }
+            if py >= top && py < 288 {
+                for k in 0..long {
+                    let px: i32 = if side < 2 { x + half + k } else { x - half - k }
+                    if px >= 0 && px < 384 && (px + py) & mask == 0 { pic[(py * 384 + px).to_u64()] = c }
+                }
+            }
+        }
+    }
+}
+
+/// A listening head in a cage, with a small lamp in it, on a cable that hangs in a bow behind it.
+@inline(never)
+@overflow(wrap)
+priv fn paint_ear(mut pic: [u8], g: Game) {
+    if g.dying > 0 || g.lowered > 0 {
+        // The lost one sinks, and its end of the cable floats after it.
+        let since: i32 = if g.dying > 0 { g.dying } else { LOWERED - g.lowered }
+        let x: i32 = (g.lost_x >> 7) - g.cam * 2 + since / 4
+        let y: i32 = (g.lost_y >> 7) + since * since / 40
+        for i in 0i32..14 { kit.fill(mut pic, x - i / 2 + kit.sin(i * 22 + since * 3) * i / 512, y - 8 - i * 3, 2, 3, ink(kit.STONE, 5 - i / 4)) }
+        if y < 280 { head_of(mut pic, x, y, since * 2, false) }
+        if g.dying > 0 { return }
+    }
+    let x: i32 = (g.x >> 7) - g.cam * 2
+    let y: i32 = if g.lowered > 0 { SEA_TOP + ((g.y >> 7) - SEA_TOP) * (LOWERED - g.lowered) / LOWERED } else { g.y >> 7 }
+    let from_x: i32 = winch_x(g)
+    let bow: i32 = -g.vx / 9 + kit.sin(g.now()) * 3 / 256
+    let ax: i32 = from_x
+    let ay: i32 = SEA_TOP - 2
+    for i in 1i32..17 {
+        let t: i32 = i * 16
+        let bx: i32 = from_x + (x - from_x) * t * t / 65536 + bow * kit.sin(t / 2) / 256
+        let by: i32 = SEA_TOP - 2 + (y - 9 - SEA_TOP) * t / 256
+        kit.line(mut pic, ax + 1, ay, bx + 1, by, 'K')
+        kit.line(mut pic, ax, ay, bx, by, ink(kit.STONE, if i < 6 { 6 } else if i > 12 { 6 } else { 4 }))
+        ax = bx
+        ay = by
+    }
+    // For a while after a loss nothing can happen to it, and it blinks.
+    if g.safe > 0 && g.lowered == 0 && g.now() / 5 & 1 == 0 && g.now() > 100 { return }
+    head_of(mut pic, x, y, g.vx / 22, true)
+}
+
+/// Its middle is where the rules say. `lean` turns it like a bell.
+@inline(never)
+@overflow(wrap)
+fn head_of(mut pic: [u8], x: i32, y: i32, lean: i32, is_on: bool) {
+    let tx: i32 = x - lean / 3
+    let ty: i32 = y - 9
+    let fx: i32 = x + lean / 4
+    kit.rod(mut pic, tx, ty, fx, y + 6, 4, 6, 'K')
+    kit.limb(mut pic, tx, ty, x - lean / 8, y - 3, 3, 4, kit.GOLD, 4)
+    kit.disc(mut pic, fx, y + 2, 5, if is_on { ink(kit.GOLD, 7) } else { ink(kit.STONE, 2) })
+    if is_on { kit.disc(mut pic, fx - 1, y + 1, 2, 'W') }
+    for i in -1i32..2 { kit.line(mut pic, fx + i * 5, y - 2, fx + i * 3, y + 7, ink(kit.GOLD, 2)) }
+    kit.fill(mut pic, fx - 6, y - 3, 13, 2, ink(kit.GOLD, 5))
+    kit.fill(mut pic, fx - 4, y + 7, 9, 2, ink(kit.GOLD, 3))
+}
+
+/// Where the cable leaves the boat. The boat goes in front, and the ear comes after it.
+@overflow(wrap)
+fn winch_x(g: Game) -> i32 { kit.clamp((g.x >> 7) - g.cam * 2 + g.vx / 10, 74, 330) }
+
+/// How many cables are left, whether the sonar is ready, and the recording.
+@inline(never)
+@overflow(wrap)
+priv fn paint_signs(mut pic: [u8], g: Game) {
+    let most: i32 = most_cables(g)
+    for i in 0..most {
+        let x: i32 = 14 + i * 22
+        let c: i32 = if i < g.cables { 0 } else { 3 }
+        kit.disc(mut pic, x, 14, 8, 'K')
+        for r in 0i32..3 { kit.ring(mut pic, x, 14, 7 - r * 2, ink(if c == 0 { kit.GOLD } else { kit.NIGHT }, if c == 0 { 6 - r } else { 2 })) }
+    }
+    // The battery, in a case of brass.
+    let long: i32 = 56
+    let full: i32 = kit.clamp(g.power * long / kit.max(g.plan.battery, 1), 0, long)
+    let is_weak: bool = g.power < WEAK
+    kit.panel(mut pic, 5, 27, long + 4, 10, 'K', ink(kit.GOLD, 3))
+    kit.fill(mut pic, 5 + long + 4, 30, 2, 4, ink(kit.GOLD, 3))
+    if !is_weak || g.head.calm == 1 || g.now() / 12 & 1 == 0 {
+        kit.fill(mut pic, 7, 29, full, 6, ink(if is_weak { kit.RED } else { kit.GOLD }, 5))
+        kit.fill(mut pic, 7, 29, full, 2, ink(if is_weak { kit.RED } else { kit.GOLD }, 6))
+    }
+    // The lamp of the sonar burns when it is ready. In the silent water it is off.
+    kit.disc(mut pic, 74, 32, 5, 'K')
+    kit.ring(mut pic, 74, 32, 5, ink(kit.GOLD, 3))
+    if !g.leads() && g.ready == 0 { kit.ball(mut pic, 74, 32, 3, kit.GOLD, 6) } else { kit.disc(mut pic, 74, 32, 2, ink(kit.GOLD, 1)) }
+    recorder(mut pic, g)
+    // Below this line she is safe from the ships.
+    if g.level() >= LANE && g.level() < SILENT && g.rise > 0 {
+        let c: u8 = ink(kit.RED, if g.rise >= TOO_HIGH - 10 { 6 } else { 3 })
+        let x: i32 = (g.whale_x >> 7) - g.cam * 2
+        for i in -10i32..10 { kit.fill(mut pic, x + i * 12 + 2, 2 * TOO_HIGH_ROW, 6, 2, c) }
+    }
+}
+
+/// Two reels and a strip of paper on which her voice is written, one box for each place.
+@inline(never)
+@overflow(wrap)
+priv fn recorder(mut pic: [u8], g: Game) {
+    if g.leads() { return }
+    let x: i32 = 290
+    kit.panel(mut pic, x, 5, 88, 27, ink(kit.WOOD, 2), 'K')
+    kit.fill(mut pic, x + 1, 6, 86, 1, ink(kit.WOOD, 4))
+    kit.fill(mut pic, x + 5, 9, 78, 13, ink(kit.SAND, 7))
+    kit.fill(mut pic, x + 5, 21, 78, 1, ink(kit.SAND, 4))
+    let full: i32 = g.heard * 76 / kit.max(g.plan.listen, 1)
+    for i in 0..full {
+        let high: i32 = 1 + kit.abs(kit.sin(i * 9) * kit.sin(i * 23 + 40)) * 5 / 65536
+        kit.fill(mut pic, x + 6 + i, 15 - high, 1, high * 2, ink(kit.BLUE, 3))
+    }
+    if g.hears == 1 { kit.fill(mut pic, x + 6 + full, 9, 2, 13, ink(kit.RED, 4)) }
+    for i in 0..g.plan.spots {
+        kit.panel(mut pic, x + 6 + i * 13, 24, 11, 6, if i < g.spot || g.done > 0 { ink(kit.GOLD, 6) } else { 'K' }, ink(kit.GOLD, 3))
+    }
+}
+
+@inline(never)
+priv fn paint_words(mut pic: [u8], g: Game) {
+    // From the lane on the two tapes are known, and before that they lie side by side for a while.
+    if g.tapes > 0 && g.words == SAME_GAPS { return two_tapes(mut pic, g) }
+    let words: str = say_words(g.words, g.level())
+    kit.text_edged_mid(mut pic, 192, if g.words_high == 1 { 84 } else { 266 }, words, ink(kit.SAND, 7), 'K')
+}
+
+/// The recording of the boat above the recording of the whale. The marks have the same gaps.
+@inline(never)
+@overflow(wrap)
+priv fn two_tapes(mut pic: [u8], g: Game) {
+    let y: i32 = if g.words_high == 1 { 78 } else { 222 }
+    for i in 0i32..2 {
+        let top: i32 = y + i * 30
+        kit.panel(mut pic, 62, top, 260, 26, ink(kit.SAND, 7), 'K')
+        kit.fill(mut pic, 63, top + 22, 258, 3, ink(kit.SAND, 5))
+        kit.tiny(mut pic, 70, top + 8, if i == 0 { "BOAT" } else { "SHE" }, ink(kit.NIGHT, 2))
+        kit.fill(mut pic, 110, top + 13, 200, 1, ink(kit.SAND, 4))
+        if i == 1 { for k in 0i32..3 { kit.fill(mut pic, 118 + k * 22, top + 7, 12, 11, ink(kit.BLUE, 3)) } }
+        for k in 0..g.tape_count {
+            // They are written while one looks, first the one and then the other.
+            if 230 - g.tapes > 20 + i * 50 + k * 12 {
+                let x: i32 = 196 + g.tape[k.to_u64()] * 3 / 4
+                kit.fill(mut pic, x, top + 4, 4, 17, ink(kit.GOLD, 3))
+                kit.fill(mut pic, x, top + 4, 2, 17, ink(kit.GOLD, 5))
+            }
+        }
+    }
+}
+
+/// The last lamp goes out from the edges to the middle.
+@inline(never)
+@overflow(wrap)
+priv fn go_dark(mut pic: [u8], since: i32) {
+    let times: i32 = kit.min(since / 14, 4)
+    for at in mut pic { for _ in 0..times { at = kit.darker(at) } }
+}

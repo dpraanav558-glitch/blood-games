@@ -1,0 +1,272 @@
+// The sea and what stands in it: water, far ridges, small life, rocks, nets and the wreck.
+
+namespace whale
+
+/// Water in its shades, from the black of the bottom to where light falls on it.
+const DEPTHS: [u8; 8] = [208, 208, 168, 169, 170, 171, 172, 173]
+
+/// The water from the moonlit top to the black bottom. It takes a little of the light.
+@inline(never)
+@overflow(wrap)
+fn paint_water(mut pic: [u8], lights: [i32]) {
+    let shades: [u8; 160] = [0; 160]
+    for i in 0u64..160 { shades[i] = DEPTHS[kit.clamp((i.to_i32() - 16) >> 4, 0, 7).to_u64()] }
+    for y in SEA_TOP..288 {
+        let deep: i32 = y - SEA_TOP
+        let base: i32 = kit.max(80 - deep, 0) * kit.max(80 - deep, 0) * 40 / 6400 + 16
+        let row: i32 = kit.min((deep + (EARLY[((y & 3) * 4).to_u64()] >> 1)) >> 3, 28) * 49
+        let at: u64 = (y * 384).to_u64()
+        let was: i32 = -1
+        let eight: [u8; 8] = [0; 8]
+        for col in 0i32..48 {
+            let light: i32 = lights[(row + col).to_u64()]
+            let both: i32 = light * 256 + lights[(row + col + 1).to_u64()]
+            // Neighbours are often equally bright.
+            if both != was {
+                was = both
+                let one: i32 = base + ((light * 69) >> 8)
+                let next: i32 = base + (((light + (both & 255)) * 69) >> 9)
+                for i in 0i32..4 {
+                    let soft: i32 = EARLY[((y & 3) * 4 + i).to_u64()]
+                    eight[i.to_u64()] = shades[(one + soft).to_u64()]
+                    eight[(i + 4).to_u64()] = shades[(next + soft).to_u64()]
+                }
+            }
+            let to: u64 = at + (col * 8).to_u64()
+            for i in 0u64..8 { pic[to + i] = eight[i] }
+        }
+    }
+}
+
+/// The highest dot of the bottom in a column of the picture.
+@inline
+@overflow(wrap)
+fn top_at(g: Game, x: i32) -> i32 {
+    let at: i32 = x + g.cam * 2
+    let i: i32 = at >> 4
+    let k: u64 = (if i > 91 { 91 } else { i }).to_u64()
+    ((g.floor[k] * (16 - (at & 15)) + g.floor[k + 1] * (at & 15)) >> 3) + (kit.hash(at / 3) % 3).to_i32() - 1
+}
+
+/// Mountains under the sea, far behind everything. They move at half the speed.
+@inline(never)
+@overflow(wrap)
+fn paint_ridge(mut pic: [u8], g: Game, lights: [i32]) {
+    let shift: i32 = g.cam + g.level() * 37
+    for x in 0i32..384 {
+        let at: i32 = x + shift
+        let top: i32 = 206 - (kit.sin(at / 2) * 20 + kit.sin(at + at / 5 + 40) * 11 + kit.sin(at * 3 + 9) * 4) / 256
+        // What the rocks in front hide is not painted.
+        let last: i32 = kit.min(top_at(g, x) + 1, 288)
+        for y in top..last {
+            let light: i32 = lights[(((y - SEA_TOP) >> 3) * 49 + ((x + (y & 3) * 2) >> 3)).to_u64()]
+            let s: i32 = if y < top + 2 { 14 + (light >> 2) } else { (light >> 3) + 5 - ((y - top) >> 3) }
+            dot_of(mut pic, x, y, kit.NIGHT, s)
+        }
+    }
+}
+
+/// Small bits that sink for ever, in two depths. In some waters they glow where something moves.
+@inline(never)
+@overflow(wrap)
+fn paint_snow(mut pic: [u8], g: Game, lights: [i32]) {
+    let now: i32 = g.now()
+    let glows: bool = g.plan.is_with(PLANKTON)
+    let ex: i32 = (g.x >> 7) - g.cam * 2
+    let ey: i32 = g.y >> 7
+    let wx: i32 = (g.whale_x >> 7) - g.cam * 2
+    let wy: i32 = g.whale_y >> 7
+    for i in 0i32..(if glows { 190 } else { 80 }) {
+        let near: i32 = 2 + (i & 1)
+        let x: i32 = kit.around(kit.hash(i * 3).to_i32() - g.cam * near * 2 / 3 + kit.sin(now / 2 + i * 20) * 5 / 256, 384)
+        let y: i32 = SEA_TOP + 4 + kit.around(kit.hash(i * 3 + 1).to_i32() + now * near / 24, 214)
+        let light: i32 = light_at(lights, x, y)
+        if glows {
+            let far: i32 = kit.min(far_of(x - ex, y - ey), kit.max(far_of(x - wx, (y - wy) * 2) - 60, 0))
+            let sparkle: i32 = (kit.hash(i + now / 9) % 40).to_i32()
+            if far < 44 + sparkle { kit.fill(mut pic, x, y, 2, 2, ink(kit.SEA, 7 - far / 16)) } else if sparkle == 7 { kit.dot(mut pic, x, y, ink(kit.SEA, 4)) }
+        }
+        if light > 24 || i % 5 == 0 { kit.dot(mut pic, x, y, ink(kit.NIGHT, 2 + light / 24)) }
+    }
+}
+
+/// A shoal that turns all at once, so that its sides flash.
+@inline(never)
+@overflow(wrap)
+fn paint_shoal(mut pic: [u8], g: Game, lights: [i32]) {
+    let now: i32 = g.now()
+    for k in 0i32..3 {
+        let home: i32 = (kit.hash(g.level() * 7 + k * 5) % 700).to_i32()
+        let sx: i32 = (home - g.cam) * 2 * 4 / 5 + kit.sin(now / 3 + k * 80) * 40 / 256
+        if sx < -50 || sx > 434 { continue }
+        let sy: i32 = 118 + (kit.hash(g.level() + k * 9) % 60).to_i32() + kit.sin(now / 2 + k * 50) * 12 / 256
+        let way: i32 = if kit.cos(now / 3 + k * 80) > 0 { 1 } else { -1 }
+        let turned: bool = kit.abs(kit.cos(now / 3 + k * 80)) < 70
+        for i in 0i32..16 {
+            let x: i32 = sx + (kit.hash(i + k * 40) % 62).to_i32() - 31 + kit.sin(now + i * 30) * 2 / 256
+            let y: i32 = sy + (kit.hash(i * 3 + k * 40 + 7) % 26).to_i32() - 13
+            if y > SEA_TOP + 4 && y < 286 {
+                let light: i32 = light_at(lights, x, y)
+                if light > 10 {
+                    let c: u8 = ink(kit.NIGHT, light / 20 + (if turned { 2 } else { 0 }))
+                    kit.fill(mut pic, x - 2, y, 5, 2, c)
+                    kit.dot(mut pic, x + way * 3, y, c)
+                    kit.fill(mut pic, x - way * 4, y - 1, 1, 4, c)
+                }
+            }
+        }
+    }
+}
+
+/// The bottom: a bright line where the sound comes back, soft bands below it like those of a sonar, and the night under them.
+@inline(never)
+@overflow(wrap)
+fn paint_floor(mut pic: [u8], g: Game, lights: [i32]) {
+    // How bright each depth below its edge is: the edge, and then a line now and then.
+    let layers: [i32; 256] = [0; 256]
+    for i in 0i32..256 {
+        let deep: i32 = i - 16
+        let line: bool = (deep >= 13 && deep < 15) || (deep >= 30 && deep < 32) || (deep >= 54 && deep < 56) || (deep >= 84 && deep < 86)
+        layers[i.to_u64()] = 52 - deep / 3 + (if line { 26 } else { 0 })
+    }
+    for x in 0i32..384 {
+        let at: i32 = x + g.cam * 2
+        let i: u64 = kit.clamp(at >> 4, 0, 91).to_u64()
+        let top: i32 = top_at(g, x)
+        // Slopes that look to the left have more of the light.
+        let face: i32 = kit.clamp((g.floor[i] - g.floor[i + 1]) * 2, -18, 22)
+        let spots: u32 = kit.hash((at >> 2) * 211 + 5) * kit.hash((at >> 2) + 99)
+        let wave: i32 = kit.sin(at * 2) * 4 / 256 + kit.sin(at * 5 + 30) * 2 / 256 + 16
+        for y in kit.max(top, SEA_TOP)..288 {
+            let deep: i32 = y - top
+            let soft: i32 = EARLY[((y & 3) * 4 + (x & 3)).to_u64()]
+            let light: i32 = lights[(((y - SEA_TOP + (soft >> 1)) >> 3) * 49 + ((x + (soft >> 1)) >> 3)).to_u64()]
+            if light < 7 {
+                pic[(y * 384 + x).to_u64()] = 208
+                continue
+            }
+            let s: i32 = if deep < 2 { 118 } else if deep < 5 { 84 } else { layers[(deep + wave).to_u64()] + face }
+            if deep > 5 && (spots >> ((y >> 2) & 31).to_u32()) & 5 == 5 { s -= 13 }
+            let shade: i32 = (((if s < 4 { 4 } else { s }) * light) >> 7) - 6 + soft
+            pic[(y * 384 + x).to_u64()] = if shade < 0 { 208 } else { (160 + (shade >> 4)).to_u8() }
+        }
+    }
+    // What grows there: fans, grass and stars.
+    for k in g.cam / 8..g.cam / 8 + 26 {
+        let kind: i32 = (kit.hash(k * 5 + g.level() * 3) % 7).to_i32()
+        let at: i32 = k * 8 + (kit.hash(k) % 6).to_i32()
+        let x: i32 = (at - g.cam) * 2
+        let y: i32 = floor_at(g, at) * 2
+        let light: i32 = light_at(lights, x, y - 6)
+        if light < 14 || y > 284 { continue }
+        let sway: i32 = kit.sin(g.now() + k * 40) * 3 / 256
+        match kind {
+            0 => {
+                // A sea fan.
+                for i in -3i32..4 { kit.line(mut pic, x, y + 2, x + i * 3 + sway, y - 12 + kit.abs(i) * 2, ink(kit.VIOLET, light / 20)) }
+            }
+            1 => { for i in 0i32..4 { kit.line(mut pic, x + i * 3, y + 2, x + i * 3 + sway + i - 1, y - 7 - (i & 1) * 5, ink(kit.LEAF, light / 22)) } }
+            2 => {
+                kit.egg(mut pic, x, y, 6, 4, kit.SEA, light / 26)
+                kit.egg(mut pic, x + 8, y + 2, 4, 3, kit.SEA, light / 30)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Curtains of old net. Their floats lie on the surface, where the moon shows them.
+@inline(never)
+@overflow(wrap)
+fn paint_nets(mut pic: [u8], g: Game, lights: [i32]) {
+    let sway: i32 = kit.sin(g.now() / 2) * 3 / 256
+    for x in 0i32..384 {
+        let at: i32 = x + g.cam * 2
+        let step: i32 = drop_at(g, at / 2)
+        if step == 0 { continue }
+        let low: i32 = step * 2
+        // Threads that cross, bent a little by the water.
+        for y in SEA_TOP + 2..low {
+            let bent: i32 = at + sway * (y - SEA_TOP) / 40
+            if (bent + y) % 9 == 0 || (bent - y + 4500) % 9 == 0 {
+                let light: i32 = light_at(lights, x, y)
+                dot_of(mut pic, x, y, kit.RED, 10 + light * 76 / 112)
+            }
+        }
+        let light: i32 = light_at(lights, x, low - 2)
+        dot_of(mut pic, x, low - 1, kit.RED, 18 + light * 96 / 112)
+        dot_of(mut pic, x, low, kit.RED, 10 + light * 60 / 112)
+        if at % 16 < 4 { for k in 1i32..4 { dot_of(mut pic, x, kit.min(low + k, 287), kit.STONE, 14 + light * 70 / 112) } }
+    }
+}
+
+/// The wreck: plates of rust with rivets, and through its holes one sees the ribs of the other side.
+@inline(never)
+@overflow(wrap)
+fn paint_wreck(mut pic: [u8], g: Game, lights: [i32]) {
+    let first: Block = g.blocks[0]
+    let left: i32 = (first.x - g.cam) * 2
+    if left > 400 || left < -240 { return }
+    // The far side of the hull.
+    for y in 104i32..270 {
+        let bow: i32 = kit.max((y - 190) / 3, 0)
+        for x in kit.max(left - 10 + bow, 0)..kit.min(left + 172 - bow / 2, 384) {
+            let at: i32 = x - left
+            let light: i32 = light_at(lights, x, y)
+            let s: i32 = if at % 22 < 4 { 40 } else if (y - 104) % 30 < 2 { 34 } else { 20 }
+            let hole: i32 = (at % 44 - 24) * (at % 44 - 24) + (y - 148) * (y - 148)
+            if hole > 60 { dot_of(mut pic, x, y, kit.WOOD, s * (light + 14) / 116) } else if hole > 34 { dot_of(mut pic, x, y, kit.WOOD, 70 * (light + 10) / 116) }
+        }
+    }
+    for b in g.blocks {
+        if b.w == 0 { continue }
+        let x0: i32 = (b.x - g.cam) * 2
+        for y in b.y * 2..kit.min((b.y + b.h) * 2, 288) {
+            for x in kit.max(x0, 0)..kit.min(x0 + b.w * 2, 384) {
+                let dx: i32 = x - x0
+                let dy: i32 = y - b.y * 2
+                let is_edge: bool = dx < 2 || dy < 2
+                let is_low: bool = dx >= b.w * 2 - 2 || dy >= b.h * 2 - 2
+                let s: i32 = if is_low { 26 } else if is_edge { 104 } else if (dx + dy) % 14 == 6 && dx % 6 == 2 { 96 } else { 56 + (kit.hash((x + g.cam * 2) / 3 * 57 + y / 4) % 20).to_i32() }
+                dot_of(mut pic, x, y, kit.WOOD, s * (light_at(lights, x, y) + 6) / 116)
+            }
+        }
+    }
+}
+
+/// The keel of a big ship right over everything, and its screw.
+@inline(never)
+@overflow(wrap)
+fn paint_ship(mut pic: [u8], g: Game) {
+    let x: i32 = (g.ship_x - g.cam) * 2
+    if x < -140 || x > 540 { return }
+    let c: u8 = ink(kit.NIGHT, 1)
+    kit.shape_of(mut pic, [x - 130, SEA_TOP, x - 112, 88, x - 96, 98, x + 74, 98, x + 96, 84, x + 104, SEA_TOP], 'K')
+    kit.shape_of(mut pic, [x - 128, SEA_TOP, x - 110, 87, x + 92, 84, x + 102, SEA_TOP], ink(kit.RED, 1))
+    kit.fill(mut pic, x - 120, SEA_TOP + 5, 218, 1, ink(kit.RED, 2))
+    kit.fill(mut pic, x - 94, 95, 168, 1, c)
+    // The screw turns so fast that one sees two wings and foam.
+    let sx: i32 = x + SCREW * 2
+    let turn: i32 = kit.abs(kit.sin(g.now() * 13)) * 17 / 256
+    kit.fill(mut pic, sx - 12, 96, 12, 5, 'K')
+    kit.egg(mut pic, sx, 98, 3, 2 + turn, kit.GOLD, 3)
+    for i in 0i32..16 {
+        let far: i32 = kit.around(i * 11 + g.now() * 2, 90)
+        kit.disc(mut pic, sx + 6 + far, 98 + kit.sin(i * 40 + g.now() * 3) * (4 + far / 7) / 256, 1 + (i & 1), ink(kit.SEA, 6 - far / 20))
+    }
+}
+
+/// The noise of a ship lies over the whole picture: broken lines that hide what sound would show.
+@inline(never)
+@overflow(wrap)
+fn paint_noise(mut pic: [u8], g: Game) {
+    let far: i32 = kit.abs(g.ship_x - (g.x >> 8))
+    if far > 120 { return }
+    let many: i32 = (120 - far) * (if g.head.calm == 1 { 20 } else { 60 }) / 120
+    let turn: i32 = if g.head.calm == 1 { g.now() / 30 } else { g.now() / 3 }
+    for i in 0..many {
+        let y: i32 = SEA_TOP + 2 + (kit.hash(i * 7 + turn) % 216).to_i32()
+        let x: i32 = (kit.hash(i * 13 + turn * 3) % 384).to_i32()
+        kit.fill(mut pic, x, y, 6 + (i & 7) * 3, 1, ink(kit.SEA, 2 + (i & 1)))
+    }
+}

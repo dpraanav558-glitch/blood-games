@@ -1,0 +1,175 @@
+// What drifts and swims in the water: lost nets, jellyfish, a trawl, a turtle, dolphins, currents and ink.
+
+namespace whale
+
+@inline(never)
+@overflow(wrap)
+fn paint_things(mut pic: [u8], g: Game, lights: [i32]) {
+    let now: i32 = g.now()
+    for one in g.things {
+        if one.kind == 0 { continue }
+        let at: (i32, i32) = one.at(now)
+        let x: i32 = (at.0 - g.cam) * 2
+        let y: i32 = at.1 * 2
+        if x < -90 || x > 474 { continue }
+        let light: i32 = light_at(lights, kit.clamp(x, 0, 383), y)
+        match one.kind {
+            DRIFT => lost_net(mut pic, x, y, one.r * 2, now + one.phase, light)
+            JELLY => jellyfish(mut pic, x, y, one.r * 2, now + one.phase * 3)
+            TRAWL => trawl(mut pic, x, y, one.r * 2, now, light)
+            TURTLE_NET => turtle(mut pic, x, y, now, one.state, light)
+            DOLPHIN => {
+                let way: i32 = if kit.sin((one.phase + now * one.speed / 64) / 2) > 0 { -1 } else { 1 }
+                dolphin(mut pic, x, y, way, now + one.phase, light, now - one.state)
+            }
+            STREAM => stream(mut pic, x, one.r * 2, one.speed, one.state, now)
+            CLOUD => ink_cloud(mut pic, x, y, one.r * 2, now)
+            _ => {}
+        }
+    }
+}
+
+/// A ball of net that nobody will ever pull out again, with floats and loose ends.
+@inline(never)
+@overflow(wrap)
+priv fn lost_net(mut pic: [u8], x: i32, y: i32, r: i32, time: i32, light: i32) {
+    let s: i32 = 1 + light / 26
+    for i in 0i32..5 {
+        // Loose ends hang down and trail.
+        let ax: i32 = x - r + 4 + i * (r - 2) / 2
+        let bx: i32 = ax + kit.sin(time + i * 40) * 6 / 256
+        kit.line(mut pic, ax, y + r / 2, bx, y + r + 6 + (i * 7) % 11, ink(kit.RED, kit.max(s - 1, 1)))
+    }
+    for dy in -r..r + 1 {
+        let half: i32 = kit.root(r * r - dy * dy) + kit.sin(dy * 22 + time) * 2 / 256
+        for dx in -half..half + 1 {
+            let px: i32 = x + dx
+            let py: i32 = y + dy
+            if px < 0 || px > 383 || py < SEA_TOP + 1 || py > 287 { continue }
+            // The threads run around the ball.
+            let bow: i32 = dx * dx / 24
+            let is_thread: bool = (dy + bow + 90) % 7 == 0 || (dx * 2 + dy + 180 + dy * dy / 20) % 11 < 2
+            if kit.abs(dx) > half - 2 || is_thread { dot_of(mut pic, px, py, kit.RED, s * 16 + 6 - (dx + dy) / 2) } else if (px + py) & 1 == 0 { dot_of(mut pic, px, py, kit.RED, s * 4) }
+        }
+    }
+    for i in 0i32..3 { kit.ball(mut pic, x - r + 5 + i * (r - 4), y - r + 4 - (i & 1) * 4, 3, kit.GOLD, kit.max(s, 2)) }
+}
+
+/// It glows by itself: a bell that opens and closes, and long threads.
+@inline(never)
+@overflow(wrap)
+priv fn jellyfish(mut pic: [u8], x: i32, y: i32, r: i32, time: i32) {
+    let beat: i32 = kit.sin(time * 3) * 3 / 256
+    for i in 0i32..6 {
+        let ax: i32 = x - r + 3 + i * (r * 2 - 6) / 5
+        let before: i32 = ax
+        for k in 1i32..8 {
+            let bx: i32 = ax + kit.sin(time * 2 + i * 30 - k * 26) * k / 256
+            kit.line(mut pic, before, y + k * 4 - 4, bx, y + k * 4, ink(kit.PINK, 5 - k / 2))
+            before = bx
+        }
+    }
+    for dy in -r + 2 - beat..4 {
+        let half: i32 = (r + beat) * kit.root(kit.max(r * r - dy * dy, 0)) / r
+        for dx in -half..half + 1 {
+            if dy > 1 && (dx + r * 4) % 8 < 3 { continue }
+            let px: i32 = x + dx
+            let py: i32 = y + dy
+            if px < 0 || px > 383 || py < SEA_TOP || py > 287 { continue }
+            let is_edge: bool = kit.abs(dx) > half - 2 || dy < -r + 4 - beat
+            let s: i32 = if is_edge { 92 } else { 44 + dy * 2 - dx * 2 + (if kit.abs(dx) < 4 && dy > -r / 2 { 40 } else { 0 }) }
+            if is_edge || (px + py) & 1 == 0 || kit.abs(dx) < 4 { dot_of(mut pic, px, py, kit.PINK, s) }
+        }
+    }
+    kit.fill(mut pic, x - r / 2, y - r / 2 - beat, 4, 2, 'W')
+}
+
+/// The mouth of a net that is dragged from right to left by two ropes.
+@inline(never)
+@overflow(wrap)
+priv fn trawl(mut pic: [u8], x: i32, y: i32, r: i32, time: i32, light: i32) {
+    let s: i32 = kit.max(light * 80 / 112, 26)
+    for i in 0i32..2 {
+        let by: i32 = y + (i * 2 - 1) * r
+        kit.line(mut pic, x - 10, by, x - 96, SEA_TOP + 4, ink(kit.STONE, 2 + light / 40))
+    }
+    for dx in 0i32..74 {
+        let half: i32 = r - dx * r / 90 + kit.sin(dx * 6 - time * 4) * 2 / 256
+        for dy in -half..half + 1 {
+            let px: i32 = x - 12 + dx
+            let py: i32 = y + dy
+            if px < 0 || px > 383 || py < SEA_TOP || py > 287 { continue }
+            if kit.abs(dy) > half - 2 || (dx + dy + 200) % 8 == 0 || (dx - dy + 200) % 8 == 0 { dot_of(mut pic, px, py, kit.RED, s + 10 - dy) }
+        }
+    }
+    kit.egg(mut pic, x - 12, y, 5, r, kit.RED, 2 + light / 30)
+    kit.egg(mut pic, x - 11, y, 3, r - 4, kit.NIGHT, 0)
+    for i in -2i32..3 { kit.ball(mut pic, x - 12 + kit.abs(i) * 2, y - r + 2 + (i + 2) * r / 2, 3, kit.GOLD, 3 + light / 40) }
+}
+
+/// A green turtle. As long as the net is around it, it only paddles.
+@inline(never)
+@overflow(wrap)
+priv fn turtle(mut pic: [u8], x: i32, y: i32, time: i32, open: i32, light: i32) {
+    let s: i32 = 2 + light / 40
+    let is_free_now: bool = open >= FREED
+    let beat: i32 = kit.sin(time * (if is_free_now { 3 } else { 1 })) * 7 / 256
+    let px: i32 = if is_free_now { x + 6 } else { x }
+    kit.limb(mut pic, px + 8, y + 3, px + 16, y + 15 + beat, 4, 2, kit.LEAF, s)
+    kit.limb(mut pic, px - 10, y + 4, px - 17, y + 10 - beat / 2, 3, 1, kit.LEAF, s)
+    kit.egg(mut pic, px + 20, y - 3, 6, 5, kit.LEAF, s + 1)
+    kit.fill(mut pic, px + 22, y - 5, 2, 2, 'K')
+    kit.egg(mut pic, px, y, 16, 10, kit.WOOD, s)
+    for i in -1i32..2 { kit.ring(mut pic, px + i * 9, y - 2, 4, ink(kit.WOOD, s - 2)) }
+    kit.fill(mut pic, px - 13, y + 7, 26, 2, ink(kit.SAND, s + 1))
+    kit.limb(mut pic, px + 4, y + 5, px + 9, y + 17 - beat, 4, 1, kit.LEAF, s + 1)
+    if is_free_now { return }
+    // The net opens from the right to the left.
+    let right: i32 = 24 - open * 46 / FREED
+    for dx in -22..right {
+        for dy in -15i32..19 {
+            if dx * dx / 3 + dy * dy > 236 { continue }
+            if (dx + dy + 200) % 7 == 0 || (dx - dy + 200) % 7 == 0 { kit.dot(mut pic, x + dx, y + dy, ink(kit.RED, 2 + light / 30)) }
+        }
+    }
+    if open > 0 { kit.bar(mut pic, x - 16, y - 24, 32, 4, open, FREED, ink(kit.LEAF, 6), 'K') }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn dolphin(mut pic: [u8], x: i32, y: i32, way: i32, time: i32, light: i32, since: i32) {
+    let s: i32 = if since < 60 { 5 } else { 1 + light / 26 }
+    let bend: i32 = kit.sin(time * 3) * 5 / 256
+    kit.shape_of(mut pic, [x - way * 26, y + bend, x - way * 36, y - 6 + bend * 2, x - way * 32, y + 1 + bend, x - way * 35, y + 7 + bend * 2], ink(kit.NIGHT, s))
+    kit.limb(mut pic, x, y - 2, x - way * 27, y + bend, 7, 2, kit.NIGHT, s)
+    kit.limb(mut pic, x, y - 2, x + way * 14, y, 7, 5, kit.NIGHT, s)
+    kit.limb(mut pic, x + way * 16, y + 2, x + way * 24, y + 3, 2, 1, kit.NIGHT, s)
+    kit.shape_of(mut pic, [x - way * 1, y - 7, x - way * 9, y - 16, x - way * 9, y - 7], ink(kit.NIGHT, s))
+    kit.limb(mut pic, x + way * 4, y + 4, x - way * 3, y + 12, 2, 1, kit.NIGHT, s - 1)
+    kit.fill(mut pic, x + way * 14, y - 1, 2, 2, 'K')
+}
+
+/// One sees a current by what it carries.
+@inline(never)
+@overflow(wrap)
+priv fn stream(mut pic: [u8], x: i32, r: i32, way: i32, strong: i32, time: i32) {
+    for i in 0i32..34 {
+        let px: i32 = x - r + 3 + (kit.hash(i * 5) % (r * 2 - 6).to_u32()).to_i32()
+        let run: i32 = kit.around(kit.hash(i * 9).to_i32() + time * strong / 64, 212)
+        let py: i32 = if way > 0 { SEA_TOP + 4 + run } else { 284 - run }
+        let long: i32 = 7 + (i & 3) * 3
+        kit.fill(mut pic, px, py, 1 + (i & 1), long, ink(kit.SEA, if i % 5 == 0 { 5 } else { 3 }))
+        kit.fill(mut pic, px, if way > 0 { py + long } else { py - 2 }, 1 + (i & 1), 2, ink(kit.SEA, 6))
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn ink_cloud(mut pic: [u8], x: i32, y: i32, r: i32, time: i32) {
+    for i in 0i32..9 {
+        let a: i32 = i * 28 + time / 6
+        let px: i32 = x + kit.cos(a) * r / 420
+        let py: i32 = y + kit.sin(a * 2) * r / 640
+        kit.shadow(mut pic, px, py, r / 2 + (i & 3) * 3, r / 3)
+    }
+}
