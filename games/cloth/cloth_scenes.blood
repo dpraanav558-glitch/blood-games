@@ -1,0 +1,279 @@
+// The five moments of the story. Each is seen from another place: across the table, from above, in the dark of the loft,
+// over the master's shoulder, and along a finger.
+
+namespace cloth
+
+@export("g_scene") pub fn g_scene(number: u32, time: u32, calm: u32, mut pic: [u8]) {
+    let t: i32 = if calm == 1 { 90 } else { time.to_i32() }
+    match number {
+        1 => first_cloth(mut pic, t)
+        2 => same_corner(mut pic, t)
+        3 => in_the_loft(mut pic, t)
+        4 => one_cloth_left(mut pic, t)
+        _ => the_eye(mut pic, t)
+    }
+}
+
+/// The buyer from Jaipur, who is no longer young.
+fn buyer() -> kit.Look { kit.looks(4, kit.SHORT_HAIR, kit.KURTA, kit.SAND, 6, kit.SAND, 5, kit.OLD | kit.MOUSTACHE | kit.TURBAN | kit.GLASSES) }
+
+/// The master of the workshop.
+fn master() -> kit.Look { kit.looks(3, kit.SHORT_HAIR, kit.KURTA, kit.LEAF, 3, kit.SAND, 6, kit.MOUSTACHE) }
+
+/// A piece of printed cloth, lying flat. `zoom` makes the pattern bigger, and `from` begins it at another place.
+@inline(never)
+@overflow(wrap)
+priv fn printed(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, art: str, dyes: Dyes, zoom: i32, from: i32) {
+    let signs: [u8] = art
+    let high: i32 = (signs.len().to_i32() + 1) / 33
+    let four: [u8; 4] = [dyes.ground, dyes.main, dyes.deep, dyes.other]
+    for row in kit.max(y, 0)..kit.min(y + h, 288) {
+        let line: i32 = (row - y) / zoom % high * 33
+        for col in kit.max(x, 0)..kit.min(x + w, 384) {
+            let c: u8 = signs[(line + ((col - x) / zoom + from) % 32).to_u64()]
+            pic[(row * 384 + col).to_u64()] = if c == '.' { four[0] } else { four[(c & 3).to_u64()] }
+        }
+    }
+}
+
+/// A cloth that hangs from (`x`, `y`) in folds and moves a little. `dark` is how little light falls on it.
+@inline(never)
+@overflow(wrap)
+priv fn hanging(mut pic: [u8], x: i32, y: i32, w: i32, h: i32, art: str, dyes: Dyes, zoom: i32, dark: i32, time: i32) {
+    let signs: [u8] = art
+    for col in kit.max(x, 0)..kit.min(x + w, 384) {
+        let wave: i32 = kit.sin((col - x) * 9 + time) + kit.sin((col - x) * 4 - time / 2)
+        let shade: i32 = (if wave > 230 { 1 } else { if wave < -170 { -1 } else { 0 } }) - dark
+        let four: [u8; 4] = [kit.shaded(dyes.ground, shade), kit.shaded(dyes.main, shade), kit.shaded(dyes.deep, shade), kit.shaded(dyes.other, shade)]
+        let is_edge: bool = col - x < 5 || x + w - col < 6
+        let low: i32 = kit.min(y + h + wave / 90, 288)
+        for row in kit.max(y, 0)..low {
+            let c: u8 = signs[((row - y) / zoom % 32 * 33 + (col - x) / zoom % 32).to_u64()]
+            let one: u8 = if c == '.' { four[0] } else { four[(c & 3).to_u64()] }
+            if is_edge || row > low - 7 || row < y + 5 { one = four[1] }
+            pic[(row * 384 + col).to_u64()] = one
+        }
+    }
+}
+
+/// Lime wash on mud, with a blue door frame and the drying ground behind it.
+@inline(never)
+@overflow(wrap)
+priv fn workshop(mut pic: [u8], door_x: i32, evening: bool) {
+    kit.sky(mut pic, 0, 0, 384, 288, if evening { kit.GOLD } else { kit.SAND }, if evening { 46 } else { 76 }, if evening { 26 } else { 92 })
+    kit.fill(mut pic, door_x, 0, 96, 220, kit.tone(kit.BLUE, 2))
+    kit.fill(mut pic, door_x, 0, 3, 220, kit.tone(kit.BLUE, 4))
+    if evening {
+        kit.sky(mut pic, door_x + 9, 0, 78, 60, kit.VIOLET, 48, 70)
+        kit.sky(mut pic, door_x + 9, 60, 78, 66, kit.RED, 70, 100)
+    } else {
+        kit.sky(mut pic, door_x + 9, 0, 78, 126, kit.BLUE, 84, 112)
+    }
+    if evening {
+        // The evening is only behind the door.
+        kit.sky(mut pic, 0, 0, door_x, 200, kit.GOLD, 46, 26)
+        kit.sky(mut pic, door_x + 96, 0, 384 - door_x - 96, 200, kit.WOOD, 60, 34)
+        kit.fill(mut pic, door_x, 0, 9, 220, kit.tone(kit.BLUE, 2))
+        kit.fill(mut pic, door_x + 87, 0, 9, 220, kit.tone(kit.BLUE, 1))
+        kit.ball(mut pic, door_x + 48, 104, 15, kit.GOLD, 6)
+    }
+    kit.fill(mut pic, door_x + 9, 126, 78, 94, kit.tone(kit.GOLD, if evening { 3 } else { 6 }))
+    for i in 0i32..3 {
+        let x: i32 = door_x + 13 + i * 24
+        kit.shape_of(mut pic, [x + 6, 128, x + 16, 128, x + 20, 220, x - 2, 220], kit.tone([kit.RED, kit.BLUE, kit.GOLD][i.to_u64()], if evening { 2 } else { 4 }))
+    }
+}
+
+/// The wooden block of the grandmother for a close view, with its worn corner.
+@inline(never)
+@overflow(wrap)
+priv fn big_block(mut pic: [u8], x: i32, y: i32, r: i32) {
+    kit.shadow(mut pic, x + r / 4, y + r, r * 5 / 4, r / 3)
+    kit.fill(mut pic, x - r - 1, y - r - 1, r * 2 + 2, r * 2 + 2, 'k')
+    kit.sky(mut pic, x - r, y - r, r * 2, r * 2, kit.WOOD, 74, 40)
+    kit.fill(mut pic, x - r, y - r, r * 2, r / 7, kit.tone(kit.WOOD, 6))
+    kit.fill(mut pic, x - r, y - r, r / 9, r * 2, kit.tone(kit.WOOD, 5))
+    for i in 1i32..5 { kit.fill(mut pic, x - r + r / 6, y - r + i * r * 2 / 5, r * 5 / 3 - i * r / 8, 1, kit.tone(kit.WOOD, 2)) }
+    kit.fill(mut pic, x - r, y + r * 3 / 4, r * 2, r / 4, kit.tone(kit.BLUE, 2))
+    kit.shape_of(mut pic, [x - r - 1, y - r - 1, x - r / 2, y - r - 1, x - r - 1, y - r / 2], kit.tone(kit.SAND, 5))
+    kit.limb(mut pic, x - r / 2, y, x + r / 2, y, r / 4, r / 4, kit.WOOD, 5)
+}
+
+/// The first cloth comes back over the table.
+@inline(never)
+@overflow(wrap)
+priv fn first_cloth(mut pic: [u8], t: i32) {
+    workshop(mut pic, 148, false)
+    // He shakes his head: slowly, and only three times.
+    let turn: i32 = if t < 200 { kit.sin(t * 4) * 4 / 256 } else { 2 }
+    kit.portrait(mut pic, 98, 92, 54, buyer(), kit.CROSS, turn, t)
+    kit.portrait(mut pic, 306, 124, 42, ila(), kit.SAD, -4, t + 40)
+    // The cloth lies between them, and its spoilt corner is the nearest thing in the picture.
+    let dyes: Dyes = dyes_of(1, 0)
+    kit.fill(mut pic, 0, 186, 384, 102, kit.tone(kit.WOOD, 3))
+    kit.fill(mut pic, 0, 184, 384, 3, kit.tone(kit.WOOD, 5))
+    printed(mut pic, 40, 196, 344, 92, BLOCK_KERI, dyes, 2, 0)
+    printed(mut pic, 40, 196, 344, 32, BLOCK_BORDER, dyes, 2, 0)
+    kit.fill(mut pic, 36, 194, 4, 94, kit.tone(kit.SAND, 7))
+    kit.fill(mut pic, 36, 192, 348, 4, kit.tone(kit.SAND, 7))
+    for i in 0i32..5 { kit.fill(mut pic, 40 + i * 5, 228, 3, 60, if i & 1 == 0 { dyes.deep } else { dyes.ground }) }
+    blot(mut pic, 118, 240, 26, false)
+    kit.hand(mut pic, 44, 236, 22, 236, kit.OPEN, buyer(), 1)
+}
+
+/// From above: the same corner, and the drop on its way.
+@inline(never)
+@overflow(wrap)
+priv fn same_corner(mut pic: [u8], t: i32) {
+    let dyes: Dyes = dyes_of(5, 0)
+    kit.fill(mut pic, 0, 0, 384, 288, kit.tone(kit.SAND, 7))
+    kit.fill(mut pic, 0, 0, 30, 288, kit.tone(kit.WOOD, 3))
+    kit.fill(mut pic, 0, 0, 384, 24, kit.tone(kit.WOOD, 4))
+    kit.fill(mut pic, 28, 24, 3, 264, kit.tone(kit.WOOD, 1))
+    printed(mut pic, 31, 24, 353, 48, BLOCK_BORDER, dyes, 3, 4)
+    printed(mut pic, 191, 72, 193, 216, BLOCK_LOTUS, dyes, 2, 0)
+    printed(mut pic, 31, 200, 160, 88, BLOCK_JAAL, dyes, 2, 0)
+    kit.fill(mut pic, 188, 72, 3, 128, kit.tone(kit.SAND, 4))
+    // The threads of the bare cotton.
+    for i in 0i32..40 {
+        let (x, y) = (34 + (kit.hash(i) % 150).to_i32(), 76 + (kit.hash(i + 99) % 120).to_i32())
+        kit.fill(mut pic, x, y, 5, 1, kit.tone(kit.SAND, 5))
+    }
+    // The old stain.
+    for k in 0i32..60 {
+        let r: i32 = 36 + (kit.hash(k * 3) % 5).to_i32()
+        kit.fill(mut pic, 88 + kit.cos(k * 256 / 60) * r / 256, 130 + kit.sin(k * 256 / 60) * r / 256, 4, 3, kit.tone(kit.BLUE, 6))
+    }
+    // The drop rolls there, and leaves small ones behind.
+    let part: i32 = kit.min(t, 150)
+    let (x, y) = (178 - part * 90 / 150, 190 - part * 58 / 150)
+    for i in 1i32..6 { kit.disc(mut pic, x + i * 17, y + i * 11, kit.max(7 - i, 2), kit.tone(kit.BLUE, 4)) }
+    kit.shadow(mut pic, x + 7, y + 20, 27, 10)
+    kit.egg(mut pic, x, y, 24, 22, kit.BLUE, 0)
+    kit.egg(mut pic, x, y, 23, 21, kit.BLUE, 3)
+    face(mut pic, x, y, -1)
+    kit.disc(mut pic, x - 9, y - 11, 4, 'W')
+    kit.fill(mut pic, x - 16, y - 1, 3, 5, kit.tone(kit.BLUE, 7))
+    // Ila stops with the block in the air.
+    big_block(mut pic, 268, 170, 36)
+    kit.hand(mut pic, 282, 178, 42, 206, kit.GRIP, ila(), -1)
+}
+
+/// Forty years of cloths, and in each of them the same corner.
+@inline(never)
+@overflow(wrap)
+priv fn in_the_loft(mut pic: [u8], t: i32) {
+    kit.sky(mut pic, 0, 0, 384, 288, kit.WOOD, 20, 6)
+    // Beams under the tiles.
+    for i in 0i32..5 { kit.limb(mut pic, 192, -30, -60 + i * 126, 96, 6, 9, kit.WOOD, 2) }
+    kit.limb(mut pic, 0, 44, 384, 40, 6, 6, kit.WOOD, 3)
+    let kinds: [i32; 4] = [17, 1, 25, 9]
+    for i in 0i32..4 {
+        let x: i32 = 8 + i * 96
+        let far: i32 = kit.abs(i * 2 - 3)
+        let dark: i32 = if far > 1 { 1 } else { 0 }
+        let art: str = [BLOCK_LOTUS, BLOCK_ELEPHANT, BLOCK_KERI, BLOCK_JAAL][i.to_u64()]
+        hanging(mut pic, x, 48, 82, 150 - far * 6, art, dyes_of(kinds[i.to_u64()], 0), 1, dark, t + i * 60)
+        blot(mut pic, x + 19, 70, 11, false)
+    }
+    // The floor, and the lamp that she has carried up.
+    kit.fill(mut pic, 0, 226, 384, 62, kit.tone(kit.WOOD, 2))
+    for i in 0i32..5 { kit.fill(mut pic, 0, 226 + i * i * 3, 384, 1, kit.tone(kit.WOOD, 0)) }
+    kit.lamplight(mut pic, 250, 240, 90, 34)
+    // An open trunk with more of them.
+    kit.fill(mut pic, 296, 206, 84, 50, 'k')
+    kit.sky(mut pic, 298, 208, 80, 46, kit.RED, 44, 20)
+    kit.fill(mut pic, 298, 222, 80, 3, kit.tone(kit.GOLD, 4))
+    printed(mut pic, 302, 198, 34, 12, BLOCK_JAAL, dyes_of(1, 0), 1, 0)
+    printed(mut pic, 334, 194, 40, 16, BLOCK_BUTI, dyes_of(17, 0), 1, 0)
+    let _ = kit.person(mut pic, 168, 268, 190, ila(), kit.sitting_on_floor(), 1)
+    // A corner lies in her lap.
+    printed(mut pic, 146, 236, 76, 34, BLOCK_KERI, dyes_of(5, 0), 1, 0)
+    blot(mut pic, 164, 250, 9, false)
+    kit.lantern(mut pic, 252, 262, 46, true, kit.BY_LAMP, t)
+}
+
+/// The master wants it perfect. There is time for one.
+@inline(never)
+@overflow(wrap)
+priv fn one_cloth_left(mut pic: [u8], t: i32) {
+    workshop(mut pic, 128, true)
+    kit.portrait(mut pic, 270, 104, 56, ila(), kit.CALM, -5, t)
+    // The last white cloth in the evening light.
+    kit.fill(mut pic, 0, 204, 384, 84, kit.tone(kit.WOOD, 2))
+    kit.sky(mut pic, 128, 212, 256, 76, kit.SAND, 108, 84)
+    kit.fill(mut pic, 128, 210, 256, 3, 'W')
+    printed(mut pic, 128, 214, 256, 16, BLOCK_BORDER, dyes_of(1, 0), 1, 0)
+    big_block(mut pic, 312, 222, 27)
+    kit.hand(mut pic, 322, 230, 31, 210, kit.GRIP, ila(), -1)
+    // The drop waits next to it.
+    let y: i32 = 246 + kit.sin(t * 5) / 128
+    kit.shadow(mut pic, 236, 262, 18, 6)
+    kit.egg(mut pic, 232, y, 15, 14, kit.BLUE, 3)
+    face(mut pic, 232, y, 1)
+    kit.disc(mut pic, 225, y - 8, 2, 'W')
+    kit.back_of_head(mut pic, 66, 140, 68, master(), t)
+    // His finger lies on the corner that she is to cover.
+    kit.hand(mut pic, 158, 252, 22, 246, kit.POINT, master(), 1)
+}
+
+/// All patterns of the day are one peacock.
+@inline(never)
+@overflow(wrap)
+priv fn the_eye(mut pic: [u8], t: i32) {
+    kit.fill(mut pic, 0, 0, 384, 288, kit.tone(kit.SAND, 5))
+    paint_peacock(mut pic, 128, 86, 165)
+    let dyes: Dyes = dyes_of(1, 0)
+    printed(mut pic, 0, 0, 384, 32, BLOCK_BORDER, dyes, 2, 0)
+    blot(mut pic, 128, 86, 11, true)
+    let look: kit.Look = buyer()
+    kit.portrait(mut pic, 304, 172, 60, look, if t > 60 { kit.HAPPY } else { kit.CALM }, -6, t)
+    // His thumb has found it, and lies on it.
+    let near: i32 = kit.max(40 - t, 0)
+    thumb(mut pic, -near, near, look)
+}
+
+/// A right hand from below the picture: the fingers are curled in and the broad thumb presses its whole pad on the cloth.
+@inline(never)
+@overflow(wrap)
+priv fn thumb(mut pic: [u8], dx: i32, dy: i32, look: kit.Look) {
+    let skin: i32 = look.skin
+    let edge: u8 = kit.tone(kit.WOOD, 0)
+    let (x, y) = (dx, dy)
+    // Forearm and sleeve.
+    kit.rod(mut pic, x + 14, y + 330, x + 66, y + 208, 32, 24, edge)
+    kit.limb(mut pic, x + 14, y + 330, x + 56, y + 232, 30, 25, kit.SAND, 6)
+    kit.limb(mut pic, x + 56, y + 232, x + 74, y + 190, 18, 20, kit.SKIN, skin)
+    kit.rod(mut pic, x + 36, y + 222, x + 77, y + 242, 3, 3, kit.tone(kit.SAND, 4))
+    // Four fingers rolled under the palm.
+    for i in 0i32..4 {
+        let (fx, fy) = (x + 96 + i * 3, y + 162 + i * 17)
+        kit.rod(mut pic, x + 72, fy + 8, fx + 18 - i * 3, fy, 11, 10, edge)
+        kit.limb(mut pic, x + 72, fy + 8, fx + 18 - i * 3, fy, 10, 9, kit.SKIN, skin - i / 2)
+    }
+    kit.rod(mut pic, x + 72, y + 196, x + 80, y + 164, 27, 24, edge)
+    kit.limb(mut pic, x + 72, y + 196, x + 80, y + 164, 26, 23, kit.SKIN, skin)
+    // The thumb: two joints, the second bent back under its own weight.
+    kit.rod(mut pic, x + 64, y + 186, x + 80, y + 130, 19, 15, edge)
+    kit.rod(mut pic, x + 80, y + 130, x + 118, y + 99, 15, 17, edge)
+    kit.limb(mut pic, x + 64, y + 186, x + 80, y + 130, 18, 14, kit.SKIN, skin)
+    kit.limb(mut pic, x + 80, y + 130, x + 118, y + 99, 14, 16, kit.SKIN, skin + 1)
+    // The crease of the joint, and the nail, short and broad.
+    kit.line(mut pic, x + 70, y + 125, x + 88, y + 139, kit.tone(kit.SKIN, skin - 2))
+    kit.line(mut pic, x + 72, y + 122, x + 90, y + 136, kit.tone(kit.SKIN, skin - 2))
+    kit.limb(mut pic, x + 96, y + 108, x + 114, y + 94, 9, 10, kit.SKIN, skin - 2)
+    kit.limb(mut pic, x + 97, y + 107, x + 113, y + 94, 7, 8, kit.SKIN, skin + 2)
+    kit.fill(mut pic, x + 108, y + 90, 6, 2, 'W')
+}
+
+/// The indigo drop looks at somebody, with its curl on its head.
+@inline(never)
+@overflow(wrap)
+priv fn face(mut pic: [u8], x: i32, y: i32, way: i32) {
+    kit.limb(mut pic, x, y - 16, x - way * 9, y - 28, 8, 2, kit.BLUE, 3)
+    for side in 0i32..2 {
+        let ex: i32 = x - 9 + side * 15
+        kit.egg(mut pic, ex, y - 1, 5, 6, kit.SAND, 7)
+        kit.disc(mut pic, ex + way * 2, y, 3, kit.tone(kit.NIGHT, 0))
+    }
+}

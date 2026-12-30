@@ -1,444 +1,602 @@
-// What a careful, bold block-printer would press. Understands all 12 mechanics: two inks bowls, pegs, shears, bleach,
-// silk, moth holes, workshop cat, splitting drops, wind gusts, mirror block, and dye rain.
+// A careful printer: looks for the line that fills most in its time, thinks through where the drops will be, and
+// steps out when it stays dry. The simulated players of tools/crowd.mjs have the same ideas, with slower hands.
 
 namespace cloth
 
-@export("g_robot") pub fn g_robot(g: Game) -> u32 {
-    if g.head.over == 1 || g.dying > 0 || g.celebrate > 0 || g.card_timer > 0 { return 0 }
-    if g.scene > 0 { return if g.scene > 160 { kit.FIRE } else { 0 } }
-    // Wait calmly while mid-step between squares (still send our buffered direction so movement stays fluid).
+/// Out of reach.
+const NEVER: u8 = 255
+const MOST_CUT: u64 = 80
+
+/// A way over white cotton: the squares one after the other, and how long it stays dry of drops.
+priv struct Cut {
+    n: i32
+    at: [u16; 80]
+}
+
+priv fn no_cut() -> Cut { Cut { n: 0, at: [0; 80] } }
+
+const WAYS: [i32; 4] = [1, 22, -1, -22]
+const KEYS: [u32; 4] = [kit.RIGHT, kit.DOWN, kit.LEFT, kit.UP]
+
+@export("g_robot") pub fn g_robot(g: Game) -> u32 { think(g) }
+
+fn think(g: Game) -> u32 {
+    if g.head.over == 1 || g.dying > 0 || g.card_timer > 0 { return 0 }
+    if g.celebrate > 0 { return 0 }
+    // Between two squares the hand goes on.
     if g.step_pos > 0 { return g.face }
-
-    // 1. If we are currently drawing a wet line on white cloth:
-    if g.trail_len > 0 {
-        return robot_on_white(g)
-    }
-
-    // 2. On printed cloth: first dodge shears or imminent dye rain right on top of us!
-    let dodge: u32 = dodge_printed_hazard(g)
-    if dodge != 0 { return dodge }
-
-    // 3. Pick the next uncaptured knot. On TWO INKS cloths, prefer knots matching our current ink first.
-    let target_k: i32 = pick_knot(g)
-    if target_k < 0 { return 0 }
-    let kn: Knot = g.knots[target_k.to_u64()]
-
-    // 4. If TWO INKS is active and our block has the wrong ink, walk along printed cloth to the right dye bowl!
-    if has_feat(g.plan, TWO_INKS) && kn.ink != g.cur_ink {
-        let bx: i32 = if kn.ink == 0 { BOWL_A_X } else { BOWL_B_X }
-        return walk_printed_to(g, bx, ROWS - 1)
-    }
-
-    // 5. Find the best printed square to launch our cut toward `kn` (closest to `kn` and safely away from drops).
-    let launch: i32 = best_launch_cell(g, kn.cx, kn.cy)
-    let lx: i32 = launch % COLS
-    let ly: i32 = launch / COLS
-
-    if g.px != lx || g.py != ly {
-        return walk_printed_to(g, lx, ly)
-    }
-
-    // 6. Standing at the launch cell: pick the first white step toward the knot, and wait a moment if a drop is right
-    //    in our face (or in our mirror's face!).
-    let step_out: u32 = best_white_step(g, kn.cx, kn.cy, false)
-    if step_out == 0 { return 0 }
-    let nx: i32 = g.px + dir_dx(step_out)
-    let ny: i32 = g.py + dir_dy(step_out)
-    let min_d: i32 = min_drop_dist(g, nx, ny)
-    let need: i32 = if g.plan.speed > 260 { 30 } else { 24 }
-    if min_d < need { return 0 }
-    if g.mirror_active == 1 {
-        let mnx: i32 = g.mx - dir_dx(step_out)
-        let mny: i32 = g.my - dir_dy(step_out)
-        if in_bounds(mnx, mny) && g.cell[idx(mnx, mny)] == WHITE && min_drop_dist(g, mnx, mny) < need {
-            return 0
-        }
-    }
-    step_out
+    if g.trail_len > 0 { return on_white(g) }
+    let go: u32 = on_print(g)
+    // Out onto the cotton is as good a way out as any other.
+    if go != 0 && g.cell[idx(g.px + dir_dx(go), g.py + dir_dy(go))] == WHITE { return go }
+    let dodge: u32 = dodge_on_print(g)
+    if dodge != 0 { dodge } else { go }
 }
 
-/// Decides our move while standing on white cloth drawing a wet line.
-fn robot_on_white(g: Game) -> u32 {
-    // Check danger to our wet line, our block, or our mirror's wet line.
-    let danger: i32 = trail_danger(g)
-    let panic_dist: i32 = if g.plan.speed > 260 { 26 } else { 20 }
-    let knot_on_trail: bool = is_target_knot_touched(g)
+// ------------------------------------------------------------------------------------------------------------- Distances
 
-    // Close the line right away if danger is near, or if we already stepped across a target knot, or line is long!
-    let want_close: bool = danger < panic_dist || knot_on_trail || g.trail_len >= 12
-    if want_close {
-        // First check if an adjacent printed square (other than retracting a 1-cell line) or peg closes immediately!
-        let snap: u32 = immediate_close_dir(g)
-        if snap != 0 { return snap }
-        // Otherwise BFS shortest white path to any printed square (or peg), avoiding drops and our trail.
-        let home: u32 = bfs_white_to_print(g)
-        if home != 0 { return home }
-        // Last resort: step back over our own trail!
-        return retract_dir(g)
-    }
-
-    // Still heading toward our target knot (carving slightly around it when drops are far for bigger motifs!).
-    let target_k: i32 = pick_knot(g)
-    if target_k < 0 { return bfs_white_to_print(g) }
-    let kn: Knot = g.knots[target_k.to_u64()]
-    let go: u32 = best_white_step(g, kn.cx, kn.cy, true)
-    if go != 0 { return go }
-    let home: u32 = bfs_white_to_print(g)
-    if home != 0 { home } else { retract_dir(g) }
-}
-
-/// Dodges tailor shears or an imminent dye rain splash when standing on printed cloth.
-fn dodge_printed_hazard(g: Game) -> u32 {
-    let bx: i32 = block_x(g)
-    let by: i32 = block_y(g)
-    let need_dodge: bool = false
-    let hx: i32 = 0
-    let hy: i32 = 0
-
-    if g.shears.active == 1 {
-        let sx: i32 = shears_x(g)
-        let sy: i32 = shears_y(g)
-        if kit.length(sx - bx, sy - by) < 22 {
-            need_dodge = true
-            hx = sx
-            hy = sy
-        }
-    }
-    if !need_dodge && g.rain_active == 1 && g.rain_stage > 40 {
-        let rx: i32 = cell_mid_x(g.rain_x)
-        let ry: i32 = cell_mid_y(g.rain_y)
-        if kit.abs(rx - bx) <= 12 && kit.abs(ry - by) <= 12 {
-            need_dodge = true
-            hx = rx
-            hy = ry
-        }
-    }
-    if !need_dodge { return 0 }
-
-    let dirs: [u32; 4] = [kit.RIGHT, kit.DOWN, kit.LEFT, kit.UP]
-    let best: u32 = 0
-    let best_d: i32 = -1
-    for i in 0..4 {
-        let d: u32 = dirs[i]
-        let nx: i32 = g.px + dir_dx(d)
-        let ny: i32 = g.py + dir_dy(d)
-        if in_bounds(nx, ny) && is_printed(g.cell[idx(nx, ny)]) {
-            let far: i32 = kit.length(cell_mid_x(nx) - hx, cell_mid_y(ny) - hy)
-            if far > best_d {
-                best_d = far
-                best = d
-            }
-        }
-    }
-    best
-}
-
-/// Picks the best open knot: matching ink first (if TWO INKS), then closest to printed cloth and the block.
-fn pick_knot(g: Game) -> i32 {
-    let two: bool = has_feat(g.plan, TWO_INKS)
-    let best: i32 = -1
-    let best_score: i32 = 99999
-    for k in 0i32..KNOTS {
-        let kn: Knot = g.knots[k.to_u64()]
-        if kn.done == 0 {
-            let ink_pen: i32 = if two && kn.ink != g.cur_ink { 200 } else { 0 }
-            let d_block: i32 = kit.abs(kn.cx - g.px) + kit.abs(kn.cy - g.py)
-            let d_drop: i32 = min_drop_dist(g, kn.cx, kn.cy)
-            // Prefer knots that are closer to us and farther from stray drops.
-            let score: i32 = ink_pen + d_block * 4 - kit.min(d_drop, 80) / 4
-            if score < best_score {
-                best_score = score
-                best = k
-            }
-        }
-    }
-    best
-}
-
-/// Finds the closest printed cell to `(kx, ky)` that has an open white neighbor and is reachable on printed cloth.
-fn best_launch_cell(g: Game, kx: i32, ky: i32) -> i32 {
-    let dist: [u8; 332] = bfs_printed_dist(g, g.px, g.py)
-    let best: i32 = g.py * COLS + g.px
-    let best_cost: i32 = 99999
-    for cy in 0i32..ROWS {
-        for cx in 0i32..COLS {
-            let at: u64 = idx(cx, cy)
-            if is_printed(g.cell[at]) && dist[at] < 250 {
-                // Must have at least one walkable white neighbor (or be adjacent to the knot).
-                let has_white: bool = (cx > 0 && g.cell[idx(cx - 1, cy)] == WHITE)
-                    || (cx < COLS - 1 && g.cell[idx(cx + 1, cy)] == WHITE)
-                    || (cy > 0 && g.cell[idx(cx, cy - 1)] == WHITE)
-                    || (cy < ROWS - 1 && g.cell[idx(cx, cy + 1)] == WHITE)
-                if has_white {
-                    let to_k: i32 = kit.abs(cx - kx) + kit.abs(cy - ky)
-                    let shear_pen: i32 = if g.shears.active == 1
-                        && kit.abs(cx - g.shears.cx) + kit.abs(cy - g.shears.cy) < 4 { 40 } else { 0 }
-                    let cost: i32 = to_k * 10 + dist[at].to_i32() + shear_pen
-                    if cost < best_cost {
-                        best_cost = cost
-                        best = cy * COLS + cx
-                    }
+/// How far every printed square is from the place (`sx`, `sy`).
+@inline(never)
+@overflow(wrap)
+fn over_print(g: Game, sx: i32, sy: i32) -> [u8; 288] {
+    let far: [u8; 288] = [NEVER; 288]
+    let line: [u16; 288] = [0; 288]
+    let (first, last) = (0u64, 1u64)
+    line[0] = idx(sx, sy).to_u16()
+    far[idx(sx, sy)] = 0
+    while first < last {
+        let at: i32 = line[first].to_i32()
+        first += 1
+        let (cx, cy) = (at % COLS, at / COLS)
+        for i in 0..4 {
+            let nx: i32 = cx + dir_dx(KEYS[i])
+            let ny: i32 = cy + dir_dy(KEYS[i])
+            if in_bounds(nx, ny) {
+                let next: u64 = idx(nx, ny)
+                if far[next] == NEVER && is_printed(g.cell[next]) {
+                    far[next] = far[at.to_u64()] + 1
+                    line[last] = next.to_u16()
+                    last += 1
                 }
             }
         }
     }
-    best
+    far
 }
 
-/// Whether a bowl at this place would change our ink. Nobody who wants to keep it walks over there.
-fn is_other_bowl(g: Game, cx: i32, cy: i32) -> bool {
-    if !has_feat(g.plan, TWO_INKS) || cy != ROWS - 1 { return false }
-    if g.cur_ink != 0 { cx == BOWL_A_X || cx == BOWL_A_X - 1 } else { cx == BOWL_B_X || cx == BOWL_B_X + 1 }
-}
+priv fn is_cat_at(g: Game, at: u64) -> bool { g.cat_active == 1 && g.cat_state == 0 && at == idx(g.cat_cx, g.cat_cy) }
 
-/// BFS distance over printed cloth from `(sx, sy)`, around the bowl with the other ink.
-fn bfs_printed_dist(g: Game, sx: i32, sy: i32) -> [u8; 332] {
-    let dist: [u8; 332] = [255; 332]
-    let qx: [u8; 332] = [0; 332]
-    let qy: [u8; 332] = [0; 332]
-    let head: i32 = 0
-    let tail: i32 = 0
-    dist[idx(sx, sy)] = 0
-    qx[0] = sx.to_u8()
-    qy[0] = sy.to_u8()
-    tail = 1
-    let dxs: [i32; 4] = [1, -1, 0, 0]
-    let dys: [i32; 4] = [0, 0, 1, -1]
-    while head < tail {
-        let cx: i32 = qx[head.to_u64()].to_i32()
-        let cy: i32 = qy[head.to_u64()].to_i32()
-        head += 1
-        let nd: u8 = dist[idx(cx, cy)] + 1
-        if nd < 250 {
-            for k in 0..4 {
-                let nx: i32 = cx + dxs[k]
-                let ny: i32 = cy + dys[k]
-                if in_bounds(nx, ny) {
-                    let nat: u64 = idx(nx, ny)
-                    if is_printed(g.cell[nat]) && dist[nat] == 255 && !is_other_bowl(g, nx, ny) {
-                        dist[nat] = nd
-                        qx[tail.to_u64()] = nx.to_u8()
-                        qy[tail.to_u64()] = ny.to_u8()
-                        tail += 1
-                    }
+// ------------------------------------------------------------------------------------------------------------------ Ways
+
+/// Adds the shortest way from the end of the cut (or from `from`) back to the print, or to a peg. `gate` is the printed
+/// square on which the line began. False when there is none.
+@inline(never)
+@overflow(wrap)
+priv fn add_home(g: Game, mut cut: Cut, from: u64, gate: u64) -> bool {
+    let wet: [u8; 288] = [0; 288]
+    for i in 0..cut.n.to_u64() { wet[cut.at[i].to_u64()] = 1 }
+    let came: [u8; 288] = [0; 288]
+    let line: [u16; 288] = [0; 288]
+    let (first, last) = (0u64, 1u64)
+    line[0] = from.to_u16()
+    came[from] = 9
+    while first < last {
+        let at: u64 = line[first].to_u64()
+        first += 1
+        for i in 0..4 {
+            let next: u64 = (at.to_i32() + WAYS[i]).to_u64()
+            let v: u8 = g.cell[next]
+            if (is_printed(v) && !(next == gate && cut.n + g.trail_len < 2)) || v == PEG {
+                // Back from here to where we stand, and then the right way around.
+                let back: i32 = 0
+                let one: u64 = at
+                while one != from {
+                    back += 1
+                    one = (one.to_i32() - WAYS[(came[one] - 1).to_u64()]).to_u64()
                 }
+                if cut.n + back + 1 > MOST_CUT.to_i32() { return false }
+                cut.at[(cut.n + back).to_u64()] = next.to_u16()
+                one = at
+                for k in 0i32..back {
+                    cut.at[(cut.n + back - 1 - k).to_u64()] = one.to_u16()
+                    one = (one.to_i32() - WAYS[(came[one] - 1).to_u64()]).to_u64()
+                }
+                cut.n += back + 1
+                return true
             }
-        }
-    }
-    dist
-}
-
-/// Walks along printed cloth toward `(gx, gy)` avoiding shears if possible.
-fn walk_printed_to(g: Game, gx: i32, gy: i32) -> u32 {
-    let dist: [u8; 332] = bfs_printed_dist(g, gx, gy)
-    let dirs: [u32; 4] = [kit.RIGHT, kit.DOWN, kit.LEFT, kit.UP]
-    let best: u32 = 0
-    let best_d: i32 = 999
-    for i in 0..4 {
-        let d: u32 = dirs[i]
-        let nx: i32 = g.px + dir_dx(d)
-        let ny: i32 = g.py + dir_dy(d)
-        if in_bounds(nx, ny) && is_printed(g.cell[idx(nx, ny)]) {
-            let val: i32 = dist[idx(nx, ny)].to_i32()
-            // Avoid walking straight into the shears.
-            if g.shears.active == 1 && kit.abs(nx - g.shears.cx) + kit.abs(ny - g.shears.cy) <= 1 { val += 80 }
-            if is_other_bowl(g, nx, ny) && !(nx == gx && ny == gy) { val += 200 }
-            if val < best_d {
-                best_d = val
-                best = d
+            if came[next] == 0 && v == WHITE && wet[next] == 0 && !is_cat_at(g, next) {
+                came[next] = i.to_u8() + 1
+                line[last] = next.to_u16()
+                last += 1
             }
-        }
-    }
-    best
-}
-
-/// Checks if our current wet line already stepped on a matching uncaptured knot (so closing now wins it!).
-fn is_target_knot_touched(g: Game) -> bool {
-    let two: bool = has_feat(g.plan, TWO_INKS)
-    for k in 0..5 {
-        let kn: Knot = g.knots[k]
-        if kn.done == 0 && (!two || kn.ink == g.cur_ink) {
-            if is_trail(g.cell[idx(kn.cx, kn.cy)]) { return true }
         }
     }
     false
 }
 
-/// Returns an immediate direction that finishes our wet line onto printed cloth or an anchor peg.
-fn immediate_close_dir(g: Game) -> u32 {
-    let dirs: [u32; 4] = [kit.RIGHT, kit.DOWN, kit.LEFT, kit.UP]
+/// Straight on from `from` with the way `d`, and after `a` squares with the way `e`, until the print comes. With `a` 0 it
+/// never turns. Nothing when something is in the way.
+@inline(never)
+@overflow(wrap)
+priv fn trace(g: Game, from: u64, d: i32, a: i32, e: i32) -> Cut {
+    let cut: Cut = no_cut()
+    let at: i32 = from.to_i32()
+    let way: i32 = d
+    // The last square is print already.
+    let most: i32 = g.plan.dye - g.trail_len + 1
+    for i in 0i32..most {
+        if a > 0 && i == a { way = e }
+        at += way
+        if at < 0 || at >= COLS * ROWS { return no_cut() }
+        let v: u8 = g.cell[at.to_u64()]
+        cut.at[i.to_u64()] = at.to_u16()
+        cut.n = i + 1
+        if is_printed(v) || v == PEG { return if i == 0 || i < a { no_cut() } else { cut } }
+        if v != WHITE || is_cat_at(g, at.to_u64()) { return no_cut() }
+    }
+    no_cut()
+}
+
+/// The key for the first square of a cut.
+@inline(never)
+@overflow(wrap)
+priv fn key_of(g: Game, cut: Cut) -> u32 {
+    if cut.n == 0 { return 0 }
+    let by: i32 = cut.at[0].to_i32() - idx(g.px, g.py).to_i32()
     for i in 0..4 {
-        let d: u32 = dirs[i]
-        let nx: i32 = g.px + dir_dx(d)
-        let ny: i32 = g.py + dir_dy(d)
-        if in_bounds(nx, ny) {
-            let v: u8 = g.cell[idx(nx, ny)]
-            if v == PEG && g.trail_len > 0 { return d }
-            if is_printed(v) {
-                let is_retract_one: bool = g.trail_len == 1 && nx == g.start_x && ny == g.start_y
-                if !is_retract_one {
-                    // Don't step straight onto the shears if we have another way.
-                    if g.shears.active == 0 || kit.abs(nx - g.shears.cx) + kit.abs(ny - g.shears.cy) > 1 { return d }
-                }
-            }
-        }
+        if WAYS[i] == by { return KEYS[i] }
     }
     0
 }
 
-/// First step of the shortest white path from `(g.px, g.py)` back to any printed square (or peg).
-fn bfs_white_to_print(g: Game) -> u32 {
-    let first: [u8; 332] = [0; 332]
-    let qx: [u8; 332] = [0; 332]
-    let qy: [u8; 332] = [0; 332]
-    let head: i32 = 0
-    let tail: i32 = 0
-    let dirs: [u32; 4] = [kit.RIGHT, kit.DOWN, kit.LEFT, kit.UP]
-
-    first[idx(g.px, g.py)] = 99
-    for i in 0..4 {
-        let d: u32 = dirs[i]
-        let nx: i32 = g.px + dir_dx(d)
-        let ny: i32 = g.py + dir_dy(d)
-        if in_bounds(nx, ny) {
-            let v: u8 = g.cell[idx(nx, ny)]
-            if v == PEG && g.trail_len > 0 { return d }
-            if is_printed(v) && !(g.trail_len == 1 && nx == g.start_x && ny == g.start_y) { return d }
-            if v == WHITE && !is_cat_at(g, nx, ny) && min_drop_dist(g, nx, ny) >= 10 {
-                first[idx(nx, ny)] = d.to_u8()
-                qx[tail.to_u64()] = nx.to_u8()
-                qy[tail.to_u64()] = ny.to_u8()
-                tail += 1
-            }
-        }
-    }
-
-    while head < tail {
-        let cx: i32 = qx[head.to_u64()].to_i32()
-        let cy: i32 = qy[head.to_u64()].to_i32()
-        let fdir: u8 = first[idx(cx, cy)]
-        head += 1
-        for i in 0..4 {
-            let d: u32 = dirs[i]
-            let nx: i32 = cx + dir_dx(d)
-            let ny: i32 = cy + dir_dy(d)
-            if in_bounds(nx, ny) {
-                let nat: u64 = idx(nx, ny)
-                let v: u8 = g.cell[nat]
-                if is_printed(v) || v == PEG { return fdir.to_u32() }
-                if v == WHITE && first[nat] == 0 && !is_cat_at(g, nx, ny) && min_drop_dist(g, nx, ny) >= 8 {
-                    first[nat] = fdir
-                    qx[tail.to_u64()] = nx.to_u8()
-                    qy[tail.to_u64()] = ny.to_u8()
-                    tail += 1
-                }
-            }
-        }
-    }
-    0
+/// How long the next `n` squares on white cotton take.
+priv fn steps_for(g: Game, n: i32) -> i32 {
+    let slow: i32 = kit.max(g.trail_len + n - 1 - g.plan.dye, 0)
+    n * STEP_WET + kit.min(slow, n) * (STEP_DRAG - STEP_WET)
 }
 
-/// First step of the shortest white path from `(g.px, g.py)` toward `(gx, gy)`.
-fn best_white_step(g: Game, gx: i32, gy: i32, avoid_close_drops: bool) -> u32 {
-    let first: [u8; 332] = [0; 332]
-    let qx: [u8; 332] = [0; 332]
-    let qy: [u8; 332] = [0; 332]
-    let head: i32 = 0
-    let tail: i32 = 0
-    let dirs: [u32; 4] = [kit.RIGHT, kit.DOWN, kit.LEFT, kit.UP]
-    let min_safe: i32 = if avoid_close_drops { 14 } else { 8 }
+/// What will come of a cut.
+@derive(Copy)
+priv struct Fate {
+    /// After how many steps a drop touches the line, or 9999.
+    hit: i32
+    /// Where the drops will be in the end.
+    drops: [u16; 8]
+}
 
-    first[idx(g.px, g.py)] = 99
-    for i in 0..4 {
-        let d: u32 = dirs[i]
-        let nx: i32 = g.px + dir_dx(d)
-        let ny: i32 = g.py + dir_dy(d)
-        if in_bounds(nx, ny) && g.cell[idx(nx, ny)] == WHITE && !is_cat_at(g, nx, ny) {
-            if nx == gx && ny == gy { return d }
-            if min_drop_dist(g, nx, ny) >= min_safe {
-                first[idx(nx, ny)] = d.to_u8()
-                qx[tail.to_u64()] = nx.to_u8()
-                qy[tail.to_u64()] = ny.to_u8()
-                tail += 1
-            }
+/// Lets the drops fly in our mind while we print the cut.
+@inline(never)
+@overflow(wrap)
+priv fn foresee(g: Game, cut: Cut) -> Fate {
+    // From which step on a square is wet. 0 is never.
+    let wet: [u16; 288] = [0; 288]
+    for i in 0..g.trail_len.to_u64() { wet[idx(g.trail_x[i].to_i32(), g.trail_y[i].to_i32())] = 1 }
+    let is_mirrored: bool = g.mirror_active == 1
+    if is_mirrored {
+        for i in 0..g.m_trail_len.to_u64() { wet[idx(g.m_trail_x[i].to_i32(), g.m_trail_y[i].to_i32())] = 1 }
+    }
+    let here: i32 = idx(g.px, g.py).to_i32()
+    let there: i32 = idx(g.mx, g.my).to_i32()
+    for i in 0..cut.n.to_u64() {
+        let from: u16 = (steps_for(g, i.to_i32()) + 1).to_u16()
+        let at: u64 = cut.at[i].to_u64()
+        if g.cell[at] == WHITE && wet[at] == 0 { wet[at] = from }
+        if is_mirrored {
+            let other: i32 = there - (at.to_i32() - here)
+            if other >= 0 && other < COLS * ROWS && g.cell[other.to_u64()] == WHITE && wet[other.to_u64()] == 0 { wet[other.to_u64()] = from }
         }
     }
-
-    while head < tail {
-        let cx: i32 = qx[head.to_u64()].to_i32()
-        let cy: i32 = qy[head.to_u64()].to_i32()
-        let fdir: u8 = first[idx(cx, cy)]
-        head += 1
-        for i in 0..4 {
-            let d: u32 = dirs[i]
-            let nx: i32 = cx + dir_dx(d)
-            let ny: i32 = cy + dir_dy(d)
-            if in_bounds(nx, ny) {
-                let nat: u64 = idx(nx, ny)
-                if nx == gx && ny == gy { return fdir.to_u32() }
-                if g.cell[nat] == WHITE && first[nat] == 0 && !is_cat_at(g, nx, ny) && min_drop_dist(g, nx, ny) >= min_safe {
-                    first[nat] = fdir
-                    qx[tail.to_u64()] = nx.to_u8()
-                    qy[tail.to_u64()] = ny.to_u8()
-                    tail += 1
-                }
-            }
+    let long: i32 = steps_for(g, cut.n) + 4
+    let fate: Fate = Fate { hit: 9999, drops: [0; 8] }
+    if g.rain_active == 1 && g.rain_stage > 0 && g.rain_stage < 75 {
+        let left: i32 = 75 - g.rain_stage
+        for by in [0i32, 1, -1, COLS, -COLS] {
+            let one: i32 = wet[(idx(g.rain_x, g.rain_y).to_i32() + by).to_u64()].to_i32()
+            if one > 0 && one <= left + 8 { fate.hit = kit.min(fate.hit, left) }
         }
     }
-    0
-}
-
-fn is_cat_at(g: Game, cx: i32, cy: i32) -> bool {
-    g.cat_active == 1 && g.cat_state == 0 && cx == g.cat_cx && cy == g.cat_cy
-}
-
-/// Direction that steps back along our own wet line.
-fn retract_dir(g: Game) -> u32 {
-    let bx: i32 = if g.trail_len >= 2 { g.trail_x[(g.trail_len - 2).to_u64()].to_i32() } else { g.start_x }
-    let by: i32 = if g.trail_len >= 2 { g.trail_y[(g.trail_len - 2).to_u64()].to_i32() } else { g.start_y }
-    if bx > g.px { return kit.RIGHT }
-    if bx < g.px { return kit.LEFT }
-    if by > g.py { return kit.DOWN }
-    if by < g.py { return kit.UP }
-    0
-}
-
-/// Minimum pixel distance from any active dye drop (including predicted 6-step future position) to `(cx, cy)`.
-fn min_drop_dist(g: Game, cx: i32, cy: i32) -> i32 {
-    let px: i32 = cell_mid_x(cx)
-    let py: i32 = cell_mid_y(cy)
-    let best: i32 = 999
-    for i in 0..8 {
-        let d: Drop = g.drops[i]
+    for slot in 0..8 {
+        let d: Drop = g.drops[slot]
         if d.kind != DROP_NONE {
-            let now: i32 = kit.length((d.x >> 8) - px, (d.y >> 8) - py)
-            let soon: i32 = kit.length(((d.x + d.vx * 8) >> 8) - px, ((d.y + d.vy * 8) >> 8) - py)
-            best = kit.min(best, kit.min(now, soon))
+            for t in 0i32..long {
+                if t >= g.frozen + d.leap {
+                    let done: i32 = kit.min(t / STEP_WET, cut.n - 1)
+                    if d.wait > 0 { d.wait -= 1 }
+                    // It leans towards the wet line, as the real one does.
+                    if d.wait == 0 && g.trail_len + done > 0 { lean(g, mut d, middle_of(g, cut, done)) }
+                    fly(g, mut d, slot)
+                }
+                let (px, py) = ((d.x >> 8) - CLOTH_X, (d.y >> 8) - CLOTH_Y)
+                for i in 0i32..4 {
+                    let one: i32 = wet[idx((px - 4 + (i & 1) * 8) / CELL, (py - 4 + (i >> 1) * 8) / CELL)].to_i32()
+                    if one > 0 && one <= t + 8 { fate.hit = kit.min(fate.hit, t) }
+                }
+                if t > fate.hit { break }
+            }
+            fate.drops[slot] = drop_cell(d).to_u16()
+        }
+    }
+    fate
+}
+
+/// One step of a drop as step_one_drop does it, without what it does to the cloth.
+@inline(never)
+@overflow(wrap)
+priv fn fly(g: Game, mut d: Drop, slot: u64) {
+    let has_hit: bool = false
+    let nx: i32 = d.x + d.vx
+    if drop_blocked(g, ((nx >> 8) + kit.sign(d.vx) * 3 - CLOTH_X) / CELL, ((d.y >> 8) - CLOTH_Y) / CELL) {
+        d.vx = -d.vx
+        has_hit = true
+    } else {
+        d.x = nx
+    }
+    let ny: i32 = d.y + d.vy
+    if drop_blocked(g, ((d.x >> 8) - CLOTH_X) / CELL, ((ny >> 8) + kit.sign(d.vy) * 3 - CLOTH_Y) / CELL) {
+        d.vy = -d.vy
+        has_hit = true
+    } else {
+        d.y = ny
+    }
+    if kit.abs(d.vx) < 40 { d.vx = if d.vx < 0 { -60 } else { 60 } }
+    if kit.abs(d.vy) < 40 { d.vy = if d.vy < 0 { -60 } else { 60 } }
+    if has_hit && slot == 0 && g.cloth_level >= 9 {
+        d.bounces += 1
+        if d.bounces % 3 == 0 { long_for_home(mut d) }
+    }
+}
+
+/// The square in the middle of the wet line when so many squares of the cut are printed.
+priv fn middle_of(g: Game, cut: Cut, done: i32) -> i32 {
+    let mid: i32 = (g.trail_len + done) / 2
+    if mid < g.trail_len { return idx(g.trail_x[mid.to_u64()].to_i32(), g.trail_y[mid.to_u64()].to_i32()).to_i32() }
+    cut.at[(mid - g.trail_len).to_u64()].to_i32()
+}
+
+/// How many squares a cut prints when the drops are where `fate` says. Below 0 when it would shut the indigo drop out of a
+/// corner that it should reach.
+@inline(never)
+@overflow(wrap)
+priv fn worth(g: Game, cut: Cut, fate: Fate) -> i32 {
+    let seen: [u8; 288] = [0; 288]
+    for i in 0..g.trail_len.to_u64() { seen[idx(g.trail_x[i].to_i32(), g.trail_y[i].to_i32())] = 9 }
+    for i in 0..cut.n.to_u64() { seen[cut.at[i].to_u64()] = 9 }
+    let all: i32 = 0
+    let wet: i32 = 0
+    for at in 0..286 {
+        if is_open(g.cell[at]) {
+            all += 1
+            if seen[at] == 9 { wet += 1 }
+        }
+    }
+    let line: [u16; 288] = [0; 288]
+    let home: u64 = idx(HOME_X, HOME_Y)
+    let is_late: bool = g.cell[home] == WHITE && g.cloth_level >= TURN
+    let left: i32 = 0
+    let is_home_kept: bool = false
+    for slot in 0..8 {
+        let from: u64 = fate.drops[slot].to_u64()
+        if g.drops[slot].kind != DROP_NONE && seen[from] == 0 {
+            let (first, last) = (0u64, 1u64)
+            seen[from] = 1
+            line[0] = from.to_u16()
+            let has_home: bool = from == home
+            while first < last {
+                let at: i32 = line[first].to_i32()
+                first += 1
+                for by in WAYS {
+                    let next: u64 = (at + by).to_u64()
+                    if seen[next] == 0 && is_open(g.cell[next]) {
+                        seen[next] = 1
+                        if next == home { has_home = true }
+                        line[last] = next.to_u16()
+                        last += 1
+                    }
+                }
+            }
+            let size: i32 = last.to_i32()
+            // Out of a tight pocket it leaps into the rest.
+            if size < TIGHT && size * 2 < all - wet && !(slot == 0 && has_home && is_door_open(g)) {
+                left = kit.max(left, 1)
+            } else {
+                left += size
+                if has_home { is_home_kept = true }
+            }
+        }
+    }
+    if left == 1 {
+        // Everybody has leapt: the biggest part stays white, and the others are printed.
+        left = 0
+        let small: i32 = 0
+        for at in 0..286 { if seen[at] == 1 { small += 1 } }
+        left = all - wet - small
+        is_home_kept = seen[home] == 0
+    }
+    if is_late && !is_home_kept { return -1 }
+    all - left
+}
+
+// ------------------------------------------------------------------------------------------------------------- Decisions
+
+/// How many white squares lie in the columns before `x` and the rows before `y`.
+priv fn white_before(sum: [i32; 336], x: i32, y: i32) -> i32 { sum[(y * 23 + x).to_u64()] }
+
+@inline(never)
+@overflow(wrap)
+priv fn white_in(sum: [i32; 336], x0: i32, y0: i32, x1: i32, y1: i32) -> i32 {
+    if x1 <= x0 || y1 <= y0 { return 0 }
+    white_before(sum, x1, y1) - white_before(sum, x0, y1) - white_before(sum, x1, y0) + white_before(sum, x0, y0)
+}
+
+/// Looks at all lines that begin at the print, straight ones and those with one corner, guesses what each one fills, and goes
+/// where the best one for its time begins.
+@inline(never)
+@overflow(wrap)
+priv fn on_print(g: Game) -> u32 {
+    let steps: [u8; 288] = over_print(g, g.px, g.py)
+    let sum: [i32; 336] = [0; 336]
+    for cy in 0i32..ROWS {
+        let row: i32 = 0
+        for cx in 0i32..COLS {
+            if g.cell[idx(cx, cy)] == WHITE { row += 1 }
+            sum[((cy + 1) * 23 + cx + 1).to_u64()] = sum[(cy * 23 + cx + 1).to_u64()] + row
+        }
+    }
+    let all: i32 = white_before(sum, COLS, ROWS)
+    let need: i32 = kit.max(g.goal - printed_of(g), 1) + 6
+    let here: i32 = idx(g.px, g.py).to_i32()
+    let is_late: bool = g.cloth_level >= TURN
+    let is_half: bool = is_door_open(g)
+    let has_home: bool = g.cell[idx(HOME_X, HOME_Y)] == WHITE
+    // The best line that begins somewhere else, and the best ones from here.
+    let far_value: i32 = 0
+    let far_at: i32 = -1
+    let near: [i32; 40] = [0; 40]
+    for at in 0i32..COLS * ROWS {
+        let walk: i32 = steps[at.to_u64()].to_i32()
+        if walk < NEVER.to_i32() {
+            let (x, y) = (at % COLS, at / COLS)
+            let is_behind: bool = (x - g.px) * dir_dx(g.face) + (y - g.py) * dir_dy(g.face) < 0
+            for i in 0u64..4 {
+                let (dx, dy) = (dir_dx(KEYS[i]), dir_dy(KEYS[i]))
+                if in_bounds(x + dx, y + dy) && g.cell[idx(x + dx, y + dy)] == WHITE {
+                    let long: i32 = 1
+                    while g.cell[idx(x + dx * (long + 1), y + dy * (long + 1))] == WHITE { long += 1 }
+                    if long > 12 { long = 12 }
+                    for a in 1i32..long + 1 {
+                        for side in 0u64..2 {
+                            // The last one goes straight through.
+                            let is_straight: bool = a == long
+                            if is_straight && side == 1 { break }
+                            let e: u64 = (i + 1 + side * 2) & 3
+                            let (ex, ey) = (dir_dx(KEYS[e]), dir_dy(KEYS[e]))
+                            let (tx, ty) = (x + dx * a, y + dy * a)
+                            let n: i32 = a
+                            // Whether the line really cuts the cotton in two: it must not end at a peg, nor leave a gap.
+                            let is_whole: bool = true
+                            // The box that the line cuts off.
+                            let (x0, y0, x1, y1) = (0i32, 0i32, COLS, ROWS)
+                            if is_straight {
+                                if dx == 0 { x1 = x } else { y1 = y }
+                                let row: i32 = if dx == 0 { white_in(sum, x, 0, x + 1, ROWS) } else { white_in(sum, 0, y, COLS, y + 1) }
+                                is_whole = row == a && is_printed(g.cell[idx(tx + dx, ty + dy)])
+                            } else {
+                                if dx > 0 { x1 = tx }
+                                if dx < 0 { x0 = tx + 1 }
+                                if dy > 0 { y1 = ty }
+                                if dy < 0 { y0 = ty + 1 }
+                                if ex > 0 { x0 = tx + 1 }
+                                if ex < 0 { x1 = tx }
+                                if ey > 0 { y0 = ty + 1 }
+                                if ey < 0 { y1 = ty }
+                                let (cx, cy) = (tx + ex, ty + ey)
+                                while g.cell[idx(cx, cy)] == WHITE {
+                                    n += 1
+                                    cx += ex
+                                    cy += ey
+                                }
+                                let first: i32 = if dx == 0 {
+                                    if dy > 0 { white_in(sum, x, 0, x + 1, ty + 1) } else { white_in(sum, x, ty, x + 1, ROWS) }
+                                } else {
+                                    if dx > 0 { white_in(sum, 0, y, tx + 1, y + 1) } else { white_in(sum, tx, y, COLS, y + 1) }
+                                }
+                                let then: i32 = if ex == 0 {
+                                    if ey > 0 { white_in(sum, tx, ty + 1, tx + 1, ROWS) } else { white_in(sum, tx, 0, tx + 1, ty) }
+                                } else {
+                                    if ex > 0 { white_in(sum, tx + 1, ty, COLS, ty + 1) } else { white_in(sum, 0, ty, tx, ty + 1) }
+                                }
+                                is_whole = first == a && then == n - a && is_printed(g.cell[idx(cx, cy)])
+                            }
+                            if n > g.plan.dye { continue }
+                            let box: i32 = white_in(sum, x0, y0, x1, y1)
+                            let (inside, outside) = (0i32, 0i32)
+                            let is_first_in: bool = false
+                            for s in 0..8 {
+                                if g.drops[s].kind != DROP_NONE {
+                                    let c: i32 = drop_cell(g.drops[s]).to_i32()
+                                    let (cx, cy) = (c % COLS, c / COLS)
+                                    if cx >= x0 && cx < x1 && cy >= y0 && cy < y1 {
+                                        inside += 1
+                                        if s == 0 { is_first_in = true }
+                                    } else {
+                                        outside += 1
+                                    }
+                                }
+                            }
+                            let is_door: bool = is_late && has_home && is_first_in && is_half && HOME_X >= x0 && HOME_X < x1 && HOME_Y >= y0 && HOME_Y < y1
+                            let gain: i32 = if !is_whole {
+                                n
+                            } else {
+                                if inside == 0 || (box < TIGHT && !is_door) { n + box } else { if outside == 0 || is_door { all - box } else { n } }
+                            }
+                            let value: i32 = kit.min(gain, need) * 1000 / (walk * STEP_DRY + n * STEP_WET + 50)
+                            if is_behind { value = value * (if g.waited > 120 { 2 } else { 3 }) / 4 }
+                            if has_home && box > 0 {
+                                let is_home_in: bool = HOME_X >= x0 && HOME_X < x1 && HOME_Y >= y0 && HOME_Y < y1
+                                if is_late && is_home_in && !is_door { value /= 10 }
+                                if is_late && !is_home_in && is_first_in && box >= TIGHT { value /= 10 }
+                                if !is_late && is_home_in && !is_first_in { value = value * 5 / 4 }
+                            }
+                            if at == here {
+                                // The six best ones from here, in order: value, way, squares before the turn, other way.
+                                for k in 0u64..6 {
+                                    if value > near[k * 4] {
+                                        for m in 0..(5 - k) * 4 { near[23 - m] = near[19 - m] }
+                                        near[k * 4] = value
+                                        near[k * 4 + 1] = i.to_i32()
+                                        near[k * 4 + 2] = if is_straight { 0 } else { a }
+                                        near[k * 4 + 3] = e.to_i32()
+                                        break
+                                    }
+                                }
+                            } else {
+                                if value > far_value {
+                                    far_value = value
+                                    far_at = at
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for k in 0u64..6 {
+        let value: i32 = near[k * 4]
+        // Something better is waiting somewhere else.
+        if value == 0 || value * (2 + g.waited / 120) < far_value { break }
+        let cut: Cut = trace(g, here.to_u64(), WAYS[near[k * 4 + 1].to_u64()], near[k * 4 + 2], WAYS[near[k * 4 + 3].to_u64()])
+        if cut.n > 0 {
+            let fate: Fate = foresee(g, cut)
+            if fate.hit + bold(g) >= steps_for(g, cut.n) {
+                let gain: i32 = worth(g, cut, fate)
+                if gain >= kit.min(cut.n + 2, need) || (gain > 0 && g.waited > 300) { return key_of(g, cut) }
+            }
+        }
+    }
+    if far_at >= 0 { return walk_to(g, far_at % COLS, far_at / COLS) }
+    0
+}
+
+/// The longer one waits, the bolder one has to be: so many steps of a line may be in danger.
+priv fn bold(g: Game) -> i32 { kit.clamp((g.waited - 300) / 10, 0, 40) }
+
+/// On white cotton: whatever fills most for its time and stays dry. If nothing does, home, or back along the own line.
+@inline(never)
+@overflow(wrap)
+priv fn on_white(g: Game) -> u32 {
+    let here: u64 = idx(g.px, g.py)
+    let gate: u64 = idx(g.start_x, g.start_y)
+    let need: i32 = kit.max(g.goal - printed_of(g), 1) + 6
+    let ahead: u64 = 0
+    for i in 0..4 {
+        if KEYS[i] == g.face { ahead = i }
+    }
+    let best: Cut = no_cut()
+    let most: i32 = 0
+    for turn in 0u64..9 {
+        // Straight on; to both sides now; and to both sides after one, two and four squares.
+        let (d, a, e) = if turn == 0 {
+            (ahead, 0i32, ahead)
+        } else {
+            let side: u64 = (ahead + 1 + (turn & 1) * 2) & 3
+            if turn < 3 { (side, 0i32, side) } else { (ahead, [1i32, 2, 4][(turn - 3) / 2], side) }
+        }
+        let cut: Cut = trace(g, here, WAYS[d], a, WAYS[e])
+        if cut.n > 0 {
+            let fate: Fate = foresee(g, cut)
+            if fate.hit + bold(g) >= steps_for(g, cut.n) {
+                let value: i32 = kit.min(worth(g, cut, fate), need) * 1000 / (steps_for(g, cut.n) + 20)
+                if value > most {
+                    most = value
+                    best = cut
+                }
+            }
+        }
+    }
+    if most > 0 { return key_of(g, best) }
+    let home: Cut = no_cut()
+    let has_home: bool = add_home(g, mut home, here, gate)
+    let spare: i32 = if has_home { foresee(g, home).hit - steps_for(g, home.n) } else { -9999 }
+    if spare >= 0 { return key_of(g, home) }
+    // Nothing is safe. Back is as good as home when the line is short.
+    if foresee(g, standing(g.trail_len)).hit - g.trail_len * STEP_WET > spare || !has_home { return back_key(g) }
+    key_of(g, home)
+}
+
+/// A way of so many squares that wets nothing: going back.
+priv fn standing(n: i32) -> Cut {
+    let cut: Cut = no_cut()
+    cut.n = kit.min(n, MOST_CUT.to_i32())
+    cut
+}
+
+/// Back along the own line.
+@inline(never)
+@overflow(wrap)
+priv fn back_key(g: Game) -> u32 {
+    let (bx, by) = if g.trail_len >= 2 {
+        (g.trail_x[(g.trail_len - 2).to_u64()].to_i32(), g.trail_y[(g.trail_len - 2).to_u64()].to_i32())
+    } else {
+        (g.start_x, g.start_y)
+    }
+    for i in 0..4 {
+        if g.px + dir_dx(KEYS[i]) == bx && g.py + dir_dy(KEYS[i]) == by { return KEYS[i] }
+    }
+    0
+}
+
+/// Over the print to a square, not into the shears.
+@inline(never)
+@overflow(wrap)
+priv fn walk_to(g: Game, gx: i32, gy: i32) -> u32 {
+    let far: [u8; 288] = over_print(g, gx, gy)
+    let best: u32 = 0
+    let least: i32 = 999
+    for i in 0..4 {
+        let nx: i32 = g.px + dir_dx(KEYS[i])
+        let ny: i32 = g.py + dir_dy(KEYS[i])
+        if in_bounds(nx, ny) && is_printed(g.cell[idx(nx, ny)]) {
+            let cost: i32 = far[idx(nx, ny)].to_i32()
+            if g.shears.active == 1 && kit.abs(nx - g.shears.cx) + kit.abs(ny - g.shears.cy) <= 1 { cost += 80 }
+            if cost < least {
+                least = cost
+                best = KEYS[i]
+            }
         }
     }
     best
 }
 
-/// Minimum pixel distance from any drop to any square of our wet line (and mirror's wet line if active).
-fn trail_danger(g: Game) -> i32 {
-    let best: i32 = min_drop_dist(g, g.px, g.py)
-    for t in 0i32..g.trail_len {
-        let cx: i32 = g.trail_x[t.to_u64()].to_i32()
-        let cy: i32 = g.trail_y[t.to_u64()].to_i32()
-        best = kit.min(best, min_drop_dist(g, cx, cy))
+/// Out of the way of the shears, and of a drip from the roof.
+@inline(never)
+@overflow(wrap)
+priv fn dodge_on_print(g: Game) -> u32 {
+    let (bx, by) = (block_x(g), block_y(g))
+    let (hx, hy) = (0i32, 0i32)
+    let has_to: bool = false
+    if g.shears.active == 1 && kit.length(shears_x(g) - bx, shears_y(g) - by) < 17 {
+        has_to = true
+        hx = shears_x(g)
+        hy = shears_y(g)
     }
-    if g.mirror_active == 1 && g.m_trail_len > 0 {
-        for t in 0i32..g.m_trail_len {
-            let cx: i32 = g.m_trail_x[t.to_u64()].to_i32()
-            let cy: i32 = g.m_trail_y[t.to_u64()].to_i32()
-            best = kit.min(best, min_drop_dist(g, cx, cy))
-        }
+    if !has_to && g.rain_active == 1 && g.rain_stage > 20 && kit.abs(g.rain_x - g.px) + kit.abs(g.rain_y - g.py) <= 1 {
+        has_to = true
+        hx = cell_mid_x(g.rain_x)
+        hy = cell_mid_y(g.rain_y)
     }
-    if g.rain_active == 1 && g.rain_stage > 45 {
-        for t in 0i32..g.trail_len {
-            let cx: i32 = g.trail_x[t.to_u64()].to_i32()
-            let cy: i32 = g.trail_y[t.to_u64()].to_i32()
-            if kit.abs(cx - g.rain_x) + kit.abs(cy - g.rain_y) <= 1 { best = 0 }
+    if !has_to { return 0 }
+    let best: u32 = 0
+    let most: i32 = -1
+    for i in 0..4 {
+        let nx: i32 = g.px + dir_dx(KEYS[i])
+        let ny: i32 = g.py + dir_dy(KEYS[i])
+        if in_bounds(nx, ny) && is_printed(g.cell[idx(nx, ny)]) {
+            let far: i32 = kit.length(cell_mid_x(nx) - hx, cell_mid_y(ny) - hy)
+            if far > most {
+                most = far
+                best = KEYS[i]
+            }
         }
     }
     best
