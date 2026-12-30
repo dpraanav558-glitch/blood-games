@@ -1,23 +1,29 @@
-// Pin to Pin: things vanish from a street, and a needle leads a red thread over a detective's cork board.
+// Pin to Pin: things vanish from a housing society in Borivali, and a needle leads a red thread over the cork board in its
+// lobby.
 //
 // The needle goes from square to square by itself, and one turns it. It has to touch the pins in the order of their
 // numbers, and never its own thread, which stays where it was laid. When the last pin is reached, the thread is pulled
 // tight, and shows what has vanished. There are a hundred of these clues, and every eighth one has something new.
 //
-// The board has 23 by 15 squares of 8 dots, below a line with the hearts. A square is a number from 0 to 344. The ways
-// are 0 for right, 1 for down, 2 for left and 3 for up.
+// The board has 19 by 15 squares of 8 steps of the grid. Nalini stands to the right of it. A square is a number from 0 to
+// 284. The ways are 0 for right, 1 for down, 2 for left and 3 for up. Where the sides of the board are lifted, the needle
+// goes out on one side, behind the board, and in on the other one.
 //
 // The rules are here. pins_plan.blood says what a level is, pins_board.blood pins it up, and pins_way.blood finds ways.
 
 namespace pins
 
-const COLS: i32 = 23
+const COLS: i32 = 19
 const ROWS: i32 = 15
-const CELLS: i32 = 345
+const CELLS: i32 = 285
 /// Where the board begins, in dots.
 const LEFT: i32 = 4
 const TOP: i32 = 20
+/// Where it ends on the right.
+const RIGHT: i32 = 156
 const HEARTS: i32 = 3
+/// Two places that mirror each other are this together.
+const BOTH: i32 = 160
 const NOBODY: i32 = -1
 const PAID: i32 = -2
 
@@ -30,7 +36,6 @@ const MAGNET_BODY: u8 = 3
 const STICKY: u8 = 4
 const RAIL: u8 = 5
 const BEAM: u8 = 6
-const HOLE: u8 = 7
 
 // What the thread on a square is.
 const WOUND: u8 = 1
@@ -49,10 +54,14 @@ const LOST: i32 = 7
 
 /// How long each of them is, in steps.
 const TIGHT_LONG: i32 = 50
-const PHOTO_LONG: i32 = 130
-const CASE_LONG: i32 = 260
-const FINALE_LONG: i32 = 560
+const PHOTO_LONG: i32 = 150
+const CASE_LONG: i32 = 280
+const FINALE_LONG: i32 = 620
 const LOST_LONG: i32 = 70
+/// When the board begins to turn around.
+const TURNS_AT: i32 = 150
+/// The level that ends the story.
+const HOME: i32 = 40
 
 // Why a heart was lost.
 const OWN_THREAD: i32 = 1
@@ -68,6 +77,8 @@ const HIT_MAGNET: i32 = 8
 const PIN: i32 = 0
 const SPOOL: i32 = 1
 const DECOY: i32 = 2
+/// It sits on the frame of the board, and belongs to no drawing.
+const EDGE: i32 = 3
 
 @derive(Copy, Default)
 @repr(C)
@@ -143,10 +154,10 @@ pub struct Game {
     clock: i32
     shift: i32
     drawing: i32
-    ground: [u8; 348] = [0; 348]
-    thread: [u8; 348] = [0; 348]
+    ground: [u8; 288] = [0; 288]
+    thread: [u8; 288] = [0; 288]
     /// All squares of the thread, from the first pin to the needle.
-    way: [i32; 360] = [0; 360]
+    way: [i32; 300] = [0; 300]
     long: i32
     pins: [Pin; 18] = [no_pin(); 18]
     /// The pins and the spool, in order. False pins stand behind them.
@@ -170,12 +181,14 @@ pub struct Game {
     rest: i32
     /// The way one had before a magnet pulled, or -1.
     pulled: i32
-    /// Steps since the needle came out of a hole.
-    jumped: i32
+    /// Where a finger wants to go behind the board: 0 on the right side, 2 on the left one, or -1. And the side on which a
+    /// finger still lies that has done so.
+    out: i32
+    spent: i32
+    /// The first of three rows in which the sides of the board are lifted, or -1.
+    gate: i32
     /// Steps since the last pin was touched.
     touched_ago: i32
-    hole_a: i32
-    hole_b: i32
     ruler: i32
     sheets: [Sheet; 12] = [no_sheet(); 12]
     sheet_count: i32
@@ -202,36 +215,42 @@ pub struct Game {
     shaking: i32
     /// The length that the thread shrinks to after a mistake.
     shrink_to: i32
+    /// How the drawing lies on the board: mirrored or not, and how many squares from the corner.
+    is_flipped: i32
+    off_x: i32
+    off_y: i32
+    /// Everything in the picture that stands still.
+    back: [u8; 110592] = [0; 110592]
 }
 
-fn no_pin() -> Pin { Pin.default() }
-fn no_sheet() -> Sheet { Sheet.default() }
-fn no_scissor() -> Scissor { Scissor.default() }
-fn no_magnet() -> Magnet { Magnet.default() }
+@overflow(wrap) fn no_pin() -> Pin { Pin.default() }
+@overflow(wrap) fn no_sheet() -> Sheet { Sheet.default() }
+@overflow(wrap) fn no_scissor() -> Scissor { Scissor.default() }
+@overflow(wrap) fn no_magnet() -> Magnet { Magnet.default() }
 
-fn Game.pin(g: Game, i: i32) -> Pin { g.pins[kit.clamp(i, 0, 17).to_u64()] }
+@overflow(wrap) fn Game.pin(g: Game, i: i32) -> Pin { g.pins[kit.clamp(i, 0, 17).to_u64()] }
 
 /// A square of the thread, counted from the first pin.
-fn Game.path(g: Game, i: i32) -> i32 { g.way[kit.clamp(i, 0, 359).to_u64()] }
+@overflow(wrap) fn Game.path(g: Game, i: i32) -> i32 { g.way[kit.clamp(i, 0, 299).to_u64()] }
 
-fn Game.here(g: Game) -> i32 { g.path(g.long - 1) }
+@overflow(wrap) fn Game.here(g: Game) -> i32 { g.path(g.long - 1) }
 
 // For the pictures: numbers that are known to be small. That saves the compiler a check at every sum.
-fn Game.time(g: Game) -> i32 { (g.head.time & 65535).to_i32() }
-fn Game.since(g: Game) -> i32 { g.clock & 1023 }
-fn Game.number(g: Game) -> i32 { g.level & 16383 }
+@overflow(wrap) fn Game.time(g: Game) -> i32 { (g.head.time & 65535).to_i32() }
+@overflow(wrap) fn Game.since(g: Game) -> i32 { g.clock & 1023 }
+@overflow(wrap) fn Game.number(g: Game) -> i32 { g.level & 16383 }
 
 /// The clue is found, and its thread is pulled tight.
-fn Game.is_tight(g: Game) -> bool { g.phase == TIGHT || g.phase == PHOTO }
+@overflow(wrap) fn Game.is_tight(g: Game) -> bool { g.phase == TIGHT || g.phase == PHOTO }
 
-fn enter(mut g: Game, phase: i32) {
+@overflow(wrap) fn enter(mut g: Game, phase: i32) {
     g.phase = phase
     g.clock = 0
 }
 
-@export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+@overflow(wrap) @export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
 
-@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+@overflow(wrap) @export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
     g.head.start(seed, wish)
     g.sparks.start(14)
     g.points_left = 0
@@ -239,16 +258,22 @@ fn enter(mut g: Game, phase: i32) {
     g.points_x = 0
     g.points_y = 0
     g.shift = g.head.below(4000)
-    g.hearts = HEARTS
+    // Whoever has lost three times gets one more.
+    g.hearts = HEARTS + g.head.help.to_i32()
     g.has_extra = 0
     g.extra_shown = 0
     g.shaking = 0
     begin_level(mut g)
 }
 
-fn begin_level(mut g: Game) {
+@inline(never) @overflow(wrap) fn begin_level(mut g: Game) {
     g.level = g.head.level.to_i32()
     g.plan = plan(g.level)
+    if g.head.help == 1 {
+        g.plan.speed = g.plan.speed * 5 / 6
+        g.plan.grace += 6
+        g.plan.walk = g.plan.walk * 5 / 6
+    }
     make_board(mut g)
     g.mistakes = 0
     g.bonus = 0
@@ -262,13 +287,20 @@ fn begin_level(mut g: Game) {
     g.button_x = 0
     g.button_y = 0
     enter(mut g, CARD)
+    pin_up(mut g)
 }
 
-fn card_long(g: Game) -> i32 { if kit.is_new(g.level) { 150 } else { if g.level == 1 { 50 } else { 70 } } }
+/// The clue is done with, and the next level begins.
+@overflow(wrap) fn go_on(mut g: Game) {
+    g.head.level = kit.min(g.level + 1, 9999).to_u32()
+    begin_level(mut g)
+}
 
-fn is_any_pressed(g: Game) -> bool { g.head.pressed & 127 != 0 }
+@overflow(wrap) fn card_long(g: Game) -> i32 { if news_of(g.level) > 0 { 170 } else { if g.level == 1 { 50 } else { 70 } } }
 
-@export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
+@overflow(wrap) fn is_any_pressed(g: Game) -> bool { g.head.pressed & 127 != 0 }
+
+@overflow(wrap) @export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
     g.head.step(buttons, x, y)
     if g.head.over == 1 { return }
     g.sparks.step()
@@ -289,27 +321,36 @@ fn is_any_pressed(g: Game) -> bool { g.head.pressed & 127 != 0 }
         RUN => run(mut g)
         BACK => shrink(mut g)
         TIGHT => {
+            if g.clock == 8 || g.clock == 16 || g.clock == 24 { g.head.say(kit.TICK, 62 + g.clock / 2) }
             if g.clock == TIGHT_LONG - 8 {
                 g.head.say(kit.GOOD, 72)
                 burst_corners(mut g)
             }
-            if g.clock > TIGHT_LONG { enter(mut g, PHOTO) }
+            if g.clock > TIGHT_LONG {
+                enter(mut g, PHOTO)
+                hang_picture(mut g)
+            }
         }
         PHOTO => count_up(mut g, is_skipped)
         CASE => {
-            if g.clock == 60 { g.head.say(kit.THUD, 48) }
-            if g.clock == 66 { g.head.say(kit.FANFARE, 67) }
-            if g.clock > CASE_LONG || (g.clock > 80 && is_skipped) { begin_level(mut g) }
+            if g.clock == 40 { g.head.say(kit.FANFARE, 67) }
+            if g.clock > CASE_LONG || (g.clock > 70 && is_skipped) {
+                // The last of the culprits leads to the board itself.
+                if g.level == HOME { enter(mut g, FINALE) } else { go_on(mut g) }
+            }
         }
         FINALE => {
-            if g.clock == 200 { g.head.say(kit.FANFARE, 72) }
-            if g.clock > FINALE_LONG || (g.clock > 240 && is_skipped) { begin_level(mut g) }
+            if g.clock == TURNS_AT + 32 { hang_reverse(mut g) }
+            if g.clock == 90 { g.head.say(kit.THUD, 40) }
+            if g.clock == TURNS_AT { g.head.say(kit.SWISH, 40) }
+            if g.clock == TURNS_AT + 90 { g.head.say(kit.FANFARE, 72) }
+            if g.clock > FINALE_LONG || (g.clock > TURNS_AT + 130 && is_skipped) { go_on(mut g) }
         }
         _ => { if g.clock > LOST_LONG { g.head.over = 1 } }
     }
 }
 
-fn win(mut g: Game, points: i32) {
+@inline(never) @overflow(wrap) fn win(mut g: Game, points: i32) {
     g.head.score += points.to_u32()
     if g.has_extra == 0 && g.head.score >= 5000 {
         g.has_extra = 1
@@ -319,16 +360,16 @@ fn win(mut g: Game, points: i32) {
     }
 }
 
-fn win_here(mut g: Game, x: i32, y: i32, points: i32) {
+@inline(never) @overflow(wrap) fn win_here(mut g: Game, x: i32, y: i32, points: i32) {
     g.points = points
-    g.points_x = kit.clamp(x, 14, kit.WIDE - 14)
+    g.points_x = kit.clamp(x, 14, RIGHT - 14)
     g.points_y = kit.max(y - 18, TOP + 12)
     g.points_left = 50
     win(mut g, points)
 }
 
 /// The points after a level are added up in plain sight.
-fn count_up(mut g: Game, is_skipped: bool) {
+@overflow(wrap) fn count_up(mut g: Game, is_skipped: bool) {
     let is_done: bool = g.clock > PHOTO_LONG || (g.clock > 30 && is_skipped)
     let part: i32 = if is_done { g.bonus } else { if g.clock > 34 { kit.min(g.bonus, 4) } else { 0 } }
     if g.clock == 24 { g.head.say(kit.THUD, 50) }
@@ -342,34 +383,37 @@ fn count_up(mut g: Game, is_skipped: bool) {
         enter(mut g, FINALE)
         return
     }
-    if clue_of(g.level) == 5 {
+    if clue_of(g.level) == 7 {
         // A closed case gives a heart back.
         g.hearts = kit.max(g.hearts, kit.min(g.hearts + 1, HEARTS))
         enter(mut g, CASE)
     } else {
-        begin_level(mut g)
+        go_on(mut g)
     }
 }
 
 /// The square of a finger. Beside the board it is the nearest one.
-fn cell_at(x: i32, y: i32) -> i32 {
+@overflow(wrap) fn cell_at(x: i32, y: i32) -> i32 {
     kit.clamp((y - TOP) / 8, 0, ROWS - 1) * COLS + kit.clamp((x - LEFT) / 8, 0, COLS - 1)
 }
 
-/// The middle of a square, in dots.
-fn x_of(at: i32) -> i32 { LEFT + (at & 511) % COLS * 8 + 4 }
-fn y_of(at: i32) -> i32 { TOP + (at & 511) / COLS * 8 + 4 }
+/// The side of the board on which a finger lies on the frame, or -1.
+@overflow(wrap) fn side_at(x: i32) -> i32 { if x < LEFT + 2 { 2 } else { if x > RIGHT - 3 { 0 } else { NOBODY } } }
+
+/// The middle of a square, on the grid.
+@inline(never) @overflow(wrap) fn x_of(at: i32) -> i32 { LEFT + (at & 511) % COLS * 8 + 4 }
+@inline(never) @overflow(wrap) fn y_of(at: i32) -> i32 { TOP + (at & 511) / COLS * 8 + 4 }
 
 /// What lies on a square, and what thread there is.
-fn Game.lies(g: Game, at: i32) -> u8 { g.ground[at.to_u64()] }
-fn Game.has_thread(g: Game, at: i32) -> u8 { g.thread[at.to_u64()] }
+@overflow(wrap) fn Game.lies(g: Game, at: i32) -> u8 { g.ground[at.to_u64()] }
+@overflow(wrap) fn Game.has_thread(g: Game, at: i32) -> u8 { g.thread[at.to_u64()] }
 
 /// Counts up to a limit, and down to 0.
-fn more(n: i32, most: i32) -> i32 { kit.min(n + 1, most) }
-fn less(n: i32) -> i32 { kit.max(n - 1, 0) }
+@overflow(wrap) fn more(n: i32, most: i32) -> i32 { kit.min(n + 1, most) }
+@overflow(wrap) fn less(n: i32) -> i32 { kit.max(n - 1, 0) }
 
 /// The square next to one, or -1 when the frame is there.
-fn beside(at: i32, way: i32) -> i32 {
+@inline(never) @overflow(wrap) fn beside(at: i32, way: i32) -> i32 {
     match way {
         0 => { if at % COLS < COLS - 1 { at + 1 } else { NOBODY } }
         1 => { if at < CELLS - COLS { at + COLS } else { NOBODY } }
@@ -378,21 +422,30 @@ fn beside(at: i32, way: i32) -> i32 {
     }
 }
 
-fn across(way: i32) -> i32 { if way == 0 { 1 } else { if way == 2 { -1 } else { 0 } } }
-fn along(way: i32) -> i32 { if way == 1 { 1 } else { if way == 3 { -1 } else { 0 } } }
+/// The square that the needle comes to from another one: the next one, or behind the board the one on the other side.
+@overflow(wrap) fn Game.on(g: Game, at: i32, way: i32) -> i32 {
+    let next: i32 = beside(at, way)
+    if next >= 0 || g.gate < 0 || way & 1 == 1 { return next }
+    let row: i32 = at / COLS
+    if row < g.gate || row > g.gate + 2 { return NOBODY }
+    if way == 0 { at - COLS + 1 } else { at + COLS - 1 }
+}
+
+@overflow(wrap) fn across(way: i32) -> i32 { if way == 0 { 1 } else { if way == 2 { -1 } else { 0 } } }
+@overflow(wrap) fn along(way: i32) -> i32 { if way == 1 { 1 } else { if way == 3 { -1 } else { 0 } } }
 
 /// The square on the other half of the board.
-fn mirror(at: i32) -> i32 { at + COLS - 1 - at % COLS * 2 }
+@overflow(wrap) fn mirror(at: i32) -> i32 { at + COLS - 1 - at % COLS * 2 }
 
 /// Why the needle cannot go to a square. 0 when it can.
-fn blocks(g: Game, at: i32) -> i32 {
+@inline(never) @overflow(wrap) fn blocks(g: Game, at: i32) -> i32 {
     if at < 0 { return FRAME }
     let first: i32 = blocks_one(g, at)
     if first != 0 || g.plan.second == 0 { return first }
     if at % COLS == COLS / 2 { MIDDLE } else { blocks_one(g, mirror(at)) }
 }
 
-fn blocks_one(g: Game, at: i32) -> i32 {
+@inline(never) @overflow(wrap) fn blocks_one(g: Game, at: i32) -> i32 {
     if g.has_thread(at) != 0 { return OWN_THREAD }
     let what: u8 = g.lies(at)
     if what == NOTE || what == RULER { return IN_NOTE }
@@ -405,11 +458,17 @@ fn blocks_one(g: Game, at: i32) -> i32 {
 }
 
 /// Reads the arrows and the finger.
-fn control(mut g: Game) {
+@inline(never) @overflow(wrap) fn control(mut g: Game) {
     if g.head.is_held(kit.TOUCH) && (g.is_going == 1 || g.head.is_pressed(kit.TOUCH) || g.rest > 24) {
-        g.aim = cell_at(g.head.x, g.head.y)
-        g.turn = NOBODY
-        g.turn_after = NOBODY
+        // A finger that has led the needle behind the board counts again when it goes somewhere else.
+        let side: i32 = side_at(g.head.x)
+        if g.head.is_pressed(kit.TOUCH) || side < 0 || side != g.spent {
+            g.aim = cell_at(g.head.x, g.head.y)
+            g.out = if g.gate >= 0 && g.aim / COLS >= g.gate && g.aim / COLS < g.gate + 3 { side } else { NOBODY }
+            g.spent = NOBODY
+            g.turn = NOBODY
+            g.turn_after = NOBODY
+        }
     }
     for way in 0i32..4 {
         if g.head.is_pressed(button_of(way)) {
@@ -434,7 +493,7 @@ fn control(mut g: Game) {
     }
 }
 
-fn button_of(way: i32) -> u32 {
+@overflow(wrap) fn button_of(way: i32) -> u32 {
     match way {
         0 => kit.RIGHT
         1 => kit.DOWN
@@ -443,9 +502,8 @@ fn button_of(way: i32) -> u32 {
     }
 }
 
-fn run(mut g: Game) {
+@overflow(wrap) fn run(mut g: Game) {
     g.touched_ago = more(g.touched_ago, 999)
-    g.jumped = more(g.jumped, 999)
     control(mut g)
     for i in 1..g.stops { slide(mut g, i.to_u64()) }
     for i in 0..g.plan.scissors { walk(mut g, i.to_u64()) }
@@ -469,7 +527,7 @@ fn run(mut g: Game) {
 }
 
 /// The needle waits for somebody to say where to go.
-fn start(mut g: Game) {
+@overflow(wrap) fn start(mut g: Game) {
     g.rest = more(g.rest, 9999)
     let here: i32 = g.here()
     let way: i32 = g.turn
@@ -479,15 +537,16 @@ fn start(mut g: Game) {
         let side: i32 = if dx > 0 { 0 } else { 2 }
         let end: i32 = if dy > 0 { 1 } else { 3 }
         way = if kit.abs(dx) >= kit.abs(dy) { side } else { end }
-        if blocks(g, beside(here, way)) != 0 && dx != 0 && dy != 0 { way = if way == side { end } else { side } }
+        if blocks(g, g.on(here, way)) != 0 && dx != 0 && dy != 0 { way = if way == side { end } else { side } }
     }
+    if g.turn < 0 && g.aim == here && g.out >= 0 { way = g.out }
     // An arrow that is still down from before counts after a moment.
     if way < 0 && g.rest > 30 {
         for one in 0i32..4 { if g.head.is_held(button_of(one)) { way = one } }
     }
     if way < 0 { return }
     g.turn = NOBODY
-    if blocks(g, beside(here, way)) != 0 {
+    if blocks(g, g.on(here, way)) != 0 {
         g.aim = NOBODY
         g.rest = 0
         g.head.say(kit.TICK, 50)
@@ -496,29 +555,26 @@ fn start(mut g: Game) {
     g.is_going = 1
     g.why_left = kit.min(g.why_left, 20)
     g.dir = way
-    g.to = beside(here, way)
+    g.to = g.on(here, way)
     g.gone = 0
     g.stuck = 0
     if g.touched_ago > 2 { g.head.say(kit.SWISH, 64) }
 }
 
 /// The needle has come to the middle of a square.
-fn arrive(mut g: Game) {
+@overflow(wrap) fn arrive(mut g: Game) {
+    let is_behind: bool = beside(g.here(), g.dir) < 0
     lay(mut g, g.to)
-    if g.long % 6 == 0 { win(mut g, 1) }
-    let hole: i32 = if g.to == g.hole_a { g.hole_b } else { if g.to == g.hole_b { g.hole_a } else { NOBODY } }
-    if hole >= 0 && blocks(g, hole) == 0 {
-        lay(mut g, hole)
-        g.jumped = 0
+    if is_behind {
         g.head.say(kit.SWISH, 48)
-        if g.aim == g.to { g.aim = NOBODY }
     }
+    if g.long % 6 == 0 { win(mut g, 1) }
     let wanted: Pin = g.pin(g.next)
     if g.here() == wanted.at { touch(mut g) }
     if g.phase == RUN { choose(mut g) }
 }
 
-fn lay(mut g: Game, at: i32) {
+@overflow(wrap) fn lay(mut g: Game, at: i32) {
     g.way[g.long.to_u64()] = at
     g.long += 1
     g.thread[at.to_u64()] = NEW_THREAD
@@ -526,10 +582,10 @@ fn lay(mut g: Game, at: i32) {
 }
 
 /// The right pin: the thread is wound around it, and nothing can cut it any more.
-fn touch(mut g: Game) {
+@inline(never) @overflow(wrap) fn touch(mut g: Game) {
     let i: u64 = g.next.to_u64()
     let p: Pin = g.pins[i]
-    for at in 0..345 { if g.thread[at] == NEW_THREAD { g.thread[at] = WOUND } }
+    for at in 0..285 { if g.thread[at] == NEW_THREAD { g.thread[at] = WOUND } }
     g.pins[i].touched = g.long - 1
     g.touched_ago = 0
     let x: i32 = x_of(p.at)
@@ -548,7 +604,6 @@ fn touch(mut g: Game) {
         return
     }
     // The clue is found.
-    g.head.level = kit.min(g.level + 1, 9999).to_u32()
     g.head.mark += 1
     g.bonus_short = kit.clamp((g.par * 2 + 8 - g.long) * 100 / kit.max(g.par, 1), 0, 100)
     g.bonus_clean = if g.mistakes == 0 { 50 } else { 0 }
@@ -559,23 +614,25 @@ fn touch(mut g: Game) {
 }
 
 /// A loose pin holds just long enough for somebody who goes straight there.
-fn hold_on(mut g: Game) {
+@overflow(wrap) fn hold_on(mut g: Game) {
     let p: Pin = g.pin(g.next)
     if p.is_loose != 1 { return }
     let here: i32 = g.here()
     let far: i32 = kit.abs(here % COLS - p.at % COLS) + kit.abs(here / COLS - p.at / COLS)
-    g.pins[g.next.to_u64()].hold = 50 + far * SQUARE / kit.max(g.plan.speed, 1)
+    g.pins[g.next.to_u64()].hold = 80 + far * 3 / 2 * SQUARE / kit.max(g.plan.speed, 1)
 }
 
 /// Says which way the needle goes on, or counts how long something is in its way.
-fn choose(mut g: Game) {
+@inline(never) @overflow(wrap) fn choose(mut g: Game) {
     let here: i32 = g.here()
     let way: i32 = wanted_way(mut g, here)
-    let why: i32 = blocks(g, beside(here, way))
+    let why: i32 = blocks(g, g.on(here, way))
     g.dir = way
     if why == 0 {
-        g.to = beside(here, way)
+        g.to = g.on(here, way)
         g.stuck = 0
+        // The finger on the frame has done its work, and the next one may already say where to go on the other side.
+        if beside(here, way) < 0 { g.spent = way }
         return
     }
     // A moment to turn away.
@@ -585,21 +642,21 @@ fn choose(mut g: Game) {
     if g.stuck > g.plan.grace { slip(mut g, why) }
 }
 
-fn wanted_way(mut g: Game, here: i32) -> i32 {
+@inline(never) @overflow(wrap) fn wanted_way(mut g: Game, here: i32) -> i32 {
     let ahead: i32 = g.dir
-    let is_open: bool = blocks(g, beside(here, ahead)) == 0
+    let is_open: bool = blocks(g, g.on(here, ahead)) == 0
     if g.pulled >= 0 {
         // One square to the side, and on as before.
         let before: i32 = g.pulled
         g.pulled = NOBODY
         // A turn against the pull waits for one more square.
         let is_later: bool = g.turn < 0 || (g.turn + ahead) & 1 == 0
-        if is_later && blocks(g, beside(here, before)) == 0 { return before }
+        if is_later && blocks(g, g.on(here, before)) == 0 { return before }
     } else {
         for i in 0..g.plan.magnets {
             let m: Magnet = g.magnets[i.to_u64()]
             let pull: i32 = (m.way + 2) & 3
-            if is_pulled(m, here) && (m.way + ahead) & 1 == 1 && blocks(g, beside(here, pull)) == 0 && g.stuck == 0 {
+            if is_pulled(m, here) && (m.way + ahead) & 1 == 1 && blocks(g, g.on(here, pull)) == 0 && g.stuck == 0 {
                 g.pulled = ahead
                 g.head.say(kit.BOUNCE, 45)
                 return pull
@@ -614,7 +671,7 @@ fn wanted_way(mut g: Game, here: i32) -> i32 {
             g.turn_after = NOBODY
             return ahead
         }
-        if blocks(g, beside(here, way)) == 0 {
+        if blocks(g, g.on(here, way)) == 0 {
             g.turn = g.turn_after
             g.turn_after = NOBODY
             g.turn_kept = 0
@@ -633,27 +690,29 @@ fn wanted_way(mut g: Game, here: i32) -> i32 {
 }
 
 /// Straight on until the needle is level with the finger, and then towards it.
-fn toward_aim(mut g: Game, here: i32, is_open: bool) -> i32 {
+@inline(never) @overflow(wrap) fn toward_aim(mut g: Game, here: i32, is_open: bool) -> i32 {
     let ahead: i32 = g.dir
     let dx: i32 = g.aim % COLS - here % COLS
     let dy: i32 = g.aim / COLS - here / COLS
     if dx == 0 && dy == 0 {
+        let out: i32 = g.out
         g.aim = NOBODY
-        return ahead
+        g.out = NOBODY
+        return if out >= 0 && blocks(g, g.on(here, out)) == 0 { out } else { ahead }
     }
     let far: i32 = dx * across(ahead) + dy * along(ahead)
     let right: i32 = (ahead + 1) & 3
     let side: i32 = dx * across(right) + dy * along(right)
     if far > 0 && is_open { return ahead }
     let way: i32 = if side < 0 { (ahead + 3) & 3 } else { right }
-    if blocks(g, beside(here, way)) == 0 && (side != 0 || far <= 0 || !is_open) { return way }
+    if blocks(g, g.on(here, way)) == 0 && (side != 0 || far <= 0 || !is_open) { return way }
     let other: i32 = (way + 2) & 3
-    if side == 0 && blocks(g, beside(here, other)) == 0 { return other }
+    if side == 0 && blocks(g, g.on(here, other)) == 0 { return other }
     ahead
 }
 
 /// Whether a magnet pulls on this square. Right in front of it there is no room to be pulled.
-fn is_pulled(m: Magnet, at: i32) -> bool {
+@inline(never) @overflow(wrap) fn is_pulled(m: Magnet, at: i32) -> bool {
     let one: i32 = m.at
     for k in 1i32..REACH + 1 {
         one = beside(one, m.way)
@@ -664,7 +723,7 @@ fn is_pulled(m: Magnet, at: i32) -> bool {
 }
 
 /// A heart is lost, and the thread goes back to the last right pin.
-fn slip(mut g: Game, why: i32) {
+@inline(never) @overflow(wrap) fn slip(mut g: Game, why: i32) {
     g.hearts -= 1
     g.mistakes += 1
     g.why = why
@@ -683,7 +742,7 @@ fn slip(mut g: Game, why: i32) {
 }
 
 /// The thread is wound up again, quickly.
-fn shrink(mut g: Game) {
+@inline(never) @overflow(wrap) fn shrink(mut g: Game) {
     if g.clock < 24 { return }
     for _ in 0..kit.max(2, (g.long - g.shrink_to) / 10) {
         if g.long > g.shrink_to { take_back(mut g) }
@@ -694,19 +753,30 @@ fn shrink(mut g: Game) {
         enter(mut g, LOST)
         return
     }
-    // Whoever has walled in the next pin gets one more pin undone.
-    if g.next > 1 && !can_go_on(g) {
+    // Whoever has walled in one of the pins that are left gets one more pin undone.
+    g.to = g.here()
+    if g.next > 1 && !has_way(g) {
         g.next -= 1
         g.pins[g.next.to_u64()].touched = PAID
         g.shrink_to = g.pin(g.next - 1).touched + 1
         return
+    }
+    // Fallen pins are pinned up again.
+    for i in g.next..g.stops {
+        let p: Pin = g.pin(i)
+        if p.is_loose == 2 && g.has_thread(p.home) == 0 {
+            p.at = p.home
+            p.is_loose = 1
+            p.fall = 0
+            g.pins[i.to_u64()] = p
+        }
     }
     ready(mut g)
     hold_on(mut g)
     enter(mut g, RUN)
 }
 
-fn take_back(mut g: Game) {
+@overflow(wrap) fn take_back(mut g: Game) {
     g.long -= 1
     let at: i32 = g.path(g.long)
     g.thread[at.to_u64()] = 0
@@ -714,7 +784,7 @@ fn take_back(mut g: Game) {
 }
 
 /// The needle is at rest on the last thing it has touched.
-fn ready(mut g: Game) {
+@inline(never) @overflow(wrap) fn ready(mut g: Game) {
     g.is_going = 0
     g.stuck = 0
     g.gone = 0
@@ -725,6 +795,8 @@ fn ready(mut g: Game) {
     g.turn_after = NOBODY
     g.turn_kept = 0
     g.aim = NOBODY
+    g.out = NOBODY
+    g.spent = NOBODY
     g.pulled = NOBODY
 }
 
@@ -732,7 +804,7 @@ fn ready(mut g: Game) {
 const SLIDES: i32 = 34
 
 /// A pin moves to and fro on its rail, unless there is thread on it.
-fn slide(mut g: Game, i: u64) {
+@overflow(wrap) fn slide(mut g: Game, i: u64) {
     let p: Pin = g.pins[i]
     if p.rail_low == p.rail_high || p.touched >= 0 || i.to_i32() < g.next { return }
     g.pins[i].slide_wait -= 1
@@ -755,7 +827,7 @@ fn slide(mut g: Game, i: u64) {
 }
 
 /// Scissors go to and fro. What is cut is only the thread that is not wound around a pin yet.
-fn walk(mut g: Game, i: u64) {
+@overflow(wrap) fn walk(mut g: Game, i: u64) {
     let s: Scissor = g.scissors[i]
     let at: i32 = s.at + s.to * g.plan.walk
     if at < 0 || at > (s.long - 1) * 256 {
@@ -766,19 +838,24 @@ fn walk(mut g: Game, i: u64) {
     if g.is_going == 1 && g.has_thread(scissor_cell(g.scissors[i])) == NEW_THREAD { slip(mut g, SNIP) }
 }
 
-fn scissor_cell(s: Scissor) -> i32 {
+@overflow(wrap) fn scissor_cell(s: Scissor) -> i32 {
     let far: i32 = (s.at + 128) / 256
     s.from + far * (across(s.way) + along(s.way) * COLS)
 }
 
 /// The wanted pin falls down when one takes too long.
-fn loosen(mut g: Game) {
+@overflow(wrap) fn loosen(mut g: Game) {
     let p: Pin = g.pin(g.next)
     if p.is_loose == 0 { return }
     if p.is_loose == 2 { p.fall = kit.min(p.fall + 1, 99) } else {
         p.hold = kit.max(p.hold - 1, 0)
         if p.hold == 0 && g.to != p.at {
+            // It falls only where all the pins can still be reached. If there is no such place, it holds on.
             let to: i32 = landing(g, p.at)
+            if to >= 0 {
+                g.pins[g.next.to_u64()].at = to
+                if !has_way(g) { to = NOBODY }
+            }
             if to < 0 { p.hold = 60 } else {
                 p.is_loose = 2
                 p.at = to
@@ -792,11 +869,11 @@ fn loosen(mut g: Game) {
 }
 
 /// The lost button rolls by, and the needle can catch it.
-fn roll(mut g: Game) {
+@overflow(wrap) fn roll(mut g: Game) {
     if g.button_wait > 0 {
         g.button_wait -= 1
         if g.button_wait == 0 {
-            g.button_x = if g.button_way > 0 { -8 * 16 } else { (kit.WIDE + 8) * 16 }
+            g.button_x = if g.button_way > 0 { -8 * 16 } else { (RIGHT + 8) * 16 }
             g.button_y = g.head.between(TOP + 14, TOP + ROWS * 8 - 14) * 16
         }
         return
@@ -804,28 +881,28 @@ fn roll(mut g: Game) {
     if g.button_way == 0 { return }
     g.button_x += g.button_way * 11
     let x: i32 = g.button_x / 16
-    if x < -10 || x > kit.WIDE + 10 { g.button_way = 0 }
+    if x < -10 || x > RIGHT + 10 { g.button_way = 0 }
     let place: (i32, i32) = needle(g)
     let dx: i32 = place.0 - x
     let dy: i32 = place.1 - g.button_y / 16
     let is_caught: bool = kit.length(dx, dy) < 11
-        || (g.plan.second == 1 && kit.length(kit.WIDE - place.0 - x, dy) < 11)
+        || (g.plan.second == 1 && kit.length(BOTH - place.0 - x, dy) < 11)
     if is_caught {
         g.button_way = 0
         win_here(mut g, x, g.button_y / 16, 200)
         g.head.say(kit.GOOD, 79)
-        g.sparks.burst(mut g.head, x, g.button_y / 16, 12, 320, 'Y')
+        g.sparks.burst(mut g.head, x, g.button_y / 16, 12, 320, 'C')
     }
 }
 
 /// Where the tip of the thread is, in dots.
-fn needle(g: Game) -> (i32, i32) {
+@overflow(wrap) fn needle(g: Game) -> (i32, i32) {
     let here: i32 = g.here()
     let far: i32 = if g.is_going == 1 && g.stuck == 0 { g.gone * 8 / SQUARE } else { 0 }
     (x_of(here) + across(g.dir) * far, y_of(here) + along(g.dir) * far)
 }
 
-fn burst_corners(mut g: Game) {
+@overflow(wrap) fn burst_corners(mut g: Game) {
     for i in 0..g.stops {
         let p: Pin = g.pin(i)
         if p.kind == PIN { g.sparks.burst(mut g.head, x_of(p.home), y_of(p.home), 3, 240, 'Y') }
