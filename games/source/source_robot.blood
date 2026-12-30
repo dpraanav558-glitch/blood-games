@@ -3,7 +3,8 @@
 namespace source
 
 @export("g_robot") pub fn g_robot(g: Game) -> u32 {
-    if g.scene > 0 || g.slide > 0 || g.dying > 0 { return 0 }
+    if g.dial.time > 0 { return dial_robot(g) }
+    if g.slide > 0 || g.dying > 0 { return 0 }
     let x: i32 = g.x >> 8
     let y: i32 = g.y >> 8
     if g.stamp > 8 && g.stamp <= FALLS && kit.abs(x - g.stamp_x) < 21 && kit.abs(y - g.stamp_y) < 17 {
@@ -81,8 +82,10 @@ fn fight(g: Game, dx: i32, dy: i32, near: i32) -> u32 {
 fn travel(g: Game, room: Room) -> u32 {
     // What is new on the wall is worth a swing.
     let has_wall: bool = (room.special == DRAUGHT || room.special == DARK_ROOM) && room.is_done == 0
-    // The key first, and then along the thread.
+    // The key first, and then along the thread. With a low lamp a can of oil on the map comes before everything.
     let on: u32 = if g.rooms[g.key_room.to_u64()].has_key == 1 { door_to(g.rooms, g.here, g.key_room) } else { room.thread }
+    let can: i32 = nearest_can(g)
+    if can >= 0 { on = door_to(g.rooms, g.here, can) }
     let goal: i32 = 0
     let is_door: bool = false
     if has_wall {
@@ -91,33 +94,28 @@ fn travel(g: Game, room: Room) -> u32 {
             if g.face != kit.UP { return kit.UP }
             return if g.head.held & kit.FIRE == 0 && g.swing == 0 { kit.FIRE } else { 0 }
         }
+    } else if room.has_key == 1 {
+        goal = room.key_at
+    } else if room.has_page == 1 {
+        goal = room.page
+    } else if is_useful(g, room.thing) {
+        goal = room.thing_at
+    } else if room.gate != 0 && room.gate == on {
+        let way: i32 = kit.sign(room.plate - room.start)
+        goal = room.special_at - way
+        // Behind the shelf: lean against it.
+        if square_of(g.x, g.y) == goal && kit.abs((g.y >> 8) - TOP - goal / 12 * SQUARE - 8) < 3 { return side_way(way) }
     } else {
-        if room.has_key == 1 {
-            goal = room.key_at
-        } else {
-            if room.has_page == 1 {
-                goal = room.page
-            } else {
-                let is_useful: bool = room.thing == STAIRS || room.thing == CHAI || (room.thing == OIL && g.oil < FULL - CAN / 2)
-                if is_useful {
-                    goal = room.thing_at
-                } else {
-                    if room.gate != 0 && room.gate == on {
-                        let way: i32 = kit.sign(room.plate - room.start)
-                        goal = room.special_at - way
-                        // Behind the shelf: lean against it.
-                        if square_of(g.x, g.y) == goal && kit.abs((g.y >> 8) - TOP - goal / 12 * SQUARE - 8) < 3 {
-                            return side_way(way)
-                        }
-                    } else {
-                        goal = 3 * 12 + 5 + across(on) * 6 + along(on) * 4 * 12
-                        if on == kit.LEFT { goal += 1 }
-                        if on == kit.UP { goal += 12 }
-                        is_door = true
-                    }
-                }
-            }
-        }
+        goal = 3 * 12 + 5 + across(on) * 6 + along(on) * 4 * 12
+        if on == kit.LEFT { goal += 1 }
+        if on == kit.UP { goal += 12 }
+        is_door = true
+    }
+
+    // With a low lamp it looks into the bundles that lie near.
+    if g.oil < FULL * 6 / 10 && !has_wall {
+        let press: i32 = to_bundle(g, room)
+        if press >= 0 { return press.to_u32() }
     }
 
     let at: i32 = square_of(g.x, g.y)
@@ -135,6 +133,14 @@ fn travel(g: Game, room: Room) -> u32 {
     let far: [i32; 96] = way_to(g, room, goal, true)
     // When fear closes every way, it goes anyway.
     if far[at.to_u64()] == 99 { far = way_to(g, room, goal, false) }
+    // At a door it goes on, and against a locked one, too.
+    let is_there: bool = far[at.to_u64()] == 0 || (far[at.to_u64()] == 1 && room.lock == on)
+    if is_door && on != 0 && is_there { return on }
+    down_to(g, far, at)
+}
+
+/// One step along the squares that are ever nearer to the goal.
+priv fn down_to(g: Game, far: [i32; 96], at: i32) -> u32 {
     let cx: i32 = at % 12
     let cy: i32 = at / 12
     let best: i32 = at
@@ -142,10 +148,6 @@ fn travel(g: Game, room: Room) -> u32 {
     if cx < 11 && far[(at + 1).to_u64()] < far[best.to_u64()] { best = at + 1 }
     if cy > 0 && far[(at - 12).to_u64()] < far[best.to_u64()] { best = at - 12 }
     if cy < 7 && far[(at + 12).to_u64()] < far[best.to_u64()] { best = at + 12 }
-    // At a door it goes on, and against a locked one, too.
-    let is_there: bool = far[at.to_u64()] == 0 || (far[at.to_u64()] == 1 && room.lock == on)
-    if is_door && on != 0 && is_there { return on }
-
     let x: i32 = g.x >> 8
     let y: i32 = (g.y >> 8) - TOP
     let to_x: i32 = best % 12 * SQUARE + 8
@@ -156,6 +158,25 @@ fn travel(g: Game, room: Room) -> u32 {
     if to_y > y + 1 { buttons |= kit.DOWN }
     if to_y < y - 1 { buttons |= kit.UP }
     buttons
+}
+
+/// To a bundle that is at most three squares away, and a swing at it. -1 when there is none.
+priv fn to_bundle(g: Game, room: Room) -> i32 {
+    let at: i32 = square_of(g.x, g.y)
+    for one in room.bundles {
+        if one > 0 && kit.abs(one % 12 - at % 12) + kit.abs(one / 12 - at / 12) < 4 {
+            let far: [i32; 96] = way_to(g, room, one, true)
+            let long: i32 = far[at.to_u64()]
+            if long == 1 {
+                let way: u32 = if one % 12 != at % 12 { side_way(one % 12 - at % 12) } else { end_way(one / 12 - at / 12) }
+                if g.swing > 0 { return 0 }
+                if g.face != way { return way.to_i32() }
+                return if g.head.held & kit.FIRE == 0 { kit.FIRE.to_i32() } else { 0 }
+            }
+            if long < 4 { return down_to(g, far, at).to_i32() }
+        }
+    }
+    -1
 }
 
 /// The first step to the goal in a room with wet ink, where one step can lead over many squares. 0 when there is no way.
@@ -195,34 +216,74 @@ fn can_go(room: Room, at: i32, way: u32) -> bool {
     cx >= 0 && cx < 12 && cy >= 0 && cy < 8 && square(room, cx, cy) == '.'
 }
 
-/// How many squares each square is from the goal. Somebody shy keeps off the worm.
+/// How many squares each square is from the goal, 99 when there is no way. Somebody shy keeps off the worm.
 fn way_to(g: Game, room: Room, goal: i32, is_shy: bool) -> [i32; 96] {
-    let is_closed: [i32; 96] = [0; 96]
-    for at in 0i32..96 { if !is_free(room, at) { is_closed[at.to_u64()] = 1 } }
-    if room.special == FALSE_COPY && room.is_done == 0 { is_closed[room.special_at.to_u64()] = 1 }
+    let is_closed: [bool; 96] = [false; 96]
+    for at in 0i32..96 { is_closed[at.to_u64()] = !is_free(room, at) }
     if is_shy && room.special == WORM && room.is_done == 0 {
-        for i in 0i32..g.worm_long { is_closed[g.worm[i.to_u64()].to_u64()] = 1 }
+        for i in 0i32..g.worm_long { is_closed[g.worm[i.to_u64()].to_u64()] = true }
     }
     let far: [i32; 96] = [99; 96]
+    let queue: [i32; 96] = [0; 96]
     far[goal.to_u64()] = 0
-    let is_new: bool = true
-    while is_new {
-        is_new = false
-        for at in 0i32..96 {
-            if is_closed[at.to_u64()] == 0 {
-                let cx: i32 = at % 12
-                let cy: i32 = at / 12
-                let least: i32 = far[at.to_u64()]
-                if cx > 0 { least = kit.min(least, far[(at - 1).to_u64()] + 1) }
-                if cx < 11 { least = kit.min(least, far[(at + 1).to_u64()] + 1) }
-                if cy > 0 { least = kit.min(least, far[(at - 12).to_u64()] + 1) }
-                if cy < 7 { least = kit.min(least, far[(at + 12).to_u64()] + 1) }
-                if least < far[at.to_u64()] {
-                    far[at.to_u64()] = least
-                    is_new = true
-                }
+    queue[0] = goal
+    let next: i32 = 0
+    let long: i32 = 1
+    while next < long {
+        let at: i32 = queue[next.to_u64()]
+        next += 1
+        for i in 0i32..4 {
+            let to: i32 = match i {
+                0 => if at % 12 > 0 { at - 1 } else { at }
+                1 => if at % 12 < 11 { at + 1 } else { at }
+                2 => if at > 11 { at - 12 } else { at }
+                _ => if at < 84 { at + 12 } else { at }
+            }
+            if far[to.to_u64()] == 99 && !is_closed[to.to_u64()] {
+                far[to.to_u64()] = far[at.to_u64()] + 1
+                queue[long.to_u64()] = to
+                long += 1
             }
         }
     }
     far
+}
+
+/// What a careful player walks to when it lies in the room.
+priv fn is_useful(g: Game, thing: i32) -> bool {
+    match thing {
+        STAIRS | CHAI | PHONE | LOST => true
+        OIL => g.oil < FULL - CAN / 2
+        _ => false
+    }
+}
+
+/// The room with the nearest can of oil that one can reach, when the lamp is low and it is no long way. -1 for none.
+priv fn nearest_can(g: Game) -> i32 {
+    if g.oil + g.matches * RELIT > FULL * 2 / 3 { return -1 }
+    let far: [i32; 9] = doors_from(g.rooms, g.here)
+    let best: i32 = -1
+    let least: i32 = 3
+    for i in 0i32..9 {
+        let room: Room = g.rooms[i.to_u64()]
+        // Not through a locked door, and not through a gate.
+        if room.thing == OIL && far[i.to_u64()] < least && far[i.to_u64()] > 0 && is_open_way(g, i) {
+            best = i
+            least = far[i.to_u64()]
+        }
+    }
+    best
+}
+
+priv fn is_open_way(g: Game, to: i32) -> bool {
+    let at: i32 = g.here
+    for _ in 0..3 {
+        if at != to {
+            let way: u32 = door_to(g.rooms, at, to)
+            let room: Room = g.rooms[at.to_u64()]
+            if room.lock == way || room.gate == way { return false }
+            at = beside(at, way)
+        }
+    }
+    true
 }

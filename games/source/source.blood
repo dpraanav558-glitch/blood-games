@@ -1,38 +1,44 @@
-// Down to the Source: somebody wrote down a number, and you go down through the archive to the page it came from.
+// Down to the Source: one number stands in every report, and nobody knows where it comes from. Meera takes a lamp and goes
+// down through a record room under Fort in Mumbai, from copy to older copy.
 //
-// Every floor is a handful of rooms. In each room lies a page that was copied from another one, and a red thread leads
-// from it to the door on the way to that one. At the end of the thread lies the source, and then the stairs open. The
-// lamp burns down on the way, and ink blots live in the dark. There are a hundred floors, and every eighth one has
-// something new.
+// Every floor is a handful of rooms. In each room lies a page that was copied from an older one, and a red thread leads
+// from it to the door on the way to that one. At the end of the thread lies the oldest page of the floor, and then the way
+// down opens. The lamp is all she has: it burns down, ink spills some of it, and when it goes out she strikes one of three
+// matches. There are a hundred floors, and every eighth one has something new.
 //
-// Places are in 1/256 of a dot. A room is 12 by 8 squares of 16 dots, below a line with the hearts and the lamp. Doors
-// and directions use the bits of the four arrow buttons.
+// The turn: from floor 17 on some doors lie. Beside each of them hangs a page, and only the one with the number in her hand
+// is right. From floor 29 on she knows that it is a telephone number, and every digit counts. Below floor 40 stands the
+// telephone, and she dials it herself.
 //
-// The rules are here. source_floor.blood makes the floors, source_foes.blood moves the creatures.
+// Places are in 1/256 of a step of the grid. A room is 12 by 8 squares of 16 steps, below a line with the lamp. Doors and
+// directions use the bits of the four arrow buttons.
+//
+// The rules are here. source_plan.blood says how hard a floor is, source_floor.blood makes it, source_foes.blood moves the
+// creatures, and source_phone.blood is the last call.
 
 namespace source
 
 const TOP: i32 = 16
 const SQUARE: i32 = 16
-const HEARTS: i32 = 4
-/// How many steps a full lamp burns on the first floors, and how much a can of oil gives back.
-const FULL: i32 = 4500
-const CAN: i32 = 1800
-/// Below this the lamp turns red.
+const MATCHES: i32 = 3
+/// How many drops a full lamp has, how many a can of oil and a match give back, and when the lamp gets low.
+const FULL: i32 = 3600
+const CAN: i32 = 1500
+const RELIT: i32 = 900
 const LOW: i32 = 700
-/// What a false copy costs.
-const FALSE_COSTS: i32 = 700
+/// About how long somebody who makes no mistake needs for a room.
+const STEPS_IN_ROOM: i32 = 230
 /// Steps that the picture takes to slide into the next room.
 const SLIDE: i32 = 12
-/// Steps between the last heart and the end of the game.
+/// Steps between the last match and the end of the game.
 const DARK: i32 = 70
 /// Steps that one has to lean against a shelf on wheels before it rolls.
 const LEAN: i32 = 12
 /// Steps from the first shadow of the stamp until it comes down, and until it is up again.
-const FALLS: i32 = 54
-const LIFTS: i32 = 74
-/// How long the scene after the last floor is.
-const SCENE: i32 = 600
+const FALLS: i32 = 60
+const LIFTS: i32 = 80
+/// Steps in which two digits change places in her hand.
+const CHANGES: i32 = 50
 
 // What lies in a room besides the page.
 const NOTHING: i32 = 0
@@ -40,6 +46,9 @@ const OIL: i32 = 1
 const CHAI: i32 = 2
 const LID: i32 = 3
 const STAIRS: i32 = 4
+/// Something that somebody lost down here long ago.
+const LOST: i32 = 5
+const PHONE: i32 = 6
 
 // What the words at the foot of the picture tell.
 const FLOOR: i32 = 1
@@ -49,8 +58,14 @@ const ALL_READ: i32 = 4
 const HALF_FOUND: i32 = 5
 const LOCKED: i32 = 6
 const KEY_FOUND: i32 = 7
-const FALSE_FOUND: i32 = 8
+const MISTAKE: i32 = 8
 const WRONG_WAY: i32 = 9
+const WRONG_COPY: i32 = 10
+const LOST_FOUND: i32 = 11
+const LAMP_OUT: i32 = 12
+const LOWEST: i32 = 13
+const CALL: i32 = 14
+const MATCH_FOUND: i32 = 15
 
 @derive(Default)
 @repr(C)
@@ -91,9 +106,12 @@ pub struct Game {
     stamp: i32
     /// Steps that nothing can hurt.
     safe: i32
-    hearts: i32
+    matches: i32
+    /// Steps that a new match still flares.
+    flare: i32
     oil: i32
-    /// Hundredths of a drop that have burnt already.
+    /// How many hundredths of a drop burn in a step, and how many have burnt already.
+    burn: i32
     burnt: i32
     chai: i32
     /// Steps until the creatures of a room wake up.
@@ -104,15 +122,23 @@ pub struct Game {
     words_left: i32
     /// 1 when the words are on top, because there is something to see below.
     words_on_top: i32
-    /// The number that is being checked, and what the source says.
-    claim: i32
-    truth: i32
+    /// The three digits on the page in her hand, those before them, and the other half of the number.
+    hand: i32
+    hand_before: i32
+    other_half: i32
+    half: i32
+    /// Steps that two digits still take to change places.
+    changed: i32
+    /// The year on the page in her hand.
+    year: i32
+    /// What was lost and found the last time, and how many things so far.
+    lost: i32
+    found: i32
     glow: i32
     shaking: i32
-    /// Counts up after the last heart.
+    /// Counts up after the last match.
     dying: i32
-    /// Counts up in the scene after the last floor.
-    scene: i32
+    dial: Dial
 }
 
 fn Game.level(g: Game) -> i32 { g.head.level.to_i32() }
@@ -123,13 +149,15 @@ fn Game.room(g: Game) -> Room { g.rooms[g.here.to_u64()] }
 fn tell(mut g: Game, words: i32, steps: i32) {
     g.words = words
     g.words_left = steps
-    let place: i32 = if words == SOURCE_FOUND { g.room().thing_at / 12 } else { ((g.y >> 8) - TOP) / SQUARE }
-    g.words_on_top = if place > 4 && words != FLOOR { 1 } else { 0 }
+    let row: i32 = ((g.y >> 8) - TOP) / SQUARE
+    g.words_on_top = if row > 4 && words != FLOOR { 1 } else { 0 }
 }
 
 @export("g_size") pub fn g_size() -> u32 { std.mem.size_of<Game>().to_u32() }
 
-@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) {
+@export("g_new") pub fn g_new(mut g: Game, seed: u32, wish: u32) { begin(mut g, seed, wish) }
+
+fn begin(mut g: Game, seed: u32, wish: u32) {
     g.head.start(seed, wish)
     g.sparks.start(10)
     g.points.start()
@@ -137,29 +165,32 @@ fn tell(mut g: Game, words: i32, steps: i32) {
     g.steps = 0
     g.swing = 0
     g.safe = 0
-    g.hearts = HEARTS
+    g.matches = most_matches(g)
+    g.flare = 0
     g.oil = FULL
     g.burnt = 0
     g.chai = 0
     g.slide_way = kit.RIGHT
+    g.lost = 0
+    g.found = 0
     g.glow = 0
     g.shaking = 0
     g.dying = 0
-    g.scene = 0
-    g.key_room = 0
+    g.dial = Dial.default()
     make_floor(mut g)
+    g.hand_before = g.hand
 }
+
+/// One more for somebody who gets a hand.
+fn most_matches(g: Game) -> i32 { MATCHES + g.head.help.to_i32() }
 
 @export("g_step") pub fn g_step(mut g: Game, buttons: u32, x: i32, y: i32) {
     g.head.step(buttons, x, y)
     g.sparks.step()
     g.points.step()
-    g.head.tempo = if g.oil < LOW && g.scene == 0 { 125 } else { 100 }
-    if g.scene > 0 {
-        g.scene += 1
-        let is_skipped: bool = g.scene > 90 && (g.head.is_pressed(kit.FIRE) || g.head.is_pressed(kit.TOUCH))
-        if g.scene == 60 { g.head.say(kit.FANFARE, 72) }
-        if is_skipped || g.scene > SCENE { g.scene = 0 }
+    g.head.tempo = if g.oil < LOW && g.matches == 0 && g.dial.time == 0 { 120 } else { 100 }
+    if g.dial.time > 0 {
+        dial_step(mut g)
         return
     }
     if g.dying > 0 {
@@ -176,6 +207,8 @@ fn play(mut g: Game) {
     g.chai = kit.max(g.chai - 1, 0)
     g.quiet = kit.max(g.quiet - 1, 0)
     g.roll = kit.max(g.roll - 1, 0)
+    g.flare = kit.max(g.flare - 1, 0)
+    g.changed = kit.max(g.changed - 1, 0)
     g.words_left = kit.max(g.words_left - 1, 0)
     // The words make room for the player.
     let row: i32 = ((g.y >> 8) - TOP) / SQUARE
@@ -184,6 +217,7 @@ fn play(mut g: Game) {
     g.glow = kit.max(g.glow - 1, 0)
     g.shaking = kit.max(g.shaking - 1, 0)
     burn(mut g)
+    if g.dying > 0 { return }
 
     if walk(mut g) { return }
     // Who plays with one finger does not have to press for it.
@@ -196,8 +230,12 @@ fn play(mut g: Game) {
         g.swing = 18
         g.head.say(kit.SWISH, 60)
     }
-    if g.swing == 12 && is_at_wall(g) { mend(mut g) }
+    if g.swing == 12 {
+        if is_at_wall(g) { mend(mut g) }
+        for i in 0..4 { if g.room().bundles[i] > 0 && reaches_square(g, g.room().bundles[i]) { untie(mut g, i) } }
+    }
     pick_up(mut g)
+    if g.dial.time > 0 { return }
     for i in 0..6 {
         if g.foes[i].kind > 0 { foe_step(mut g, i) }
     }
@@ -209,15 +247,37 @@ fn play(mut g: Game) {
 /// The lamp burns, three times as fast in a draught.
 fn burn(mut g: Game) {
     let room: Room = g.room()
+    // It is quiet below the last floor.
+    if room.layout == BARE { return }
     let is_windy: bool = room.special == DRAUGHT && room.is_done == 0
-    g.burnt += if is_windy { g.plan.burn * 3 } else { g.plan.burn }
-    g.oil = kit.max(g.oil - g.burnt / 100, 0)
+    // Somebody who gets a hand has a fifth more time.
+    let fast: i32 = if g.head.help == 1 { g.burn * 4 / 5 } else { g.burn }
+    g.burnt += if is_windy { fast * 3 } else { fast }
+    spill(mut g, g.burnt / 100)
     g.burnt %= 100
     // The end of the oil can be heard.
-    if g.oil > 0 && g.oil < LOW && g.head.time % 60 == 0 { g.head.say(kit.TICK, 60) }
+    if g.oil < LOW && g.head.time % 60 == 0 { g.head.say(kit.TICK, 60) }
 }
 
-/// Whether somebody with a foot of 8 by 6 dots can stand at a place.
+/// Some oil is gone. When it was the last drop, she strikes a match, and without one it is dark.
+fn spill(mut g: Game, drops: i32) {
+    g.oil = kit.max(g.oil - drops, 0)
+    if g.oil > 0 || g.dying > 0 { return }
+    if g.matches == 0 {
+        g.dying = 1
+        g.head.say(kit.THUD, 40)
+        return
+    }
+    g.matches -= 1
+    g.oil = RELIT
+    g.flare = 50
+    g.safe = kit.max(g.safe, 90)
+    g.head.say(kit.SWISH, 72)
+    g.sparks.burst(mut g.head, g.x >> 8, (g.y >> 8) - 10, 14, 300, 'Y')
+    tell(mut g, LAMP_OUT, 110)
+}
+
+/// Whether somebody with a foot of 8 by 6 steps can stand at a place.
 fn can_stand(room: Room, x: i32, y: i32) -> bool {
     let left: i32 = ((x >> 8) - 4) >> 4
     let right: i32 = ((x >> 8) + 3) >> 4
@@ -227,7 +287,7 @@ fn can_stand(room: Room, x: i32, y: i32) -> bool {
         && square(room, right, foot) == '.'
 }
 
-/// The square that a place in 1/256 of a dot lies on.
+/// The square that a place in 1/256 of a step lies on.
 fn square_of(x: i32, y: i32) -> i32 {
     kit.clamp((y >> 12) - 1, 0, 7) * 12 + kit.clamp(x >> 12, 0, 11)
 }
@@ -244,7 +304,7 @@ fn walk(mut g: Game) -> bool {
         if kit.abs(to_y) > 3 { dy = kit.sign(to_y) }
     }
     let room: Room = g.room()
-    let fast: i32 = if g.chai > 0 { 420 } else { 300 }
+    let fast: i32 = if g.chai > 0 { 420 } else { 310 }
     if is_wet(room, square_of(g.x, g.y)) {
         // On wet ink one goes on the way one came, until something stops one.
         if g.slip != 0 && !can_stand(room, g.x + across(g.slip) * fast, g.y + along(g.slip) * fast) { g.slip = 0 }
@@ -328,6 +388,11 @@ fn lean(mut g: Game) {
             if g.words_left == 0 { tell(mut g, LOCKED, 120) }
         }
     }
+    // With a finger one only has to walk against a bundle.
+    if what == 'B' && g.head.is_held(kit.TOUCH) && g.swing == 0 {
+        g.swing = 18
+        g.head.say(kit.SWISH, 60)
+    }
     if what != 'W' {
         g.push = 0
         return
@@ -377,24 +442,24 @@ fn leave(mut g: Game, way: u32) -> bool {
     true
 }
 
-/// How far a square is from the player, in dots.
+/// How far a square is from the player, in steps of the grid.
 fn away(g: Game, place: i32) -> i32 {
     kit.length((g.x >> 8) - place % 12 * SQUARE - 8, (g.y >> 8) - TOP - place / 12 * SQUARE - 8)
 }
 
 fn win(mut g: Game, points: i32) {
     g.head.score += points.to_u32()
-    g.points.show(g.x >> 8, (g.y >> 8) - 22, points, 'z')
+    g.points.show(g.x >> 8, (g.y >> 8) - 30, points, 'z')
 }
 
-/// Whether one stands below the window or the lamp on the wall and looks at it.
+/// Whether one stands below the window or the switch on the wall and looks at it.
 fn is_at_wall(g: Game) -> bool {
     let room: Room = g.room()
     let is_there: bool = (room.special == DRAUGHT || room.special == DARK_ROOM) && room.is_done == 0
     is_there && g.face == kit.UP && kit.abs((g.x >> 8) - room.special_at * SQUARE - 8) < 14 && (g.y >> 8) < TOP + 34
 }
 
-/// The shutter closes, or the lamp on the wall burns.
+/// The shutter closes, or the lamp under the ceiling burns.
 fn mend(mut g: Game) {
     g.rooms[g.here.to_u64()].is_done = 1
     win(mut g, 40)
@@ -402,10 +467,32 @@ fn mend(mut g: Game) {
     g.sparks.burst(mut g.head, g.room().special_at * SQUARE + 8, TOP + 10, 10, 260, 'z')
 }
 
-/// The number on a false copy.
-fn false_number(g: Game) -> i32 {
-    let turned: i32 = g.claim % 10 * 10 + g.claim / 10
-    if turned != g.claim { turned } else { if g.claim > 88 { g.claim - 9 } else { g.claim + 9 } }
+fn reaches_square(g: Game, at: i32) -> bool { reaches(g, at % 12 * SQUARE + 8, at / 12 * SQUARE + 8 + TOP) }
+
+/// The tape around a bundle of files breaks. Now and then something useful was tied in with them.
+fn untie(mut g: Game, i: u64) {
+    let at: i32 = g.room().bundles[i]
+    let x: i32 = at % 12 * SQUARE + 8
+    let y: i32 = at / 12 * SQUARE + 8 + TOP
+    g.rooms[g.here.to_u64()].bundles[i] = 0
+    g.sparks.burst(mut g.head, x, y - 4, 14, 400, 'w')
+    g.head.say(kit.KNOCK, 64)
+    let luck: i32 = g.head.below(100)
+    if luck < 14 && g.matches < most_matches(g) {
+        g.matches += 1
+        g.points.show(x, y - 16, 50, 'Y')
+        g.head.score += 50
+        g.head.say(kit.PICK, 76)
+        tell(mut g, MATCH_FOUND, 90)
+        return
+    }
+    if luck < 50 {
+        g.oil = kit.min(g.oil + 250, FULL)
+        g.sparks.burst(mut g.head, x, y - 4, 8, 260, 'y')
+        g.head.say(kit.PICK, 60)
+    }
+    g.head.score += 10
+    g.points.show(x, y - 16, 10, 's')
 }
 
 fn pick_up(mut g: Game) {
@@ -417,14 +504,6 @@ fn pick_up(mut g: Game) {
         read_page(mut g)
         room = g.rooms[at]
     }
-    if room.special == FALSE_COPY && room.is_done == 0 && away(g, room.special_at) < 11 {
-        // The ink of a false copy was not dry.
-        g.rooms[at].is_done = 1
-        g.oil = kit.max(g.oil - FALSE_COSTS, 0)
-        g.head.say(kit.BAD, 67)
-        g.sparks.burst(mut g.head, x, y - 6, 14, 380, 'i')
-        tell(mut g, FALSE_FOUND, 170)
-    }
     if room.has_key == 1 && away(g, room.key_at) < 11 {
         g.rooms[at].has_key = 0
         g.has_key = 1
@@ -434,87 +513,140 @@ fn pick_up(mut g: Game) {
         tell(mut g, KEY_FOUND, 130)
     }
     if room.thing == NOTHING || room.thing == LID || away(g, room.thing_at) > 10 { return }
-    if room.thing == STAIRS {
-        go_down(mut g)
-        return
+    match room.thing {
+        STAIRS => {
+            go_down(mut g)
+            return
+        }
+        PHONE => {
+            // First the scrap, or there is nothing to dial.
+            if room.has_page == 0 { g.dial.time = 1 }
+            return
+        }
+        OIL => {
+            g.oil = kit.min(g.oil + CAN, FULL)
+            win(mut g, 10)
+            g.head.say(kit.PICK, 64)
+            g.sparks.burst(mut g.head, x, y - 6, 10, 240, 'y')
+        }
+        LOST => {
+            g.lost = g.head.below(LOST_THINGS)
+            g.found += 1
+            win(mut g, 200)
+            g.head.say(kit.PICK, 81)
+            g.sparks.burst(mut g.head, x, y - 6, 12, 260, 'Y')
+            tell(mut g, LOST_FOUND, 150)
+        }
+        _ => {
+            g.chai = 600
+            win(mut g, 10)
+            g.head.say(kit.PICK, 79)
+            g.sparks.burst(mut g.head, x, y - 6, 10, 240, 'T')
+        }
     }
     g.rooms[at].thing = NOTHING
-    win(mut g, 10)
-    if room.thing == OIL {
-        g.oil = kit.min(g.oil + CAN, FULL)
-        g.head.say(kit.PICK, 64)
-        g.sparks.burst(mut g.head, x, y - 6, 10, 240, 'y')
-    } else {
-        g.chai = 600
-        g.head.say(kit.PICK, 79)
-        g.sparks.burst(mut g.head, x, y - 6, 10, 240, 'T')
-    }
 }
 
 fn read_page(mut g: Game) {
     let at: u64 = g.here.to_u64()
-    let is_source: bool = g.rooms[at].is_source == 1
+    let room: Room = g.rooms[at]
+    let is_source: bool = room.is_source == 1
     g.rooms[at].has_page = 0
-    // Next to the true page the false one can be seen through.
-    if g.rooms[at].special == FALSE_COPY { g.rooms[at].is_done = 1 }
     let pages: i32 = 0
     for r in g.rooms { pages += r.has_page }
-    if is_source {
-        g.sources -= 1
-        g.glow = 120
-        // In so much light the blots dry up.
-        for i in 0..4 {
-            if g.foes[i].kind == BLOT { splash(mut g, i) }
-        }
+    if room.layout == BARE {
+        g.head.say(kit.GOOD, 72)
+        g.sparks.burst(mut g.head, g.x >> 8, (g.y >> 8) - 6, 10, 220, 'z')
+        return
     }
-    if is_source && g.sources == 0 {
-        win(mut g, 150 + 100 * g.level())
-        g.head.say(kit.FANFARE, 60)
-        g.rooms[at].thing = STAIRS
-        aim(mut g, g.here)
-        tell(mut g, SOURCE_FOUND, 200)
+    if room.is_wrong == 1 {
+        // It was not on the way, but now she knows who copied it wrong.
+        win(mut g, 50)
+        g.head.say(kit.TICK, 52)
+        tell(mut g, WRONG_COPY, 130)
     } else {
-        win(mut g, if is_source { 100 + 50 * g.level() } else { 50 })
-        g.head.say(if is_source { kit.GOOD } else { kit.PICK }, 72)
-        g.sparks.burst(mut g.head, g.x >> 8, (g.y >> 8) - 6, 8, 220, 'w')
-        if is_source {
-            for i in 0i32..9 {
-                if g.rooms[i.to_u64()].is_source == 1 && g.rooms[i.to_u64()].has_page == 1 { aim(mut g, i) }
-            }
-            tell(mut g, HALF_FOUND, 200)
+        g.year -= 1
+        if room.digits != g.hand && !is_source {
+            win(mut g, 100)
+            g.head.say(kit.NOTE, 79)
+            tell(mut g, MISTAKE, 130)
         }
-        if g.level() == 1 && g.words == FLOOR { tell(mut g, COPY_FOUND, 240) }
+        if room.digits != g.hand {
+            g.changed = CHANGES
+            g.hand_before = g.hand
+        }
+        g.hand = room.digits
+    }
+    if is_source { read_source(mut g) } else {
+        if room.is_wrong == 0 { win(mut g, 50) }
+        g.head.say(kit.PICK, 72)
+        g.sparks.burst(mut g.head, g.x >> 8, (g.y >> 8) - 6, 8, 220, 'w')
+        if g.level() == 1 && g.words == FLOOR { tell(mut g, COPY_FOUND, 200) }
     }
     if pages == 0 {
         // Somebody who reads everything is worth more.
         win(mut g, 100 * g.level())
-        g.head.say(kit.GOOD, 64)
         if !is_source { tell(mut g, ALL_READ, 150) }
     }
+}
+
+/// The oldest page of the floor, or one of the two.
+fn read_source(mut g: Game) {
+    g.sources -= 1
+    g.glow = 120
+    // In so much light the blots dry up.
+    for i in 0..4 {
+        if g.foes[i].kind == BLOT { splash(mut g, i) }
+    }
+    if g.sources == 0 {
+        win(mut g, 150 + 100 * g.level())
+        g.head.say(kit.FANFARE, 60)
+        g.rooms[g.here.to_u64()].thing = STAIRS
+        aim(mut g, g.here)
+        tell(mut g, if g.level() > LAST { CALL } else { SOURCE_FOUND }, 200)
+        return
+    }
+    win(mut g, 100 + 50 * g.level())
+    g.head.say(kit.GOOD, 72)
+    for i in 0i32..9 {
+        if g.rooms[i.to_u64()].is_source == 1 && g.rooms[i.to_u64()].has_page == 1 { aim(mut g, i) }
+    }
+    // From here to the other one the pages say the same.
+    let at: i32 = g.here
+    for _ in 0..9 {
+        g.rooms[at.to_u64()].digits = g.hand
+        g.rooms[at.to_u64()].is_wrong = 0
+        if at != g.wanted { at = beside(at, g.rooms[at.to_u64()].thread) }
+    }
+    tell(mut g, HALF_FOUND, 200)
 }
 
 fn go_down(mut g: Game) {
     // What is left in the lamp counts.
     win(mut g, g.oil / 60 * 2)
     g.head.say(kit.GOOD, 60)
-    if g.level() == kit.LEVELS { g.scene = 1 }
-    g.head.level = kit.min(g.level() + 1, 9999).to_u32()
-    g.head.mark = g.head.level
-    g.hearts = kit.min(g.hearts + 1, HEARTS)
-    g.oil = kit.min(g.oil + 1200, FULL)
+    g.oil = FULL
+    g.burnt = 0
+    g.matches = kit.min(g.matches + 1, most_matches(g))
     g.glow = 0
     g.swing = 0
+    // Below the last floor of the story there is one more room, and no number on its door.
+    if g.level() == LAST { make_last_room(mut g) } else { next_floor(mut g) }
+}
+
+fn next_floor(mut g: Game) {
+    g.head.level = kit.min(g.level() + 1, 9999).to_u32()
+    g.head.mark = g.head.level
     make_floor(mut g)
 }
 
-/// A heart is lost.
+/// Ink on the lamp, and on her sleeve.
 fn hurt(mut g: Game) {
-    g.hearts -= 1
-    g.safe = 90
+    g.safe = 100
     g.shaking = 10
     g.head.say(kit.BAD, 60)
-    g.sparks.burst(mut g.head, g.x >> 8, (g.y >> 8) - 6, 12, 380, 'r')
-    if g.hearts == 0 { g.dying = 1 }
+    g.sparks.burst(mut g.head, g.x >> 8, (g.y >> 8) - 6, 14, 380, 'i')
+    spill(mut g, g.plan.splash)
 }
 
 /// The big stamp: its shadow stays where one just was, and then it comes down.

@@ -1,66 +1,7 @@
-// How a floor of the archive is made: what its number decides, the rooms, the doors, and what waits in them.
+// How a floor of the record room is made: the way down to the source, the rooms beside it, the doors, and what waits in
+// them.
 
 namespace source
-
-// What is new, in the order in which it comes: the first one on floor 9, and one more on every eighth floor.
-const BEETLES: i32 = 1
-const MOTHS: i32 = 2
-const LOCK: i32 = 3
-const WHEELS: i32 = 4
-const DRAUGHT: i32 = 5
-const FALSE_COPY: i32 = 6
-const WORM: i32 = 7
-const DARK_ROOM: i32 = 8
-const WET_INK: i32 = 9
-const TWO_SOURCES: i32 = 10
-const STAMP: i32 = 11
-const MACHINE: i32 = 12
-
-/// Everything that the number of a floor decides. Shares are in percent, speeds in 1/256 of a dot.
-@derive(Copy, Default)
-@repr(C)
-pub struct Plan {
-    rooms: i32
-    /// The most blots in one room, how fast they come, how far they see, and how many of them are big ones.
-    blots: i32
-    fast: i32
-    sees: i32
-    big: i32
-    /// In how many rooms there is a beetle, or a moth.
-    beetles: i32
-    moths: i32
-    /// How fast the lamp burns. 100 is one of its 4500 drops in every step.
-    burn: i32
-    /// How many rooms have something special in them.
-    special: i32
-    /// Cans of oil. A key or a second source makes the way longer, and brings one more.
-    cans: i32
-    has_lock: i32
-    sources: i32
-}
-
-fn plan(level: i32) -> Plan {
-    let part: i32 = kit.chapter(level)
-    // Where something else is new, nothing distracts from it.
-    let is_quiet: bool = kit.is_new(level) && part != LOCK && part != TWO_SOURCES
-    let is_locked: bool = kit.has(level, LOCK, 45) && !is_quiet
-    let is_double: bool = kit.has(level, TWO_SOURCES, 40) && !is_quiet
-    let rooms: i32 = kit.min(4 + level / 5, 8)
-    Plan {
-        rooms: rooms
-        blots: kit.min(1 + level / 14, 4)
-        fast: kit.ramp(level, 90, 236)
-        sees: kit.ramp(level, 36, 82)
-        big: kit.ramp(level, 0, 55)
-        beetles: if part >= BEETLES { kit.ramp(level, 30, 60) } else { 0 }
-        moths: if part >= MOTHS { kit.ramp(level, 25, 50) } else { 0 }
-        burn: kit.ramp(level, 80, 190)
-        special: if part >= WHEELS { kit.ramp(level, 30, 85) } else { 0 }
-        cans: 1 + rooms / 4 + (if is_locked { 1 } else { 0 }) + (if is_double { 1 } else { 0 })
-        has_lock: if is_locked { 1 } else { 0 }
-        sources: if is_double { 2 } else { 1 }
-    }
-}
 
 @derive(Copy, Default)
 @repr(C)
@@ -70,12 +11,19 @@ pub struct Room {
     /// Which layout it has. 16 and 32 turn it around.
     layout: i32
     doors: u32
+    /// The door on the way back to the first room, which has none itself.
+    entry: u32
     /// The door on the way to the page that is wanted now. 0 in the room where it lies.
     thread: u32
-    /// The square of the page, whether it still lies there, and whether it is one of the sources.
+    /// Whether the other doors have pages beside them too, with a wrong number.
+    is_fork: i32
+    /// Whether it lies beside the way, behind such a door.
+    is_wrong: i32
+    /// The square of the page, whether it still lies there, whether it is one of the sources, and its three digits.
     page: i32
     has_page: i32
     is_source: i32
+    digits: i32
     thing: i32
     thing_at: i32
     blots: i32
@@ -94,6 +42,8 @@ pub struct Room {
     plate: i32
     /// Where that shelf stands when one comes in.
     start: i32
+    /// The squares with bundles of old files that one can knock to pieces, or 0.
+    bundles: [i32; 4] = [0; 4]
 }
 
 fn no_room() -> Room { Room.default() }
@@ -109,8 +59,11 @@ const LAYOUTS: [[u8; 10]; 48] = [
     b"SS......SS", b"S........S", b"...S..S...", b"...S..S...", b"S........S", b"SS......SS",
     b"..........", b".SSSS..SS.", b"..........", b"..........", b".SS..SSSS.", b"..........",
 ]
+/// The room below the last floor has no shelves at all.
+const BARE: i32 = 8
 
-/// What stands on a square: '.' is free, 'S' is a shelf, 'W' one on wheels, 'L' a locked door, 'G' a gate, '#' a wall.
+/// What stands on a square: '.' is free, 'S' is a shelf, 'W' one on wheels, 'B' a bundle of files, 'P' Mr Pinto, 'L' a
+/// locked door, 'G' a gate, '#' a wall.
 fn square(room: Room, cx: i32, cy: i32) -> u8 {
     let is_side: bool = cx < 1 || cx > 10
     let is_end: bool = cy < 1 || cy > 6
@@ -123,6 +76,9 @@ fn square(room: Room, cx: i32, cy: i32) -> u8 {
         return if room.gate == door { 'G' } else { '.' }
     }
     if room.special == WHEELS && room.special_at == cy * 12 + cx { return 'W' }
+    if room.special == PINTO && room.special_at == cy * 12 + cx { return 'P' }
+    for one in room.bundles { if one == cy * 12 + cx { return 'B' } }
+    if room.layout & 15 == BARE { return '.' }
     let col: i32 = if room.layout & 16 != 0 { 10 - cx } else { cx - 1 }
     let row: i32 = if room.layout & 32 != 0 { 6 - cy } else { cy - 1 }
     LAYOUTS[((room.layout & 15) * 6 + row).to_u64()][col.to_u64()]
@@ -148,6 +104,13 @@ fn beside(place: i32, way: u32) -> i32 {
     let col: i32 = place % 3 + across(way)
     let row: i32 = place / 3 + along(way)
     if col < 0 || col > 2 || row < 0 || row > 2 { -1 } else { row * 3 + col }
+}
+
+/// The number on the page beside a door, or 0 where none hangs.
+fn tag(room: Room, door: u32) -> i32 {
+    if room.is_fork == 0 || room.thread == 0 || room.doors & door == 0 { return 0 }
+    if door == room.thread { return room.digits }
+    if door == room.entry { 0 } else { swapped(room.digits, (kit.hash(room.digits + door.to_i32() * 7) % 3).to_i32()) }
 }
 
 /// How many doors lie between one room and each of the others.
@@ -205,66 +168,131 @@ fn free_square(mut head: kit.Head, room: Room, from: i32, least: i32) -> i32 {
     3 * 12 + 1
 }
 
+/// A door between two rooms, seen from both sides.
+priv fn join(mut g: Game, from: i32, to: i32, way: u32) {
+    g.rooms[to.to_u64()].is_there = 1
+    g.rooms[from.to_u64()].doors |= way
+    g.rooms[to.to_u64()].doors |= back(way)
+}
+
+/// Digs the way from room to room, and then the rooms beside it. Gives the first and the last room, or -1 when it ended in
+/// a corner.
+priv fn dig(mut g: Game) -> (i32, i32) {
+    for r in mut g.rooms { r = no_room() }
+    let first: i32 = g.head.below(9)
+    g.rooms[first.to_u64()].is_there = 1
+    let at: i32 = first
+    for _ in 0..g.plan.way {
+        let turn: i32 = g.head.below(4)
+        let next: i32 = -1
+        for k in 0i32..4 {
+            let way: u32 = 1 << ((turn + k) & 3).to_u32()
+            let to: i32 = beside(at, way)
+            if next < 0 && to >= 0 && g.rooms[to.to_u64()].is_there == 0 {
+                join(mut g, at, to, way)
+                next = to
+            }
+        }
+        if next < 0 { return (first, -1) }
+        at = next
+    }
+    // Nothing lies behind the source.
+    let missing: i32 = g.plan.sides
+    for _ in 0..120 {
+        let from: i32 = g.head.below(9)
+        let way: u32 = 1 << g.head.below(4).to_u32()
+        let to: i32 = beside(from, way)
+        if missing > 0 && to >= 0 && from != at && g.rooms[from.to_u64()].is_there == 1 && g.rooms[to.to_u64()].is_there == 0 {
+            join(mut g, from, to, way)
+            missing -= 1
+        }
+    }
+    (first, at)
+}
+
+/// How many rooms on the way have another door as well, and so can lie.
+priv fn forks_of(g: Game, first: i32, last: i32) -> i32 {
+    let count: i32 = 0
+    let at: i32 = first
+    let came: u32 = 0
+    for _ in 0..9 {
+        if at != last {
+            let way: u32 = door_to(g.rooms, at, last)
+            if g.rooms[at.to_u64()].doors & ~(way | came) != 0 { count += 1 }
+            came = back(way)
+            at = beside(at, way)
+        }
+    }
+    count
+}
+
 fn make_floor(mut g: Game) {
     let level: i32 = g.level()
     g.plan = plan(level)
     let p: Plan = g.plan
-    for r in mut g.rooms { r = no_room() }
     g.has_key = 0
-    let first: i32 = g.head.below(9)
-    g.rooms[first.to_u64()].is_there = 1
-    let missing: i32 = p.rooms - 1
-    while missing > 0 {
-        let from: i32 = g.head.below(9)
-        let way: u32 = 1 << g.head.below(4).to_u32()
-        let to: i32 = beside(from, way)
-        if to >= 0 && g.rooms[from.to_u64()].is_there == 1 && g.rooms[to.to_u64()].is_there == 0 {
-            g.rooms[to.to_u64()].is_there = 1
-            g.rooms[from.to_u64()].doors |= way
-            g.rooms[to.to_u64()].doors |= back(way)
-            missing -= 1
-        }
+    g.key_room = 0
+    let ends: (i32, i32) = (0, -1)
+    // A floor with too few doors that lie is thrown away. After many tries every one is good enough.
+    let tries: i32 = 0
+    while ends.1 < 0 || (tries < 60 && forks_of(g, ends.0, ends.1) < p.forks) {
+        ends = dig(mut g)
+        tries += 1
     }
-
-    // The source lies as far away as possible, and a second one as far as possible from both.
+    let first: i32 = ends.0
+    let last: i32 = ends.1
     let far: [i32; 9] = doors_from(g.rooms, first)
-    let last: i32 = furthest(g.rooms, far, far, first)
-    let other: i32 = furthest(g.rooms, far, doors_from(g.rooms, last), last)
     g.rooms[last.to_u64()].is_source = 1
     g.sources = 1
-    if p.sources == 2 && other != first && other != last {
+    let other: i32 = furthest(g.rooms, far, doors_from(g.rooms, last), last)
+    if g.head.chance(p.doubles, 100) && other != first && other != last {
         g.rooms[other.to_u64()].is_source = 1
         g.sources = 2
     }
     aim(mut g, last)
-    if p.has_lock == 1 { lock_door(mut g, first, last) }
-
-    // What is new is met alone first: near the beginning, with nothing else in the room.
-    let new: i32 = if kit.is_new(level) && kit.chapter(level) != LOCK && kit.chapter(level) != TWO_SOURCES { kit.chapter(level) } else { 0 }
-    let next: i32 = beside(first, g.rooms[first.to_u64()].thread)
+    g.key_room = first
+    if g.head.chance(p.locks, 100) { lock_door(mut g, first, last) }
+    // The shortest way through the whole floor: over the room with the key, and to both sources. The longer it is, the
+    // slower the lamp burns, and the more oil there is.
+    let from_key: [i32; 9] = doors_from(g.rooms, g.key_room)
+    let doors: i32 = far[g.key_room.to_u64()] + from_key[last.to_u64()]
+    if g.sources == 2 { doors += from_key[other.to_u64()] }
+    let shortest: i32 = (doors + 1) * STEPS_IN_ROOM
+    g.burn = FULL * 100 / shortest * 100 / p.lasts
     for i in 0i32..9 {
-        if g.rooms[i.to_u64()].is_there == 1 { furnish(mut g, i, door_to(g.rooms, i, first), if i == next { new } else { 0 }) }
-    }
-    // Oil lies where nothing else does.
-    let cans: i32 = p.cans
-    for _ in 0..90 {
-        let i: u64 = g.head.below(9).to_u64()
-        let is_taken: bool = g.rooms[i].thing == LID || g.rooms[i].thing == OIL
-        if cans > 0 && g.rooms[i].is_there == 1 && i != first.to_u64() && !is_taken {
-            g.rooms[i].thing = OIL
-            cans -= 1
+        if g.rooms[i.to_u64()].is_there == 1 {
+            let entry: u32 = door_to(g.rooms, i, first)
+            g.rooms[i.to_u64()].entry = entry
         }
     }
+    write_numbers(mut g, first, last)
+
+    // What is new is met alone first: near the beginning, with nothing else in the room.
+    let is_alone: bool = kit.is_new(level) && kit.chapter(level) != LOCK && kit.chapter(level) != TWO_SOURCES && kit.chapter(level) != FORKS
+    let new: i32 = if is_alone { kit.chapter(level) } else { 0 }
+    let next: i32 = beside(first, g.rooms[first.to_u64()].thread)
+    for i in 0i32..9 {
+        if g.rooms[i.to_u64()].is_there == 1 { furnish(mut g, i, i == first, if i == next { new } else { 0 }) }
+    }
+    lay_out(mut g, first, kit.max(doors / 3, 1))
     // Two sources: the thread leads to the nearer one first.
     if g.sources == 2 { aim(mut g, if far[other.to_u64()] < far[last.to_u64()] { other } else { last }) }
 
-    g.claim = g.head.between(1, 9) * 10 + g.head.between(1, 9)
-    g.truth = if g.sources == 2 || g.head.chance(1, 2) { g.claim } else { g.claim % 10 * 10 + g.claim / 10 }
-    // The first time, the story stays until the first page is read.
-    tell(mut g, FLOOR, if level == 1 { 900 } else { if kit.is_new(level) { 260 } else { 150 } })
+    g.half = half_at(level)
+    g.other_half = half_of(level, 1 - g.half)
+    g.hand = g.rooms[first.to_u64()].digits
+    g.year = year_of(level)
+    g.changed = 0
+    // The first time, the name of the department stays until the first page is read.
+    tell(mut g, FLOOR, if level == 1 { 400 } else { if kit.is_new(level) { 260 } else { 150 } })
+    enter(mut g, first)
+}
+
+/// Puts her into the middle of a first room.
+fn enter(mut g: Game, first: i32) {
     g.x = 96 * 256
     g.y = (TOP + 64) * 256
-    g.face = kit.RIGHT
+    g.face = kit.DOWN
     g.slip = 0
     g.here = first
     g.before = first
@@ -272,8 +300,30 @@ fn make_floor(mut g: Game) {
     wake(mut g)
 }
 
+/// Oil lies where nothing else does. One can is always on the way, and one lost thing beside it.
+priv fn lay_out(mut g: Game, first: i32, most: i32) {
+    let cans: i32 = most
+    let lost: i32 = 1
+    for turn in 0i32..160 {
+        let i: u64 = g.head.below(9).to_u64()
+        let room: Room = g.rooms[i]
+        let is_taken: bool = room.is_there == 0 || room.thing == LID || room.thing == OIL || room.thing == LOST || i == first.to_u64()
+        if !is_taken {
+            if lost > 0 && (room.is_wrong == 1 || turn > 50) {
+                g.rooms[i].thing = LOST
+                lost -= 1
+            } else {
+                if cans > 0 && (cans < most || room.is_wrong == 0 || turn > 50) {
+                    g.rooms[i].thing = OIL
+                    cans -= 1
+                }
+            }
+        }
+    }
+}
+
 /// The room with the most doors between it and two others. `but` is only the answer when there is no other one.
-fn furthest(rooms: [Room; 9], one: [i32; 9], two: [i32; 9], but: i32) -> i32 {
+priv fn furthest(rooms: [Room; 9], one: [i32; 9], two: [i32; 9], but: i32) -> i32 {
     let best: i32 = but
     let most: i32 = 0
     for i in 0i32..9 {
@@ -286,8 +336,38 @@ fn furthest(rooms: [Room; 9], one: [i32; 9], two: [i32; 9], but: i32) -> i32 {
     best
 }
 
+/// Writes the three digits onto every page, from the source back to the first room. Somewhere on the way somebody made a
+/// mistake. Where doors lie, the page behind the right one has the same number.
+priv fn write_numbers(mut g: Game, first: i32, last: i32) {
+    let level: i32 = g.level()
+    for r in mut g.rooms { r.is_wrong = r.is_there }
+    let digits: i32 = half_of(level, half_at(level))
+    let at: i32 = last
+    for _ in 0..9 {
+        let doors: u32 = g.rooms[at.to_u64()].doors
+        let entry: u32 = g.rooms[at.to_u64()].entry
+        g.rooms[at.to_u64()].is_wrong = 0
+        g.rooms[at.to_u64()].digits = digits
+        if at != first {
+            at = beside(at, entry)
+            let from: Room = g.rooms[at.to_u64()]
+            // From the first turn on one door of a floor lies, and later on all of them.
+            let is_fork: bool = level >= TURN && from.doors & ~(from.thread | from.entry) != 0
+            g.rooms[at.to_u64()].is_fork = if is_fork { 1 } else { 0 }
+            if !is_fork && level > 8 && g.head.chance(1, 2) { digits = swapped(digits, g.head.below(3)) }
+        }
+    }
+    // Whoever copied the pages beside the way made mistakes of their own.
+    for i in 0i32..9 {
+        if g.rooms[i.to_u64()].is_wrong == 1 {
+            let page: i32 = if level > 8 { swapped(digits, g.head.below(3)) } else { digits }
+            g.rooms[i.to_u64()].digits = page
+        }
+    }
+}
+
 /// Locks a door on the way to the source, and puts the key into a room on this side of it.
-fn lock_door(mut g: Game, first: i32, last: i32) {
+priv fn lock_door(mut g: Game, first: i32, last: i32) {
     let way_long: i32 = doors_from(g.rooms, last)[first.to_u64()]
     let at: i32 = first
     // The later the lock comes, the more rooms the key can lie in.
@@ -312,7 +392,7 @@ fn lock_door(mut g: Game, first: i32, last: i32) {
     g.key_room = key
 }
 
-fn goes_through(rooms: [Room; 9], from: i32, to: i32, middle: i32) -> bool {
+priv fn goes_through(rooms: [Room; 9], from: i32, to: i32, middle: i32) -> bool {
     if rooms[from.to_u64()].is_there == 0 { return false }
     let at: i32 = from
     for _ in 0..9 {
@@ -322,20 +402,24 @@ fn goes_through(rooms: [Room; 9], from: i32, to: i32, middle: i32) -> bool {
     false
 }
 
-/// Puts the page, the things and the creatures into a room. `entry` is the door on the way back to the first room, which
-/// has none, and `alone` is something new that has the room for itself.
-fn furnish(mut g: Game, i: i32, entry: u32, alone: i32) {
+/// Puts the page, the things and the creatures into a room. `alone` is something new that has the room for itself.
+priv fn furnish(mut g: Game, i: i32, is_first: bool, alone: i32) {
     let p: Plan = g.plan
-    let is_first: bool = entry == 0
     let room: Room = g.rooms[i.to_u64()]
     // The first room is an easy one, so that nobody starts inside of a shelf.
     room.layout = (if is_first { g.head.below(2) } else { g.head.below(8) }) + g.head.below(4) * 16
-    if !is_first {
+    if is_first {
+        if has_pinto(g.level()) {
+            room.special = PINTO
+            room.special_at = 12 + 1
+        }
+    } else {
         room.special = if alone > 0 { alone } else { some_special(mut g) }
-        prepare(mut g.head, mut room, entry)
+        if alone == WHEELS { room.is_fork = 0 }
+        prepare(mut g.head, mut room)
     }
     room.has_page = 1
-    room.page = if is_first { 3 * 12 + 8 } else { free_square(mut g.head, room, 3 * 12 + 5, 3) }
+    room.page = if is_first { 4 * 12 + 8 } else { free_square(mut g.head, room, 3 * 12 + 5, 3) }
     if room.is_source == 1 {
         room.thing = LID
     } else {
@@ -343,7 +427,7 @@ fn furnish(mut g: Game, i: i32, entry: u32, alone: i32) {
     }
     room.thing_at = free_square(mut g.head, room, room.page, 4)
     if room.has_key == 1 { room.key_at = free_square(mut g.head, room, room.page, 3) }
-    if room.special == FALSE_COPY || room.special == MACHINE { room.special_at = free_square(mut g.head, room, room.page, 4) }
+    if room.special == MACHINE { room.special_at = free_square(mut g.head, room, room.page, 4) }
     if !is_first && alone == 0 {
         room.blots = 1 + g.head.below(p.blots)
         if g.head.chance(p.beetles, 100) { room.beetles = 1 }
@@ -351,23 +435,69 @@ fn furnish(mut g: Game, i: i32, entry: u32, alone: i32) {
     }
     if alone == BEETLES { room.beetles = 1 }
     if alone == MOTHS { room.moths = 1 }
+    if room.special != WHEELS && room.special != WET_INK { stack_bundles(mut g.head, mut room) }
     g.rooms[i.to_u64()] = room
 }
 
+/// Puts some bundles onto free squares, but never into the way: every other square can still be reached.
+priv fn stack_bundles(mut head: kit.Head, mut room: Room) {
+    for i in 0..head.between(1, 4) {
+        let at: i32 = free_square(mut head, room, room.page, 2)
+        let cx: i32 = at % 12
+        let cy: i32 = at / 12
+        // The squares behind the doors, and those below a window or a switch.
+        let is_door: bool = ((cx == 1 || cx == 10) && (cy == 3 || cy == 4)) || ((cy == 1 || cy == 6) && (cx == 5 || cx == 6))
+        let is_wall: bool = cy == 1 && cx == room.special_at
+        let is_middle: bool = (cx == 5 || cx == 6) && (cy == 3 || cy == 4)
+        let is_thing: bool = at == room.thing_at || (room.has_key == 1 && at == room.key_at) || at == room.special_at
+        if !is_door && !is_wall && !is_middle && !is_thing && at != room.page {
+            room.bundles[i.to_u64()] = at
+            if !is_whole(room) { room.bundles[i.to_u64()] = 0 }
+        }
+    }
+}
+
+/// Whether one can walk from every free square inside of a room to every other one.
+fn is_whole(room: Room) -> bool {
+    let is_seen: [bool; 96] = [false; 96]
+    let queue: [i32; 96] = [0; 96]
+    // The square behind the door on the left side is always free.
+    queue[0] = 3 * 12 + 1
+    is_seen[37] = true
+    let next: i32 = 0
+    let long: i32 = 1
+    while next < long {
+        let at: i32 = queue[next.to_u64()]
+        next += 1
+        for bit in 0u32..4 {
+            let to: i32 = at + across(1 << bit) + along(1 << bit) * 12
+            let is_inside: bool = to > 11 && to < 84 && to % 12 > 0 && to % 12 < 11
+            if is_inside && !is_seen[to.to_u64()] && is_free(room, to) {
+                is_seen[to.to_u64()] = true
+                queue[long.to_u64()] = to
+                long += 1
+            }
+        }
+    }
+    let free: i32 = 0
+    for at in 12i32..84 { if at % 12 > 0 && at % 12 < 11 && is_free(room, at) { free += 1 } }
+    free == long
+}
+
 /// Something special that this floor has, or nothing. The newest one comes more often.
-fn some_special(mut g: Game) -> i32 {
+priv fn some_special(mut g: Game) -> i32 {
     if !g.head.chance(g.plan.special, 100) { return 0 }
-    let one: i32 = g.head.between(WHEELS, MACHINE)
-    if !kit.has(g.level(), one, 60) { one = kit.chapter(g.level()) }
-    if one < WHEELS || one == TWO_SOURCES { 0 } else { one }
+    let newest: i32 = kit.chapter(g.level())
+    let one: i32 = if g.head.chance(1, 4) { newest } else { g.head.between(WHEELS, newest) }
+    if one < WHEELS || one == TWO_SOURCES || one == MOTHS { 0 } else { one }
 }
 
 /// Makes a room fit for what is special in it.
-fn prepare(mut head: kit.Head, mut room: Room, entry: u32) {
+priv fn prepare(mut head: kit.Head, mut room: Room) {
     room.special_at = head.between(1, 90)
     if room.special == WHEELS {
-        // Nobody may stand on the wrong side of its gate.
-        if room.thread == 0 || room.thread == entry || room.lock == room.thread {
+        // Nobody may stand on the wrong side of its gate, and no page may hang beside it.
+        if room.thread == 0 || room.thread == room.entry || room.lock == room.thread || room.is_fork == 1 {
             room.special = 0
             return
         }
@@ -384,4 +514,30 @@ fn prepare(mut head: kit.Head, mut room: Room, entry: u32) {
         room.layout = room.layout & 49
         room.special_at = if head.chance(1, 2) { 3 } else { 8 }
     }
+}
+
+/// The room below the last floor: bare stone, the scrap, and a telephone. Nothing lives here, and the lamp does not burn
+/// down.
+fn make_last_room(mut g: Game) {
+    for r in mut g.rooms { r = no_room() }
+    let room: Room = no_room()
+    room.is_there = 1
+    room.layout = BARE
+    room.page = 4 * 12 + 8
+    room.has_page = 1
+    room.digits = FIRST_HALF
+    room.thing = PHONE
+    room.thing_at = 3 * 12 + 3
+    g.rooms[4] = room
+    g.sources = 0
+    g.burn = 0
+    g.has_key = 0
+    g.key_room = 0
+    g.wanted = 4
+    g.half = 0
+    g.other_half = OTHER_HALF
+    g.hand = FIRST_HALF
+    g.year = 1952
+    tell(mut g, LOWEST, 240)
+    enter(mut g, 4)
 }
