@@ -940,6 +940,17 @@ class Table {
       make("button", { type: "button", class: "arcade-small", onclick: () => this.start({ hasHelp: this.hasHelp }) }, "Start again"));
   }
 
+  /** Nobody can see the page now, although it is open: see `Rest` in home.js. A game waits until somebody goes on with it. */
+  rest() {
+    this.isResting = true;
+    this.pause();
+    this.music.hush();
+  }
+
+  wake() {
+    this.isResting = false;
+  }
+
   toggle() {
     if (this.isPlaying) this.pause();
     else if (this.#state === "paused") this.#goOn();
@@ -1175,7 +1186,7 @@ class Table {
     const quiet = this.machine.head().isOver ? 90 : 0;
     this.#stop = playScene(this.machine, this.glass, number, this.isCalm, { onStep: (time) => {
       this.#scene.time = time;
-      if (time > quiet && this.kept.hasMusic) this.music.play(this.machine);
+      if (time > quiet && this.kept.hasMusic && !this.isResting) this.music.play(this.machine);
     } });
   }
 
@@ -1344,7 +1355,7 @@ class Table {
     this.card.replaceChildren(...parts.filter(Boolean));
     this.card.scrollTop = 0;
     const main = this.card.querySelector(".arcade-main");
-    if (main && this.isFront()) main.focus({ preventScroll: true });
+    if (main && this.isFront() && !this.isResting) main.focus({ preventScroll: true });
   }
 
   /** The button that most people want now. The keyboard goes to it, so Enter is enough. */

@@ -55,6 +55,18 @@ if (kept.edition !== EDITION) {
   save(SAVED, kept);
 }
 
+/**
+ * The hall can stand in a window of the computer in my portfolio. The page cannot see that this window is put away or the
+ * screen there is locked, so the portfolio says so: { arcade: "rest" }, and { arcade: "wake" } when it is seen again.
+ */
+const PORTFOLIO = "https://pranavdhabale.vercel.app";
+const Rest = { is: false, onChange: () => {} };
+addEventListener("message", ({ origin, source, data }) => {
+  if (origin !== PORTFOLIO || source !== parent || !["rest", "wake"].includes(data?.arcade)) return;
+  Rest.is = data.arcade === "rest";
+  Rest.onChange();
+});
+
 const url = (name) => `built/small/${name}.wasm`;
 const bestWords = ({ name, level, mode }) => {
   const { best = 0, level: furthest = 1 } = kept[name] ?? {};
@@ -133,7 +145,7 @@ function wakeMachines(machines, colours) {
     awake = null;
   };
   const wake = (machine) => {
-    if (!isOn || !machine || hall.inert || document.hidden) return;
+    if (!isOn || !machine || hall.inert || document.hidden || Rest.is) return;
     if (machine !== awake) {
       sleep();
       awake = machine;
@@ -241,6 +253,15 @@ async function begin() {
   /** What covers the hall: a game or the story book, with `name`, `close` and whether it wants the key Escape. */
   let open = null;
   let isFromHall = false;
+  Rest.onChange = () => {
+    if (Rest.is) {
+      demo.sleep();
+      open?.rest?.();
+    } else {
+      open?.wake?.();
+      demo.wakeMiddle();
+    }
+  };
 
   /** Goes back to the hall. Returns what the picture should shrink into. */
   const close = () => {
@@ -287,6 +308,8 @@ async function begin() {
         return table.wantsEscape;
       },
       canvas: table.canvas,
+      rest: () => table.rest(),
+      wake: () => table.wake(),
       close() {
         table.close();
         best.textContent = bestWords(game);
@@ -296,6 +319,7 @@ async function begin() {
         return screen;
       },
     };
+    if (Rest.is) table.rest();
     await Promise.race([table.ready, new Promise((done) => setTimeout(done, 300))]);
     return table.canvas;
   };
