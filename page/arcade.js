@@ -783,7 +783,7 @@ function writePixels(drawing, words, letters, most = 99, isMiddle = false) {
 }
 
 /** Words for the eyes and for a voice. */
-const heading = (tag, name, words, letters, most) =>
+export const heading = (tag, name, words, letters, most) =>
   make(tag, { class: name }, make("span", { class: "arcade-aloud" }, words), pixelWords(words, letters, most));
 
 /** How well two colours can be told apart, from 1 to 21. Words need 4.5 at least. */

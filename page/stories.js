@@ -1,7 +1,7 @@
 // The story book. Every game tells a story in five moments, and they open while somebody plays. Here all games stand with
 // their places and people. What this visitor has seen can be seen again, and the rest says when it opens.
 
-import { Machine, make, paintLike, pixelWords, points, showScene } from "./arcade.js";
+import { heading, Machine, make, paintLike, pixelWords, points, showScene } from "./arcade.js";
 
 const openOf = (game, kept) => Math.min(kept[game.name]?.seen ?? 0, game.moments?.length ?? 0);
 
@@ -33,8 +33,6 @@ export function openStories(place, { games, game, kept, colours, letters, url, o
 }
 
 const back = ({ onLeave }) => make("button", { type: "button", class: "book-button book-back", onclick: () => onLeave() }, "All games");
-const heading = (tag, words, letters, most) =>
-  make(tag, {}, make("span", { class: "arcade-aloud" }, words), pixelWords(words, letters, most));
 
 /** The one loaded game that paints all pictures of a story. A picture is taken from it at once, so they can share it. */
 function machineOf({ machines, url }, { name }) {
@@ -83,7 +81,7 @@ function makeList(book) {
   return make("section", { class: "book", "aria-label": "Story book" },
     make("header", { class: "book-top" }, back(book)),
     make("div", { class: "book-intro" },
-      heading("h2", "Story book", letters),
+      heading("h2", null, "Story book", letters),
       make("p", {}, "Every game tells a small story in five moments, and they open while you play."),
       all > 0 && make("p", { class: "book-count" }, `You have seen ${seen} of ${all}.`)),
     make("ul", { class: "book-list" }, ...rows));
@@ -128,7 +126,7 @@ function makeStory(book, game) {
   const root = make("section", { class: "book is-story", "aria-label": `The story of ${game.title}` },
     make("header", { class: "book-top" }, back(book), make("a", { class: "book-button", href: "#stories" }, "All stories")),
     make("div", { class: "book-open" },
-      make("div", { class: "book-head" }, heading("h2", game.title, letters, 14), game.place && make("p", { class: "book-place" }, game.place)),
+      make("div", { class: "book-head" }, heading("h2", null, game.title, letters, 14), game.place && make("p", { class: "book-place" }, game.place)),
       make("div", { class: "book-stage" },
         seen ? picture : make("div", { class: "book-picture book-shut" }),
         seen ? words : make("div", { class: "book-words" }, make("p", {}, moments.length ? "Play this game once, and its story begins." : game.story)),

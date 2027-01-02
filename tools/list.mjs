@@ -16,7 +16,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { contrast, wordsOn } from "../page/arcade.js";
 import { COLOURS, facts, HERE, HIGH, Play, png, WIDE } from "./file.mjs";
 import { LETTERS } from "./letters.mjs";
-import { INSTRUMENTS } from "./listen.mjs";
+import { checkMusic } from "./listen.mjs";
 import { readStory } from "./story.mjs";
 
 /**
@@ -67,10 +67,7 @@ const list = names.map((name, at) => {
   if (!type) warn(`about.json says no type (${TYPES.join(", ")})`);
   else if (!TYPES.includes(type)) fault(`type must be one of ${TYPES.join(", ")}`);
   if (!about.level && mode !== "run") fault("level must be the word for one of its levels");
-  if (!(about.music?.tempo >= 60 && about.music.tempo <= 180)) fault("music needs a tempo between 60 and 180");
-  for (const voice of ["lead", "second", "bass"]) {
-    if (!INSTRUMENTS.includes(about.music?.[voice])) fault(`music: ${voice} must be one of ${INSTRUMENTS.join(", ")}`);
-  }
+  checkMusic(about.music, fault);
   if (/[\u2013\u2014]/.test(JSON.stringify(about))) fault("it has a long dash");
   const [ground, words, button] = [...(about.paint ?? "")].map((letter) => COLOURS[letter]);
   if (!button || about.paint.length !== 3) fault("paint must be three colours: the ground, the words and the button");

@@ -7,6 +7,14 @@ import { HERE, Play } from "./file.mjs";
 
 /** What a voice in about.json can be. The page makes them, see page/arcade.js. */
 export const INSTRUMENTS = Object.keys(TABLE);
+
+/** What about.json says of the music, for tools/list.mjs and for the check here. */
+export function checkMusic(music, fault) {
+  if (!(music?.tempo >= 60 && music.tempo <= 180)) fault("music needs a tempo between 60 and 180");
+  for (const voice of ["lead", "second", "bass"]) {
+    if (!INSTRUMENTS.includes(music?.[voice])) fault(`music: ${voice} must be one of ${INSTRUMENTS.join(", ")}`);
+  }
+}
 /** The letters of the drums, in the order of their numbers in kit/music.blood. */
 const DRUMS = ".kshtcpngidDm";
 const NAMES = ["c", "C", "d", "D", "e", "f", "F", "g", "G", "a", "A", "b"];
@@ -32,10 +40,7 @@ function heard(name, level, bars, tempo) {
 export function listen(name, fault, isLong) {
   const { music } = JSON.parse(readFileSync(new URL(`games/${name}/about.json`, HERE), "utf8"));
   if (!music) return fault("about.json says nothing about the music");
-  if (!(music.tempo >= 60 && music.tempo <= 180)) fault("the tempo of the music must be between 60 and 180");
-  for (const voice of ["lead", "second", "bass"]) {
-    if (!INSTRUMENTS.includes(music[voice])) fault(`music: ${voice} must be one of ${INSTRUMENTS.join(", ")}`);
-  }
+  checkMusic(music, fault);
   const list = heard(name, 1, 64, music.tempo);
   const later = heard(name, 58, 16, music.tempo);
   for (const [tune, second, bass, drum] of [...list, ...later]) {
