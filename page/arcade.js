@@ -1018,7 +1018,8 @@ class Table {
       onkeydown: (event) => {
         if (event.key !== "Enter" || event.isComposing) return;
         event.preventDefault();
-        this.card.querySelector(".arcade-main")?.click();
+        // After a game the name is for the score. "Play again" would throw the score away.
+        (this.card.querySelector(".arcade-put") ?? this.card.querySelector(".arcade-main"))?.click();
       } });
     return make("label", { class: "arcade-name-field" }, make("span", {}, "Your name"), input, hint);
   }
