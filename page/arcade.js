@@ -6,7 +6,7 @@
 //   table.close();
 
 import { counts, wishOf } from "./common.js";
-import { NAME_LONG } from "./names.js";
+import { NAME_LONG, tidyName } from "./names.js";
 import { Log } from "./scores.js";
 
 /** The picture. */
@@ -1016,8 +1016,13 @@ class Table {
     const hint = make("span", { class: "arcade-hint" }, "Everybody can see it, so take a nickname.");
     const input = make("input", { type: "text", value: this.scores.name, maxlength: NAME_LONG, autocomplete: "nickname", autocapitalize: "characters", spellcheck: "false", enterkeyhint: "go", placeholder: "YOUR NAME",
       oninput: () => {
+        // Writing the tidy name back would throw the cursor to the end, so it is put where it was.
+        const at = tidyName(input.value.slice(0, input.selectionStart)).length;
         const tidy = this.scores.setName(input.value);
-        if (tidy !== input.value) input.value = tidy;
+        if (tidy !== input.value) {
+          input.value = tidy;
+          input.setSelectionRange(at, at);
+        }
         hint.classList.remove("is-fault");
       },
       onkeydown: (event) => {
