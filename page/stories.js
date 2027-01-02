@@ -1,7 +1,7 @@
 // The story book. Every game tells a story in five moments, and they open while somebody plays. Here all games stand with
 // their places and people. What this visitor has seen can be seen again, and the rest says when it opens.
 
-import { make, paintLike, pixelWords, points, showScene } from "./arcade.js";
+import { Machine, make, paintLike, pixelWords, points, showScene } from "./arcade.js";
 
 const openOf = (game, kept) => Math.min(kept[game.name]?.seen ?? 0, game.moments?.length ?? 0);
 
@@ -20,7 +20,7 @@ function hintOf(game, i, { best = 0, level = 1, seen = 0 } = {}) {
  * has reached in each game, and `url(name)` the file of a game. `onLeave` goes back to the hall. Returns `{ close }`.
  */
 export function openStories(place, { games, game, kept, colours, letters, url, onLeave }) {
-  const book = { games, kept, colours, letters, url, onLeave, stops: new Set() };
+  const book = { games, kept, colours, letters, url, onLeave, stops: new Set(), machines: new Map() };
   const root = game ? makeStory(book, game) : makeList(book);
   place.replaceChildren(root);
   root.querySelector(".book-back").focus({ preventScroll: true });
@@ -36,14 +36,25 @@ const back = ({ onLeave }) => make("button", { type: "button", class: "book-butt
 const heading = (tag, words, letters, most) =>
   make(tag, {}, make("span", { class: "arcade-aloud" }, words), pixelWords(words, letters, most));
 
+/** The one loaded game that paints all pictures of a story. A picture is taken from it at once, so they can share it. */
+function machineOf({ machines, url }, { name }) {
+  if (!machines.has(name)) {
+    const loading = Machine.load(url(name));
+    loading.catch(() => machines.delete(name));
+    machines.set(name, loading);
+  }
+  return machines.get(name);
+}
+
 /** A picture of a moment that stands still. It is painted when it comes into sight, because each one needs its game. */
-function makeStill({ colours, url, stops }, game, number) {
+function makeStill(book, game, number) {
+  const { colours, stops } = book;
   const canvas = make("canvas", { class: "book-still", "aria-hidden": "true" });
   let stop = () => {};
   const watch = new IntersectionObserver(([one]) => {
     if (!one.isIntersecting) return;
     watch.disconnect();
-    stop = showScene(canvas, { url: url(game.name), colours, number, isStill: true, onFault: () => {} });
+    stop = showScene(canvas, { machine: machineOf(book, game), colours, number, isStill: true, onFault: () => {} });
   }, { rootMargin: "200px" });
   watch.observe(canvas);
   stops.add(() => {
@@ -80,7 +91,7 @@ function makeList(book) {
 
 /** The story of one game: a big picture, its words, and the five moments beside it. */
 function makeStory(book, game) {
-  const { kept, colours, letters, url, stops } = book;
+  const { kept, colours, letters, stops } = book;
   const seen = openOf(game, kept);
   const moments = game.moments ?? [];
   const picture = make("canvas", { class: "book-picture", role: "img", "aria-label": "" });
@@ -94,7 +105,7 @@ function makeStory(book, game) {
     at = number;
     const { title, lines } = moments[number - 1];
     stop();
-    stop = showScene(picture, { url: url(game.name), colours, number, onFault: (fault) => {
+    stop = showScene(picture, { machine: machineOf(book, game), colours, number, onFault: (fault) => {
       console.error(fault);
       words.append(make("p", {}, "This picture could not be loaded."));
     } });

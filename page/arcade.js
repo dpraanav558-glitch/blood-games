@@ -293,15 +293,15 @@ function playScene(machine, glass, number, isCalm, { onStep = () => {}, onFault 
 }
 
 /**
- * Shows a moment of the story of a game on `canvas`, for the story book. With `isStill` it is only one picture. Returns a
- * function that ends it.
+ * Shows a moment of the story of a game on `canvas`, for the story book. `machine` is the game as `Machine.load` gives it,
+ * and one serves all its pictures. With `isStill` it is only one picture. Returns a function that ends it.
  */
-export function showScene(canvas, { url, colours, number, isStill = false, onFault = console.error }) {
+export function showScene(canvas, { machine: loading, colours, number, isStill = false, onFault = console.error }) {
   let stop = () => {};
   let isGone = false;
-  Machine.load(url).then((machine) => {
+  loading.then((machine) => {
     if (isGone) return;
-    if (!machine.hasScenes) throw new Error(`${url} has no scenes`);
+    if (!machine.hasScenes) throw new Error("the game has no scenes");
     const glass = new Glass(canvas, colours);
     glass.fill();
     if (isStill) glass.show(machine.scene(number, 90, true));
