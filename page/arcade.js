@@ -848,7 +848,12 @@ class Table {
     this.stage = make("div", { class: "arcade-stage" }, this.canvas);
     this.card = make("div", { class: "arcade-card" });
     // While a moment of the story is shown, a press anywhere goes on.
-    for (const part of [this.stage, this.card]) part.addEventListener("click", () => this.#endScene());
+    // Only a press that began in the scene ends it: a button that was held while a level was won says nothing when it comes
+    // up. A click without any press comes from a keyboard or a screen reader.
+    for (const part of [this.stage, this.card]) {
+      part.addEventListener("pointerdown", () => this.#scene && (this.#scene.isPressed = true));
+      part.addEventListener("click", (event) => (event.detail === 0 || this.#scene?.isPressed) && this.#endScene());
+    }
     this.pads = make("div", { class: "arcade-pads", "aria-hidden": "true" }, ...this.#makePads());
     this.scoreWords = pixelWords("0", letters);
     this.bestWords = pixelWords(points(this.kept.best), letters);
