@@ -148,7 +148,7 @@ export class Machine {
     return this.#dots();
   }
 
-  /** Whether the file has pictures for its story. The older ones have none. */
+  /** Whether the file has pictures for its story. */
   get hasScenes() {
     return typeof this.game.g_scene === "function";
   }
