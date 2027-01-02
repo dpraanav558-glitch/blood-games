@@ -1,6 +1,7 @@
 // Collects what the page and the server need to know about the games:
 //
-//   built/games.json    their words, their stories, their colours and sizes, their order, and the letters for the numbers
+//   built/games.json    their words, their stories, their colours and sizes, their order, the letters for the numbers, and
+//                       the name of the kit
 //   built/covers.png    a small picture of each, one below the other
 //   built/share.png     the picture that a link to the page shows
 //   server/games.js     the finished files for the server, so that nobody writes this list by hand
@@ -146,7 +147,11 @@ for (const [text, all] of warnings) console.log(`warning: ${text}: ${all.join(",
 for (const one of faults) console.log(`FAULT ${one}`);
 if (faults.length) process.exit(1);
 
-const data = { colours: COLOURS, letters: LETTERS, order: names, games: list };
+// Made by tools/small.mjs. Its name says what is in it.
+const small = new URL("built/small/", HERE);
+const kit = existsSync(small) ? readdirSync(small).find((file) => file.startsWith("kit-"))?.slice(0, -5) : undefined;
+
+const data = { colours: COLOURS, letters: LETTERS, order: names, games: list, kit };
 writeFileSync(new URL("built/games.json", HERE), `${JSON.stringify(data)}\n`);
 writeFileSync(new URL("built/covers.png", HERE), png(covers, COVER_WIDE, COVER_HIGH * names.length));
 writeFileSync(new URL("built/share.png", HERE), png(sharePicture(), 1200, 630));

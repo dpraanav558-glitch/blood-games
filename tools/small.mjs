@@ -199,6 +199,9 @@ function build() {
   for (const old of readdirSync(TO)) rmSync(TO + old);
   renameSync(`${WORK}kit.wasm`, `${TO}${kitName}.wasm`);
   for (const game of listed) renameSync(`${WORK}${game}.wasm`, `${TO}${game}.wasm`);
+  // The page asks for the kit together with the first game, so the list of the games says what it is called.
+  const data = JSON.parse(readFileSync(`${HERE}built/games.json`));
+  writeFileSync(`${HERE}built/games.json`, `${JSON.stringify({ ...data, kit: kitName })}\n`);
   console.log(`${shared.length} functions are in the kit`);
 }
 

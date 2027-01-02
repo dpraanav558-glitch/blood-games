@@ -76,9 +76,20 @@ function file(url) {
 /** The memory of a game when it begins, in pieces of 64 KB. It takes more when it needs more. */
 const PIECES = 24;
 
+/** The kit that the games were most likely made with, see `expectKit`. */
+let expected = "";
+
+/** Tells where the kit of the games lies, as built/games.json has it. Then it is asked for together with the first game, and
+    not only after it. Which kit is used is still what the game itself says. */
+export function expectKit(url) {
+  expected = new URL(url, document.baseURI).href;
+}
+
 /** The parts of a game that work together. What many games draw with, such as people and hands, lies in one file, the kit.
     A game says itself which kit it was made with, so an old page and a new game never get the wrong one. */
 async function together(url) {
+  // When it cannot be had, that shows below, if the game wants this one at all.
+  if (expected) file(expected).catch(() => {});
   const game = await file(url);
   const kit = WebAssembly.Module.imports(game).find((one) => one.module.startsWith("kit-"))?.module;
   const memory = new WebAssembly.Memory({ initial: PIECES });

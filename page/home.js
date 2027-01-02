@@ -1,7 +1,7 @@
 // The page of blood-games: a hall full of machines, the table of the game that is open, and the story book. The address says
 // what is open, such as #source, #stories or #stories/source, so everything can be sent to somebody.
 
-import { make, openGame, paintLike, pixelWords, points, showDemo, Sounds, wantsCalm } from "./arcade.js";
+import { expectKit, make, openGame, paintLike, pixelWords, points, showDemo, Sounds, wantsCalm } from "./arcade.js";
 import { dayOf, EDITION, fit, FRONT, keepIn } from "./common.js";
 import { Plays } from "./plays.js";
 import { Scores } from "./scores.js";
@@ -208,7 +208,8 @@ function grow(from, change) {
 async function begin() {
   const answer = await fetch("built/games.json");
   if (!answer.ok) throw new Error(`built/games.json answers ${answer.status}`);
-  const { colours, letters, order: standard, games } = await answer.json();
+  const { colours, letters, order: standard, games, kit } = await answer.json();
+  if (kit) expectKit(url(kit));
   for (const one of document.querySelectorAll(".how-many")) one.textContent = games.length;
   const { order, isNew } = await whatOrder(standard);
 
