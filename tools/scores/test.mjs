@@ -205,7 +205,8 @@ async function testSending() {
   // Two scores of one address can wait, and no more.
   server = await start();
   const own = { "CF-Connecting-IP": "7.7.7.7" };
-  const waits = (seed, head) => post(scores, { ...run, name: "ASHA", seed }, head);
+  // Made-up scores, so that none of them gets on the list and stands in the way of the next one.
+  const waits = (seed, head) => post(scores, { ...run, name: "ASHA", seed, score: run.score + 1_000_000 }, head);
   want("two scores of one address wait", (await waits(1, own)).status === 202 && (await waits(2, own)).status === 202);
   const third = await waits(3, own);
   want(`a third does not, not ${third.status}`, third.status === 429 && third.fault);
