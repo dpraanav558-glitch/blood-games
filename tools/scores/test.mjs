@@ -7,7 +7,7 @@
 //   node --import ./tools/scores/hook.mjs tools/scores/test.mjs rules        only the rules
 
 import { DatabaseSync } from "node:sqlite";
-import { dayOf, EDITION, fit, FRONT, wishOf } from "../../page/common.js";
+import { dayOf, EDITION, fit, FRONT, keepIn, wishOf } from "../../page/common.js";
 import { GAMES, ORDER } from "../../server/games.js";
 import { rank, valuesOf } from "../../server/ranking.js";
 import { addressOf, Referee } from "../../server/scores.js";
@@ -144,6 +144,7 @@ if (!process.argv[2] || process.argv[2] === "rules") {
   await testCounting();
   await testEdition();
   testRanking();
+  testTwoTabs();
 }
 console.log(bad ? `${bad} faults` : "no faults");
 process.exit(bad ? 1 : 0);
@@ -370,4 +371,16 @@ function testRanking() {
   const { a, b } = valuesOf(["a", "b"], { a: { open: 100, stay: 50, again: 20, back: 10 }, b: { open: 0 } });
   want("a game without visitors is an average one", Math.abs(a - (0.4 * 0.5 + 0.4 * 0.2 + 0.2 * 0.1)) < 1e-9 && Math.abs(a - b) < 1e-9);
   want("a new game comes last, and a game that left is gone", same(fit(["c", "x", "a"], ["a", "b", "c"]), ["c", "a", "b"]));
+}
+
+/** What a tab saves in the browser must not undo what another tab has saved since. */
+function testTwoTabs() {
+  const old = { best: 10, level: 1, seen: 1, lost: 2, hasMusic: true };
+  const stored = { edition: EDITION, taxi: { ...old, best: 900, level: 7, seen: 3 }, books: old };
+  const after = keepIn(stored, "books", { ...old, hasMusic: false });
+  want("the other game keeps what the other tab reached", after.taxi.best === 900 && after.books.hasMusic === false);
+  const same = keepIn(stored, "taxi", { ...old, lost: 0, hasMusic: false }).taxi;
+  want("the same game keeps the further of both", same.best === 900 && same.level === 7 && same.seen === 3 && same.lost === 0 && !same.hasMusic);
+  want("nothing was there before", keepIn({}, "taxi", old).taxi.best === 10);
+  want("another edition does not count", keepIn({ ...stored, edition: EDITION - 1 }, "taxi", old).taxi.best === 10);
 }

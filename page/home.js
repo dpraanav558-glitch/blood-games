@@ -2,7 +2,7 @@
 // what is open, such as #source, #stories or #stories/source, so everything can be sent to somebody.
 
 import { make, openGame, paintLike, pixelWords, points, showDemo, Sounds, wantsCalm } from "./arcade.js";
-import { dayOf, EDITION, fit, FRONT } from "./common.js";
+import { dayOf, EDITION, fit, FRONT, keepIn } from "./common.js";
 import { Plays } from "./plays.js";
 import { Scores } from "./scores.js";
 import { openStories } from "./stories.js";
@@ -273,8 +273,9 @@ async function begin() {
       storyUrl: `#stories/${game.name}`,
       kept: kept[game.name],
       onKeep: (reached) => {
-        kept[game.name] = reached;
-        save(SAVED, kept);
+        const all = keepIn(read(SAVED), game.name, reached);
+        kept[game.name] = all[game.name];
+        save(SAVED, all);
       },
       onBegin: () => plays.begin(game.name),
       onStay: () => plays.stay(game.name),
