@@ -1065,6 +1065,7 @@ class Table {
     if (now.fault) says.textContent = now.fault;
     else if (now.run === "practice") says.textContent = "This was practice, so it is not on the list.";
     else if (now.run === "low") says.textContent = "Not enough for the list this time.";
+    else if (now.run === "checking") says.textContent = "Your score is still being checked. It will be on the list soon.";
     else if (now.run !== "good") says.textContent = "This score could not be checked, so it is not on the list.";
     else if (!today && !ever) says.textContent = "Your score was right, but it is not on the list now.";
     else if (ever === 1) says.textContent = `The best score of all time, ${own.name}!`;
