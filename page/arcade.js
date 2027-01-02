@@ -21,6 +21,8 @@ const STEP = 1 / 60;
 const BREATH = 700;
 /** In a scene of the story the first steps hear no press, for the same reason. */
 const SCENE_BREATH = 20;
+/** So many milliseconds of each frame go into bringing a game to the moment of its cover. */
+const WARM = 5;
 /** After so many lost games without a new best the page offers a little help. */
 const MANY_LOST = 3;
 /** Somebody who has played for so many steps has stayed. */
@@ -243,15 +245,13 @@ function run(step, paint) {
 /**
  * Shows a game that plays by itself, as the machines in an arcade do while nobody stands in front of them. It begins at
  * the moment of its cover, and the games after it begin somewhere on the way. `isStill` shows only the cover.
+ *
+ * The way to the cover can be thousands of steps. Done at once it would make the page stumble, so a few are done in each
+ * frame. `onShown` hears when the moment is there. The function that comes back ends it at any time.
  */
-function playByItself(machine, glass, { cover, mode }, isStill, onFault = () => {}) {
-  const begin = (seed, steps, level = 1) => {
-    machine.start(seed, wishOf({ level, isCalm: isStill }));
-    for (let i = 0; i < steps && !machine.head().isOver; i++) machine.stepByRobot();
-  };
-  begin(...cover);
-  glass.show(machine.paint());
-  if (isStill) return () => {};
+function playByItself(machine, glass, { cover, mode }, isStill, { onShown = () => {}, onFault = () => {} } = {}) {
+  const begin = (seed, level = 1) => machine.start(seed, wishOf({ level, isCalm: isStill }));
+  const [seed, steps] = cover;
   let rest = 90;
   const step = () => {
     try {
@@ -259,14 +259,40 @@ function playByItself(machine, glass, { cover, mode }, isStill, onFault = () => 
         machine.stepByRobot();
       } else if (--rest === 0) {
         rest = 90;
-        begin(Math.random() * 2 ** 32, 0, mode === "run" ? 1 : 1 + Math.floor(Math.random() * 50));
+        begin(Math.random() * 2 ** 32, mode === "run" ? 1 : 1 + Math.floor(Math.random() * 50));
       }
     } catch (fault) {
       onFault(fault);
       return false;
     }
   };
-  return run(step, () => glass.show(machine.paint()));
+  let left = steps;
+  let frame = 0;
+  let stop = () => cancelAnimationFrame(frame);
+  const warm = () => {
+    try {
+      const until = performance.now() + WARM;
+      while (left > 0 && !machine.head().isOver && performance.now() < until) {
+        machine.stepByRobot();
+        left -= 1;
+      }
+      if (left > 0 && !machine.head().isOver) {
+        frame = requestAnimationFrame(warm);
+        return;
+      }
+      glass.show(machine.paint());
+    } catch (fault) {
+      onFault(fault);
+      return;
+    }
+    onShown();
+    if (!isStill) stop = run(step, () => glass.show(machine.paint()));
+  };
+  begin(seed);
+  // Until the moment is there, a screen that is seen shows how the game begins.
+  glass.show(machine.paint());
+  warm();
+  return () => stop();
 }
 
 /**
@@ -322,8 +348,7 @@ export function showDemo(canvas, { game, url, colours }) {
     if (isGone) return;
     const glass = new Glass(canvas, colours);
     glass.fill();
-    stop = playByItself(machine, glass, game, false);
-    canvas.classList.add("is-awake");
+    stop = playByItself(machine, glass, game, false, { onShown: () => canvas.classList.add("is-awake") });
   }).catch(() => {
     // The cover stays as it is. Whoever opens the game reads what is wrong.
   });
@@ -987,7 +1012,7 @@ class Table {
     if (this.scores && !this.scores.name && this.root.dataset.hands === "mouse" && this.isFront()) this.card.querySelector(".arcade-name-field input")?.focus({ preventScroll: true });
     this.#stop();
     this.#stop = playByItself(this.machine, this.glass, game, this.isCalm,
-      (fault) => this.#showFault("The game stopped by itself. That should not happen.", fault));
+      { onFault: (fault) => this.#showFault("The game stopped by itself. That should not happen.", fault) });
   }
 
   #showFault(words, fault) {
