@@ -270,12 +270,14 @@ function markOf(folder, name) {
   const mark = createHash("sha256");
   const look = () => mark.update(new Uint8Array(game.memory.buffer, picture, DOTS));
   let steps = 0;
+  let pictures = 0;
   let time = 0;
   const paint = () => {
     const from = process.cpuUsage();
     game.g_paint(state, picture, DOTS);
     const { user, system } = process.cpuUsage(from);
     time += (user + system) / 1000;
+    pictures++;
   };
   for (const [i, level] of [1, 8, 16, 24, 33, 41, 50, 58, 67, 75, 84, 92, 100].entries()) {
     new Uint8Array(game.memory.buffer, state, size).fill(0);
@@ -285,8 +287,11 @@ function markOf(folder, name) {
       // Now and then a wrong button, so that mistakes are compared as well.
       const wrong = i % 3 === 2 && step % 23 < 6 ? (step * 7) & 31 : 0;
       game.g_step(state, (wish & 255) ^ wrong, (wish >>> 8) & 255, (wish >>> 16) & 255);
-      paint();
-      if (step % 5 === 0) look();
+      // Painting changes nothing in the game, so only the pictures that are compared are painted.
+      if (step % 5 === 0) {
+        paint();
+        look();
+      }
       if (step % 8 === 0) mark.update(String(game.g_music(state, step / 8)));
     }
     mark.update(new Uint8Array(game.memory.buffer, state, 52));
@@ -297,7 +302,7 @@ function markOf(folder, name) {
       look();
     }
   }
-  return { mark: mark.digest("hex"), steps, time: time / steps };
+  return { mark: mark.digest("hex"), steps, time: time / pictures };
 }
 
 function check() {
