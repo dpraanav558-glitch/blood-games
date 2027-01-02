@@ -153,7 +153,6 @@ Poses:
 - `talking(time)`: a hand that helps the words.
 - `carrying(phase)`: a walk with something heavy in both hands.
 - `crouching()`: down on the heels.
-- `climbing(phase)`: up a ladder, a wall or a rope.
 - `falling(part)`: over backwards, `part` of 256.
 - `bowing(part)`: a bow from the hips, `part` of 256.
 - `sitting_on_floor()`: cross-legged on the ground.

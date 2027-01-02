@@ -36,8 +36,9 @@ const MOST_STEPS = 60 * 60 * 60;
 const MOST_LOG = 900_000;
 /** A log takes a third more room on its way, and around it is a little more. */
 const MOST_BODY = Math.ceil((MOST_LOG * 4) / 3) + 1_000;
-/** So many scores can wait. */
+/** So many scores can wait, and so many of one address, so that nobody fills the queue alone. */
 const MOST_WAITING = 60;
+const MOST_OWN = 2;
 /** So many scores can come from one address in a minute, and so much to count. */
 const MOST_SCORES = 8;
 const MOST_PLAYS = 60;
@@ -173,6 +174,8 @@ export class Scores extends DurableObject {
     this.referees = new Map();
     /** When something came from an address in the last minute. It is only kept here, and never saved. */
     this.visits = new Map();
+    /** Whose score waits: the address under the id of the run. It is only kept here too. */
+    this.waiting = new Map();
     /** Who was counted today, as marks that nobody can read back. They are only kept here too. */
     this.marks = { day: "", salt: "", all: new Set() };
   }
@@ -211,10 +214,15 @@ export class Scores extends DurableObject {
     return { today: this.best(game, dayOf(Date.now())), ever: this.best(game, "") };
   }
 
+  /** Every open hall asks for this once a minute, and it reads all rows. So it is kept until a score is kept, or the day changes. */
   all() {
     const today = dayOf(Date.now());
-    const first = (list) => (list[0] ? { name: list[0].name, score: list[0].score } : null);
-    return Object.fromEntries(Object.keys(GAMES).map((game) => [game, { today: first(this.best(game, today, 1)), ever: first(this.best(game, "", 1)) }]));
+    if (this.tops?.day !== today) {
+      const first = (list) => (list[0] ? { name: list[0].name, score: list[0].score } : null);
+      const games = Object.fromEntries(Object.keys(GAMES).map((game) => [game, { today: first(this.best(game, today, 1)), ever: first(this.best(game, "", 1)) }]));
+      this.tops = { day: today, games };
+    }
+    return this.tops.games;
   }
 
   /** How it went with a score that was sent: "checking", "good" or "bad". */
@@ -240,7 +248,8 @@ export class Scores extends DurableObject {
     for (const [one, times] of this.visits) if (times.at(-1) < now - 60_000) this.visits.delete(one);
     const from = `${most} ${addressOf(request)}`;
     const times = (this.visits.get(from) ?? []).filter((time) => time > now - 60_000);
-    times.push(now);
+    // What is refused is not written down, so that nobody can make the list long.
+    if (times.length <= most) times.push(now);
     this.visits.set(from, times);
     return times.length > most ? answer({ fault: "That was too fast. Try again in a minute." }, 429) : null;
   }
@@ -250,6 +259,8 @@ export class Scores extends DurableObject {
     const now = Date.now();
     const before = fit(JSON.parse(this.note("order") ?? "[]"), ORDER);
     if (this.note("ranked") === dayOf(now)) return before;
+    // Older days are never read again.
+    this.sql.exec(`DELETE FROM plays WHERE day < ?`, dayOf(now - DAYS * DAY));
     const plays = {};
     for (const { game, what, n } of this.sql.exec(`SELECT game, what, SUM(count) AS n FROM plays WHERE day >= ? AND day < ? GROUP BY game, what`, dayOf(now - DAYS * DAY), dayOf(now)).toArray()) {
       (plays[game] ??= {})[what] = n;
@@ -306,6 +317,14 @@ export class Scores extends DurableObject {
     if (!isWhole(sent.seed, 0xffffffff) || !isWhole(sent.wish, 0xfffff) || !isWhole(sent.score, 0xffffffff) || !log.length || log.length > MOST_LOG) {
       return answer({ fault: "This is not a score." }, 400);
     }
+    // Refused here, before it costs the server an hour of playing.
+    let steps = 0;
+    try {
+      for (const [more] of unpack(log)) steps += more;
+    } catch {
+      return answer({ fault: "This is not a score." }, 400);
+    }
+    if (steps > MOST_STEPS) return answer({ fault: "The game was too long." }, 413);
     if (!counts(sent.wish)) return answer({ ...this.lists(game), run: "practice" });
     if (!sent.score || !this.isGood(game, name, sent.score)) return answer({ ...this.lists(game), run: "low" });
     // One game that was played counts for one name.
@@ -313,7 +332,12 @@ export class Scores extends DurableObject {
       return answer({ ...this.lists(game), run: "twice", fault: "This game is on the list already, with another name." }, 409);
     }
     if (this.sql.exec(`SELECT COUNT(*) AS n FROM runs`).one().n >= MOST_WAITING) return answer({ fault: "Too many scores are waiting. Try again soon." }, 503);
+    const from = addressOf(request);
+    if ([...this.waiting.values()].filter((one) => one === from).length >= MOST_OWN) {
+      return answer({ fault: "Two of your scores are still being checked. Try again soon." }, 429);
+    }
     const id = crypto.randomUUID();
+    this.waiting.set(id, from);
     this.sql.exec(`INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 0)`, id, Date.now(), game, name, sent.seed, sent.wish, sent.score, log);
     await this.ctx.storage.setAlarm(Date.now());
     return answer({ run: "checking", id }, 202);
@@ -325,7 +349,10 @@ export class Scores extends DurableObject {
     if (!run) return;
     // Counted before it is played, so that a run which breaks the server cannot come back for ever.
     this.sql.exec(`UPDATE runs SET tries = tries + 1 WHERE id = ?`, run.id);
-    const drop = () => this.sql.exec(`DELETE FROM runs WHERE id = ?`, run.id);
+    const drop = () => {
+      this.waiting.delete(run.id);
+      this.sql.exec(`DELETE FROM runs WHERE id = ?`, run.id);
+    };
     try {
       if (run.tries > MOST_STEPS / PIECE + 5) throw new Error("it takes too long");
       if (!this.referees.has(run.game)) this.referees.set(run.game, new Referee(GAMES[run.game]));
@@ -349,6 +376,7 @@ export class Scores extends DurableObject {
 
   /** Puts a name on the list, and forgets what is on no list any more. */
   keep({ id, came, game, name, seed }, { score, level }) {
+    this.tops = null;
     this.sql.exec(`INSERT INTO scores (run, game, name, seed, score, level, day) VALUES (?, ?, ?, ?, ?, ?, ?)`, id, game, name, seed, score, level, dayOf(came));
     // Everything of today stays, and the best row of each of the best names. So nobody pushes others out with many rows.
     this.sql.exec(

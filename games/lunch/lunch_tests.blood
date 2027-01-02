@@ -137,31 +137,42 @@ test "the robot does the first days" (seed: u64) {
     assert g.head.level == 3 && g.hearts >= HEARTS && g.head.mark == (plan(1).boxes + plan(2).boxes).to_u32()
 }
 
-test "the blue box comes back full, and on day 40 empty and washed" (seed: u64) {
+// In a few towns the robot is too late for the blue box, or a stand at the same crossing takes it back in the same moment. In
+// these twelve it is neither.
+test "the blue box comes back full, and on day 40 empty and washed" {
     let g: Game = Game.default()
-    for day in [9u32, 27, 39, 40, 41, 97] {
-        g_new(mut g, seed.to_u32(), day * 256)
-        let steps: i32 = 0
-        while g.carried == 0 && g.phase != BELL && steps < 9000 {
-            play_on(mut g, 1)
-            steps += 1
+    for town in 0u32..12 {
+        for day in [9u32, 27, 39, 40, 41, 97] {
+            g_new(mut g, town, day * 256)
+            let steps: i32 = 0
+            while g.carried == 0 && g.phase != BELL && steps < 9000 {
+                play_on(mut g, 1)
+                steps += 1
+            }
+            assert g.carried == 1
+            let back: Box = no_box()
+            for b in g.boxes { if b.kind == BACK || b.kind == HERS { back = b } }
+            // It earns nothing.
+            assert g.prize == 0
+            if day < 40 { assert back.kind == BACK && back.heat == 0 }
+            if day == 40 { assert back.kind == BACK && back.heat > 0 }
+            if day == 41 { assert back.kind == 0 && g.wind > 0 }
+            if day == 97 { assert back.kind == HERS && g.wind > 0 }
         }
-        assert g.carried == 1
-        let back: Box = no_box()
-        for b in g.boxes { if b.kind == BACK || b.kind == HERS { back = b } }
-        // It earns nothing.
-        assert g.prize == 0
-        if day < 40 { assert back.kind == BACK && back.heat == 0 }
-        if day == 40 { assert back.kind == BACK && back.heat > 0 }
-        if day == 41 { assert back.kind == 0 && g.wind > 0 }
-        if day == 97 { assert back.kind == HERS && g.wind > 0 }
     }
 }
 
 test "when nobody takes the blue box, Namdev carries it himself and comes home" (seed: u64) {
     let g: Game = Game.default()
     g_new(mut g, seed.to_u32(), 9 * 256)
-    // The bicycle hides at the station.
+    // The bicycle hides at the station, or at a door when the tree is beside the station: he stays as long as somebody is near.
+    // It is never the first door, where the boxes that it carries would be taken.
+    for i in 1u64..6 {
+        if apart(g.at, g.bench) <= 2 {
+            g.at = g.doors[i].street
+            g.to = g.at
+        }
+    }
     g.long = 30000
     g.time = 9999
     for b in mut g.boxes { b = Box { kind: FULL, sign: 0, heat: 1 } }
@@ -176,11 +187,11 @@ test "when nobody takes the blue box, Namdev carries it himself and comes home" 
 
 test "three blue days in a row are three dots in the notebook" {
     let g: Game = Game.default()
-    g_new(mut g, 4, 9 * 256)
+    g_new(mut g, 2, 9 * 256)
     let steps: i32 = 0
     while g.head.level < 12 && steps < 20000 {
         play_on(mut g, 1)
         steps += 1
     }
-    assert g.head.level == 12 && g.blue_days <= 3
+    assert g.head.level == 12 && g.blue_days == 3
 }

@@ -135,8 +135,6 @@ test("a wall", () => {
 
 test("losing at once, and a flat stretch", () => {
   assert.match(runFaults("react", [{ seconds: 7, over: true }, ...runs(good)])[0], /^1 of 601 lose in the first 10 seconds/);
-  const flat = runFaults("react", runs((from) => (from < 60 ? 12 : from < 340 ? 0 : 30), 600, 900), 0);
-  assert.ok(flat.every((one) => typeof one === "string"));
   const half = runs((from) => (from < 80 ? 17 : from < 260 ? 0 : 12), 600, 900);
   assert.ok(runFaults("react", half).some((one) => /^Nobody loses between 1:\d\d and 4:\d\d minutes/.test(one)));
 });

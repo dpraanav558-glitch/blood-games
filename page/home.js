@@ -1,8 +1,8 @@
 // The page of blood-games: a hall full of machines, the table of the game that is open, and the story book. The address says
 // what is open, such as #source, #stories or #stories/source, so everything can be sent to somebody.
 
-import { make, openGame, paintLike, pixelWords, points, showDemo, Sounds, wantsCalm } from "./arcade.js";
-import { dayOf, EDITION, fit, FRONT } from "./common.js";
+import { expectKit, make, openGame, paintLike, pixelWords, points, showDemo, Sounds, wantsCalm } from "./arcade.js";
+import { dayOf, EDITION, fit, FRONT, keepIn } from "./common.js";
 import { Plays } from "./plays.js";
 import { Scores } from "./scores.js";
 import { openStories } from "./stories.js";
@@ -54,6 +54,18 @@ if (kept.edition !== EDITION) {
   kept.edition = EDITION;
   save(SAVED, kept);
 }
+
+/**
+ * The hall can stand in a window of the computer in my portfolio. The page cannot see that this window is put away or the
+ * screen there is locked, so the portfolio says so: { arcade: "rest" }, and { arcade: "wake" } when it is seen again.
+ */
+const PORTFOLIO = "https://pranavdhabale.vercel.app";
+const Rest = { is: false, onChange: () => {} };
+addEventListener("message", ({ origin, source, data }) => {
+  if (origin !== PORTFOLIO || source !== parent || !["rest", "wake"].includes(data?.arcade)) return;
+  Rest.is = data.arcade === "rest";
+  Rest.onChange();
+});
 
 const url = (name) => `built/small/${name}.wasm`;
 const bestWords = ({ name, level, mode }) => {
@@ -133,7 +145,7 @@ function wakeMachines(machines, colours) {
     awake = null;
   };
   const wake = (machine) => {
-    if (!isOn || !machine || hall.inert || document.hidden) return;
+    if (!isOn || !machine || hall.inert || document.hidden || Rest.is) return;
     if (machine !== awake) {
       sleep();
       awake = machine;
@@ -208,7 +220,8 @@ function grow(from, change) {
 async function begin() {
   const answer = await fetch("built/games.json");
   if (!answer.ok) throw new Error(`built/games.json answers ${answer.status}`);
-  const { colours, letters, order: standard, games } = await answer.json();
+  const { colours, letters, order: standard, games, kit } = await answer.json();
+  if (kit) expectKit(url(kit));
   for (const one of document.querySelectorAll(".how-many")) one.textContent = games.length;
   const { order, isNew } = await whatOrder(standard);
 
@@ -240,6 +253,15 @@ async function begin() {
   /** What covers the hall: a game or the story book, with `name`, `close` and whether it wants the key Escape. */
   let open = null;
   let isFromHall = false;
+  Rest.onChange = () => {
+    if (Rest.is) {
+      demo.sleep();
+      open?.rest?.();
+    } else {
+      open?.wake?.();
+      demo.wakeMiddle();
+    }
+  };
 
   /** Goes back to the hall. Returns what the picture should shrink into. */
   const close = () => {
@@ -273,8 +295,9 @@ async function begin() {
       storyUrl: `#stories/${game.name}`,
       kept: kept[game.name],
       onKeep: (reached) => {
-        kept[game.name] = reached;
-        save(SAVED, kept);
+        const all = keepIn(read(SAVED), game.name, reached);
+        kept[game.name] = all[game.name];
+        save(SAVED, all);
       },
       onBegin: () => plays.begin(game.name),
       onStay: () => plays.stay(game.name),
@@ -285,6 +308,8 @@ async function begin() {
         return table.wantsEscape;
       },
       canvas: table.canvas,
+      rest: () => table.rest(),
+      wake: () => table.wake(),
       close() {
         table.close();
         best.textContent = bestWords(game);
@@ -294,6 +319,7 @@ async function begin() {
         return screen;
       },
     };
+    if (Rest.is) table.rest();
     await Promise.race([table.ready, new Promise((done) => setTimeout(done, 300))]);
     return table.canvas;
   };

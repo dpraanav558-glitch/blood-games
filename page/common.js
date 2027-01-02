@@ -14,6 +14,14 @@ export const wishOf = ({ level = 1, isCalm = false, hasHelp = false }) => (isCal
 /** Only a game from the first level and without help counts for the high scores. */
 export const counts = (wish) => wish >>> 8 === 1 && (wish & 0xff & ~CALM) === 0;
 
+/** What is saved when a game changes what was reached in it. `stored` is what is in the browser now: another tab may have
+    got further in this or any other game since this page was opened, and that stays. */
+export function keepIn(stored, name, reached) {
+  const old = stored.edition === EDITION ? stored[name] : undefined;
+  const most = (what) => Math.max(reached[what], old?.[what] ?? reached[what]);
+  return { ...stored, edition: EDITION, [name]: { ...reached, best: most("best"), level: most("level"), seen: most("seen") } };
+}
+
 /** What is counted about a game: it was opened, played for more than a minute, played again, opened on another day. */
 export const WHATS = ["open", "stay", "again", "back"];
 
