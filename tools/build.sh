@@ -42,5 +42,14 @@ for name in "$@"; do
     fi
     [ -f "built/$name.wasm" ] && echo "$name: $(stat -c %s "built/$name.wasm") bytes"
 done
-[ $failed = 0 ] && { node tools/small.mjs || failed=1; }
+# The smaller files are made from the parts of all games together. After one game on a fresh clone most are not there.
+has_parts='const { existsSync, readFileSync } = require("fs");
+process.exit(JSON.parse(readFileSync("built/games.json")).games.every((game) => existsSync("out/parts/" + game.name)) ? 0 : 1);'
+if [ $failed = 0 ]; then
+    if node -e "$has_parts"; then
+        node tools/small.mjs || failed=1
+    else
+        echo "built/small was not remade: it needs the parts of all games. Run tools/build.sh without a name for that."
+    fi
+fi
 exit $failed

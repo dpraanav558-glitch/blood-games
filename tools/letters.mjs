@@ -1,6 +1,6 @@
 // Turns the two alphabets below into numbers and writes them to kit/letters.blood. Run it after changing a letter:
 //
-//   node arcade/tools/letters.mjs
+//   node tools/letters.mjs
 
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -90,7 +90,7 @@ function table(name, about, drawing) {
 /** The big letters for the page: every sign with its five columns. */
 export const LETTERS = Object.fromEntries([...ORDER].map((sign, i) => [sign, columns(BIG).slice(i * 5, i * 5 + 5)]));
 
-const text = `// Made by arcade/tools/letters.mjs, where the letters are drawn. Do not change it here.
+const text = `// Made by tools/letters.mjs, where the letters are drawn. Do not change it here.
 //
 // Every number is one column of a letter, from left to right. The top dot is the lowest bit. The letters stand in this
 // order: ${ORDER}

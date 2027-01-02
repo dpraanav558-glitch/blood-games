@@ -6,7 +6,7 @@
 //   table.close();
 
 import { counts, wishOf } from "./common.js";
-import { NAME_LONG } from "./names.js";
+import { NAME_LONG, tidyName } from "./names.js";
 import { Log } from "./scores.js";
 
 /** The picture. */
@@ -21,6 +21,8 @@ const STEP = 1 / 60;
 const BREATH = 700;
 /** In a scene of the story the first steps hear no press, for the same reason. */
 const SCENE_BREATH = 20;
+/** So many milliseconds of each frame go into bringing a game to the moment of its cover. */
+const WARM = 5;
 /** After so many lost games without a new best the page offers a little help. */
 const MANY_LOST = 3;
 /** Somebody who has played for so many steps has stayed. */
@@ -74,9 +76,20 @@ function file(url) {
 /** The memory of a game when it begins, in pieces of 64 KB. It takes more when it needs more. */
 const PIECES = 24;
 
+/** The kit that the games were most likely made with, see `expectKit`. */
+let expected = "";
+
+/** Tells where the kit of the games lies, as built/games.json has it. Then it is asked for together with the first game, and
+    not only after it. Which kit is used is still what the game itself says. */
+export function expectKit(url) {
+  expected = new URL(url, document.baseURI).href;
+}
+
 /** The parts of a game that work together. What many games draw with, such as people and hands, lies in one file, the kit.
     A game says itself which kit it was made with, so an old page and a new game never get the wrong one. */
 async function together(url) {
+  // When it cannot be had, that shows below, if the game wants this one at all.
+  if (expected) file(expected).catch(() => {});
   const game = await file(url);
   const kit = WebAssembly.Module.imports(game).find((one) => one.module.startsWith("kit-"))?.module;
   const memory = new WebAssembly.Memory({ initial: PIECES });
@@ -135,7 +148,7 @@ export class Machine {
     return this.#dots();
   }
 
-  /** Whether the file has pictures for its story. The older ones have none. */
+  /** Whether the file has pictures for its story. */
   get hasScenes() {
     return typeof this.game.g_scene === "function";
   }
@@ -243,15 +256,13 @@ function run(step, paint) {
 /**
  * Shows a game that plays by itself, as the machines in an arcade do while nobody stands in front of them. It begins at
  * the moment of its cover, and the games after it begin somewhere on the way. `isStill` shows only the cover.
+ *
+ * The way to the cover can be thousands of steps. Done at once it would make the page stumble, so a few are done in each
+ * frame. `onShown` hears when the moment is there. The function that comes back ends it at any time.
  */
-function playByItself(machine, glass, { cover, mode }, isStill, onFault = () => {}) {
-  const begin = (seed, steps, level = 1) => {
-    machine.start(seed, wishOf({ level, isCalm: isStill }));
-    for (let i = 0; i < steps && !machine.head().isOver; i++) machine.stepByRobot();
-  };
-  begin(...cover);
-  glass.show(machine.paint());
-  if (isStill) return () => {};
+function playByItself(machine, glass, { cover, mode }, isStill, { onShown = () => {}, onFault = () => {} } = {}) {
+  const begin = (seed, level = 1) => machine.start(seed, wishOf({ level, isCalm: isStill }));
+  const [seed, steps] = cover;
   let rest = 90;
   const step = () => {
     try {
@@ -259,14 +270,40 @@ function playByItself(machine, glass, { cover, mode }, isStill, onFault = () => 
         machine.stepByRobot();
       } else if (--rest === 0) {
         rest = 90;
-        begin(Math.random() * 2 ** 32, 0, mode === "run" ? 1 : 1 + Math.floor(Math.random() * 50));
+        begin(Math.random() * 2 ** 32, mode === "run" ? 1 : 1 + Math.floor(Math.random() * 50));
       }
     } catch (fault) {
       onFault(fault);
       return false;
     }
   };
-  return run(step, () => glass.show(machine.paint()));
+  let left = steps;
+  let frame = 0;
+  let stop = () => cancelAnimationFrame(frame);
+  const warm = () => {
+    try {
+      const until = performance.now() + WARM;
+      while (left > 0 && !machine.head().isOver && performance.now() < until) {
+        machine.stepByRobot();
+        left -= 1;
+      }
+      if (left > 0 && !machine.head().isOver) {
+        frame = requestAnimationFrame(warm);
+        return;
+      }
+      glass.show(machine.paint());
+    } catch (fault) {
+      onFault(fault);
+      return;
+    }
+    onShown();
+    if (!isStill) stop = run(step, () => glass.show(machine.paint()));
+  };
+  begin(seed);
+  // Until the moment is there, a screen that is seen shows how the game begins.
+  glass.show(machine.paint());
+  warm();
+  return () => stop();
 }
 
 /**
@@ -293,15 +330,15 @@ function playScene(machine, glass, number, isCalm, { onStep = () => {}, onFault 
 }
 
 /**
- * Shows a moment of the story of a game on `canvas`, for the story book. With `isStill` it is only one picture. Returns a
- * function that ends it.
+ * Shows a moment of the story of a game on `canvas`, for the story book. `machine` is the game as `Machine.load` gives it,
+ * and one serves all its pictures. With `isStill` it is only one picture. Returns a function that ends it.
  */
-export function showScene(canvas, { url, colours, number, isStill = false, onFault = console.error }) {
+export function showScene(canvas, { machine: loading, colours, number, isStill = false, onFault = console.error }) {
   let stop = () => {};
   let isGone = false;
-  Machine.load(url).then((machine) => {
+  loading.then((machine) => {
     if (isGone) return;
-    if (!machine.hasScenes) throw new Error(`${url} has no scenes`);
+    if (!machine.hasScenes) throw new Error("the game has no scenes");
     const glass = new Glass(canvas, colours);
     glass.fill();
     if (isStill) glass.show(machine.scene(number, 90, true));
@@ -322,8 +359,7 @@ export function showDemo(canvas, { game, url, colours }) {
     if (isGone) return;
     const glass = new Glass(canvas, colours);
     glass.fill();
-    stop = playByItself(machine, glass, game, false);
-    canvas.classList.add("is-awake");
+    stop = playByItself(machine, glass, game, false, { onShown: () => canvas.classList.add("is-awake") });
   }).catch(() => {
     // The cover stays as it is. Whoever opens the game reads what is wrong.
   });
@@ -747,7 +783,7 @@ function writePixels(drawing, words, letters, most = 99, isMiddle = false) {
 }
 
 /** Words for the eyes and for a voice. */
-const heading = (tag, name, words, letters, most) =>
+export const heading = (tag, name, words, letters, most) =>
   make(tag, { class: name }, make("span", { class: "arcade-aloud" }, words), pixelWords(words, letters, most));
 
 /** How well two colours can be told apart, from 1 to 21. Words need 4.5 at least. */
@@ -848,7 +884,12 @@ class Table {
     this.stage = make("div", { class: "arcade-stage" }, this.canvas);
     this.card = make("div", { class: "arcade-card" });
     // While a moment of the story is shown, a press anywhere goes on.
-    for (const part of [this.stage, this.card]) part.addEventListener("click", () => this.#endScene());
+    // Only a press that began in the scene ends it: a button that was held while a level was won says nothing when it comes
+    // up. A click without any press comes from a keyboard or a screen reader.
+    for (const part of [this.stage, this.card]) {
+      part.addEventListener("pointerdown", () => this.#scene && (this.#scene.isPressed = true));
+      part.addEventListener("click", (event) => (event.detail === 0 || this.#scene?.isPressed) && this.#endScene());
+    }
     this.pads = make("div", { class: "arcade-pads", "aria-hidden": "true" }, ...this.#makePads());
     this.scoreWords = pixelWords("0", letters);
     this.bestWords = pixelWords(points(this.kept.best), letters);
@@ -982,7 +1023,7 @@ class Table {
     if (this.scores && !this.scores.name && this.root.dataset.hands === "mouse" && this.isFront()) this.card.querySelector(".arcade-name-field input")?.focus({ preventScroll: true });
     this.#stop();
     this.#stop = playByItself(this.machine, this.glass, game, this.isCalm,
-      (fault) => this.#showFault("The game stopped by itself. That should not happen.", fault));
+      { onFault: (fault) => this.#showFault("The game stopped by itself. That should not happen.", fault) });
   }
 
   #showFault(words, fault) {
@@ -1011,14 +1052,20 @@ class Table {
     const hint = make("span", { class: "arcade-hint" }, "Everybody can see it, so take a nickname.");
     const input = make("input", { type: "text", value: this.scores.name, maxlength: NAME_LONG, autocomplete: "nickname", autocapitalize: "characters", spellcheck: "false", enterkeyhint: "go", placeholder: "YOUR NAME",
       oninput: () => {
+        // Writing the tidy name back would throw the cursor to the end, so it is put where it was.
+        const at = tidyName(input.value.slice(0, input.selectionStart)).length;
         const tidy = this.scores.setName(input.value);
-        if (tidy !== input.value) input.value = tidy;
+        if (tidy !== input.value) {
+          input.value = tidy;
+          input.setSelectionRange(at, at);
+        }
         hint.classList.remove("is-fault");
       },
       onkeydown: (event) => {
         if (event.key !== "Enter" || event.isComposing) return;
         event.preventDefault();
-        this.card.querySelector(".arcade-main")?.click();
+        // After a game the name is for the score. "Play again" would throw the score away.
+        (this.card.querySelector(".arcade-put") ?? this.card.querySelector(".arcade-main"))?.click();
       } });
     return make("label", { class: "arcade-name-field" }, make("span", {}, "Your name"), input, hint);
   }
@@ -1064,6 +1111,7 @@ class Table {
     if (now.fault) says.textContent = now.fault;
     else if (now.run === "practice") says.textContent = "This was practice, so it is not on the list.";
     else if (now.run === "low") says.textContent = "Not enough for the list this time.";
+    else if (now.run === "checking") says.textContent = "Your score is still being checked. It will be on the list soon.";
     else if (now.run !== "good") says.textContent = "This score could not be checked, so it is not on the list.";
     else if (!today && !ever) says.textContent = "Your score was right, but it is not on the list now.";
     else if (ever === 1) says.textContent = `The best score of all time, ${own.name}!`;

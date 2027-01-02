@@ -7,7 +7,7 @@
 //   node --import ./tools/scores/hook.mjs tools/scores/test.mjs rules        only the rules
 
 import { DatabaseSync } from "node:sqlite";
-import { dayOf, EDITION, fit, FRONT, wishOf } from "../../page/common.js";
+import { dayOf, EDITION, fit, FRONT, keepIn, wishOf } from "../../page/common.js";
 import { GAMES, ORDER } from "../../server/games.js";
 import { rank, valuesOf } from "../../server/ranking.js";
 import { addressOf, Referee } from "../../server/scores.js";
@@ -144,6 +144,7 @@ if (!process.argv[2] || process.argv[2] === "rules") {
   await testCounting();
   await testEdition();
   testRanking();
+  testTwoTabs();
 }
 console.log(bad ? `${bad} faults` : "no faults");
 process.exit(bad ? 1 : 0);
@@ -159,7 +160,12 @@ async function testSending() {
   want("nonsense", (await post(scores, { name: "A", seed: 1, wish: 256, score: 5, log: "%%%" })).status === 400);
   want("no JSON", (await post(scores, "hello")).status === 400);
   want("nothing", (await post(scores, "null")).status === 400);
-  want("a broken log", (await send("taxi", "A", { seed: 1, wish: 256, score: 9_999_999, log: Buffer.from([5, 1]).toString("base64") })).run === "bad");
+  want("a broken log", (await post(scores, { name: "A", seed: 1, wish: 256, score: 9_999_999, log: Buffer.from([5, 1]).toString("base64") })).status === 400);
+  // 216,000 steps are an hour. One more is refused at once, and so nothing of it is played.
+  const hours = (steps) => ({ name: "A", seed: 1, wish: 256, score: 9_999_999, log: Buffer.from([(steps & 127) | 128, ((steps >> 7) & 127) | 128, steps >> 14, 0, 0, 0]).toString("base64") });
+  want("more than an hour", (await post(scores, hours(216_001))).status === 413 && !alarm);
+  want("an hour", (await post(scores, hours(216_000))).status === 202);
+  await drain();
   want("another path", (await (await server.fetch(new Request(`${SITE}/page/home.js`))).text()) === "a file");
   want("another question", (await server.fetch(new Request(`${SITE}/api/other`))).status === 404);
 
@@ -193,11 +199,35 @@ async function testSending() {
   want("a text that is too long", (await post(scores, " ".repeat(1_300_000), { "Content-Length": "1300000" })).status === 413);
   want("a text that is too long and does not say so", (await post(scores, pieces(" ".repeat(1_300_000)))).status === 413);
   want("a text that comes in pieces", (await post(scores, pieces(JSON.stringify({ ...run, name: "ASHA" })))).run === "low");
-  want("the longest log", (await send("taxi", "LONG", { ...run, seed: 77, log: Buffer.alloc(900_000, 1).toString("base64") })).run === "bad");
+  // Four bytes for each step, and so many as an hour has.
+  want("the longest log", (await send("taxi", "LONG", { ...run, seed: 77, log: Buffer.alloc(864_000, 1).toString("base64") })).run === "bad");
+
+  // Two scores of one address can wait, and no more.
+  server = await start();
+  const own = { "CF-Connecting-IP": "7.7.7.7" };
+  // Made-up scores, so that none of them gets on the list and stands in the way of the next one.
+  const waits = (seed, head) => post(scores, { ...run, name: "ASHA", seed, score: run.score + 1_000_000 }, head);
+  want("two scores of one address wait", (await waits(1, own)).status === 202 && (await waits(2, own)).status === 202);
+  const third = await waits(3, own);
+  want(`a third does not, not ${third.status}`, third.status === 429 && third.fault);
+  want("another address still can", (await waits(4)).status === 202);
+  await drain();
+  want("after they are played it can again", (await waits(3, own)).status === 202);
+  await drain();
+  const kept = JSON.stringify(["runs", "scores", "notes"].map((table) => server.database.prepare(`SELECT * FROM ${table}`).all()));
+  want("no address of a sender is saved", !kept.includes("7.7.7.7"));
 
   let last;
   for (let i = 0; i < 10; i++) last = await post(scores, { name: "A", seed: 1, wish: 256, score: 1, log: "AQAAAA==" }, { "CF-Connecting-IP": "9.9.9.9" });
   want("too fast", last.status === 429);
+  // Tries that were refused do not make the wait longer.
+  const once = () => post("/api/scores/taxi", "null", { "CF-Connecting-IP": "6.6.6.6" });
+  for (let i = 0; i < 9; i++) await once();
+  ahead += 30_000;
+  for (let i = 0; i < 9; i++) await once();
+  ahead += 31_000;
+  want("a minute after the last one that counted", (await once()).status === 400);
+  ahead = 0;
   const home = (address) => addressOf(new Request(SITE, { headers: { "CF-Connecting-IP": address } }));
   want("a home has one long address", home("2405:201:6:1::5") === "2405:201:6:1" && home("2405:201:6:1:a:b:c:d") === "2405:201:6:1");
   want("a long address with zeros", home("2405:201::5") === "2405:201:0:0" && home("::1") === "0:0:0:0" && home("1.2.3.4") === "1.2.3.4");
@@ -224,6 +254,18 @@ async function testKeeping() {
   want("all of today stays", rows.filter(({ name }) => name === "NOW").length === 2 && rows.some(({ name }) => name === "ASHA"));
   put("TEST", 9_999_999, old);
   want("a hidden name", !(await get("/api/scores/taxi")).ever.some(({ name }) => name === "TEST"));
+
+  // What the hall asks for is worked out once, until a score is kept or the day changes.
+  server = await start();
+  const hall = async () => (await get("/api/scores")).games.taxi;
+  want("nobody yet", (await hall()).ever === null);
+  put("PAST", 7, dayOf(Date.now()));
+  want("the rows are not read again", (await hall()).ever === null);
+  want("a score is kept", (await send("taxi", "ASHA", finished("taxi").run)).run === "good");
+  want("then they are", (await hall()).ever?.name !== undefined && (await hall()).today !== null);
+  ahead = DAY;
+  want("and on the next day", (await hall()).today === null);
+  ahead = 0;
 }
 
 /** What people do with the games, and the order that comes from it. */
@@ -274,6 +316,15 @@ async function testCounting() {
   want("the order stays after a push", same(await order(), next));
   ahead = 40 * DAY;
   want("without new visitors it stays as it is", same(await order(), next));
+
+  // Days that no order is made from any more are thrown away.
+  const oldest = () => server.database.prepare(`SELECT MIN(day) AS day FROM plays`).get().day;
+  put(star, -40, 1, 0);
+  put(star, -28, 1, 0);
+  ahead = 40 * DAY + DAY;
+  put(star, -28, 1, 0);
+  await order();
+  want("old days are gone, and those that are read stay", oldest() === dayOf(Date.now() - 28 * DAY));
   ahead = 0;
 }
 
@@ -321,4 +372,16 @@ function testRanking() {
   const { a, b } = valuesOf(["a", "b"], { a: { open: 100, stay: 50, again: 20, back: 10 }, b: { open: 0 } });
   want("a game without visitors is an average one", Math.abs(a - (0.4 * 0.5 + 0.4 * 0.2 + 0.2 * 0.1)) < 1e-9 && Math.abs(a - b) < 1e-9);
   want("a new game comes last, and a game that left is gone", same(fit(["c", "x", "a"], ["a", "b", "c"]), ["c", "a", "b"]));
+}
+
+/** What a tab saves in the browser must not undo what another tab has saved since. */
+function testTwoTabs() {
+  const old = { best: 10, level: 1, seen: 1, lost: 2, hasMusic: true };
+  const stored = { edition: EDITION, taxi: { ...old, best: 900, level: 7, seen: 3 }, books: old };
+  const after = keepIn(stored, "books", { ...old, hasMusic: false });
+  want("the other game keeps what the other tab reached", after.taxi.best === 900 && after.books.hasMusic === false);
+  const same = keepIn(stored, "taxi", { ...old, lost: 0, hasMusic: false }).taxi;
+  want("the same game keeps the further of both", same.best === 900 && same.level === 7 && same.seen === 3 && same.lost === 0 && !same.hasMusic);
+  want("nothing was there before", keepIn({}, "taxi", old).taxi.best === 10);
+  want("another edition does not count", keepIn({ ...stored, edition: EDITION - 1 }, "taxi", old).taxi.best === 10);
 }

@@ -18,11 +18,18 @@ const KINDS = {
   ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".wasm": "application/wasm",
 };
 const lines = (name) => readFileSync(join(HERE, name), "utf8").split("\n");
-/** Every page gets the same headers, so the one block in _headers is enough. */
-const HEADERS = Object.fromEntries(lines("_headers").filter((line) => /^\s+\S+:/.test(line)).map((line) => {
-  const at = line.indexOf(":");
-  return [line.slice(0, at).trim(), line.slice(at + 1).trim()];
-}));
+/** The blocks of _headers: which paths each one is for, where `*` stands for anything, and its headers. */
+const RULES = [];
+for (const line of lines("_headers")) {
+  if (line.startsWith("/")) {
+    const parts = line.trim().split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"));
+    RULES.push({ paths: new RegExp(`^${parts.join(".*")}$`), headers: {} });
+  } else if (/^\s+\S+:/.test(line)) {
+    const at = line.indexOf(":");
+    RULES.at(-1).headers[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+  }
+}
+const headersFor = (path) => Object.assign({}, ...RULES.filter(({ paths }) => paths.test(path)).map(({ headers }) => headers));
 const HIDDEN = lines(".assetsignore").filter((line) => line && !line.startsWith("#"));
 
 function file(path) {
@@ -40,7 +47,10 @@ export async function serve(port) {
       const url = new URL(ask.url, `http://${ask.headers.host}`);
       if (!url.pathname.startsWith("/api/")) {
         const found = file(decodeURIComponent(url.pathname));
-        answer.writeHead(found ? 200 : 404, { ...HEADERS, "Content-Type": found?.kind ?? "text/plain", "Cache-Control": "no-cache" });
+        // A file is asked for anew each time, unless _headers says how long it can be kept.
+        const headers = { "Cache-Control": "no-cache", ...headersFor(url.pathname) };
+        if (!found) headers["Cache-Control"] = "no-cache";
+        answer.writeHead(found ? 200 : 404, { ...headers, "Content-Type": found?.kind ?? "text/plain" });
         return void answer.end(found?.body ?? "There is nothing here.");
       }
       const headers = { ...ask.headers, "cf-connecting-ip": ask.socket.remoteAddress ?? "" };
